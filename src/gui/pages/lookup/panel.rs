@@ -221,7 +221,7 @@ pub(crate) fn view(
     if let Some(npc) = root.app.lookup.generated() {
         let show = Link::new("lookup-unsaved-show", "Show");
         let show = show.on_click(kit::clicked(cx, |root| root.app.lookup.show_generated()));
-        column = column.child(kit::npc_card::held_row(
+        column = column.child(kit::pane_step::held_row(
             crate::world::UNSAVED_NPC,
             &npc.name,
             show,
@@ -638,6 +638,7 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
     });
     Some(
         Row::new(("lookup-result", at), said)
+            .only_words(true)
             .selected(row.selected)
             .object(
                 to.filter(|_| !row.selected),
@@ -728,6 +729,7 @@ fn recent(
                 .child(kit::text(Type::Body, colors().text, title).flex_none())
                 .children(detail.map(|detail| kit::secondary_text(detail).truncate()));
             Row::new(("lookup-recent", at), name)
+                .only_words(true)
                 .bind(&keys, at, cx.weak_entity())
                 .height(Density::Read.row())
                 .child(line)
@@ -822,17 +824,9 @@ fn result_commands(
     }
     let entry = row.as_ref().and_then(|row| row.file.clone());
     if let Some(file) = entry
-        && let Some((_, blocked)) = placement::pins(root, file.id)
+        && let Some(pin) = placement::file_command(root, &file)
     {
-        let label = match file.heading {
-            Some(_) => "Pin section…",
-            None => placement::PIN,
-        };
-        let pin = kit::RowCommand::menu(label, {
-            let file = file.clone();
-            move |root: &mut SplatRoot, window, cx| placement::pin_file(root, &file, window, cx)
-        });
-        commands.push(pin.blocked(blocked));
+        commands.push(pin);
         if let Some((fight, blocked)) = fight_adds(root, &file) {
             let add = fight.addition(file.id);
             let label = match add {
@@ -862,7 +856,7 @@ fn result_commands(
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })
@@ -1085,7 +1079,7 @@ fn card(
             }))
             .into_any_element()
     });
-    let hint = crate::world::own_template_hint(&index, &WorldType::NPC);
+    let hint = crate::world::template_hint(&index, &WorldType::NPC);
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::rule())
@@ -1153,15 +1147,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
     if let Some(document) = document.as_ref().filter(|_| jump && session) {
         let first = view.first.clone();
-        view.excerpt =
-            first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll));
+        view.excerpt = first
+            .map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());
     }
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
         .relative()
         .child(kit::markdown::select::entry(owner, None))
         .gap(XS)
-        .child(kit::text(Type::Display, colors().text, note.title.clone()))
         .child(kit::secondary_text(note.detail.clone()))
         .children(copy)
         .child(kit::gap(L));
@@ -1170,13 +1163,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         for (number, (line, word, occurrence)) in view.lines.iter().enumerate() {
             let (find, word, occurrence) = (find.clone(), word.clone(), *occurrence);
             column = column.child(
-                Link::new(("lookup-found", number), line.clone())
+                Link::object(("lookup-found", number), line.clone(), None)
                     .wrap()
                     .on_click(move |_, window, cx| find.excerpt(&word, occurrence, window, cx)),
             );
         }
         column = column.child(kit::rule());
     }
+    let name = crate::gui::pages::reader::entry::name_line(&note.title, None);
     let text = SharedString::from(note.text.clone());
     let text = kit::markdown::Markdown::new(("lookup-written-text", at), text)
         .document(document)
@@ -1190,6 +1184,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
+        .header(name)
         .child(column)
         .into_any_element()
 }

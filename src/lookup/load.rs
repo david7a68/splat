@@ -301,6 +301,7 @@ impl ContentIndex {
             duplicate_world,
             errors,
             generation,
+            last_full_read: generation,
             link_generation: generation,
             images: Arc::new(images),
             spelling,

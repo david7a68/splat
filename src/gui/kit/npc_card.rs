@@ -70,7 +70,7 @@ pub(crate) fn sources(
             }
             Some((kind, path)) => (crate::design::reader::human_label(kind), path),
         };
-        let link = kit::Link::new((link_id, at), path.to_owned()).wrap();
+        let link = kit::Link::object((link_id, at), path.to_owned(), None).wrap();
         let row = kit::wrapping_row().gap(theme::XS);
         let row = row.child(kit::secondary_text(format!("{label} from")));
         rows.push(row.child(link.on_click(opens(path))).into_any_element());
@@ -108,19 +108,6 @@ pub(crate) fn actions(
         .into_iter()
         .chain(undo);
     kit::button::line(line.map(|button| button.density(theme::Density::Read)))
-}
-
-pub(crate) fn held_row(what: &str, name: &str, show: kit::Link) -> AnyElement {
-    let c = theme::colors();
-    let status = kit::Status::new(icons::DRAFT, what.to_owned(), c.document.unsaved);
-    let row = kit::wrapping_row()
-        .gap(theme::S)
-        .pb(theme::S)
-        .child(kit::status(&status))
-        .child(kit::body_text(name.to_owned()))
-        .child(kit::text(theme::Type::Body, c.muted, "·"))
-        .child(show);
-    kit::target(row, format!("{what}: {name}")).into_any_element()
 }
 
 pub(crate) fn npc_parts(

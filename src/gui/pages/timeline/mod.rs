@@ -263,7 +263,16 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     if unreadable {
         page = page.children(unread_message(root, cx));
     } else if root.app.timeline.conflict() {
-        return page.child(conflict(root, cx)).into_any_element();
+        let refusal = root
+            .app
+            .timeline
+            .acts
+            .refusal()
+            .map(|why| kit::Message::new(kit::Tone::Error, why.to_owned()));
+        return page
+            .children(refusal)
+            .child(conflict(root, cx))
+            .into_any_element();
     }
     let empty = root.app.timeline.events().is_empty() && !unreadable;
     page = page.child(add_controls(root, empty, width, window, cx));
@@ -292,7 +301,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 details
                     .flex_1()
                     .min_h_0()
-                    .child(kit::button::inset_toolbar(back))
+                    .child(kit::button::flush_toolbar(back))
                     .child(pane.child(form).messages(footer)),
             )
             .into_any_element();

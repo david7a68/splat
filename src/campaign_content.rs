@@ -2,40 +2,34 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, Closure, Dependencies, EntryRef, ModuleIndex,
-        PackageSelection, Selection, WorkingChoices, repair_problem,
+        CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
+        PackageSelection, Selection, builtin_manifest, choice_changed, repair_problem,
     },
-    design::{self, ResultOrder, Save, count, reader::human_label},
+    design::{self, ResultOrder, count, reader::human_label},
+    library::presentation::Section,
     persistence::{Campaign, Module},
     requests::LibraryRepair,
     state_context::StateContext,
 };
 use splat::character::campaign_package::{self, Applied, Move, Outcome, Proposal, Undone};
-use splat::content::{Requirements, layout::FlagKind, list_formats, required_references};
+use splat::content::{
+    Requirements, formats::Readable, layout::FlagKind, list_formats, list_formats::Take,
+    package_names::PackageNames, required_references,
+};
 use splat_content::matching::KeyedNames;
 use splat_content::recovery::{Drafts, Editor, Kind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use std::{fs, mem};
 use uuid::Uuid;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
-const CHOICES_CHANGED: &str = "Package selections changed. Review them here.";
-pub const CHANGED_ON_DISK: &str = "Package selections changed on disk. Review your selections, then discard them to see the file.";
 pub const APPLY_HINT: &str = "Moves update sheets and add D&D Beyond IDs to package notes. Archive unused notes in a separate review.";
 
 pub struct Snapshot {
     file: CampaignDocument,
-    choices: WorkingChoices,
-    /// The draft took other choices as a whole.
-    replaced: bool,
-    /// The choices that the draft began with, when the file has others now.
-    conflict: Option<Vec<PackageSelection>>,
-    /// Why the last Save of this draft failed.
-    failed: Option<String>,
-    stored: bool,
     catalogue: Arc<Catalogue>,
     closure: Closure,
     dependencies: Dependencies,
@@ -44,16 +38,199 @@ pub struct Snapshot {
     /// The notes of the campaign that Splat cannot read, and why.
     unreadable: Vec<(String, String)>,
     affected: Vec<(Uuid, String)>,
-    /// Which notes need what is gone, for each choice in the file whose package is gone.
-    needs: HashMap<usize, String>,
+    /// Which notes need what is gone, for each chosen package that is gone.
+    needs: HashMap<String, String>,
+    /// The entries that the campaign can use: its own, and those of its packages.
+    used: usize,
     subtitles: HashMap<Uuid, String>,
     names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     listed: Option<Listed>,
     issues: Option<Arc<Issues>>,
 }
 
-/// The entries of one package and search.
-type Listed = ((Option<Uuid>, String), Arc<Vec<Uuid>>);
+type ListKey = (Option<Uuid>, String, Section);
+
+/// The entries of one package, search and kind.
+struct Listed {
+    key: ListKey,
+    found: Arc<Found>,
+}
+
+#[derive(Default)]
+pub struct Found {
+    pub ids: Arc<Vec<Uuid>>,
+    /// The kinds among the entries that match the search.
+    pub kinds: Vec<(Section, usize)>,
+    /// How many of the entries the DM chose.
+    pub chosen: usize,
+}
+
+/// What the campaign uses of one package after an act.
+enum Choose {
+    Nothing,
+    All,
+    Only(Vec<Uuid>),
+}
+
+/// The choices that an earlier Splat kept as a draft and did not save.
+#[derive(Default)]
+enum Old {
+    #[default]
+    None,
+    /// The draft holds the same choices.
+    Kept(OldDraft),
+    /// The draft does not hold these choices yet.
+    Changed(OldDraft),
+    /// Nothing is left. The draft can go.
+    Settled,
+}
+
+impl Old {
+    fn take(&mut self) -> Option<OldDraft> {
+        match std::mem::take(self) {
+            Self::Kept(old) | Self::Changed(old) => Some(old),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+}
+
+struct OldDraft {
+    work: OldChoices,
+    /// The choices that are not in the file, and that Splat can write now.
+    left: Vec<OldChoice>,
+    /// The packages in `left` whose choice in the file changed after the draft began.
+    changed: Vec<String>,
+    /// The packages that Splat cannot find now, or an entry of their choice.
+    waiting: Vec<String>,
+}
+
+struct OldChoice {
+    package: EntryRef,
+    id: Uuid,
+    name: String,
+    choose: Choose,
+}
+
+impl OldDraft {
+    /// None: the file has all its choices.
+    fn read(work: OldChoices, snapshot: &Snapshot) -> Option<Self> {
+        let (before, choices, _) = &work;
+        // The order of the entries is no choice.
+        let entries = |choice: &PackageSelection| match &choice.selection {
+            Selection::All => None,
+            Selection::Selected { entries } => {
+                Some(entries.iter().map(EntryRef::label).collect::<BTreeSet<_>>())
+            }
+        };
+        let (mut left, mut changed, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seen = BTreeSet::new();
+        for choice in before.iter().chain(choices) {
+            let package = &choice.package;
+            if !seen.insert(package.label()) {
+                continue;
+            }
+            let id = snapshot.package(package).map(|module| module.id);
+            let of = |list: &[PackageSelection]| {
+                let same = |other: &&PackageSelection| {
+                    other.package == *package || id.is_some() && other.package.id == id
+                };
+                list.iter().find(same).map(entries)
+            };
+            let (was, wanted, now) = (of(before), of(choices), of(&snapshot.file.selections));
+            if wanted == was || wanted == now {
+                continue;
+            }
+            let mut wanted = choices.iter().filter(|other| other.package == *package);
+            let choose = match wanted.next().map(|choice| &choice.selection) {
+                None => Some(Choose::Nothing),
+                Some(Selection::All) => Some(Choose::All),
+                Some(Selection::Selected { entries }) => {
+                    let entries = entries.iter();
+                    let ids = entries.map(|entry| snapshot.catalogue.resolve_ref(entry).ok());
+                    ids.collect::<Option<_>>().map(Choose::Only)
+                }
+            };
+            let Some((id, choose)) = id.zip(choose) else {
+                waiting.push(choice.display_name().to_owned());
+                continue;
+            };
+            let name = snapshot.catalogue.package_name(id);
+            if now != was {
+                changed.push(name.clone());
+            }
+            let package = package.clone();
+            left.push(OldChoice {
+                package,
+                id,
+                name,
+                choose,
+            });
+        }
+        (!left.is_empty() || !waiting.is_empty()).then_some(Self {
+            work,
+            left,
+            changed,
+            waiting,
+        })
+    }
+
+    fn words(&self) -> String {
+        let names = self.left.iter().map(|old| &old.name).chain(&self.waiting);
+        let names: Vec<_> = names.map(String::as_str).collect();
+        let mut words = format!(
+            "Splat has choices that you did not save: {}.",
+            names.join(", ")
+        );
+        let changed = self.changed.join(", ");
+        words += &match self.changed.len() {
+            0 => String::new(),
+            1 => format!(
+                " The choice for {changed} changed in Campaign.md since then. “Use them” replaces it."
+            ),
+            _ => format!(
+                " The choices for {changed} changed in Campaign.md since then. “Use them” replaces them."
+            ),
+        };
+        let waiting = self.waiting.join(", ");
+        words += &match self.waiting.len() {
+            0 => String::new(),
+            1 => format!(" {waiting} waits until Splat finds the package and its entries."),
+            _ => format!(" {waiting} wait until Splat finds the packages and their entries."),
+        };
+        words
+    }
+}
+
+/// A package with an Undo history, and the words of its task that Splat last read or wrote.
+struct Past {
+    package: (Option<Uuid>, String),
+    words: String,
+}
+
+impl Past {
+    fn words(
+        package: &(Option<Uuid>, String),
+        file: &CampaignDocument,
+        links: &Readable,
+    ) -> String {
+        file.words((package.0, &package.1), links)
+    }
+
+    /// The name of its acts.
+    fn object((id, name): &(Option<Uuid>, String)) -> String {
+        id.map_or_else(|| name.clone(), |id| id.to_string())
+    }
+}
+
+/// The choices that the draft began with, and its choices. The third value is not used.
+type OldChoices = (
+    Vec<PackageSelection>,
+    Vec<PackageSelection>,
+    BTreeMap<Uuid, ()>,
+);
 
 #[derive(Default, Clone, Copy)]
 struct Counts {
@@ -77,21 +254,25 @@ impl PackageRow {
         !self.checked && self.ticked > 0
     }
 
-    pub fn detail(&self) -> String {
-        let entries = count(self.total, "entry", "entries");
-        match (self.checked, self.ticked, self.total) {
-            (true, _, 0) => "Future additions included".into(),
-            (true, ..) => format!("All chosen · {entries}"),
-            (false, _, 0) => "None chosen".into(),
-            (false, 0, _) => format!("None chosen · {entries}"),
-            (false, ticked, total) => {
-                let mut words = format!("{} of {total} chosen", ticked - self.required);
-                if self.required > 0 {
-                    words += &format!(" · {} required", self.required);
-                }
-                words
-            }
+    /// What the campaign uses of the package.
+    pub fn uses(&self) -> String {
+        match (self.checked, self.total) {
+            (true, _) => "Whole package".into(),
+            (false, 0) => "No entries yet".into(),
+            (false, total) => design::chosen_count(self.ticked - self.required, total, ""),
         }
+    }
+
+    /// The same, with the size of a whole package or the count of required entries. A narrow list has
+    /// room for this much.
+    pub fn detail(&self) -> String {
+        let more = match (self.checked, self.total, self.required) {
+            (true, 0, _) => "empty".to_owned(),
+            (true, total, _) => design::grouped_number(total),
+            (false, _, 0) => return self.uses(),
+            (false, _, required) => format!("{required} required"),
+        };
+        format!("{} · {more}", self.uses())
     }
 }
 
@@ -99,7 +280,8 @@ pub struct EntryRow {
     pub name: String,
     pub subtitle: String,
     pub path: String,
-    pub needed: Option<String>,
+    /// `Needed by 13 entries`, and the names of the entries.
+    pub needed: Option<(String, String)>,
     pub checked: bool,
 }
 
@@ -174,11 +356,7 @@ impl Snapshot {
             )
         });
         let mut snapshot = Self {
-            choices: WorkingChoices::new(Vec::new(), &catalogue),
-            replaced: false,
-            conflict: None,
-            failed: None,
-            stored: false,
+            used: 0,
             closure: Closure::default(),
             dependencies: Dependencies::new(&catalogue),
             counts: HashMap::new(),
@@ -193,20 +371,14 @@ impl Snapshot {
             catalogue,
             file,
         };
-        snapshot.set(snapshot.file.selections.clone());
+        snapshot.read_choices();
         snapshot
     }
 
-    fn changed(&self) -> bool {
-        self.replaced || self.choices.edited()
-    }
-
-    fn set(&mut self, choices: Vec<PackageSelection>) {
+    /// The choices in the file changed.
+    fn read_choices(&mut self) {
         let catalogue = &self.catalogue;
-        let closure = catalogue.closure(&choices, self.file.campaign.id);
-        self.replaced = choices != self.file.selections;
-        self.conflict = self.conflict.take().filter(|_| self.replaced);
-        self.choices = WorkingChoices::new(choices, catalogue);
+        let closure = catalogue.closure(&self.file.selections, self.file.campaign.id);
         self.dependencies.reset(&closure, catalogue);
         let required = closure.required.keys();
         let names = required.map(|id| (*id, catalogue.entries[id].entry.name.as_str()));
@@ -227,38 +399,89 @@ impl Snapshot {
             (module.id, counts)
         });
         self.counts = counts.collect();
-        let choices = self.file.selections.iter().enumerate();
-        let gone = choices.filter(|(_, choice)| self.package(&choice.package).is_none());
-        let needs = gone.filter_map(|(index, choice)| {
+        let choices = self.file.selections.iter();
+        let gone = choices.filter(|choice| self.package(&choice.package).is_none());
+        let needs = gone.filter_map(|choice| {
             let words = closure.needs_missing(&self.catalogue, &choice.selection)?;
-            Some((index, words))
+            Some((choice.package.label(), words))
         });
         self.needs = needs.collect();
         self.closure = closure;
-        (self.listed, self.issues, self.failed, self.stored) = (None, None, None, false);
+        (self.listed, self.issues) = (None, None);
+        self.count_used();
     }
 
-    /// Put a draft on this file. `before` has the choices that the draft began with.
-    fn restore(&mut self, before: Vec<PackageSelection>, choices: Vec<PackageSelection>) {
-        let file = &self.file.selections;
-        self.conflict = (before != *file && choices != *file).then_some(before);
-        self.set(choices);
+    fn count_used(&mut self) {
+        let entries = &self.catalogue.entries;
+        let builtin = builtin_manifest().id;
+        let used = self
+            .closure
+            .direct
+            .iter()
+            .chain(self.closure.required.keys());
+        let used = used.filter(|id| {
+            let item = &entries[id];
+            let source = item.owner == builtin && item.entry.kind == "reference";
+            !item.private && item.entry.kind != "package" && !source
+        });
+        let own = entries.values().filter(|item| {
+            let entry = &item.entry;
+            item.private && entry.kind != "campaign" && !campaign_package::is_manifest(entry)
+        });
+        self.used = own.count() + self.unreadable.len() + used.count();
     }
 
-    fn save(&mut self, choices: Vec<PackageSelection>) -> Result<(), String> {
-        let before = mem::replace(&mut self.file.selections, choices);
-        if let Err(error) = self.file.save() {
-            self.file.selections = before;
-            return Err(error);
+    fn chosen(&self, package: Uuid) -> Option<&Selection> {
+        let mut choices = self.file.selections.iter();
+        let choice = choices.find(|choice| choice.package.id == Some(package))?;
+        Some(&choice.selection)
+    }
+
+    /// The chosen entries of a package, with another answer for some of them.
+    fn chosen_with(&self, package: Uuid, answer: impl Fn(Uuid) -> Option<bool>) -> Vec<Uuid> {
+        let mut modules = self.catalogue.modules.iter();
+        let module = modules.find(|module| module.id == package);
+        let entries = module.into_iter().flat_map(|module| &module.entries);
+        let chosen = entries.copied().filter(|id| {
+            let now = || self.closure.direct.contains(id);
+            self.catalogue.selectable(*id) && answer(*id).unwrap_or_else(now)
+        });
+        chosen.collect()
+    }
+
+    /// Who needs this entry when it is not chosen: `13 entries need`, or `Ash needs`.
+    fn needed_without(&mut self, id: Uuid) -> Option<String> {
+        let direct = self.closure.direct.contains(&id);
+        let tick = |page: &mut Self, checked| {
+            let (catalogue, closure) = (&page.catalogue, &mut page.closure);
+            page.dependencies.tick(catalogue, closure, id, checked);
+        };
+        if direct {
+            tick(self, false);
         }
-        self.set(self.file.selections.clone());
+        let users = self.closure.required.get(&id).cloned();
+        if direct {
+            tick(self, true);
+        }
+        let users = users?;
+        Some(match users.len() {
+            1 => format!("{} needs", users.first()?),
+            many => format!("{many} entries need"),
+        })
+    }
+
+    /// The file has this text now, after one act.
+    fn wrote(&mut self, text: &str, tick: Option<(Uuid, bool)>) -> Result<(), String> {
+        self.file.wrote(text, self.catalogue.links())?;
+        match tick {
+            Some((id, checked)) => self.tick(id, checked),
+            None => self.read_choices(),
+        }
         Ok(())
     }
 
-    fn tick(&mut self, package: Uuid, id: Uuid, checked: bool) {
-        let name = self.catalogue.package_name(package);
-        self.choices.tick(package, &name, id, checked);
-        (self.issues, self.failed, self.stored) = (None, None, false);
+    fn tick(&mut self, id: Uuid, checked: bool) {
+        (self.issues, self.listed) = (None, None);
         let changes = self
             .dependencies
             .tick(&self.catalogue, &mut self.closure, id, checked);
@@ -272,7 +495,6 @@ impl Snapshot {
                 } else {
                     names.remove(&id);
                 }
-                self.listed = (self.listed.take()).filter(|((package, _), _)| package.is_some());
             }
             if self.catalogue.selectable(id)
                 && let Some(counts) = self.counts.get_mut(&entry.owner)
@@ -284,6 +506,7 @@ impl Snapshot {
                 counts.ticked = count(counts.ticked, ticked, was_required || was_direct);
             }
         }
+        self.count_used();
     }
 
     fn package(&self, reference: &EntryRef) -> Option<&ModuleIndex> {
@@ -295,7 +518,11 @@ impl Snapshot {
         let id = choice.package.id;
         let registered = id.filter(|id| campaigns.registered_module(*id).is_some());
         registered.map_or_else(
-            || choice.display_name().to_owned(),
+            || {
+                let known = id.and_then(|id| campaigns.unregistered_module(id));
+                let known = known.map(|module| module.name.clone());
+                known.unwrap_or_else(|| choice.display_name().to_owned())
+            },
             |id| self.catalogue.package_label(id),
         )
     }
@@ -503,7 +730,10 @@ pub struct CampaignContent {
     pub review: Review,
     pub module: Option<Uuid>,
     pub search: String,
+    pub kind: Section,
     pub choices_written: bool,
+    pasts: Vec<Past>,
+    old: Old,
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
@@ -525,21 +755,20 @@ impl CampaignContent {
         let active = campaigns.active_campaign()?;
         let same = self.active.as_ref();
         if same.is_none_or(|open| open.id != active.id || open.path != active.path) {
-            (self.snapshot, self.module) = (None, None);
+            (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
             self.reload(ctx, campaigns);
         } else if self.refresh_pending {
             self.reload(ctx, campaigns);
         }
-        if self.take_load(campaigns)
-            && let Some(drafts) = drafts
-        {
+        self.take_load(campaigns);
+        if let Some(drafts) = drafts {
             self.recover(drafts);
         }
         Some(active)
     }
 
-    /// Read the files again. A draft stays.
+    /// Read the files again. The last reading stays on screen until then.
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         let Some(campaign) = campaigns.active_campaign() else {
             return;
@@ -554,33 +783,41 @@ impl CampaignContent {
         self.pending = Some(ctx.background(load));
     }
 
-    fn take_load(&mut self, campaigns: &Campaigns) -> bool {
+    fn take_load(&mut self, campaigns: &Campaigns) {
         let Some(pending) = &self.pending else {
-            return false;
+            return;
         };
         let loaded = match pending.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) => return,
             loaded => loaded.unwrap_or_else(|_| Err("Loading stopped. Try again.".into())),
         };
         self.pending = None;
-        let old = self.snapshot.take().filter(Snapshot::changed);
         match loaded {
-            Err(error) => (self.error, self.snapshot) = (Some(error), old),
-            Ok(mut new) => {
+            Err(error) => (self.error, self.snapshot) = (Some(error), None),
+            Ok(new) => {
                 campaigns.remember_campaign_document(&new.file);
-                if let Some(old) = old {
-                    let choices = old.choices.ordered();
-                    new.restore(old.conflict.unwrap_or(old.file.selections), choices);
+                self.compare(&new.file, new.catalogue.links());
+                // The page starts at a package. The needed entries come after all packages.
+                let known = |id: &Uuid| new.counts.contains_key(id);
+                let first = |module: &&ModuleIndex| !module.private;
+                let open = self.module.filter(known);
+                let first = new.catalogue.modules.iter().find(first);
+                if open.is_none() && (self.snapshot.is_none() || self.module.is_some()) {
+                    self.module = first.map(|module| module.id);
                 }
-                self.module = self.module.filter(|id| new.counts.contains_key(id));
                 self.snapshot = Some(new);
+                self.read_old();
             }
         }
-        true
     }
 
-    pub fn loading(&self) -> bool {
-        self.pending.is_some()
+    /// The first reading of the campaign. A later one leaves the lists on screen.
+    pub fn first_loading(&self) -> bool {
+        self.pending.is_some() && self.snapshot.is_none()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.snapshot.is_some()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -597,96 +834,203 @@ impl CampaignContent {
         Some(path)
     }
 
-    pub fn dirty(&self) -> bool {
-        self.snapshot.as_ref().is_some_and(Snapshot::changed)
-    }
-
-    pub fn selection_draft(&self) -> Option<Uuid> {
-        let active = self.active.as_ref().filter(|_| self.dirty());
-        active.map(|campaign| campaign.id)
-    }
-
     fn current(&mut self) -> Result<&mut Snapshot, String> {
         let wait = || "Wait for the campaign to load.".to_owned();
         self.snapshot.as_mut().ok_or_else(wait)
     }
 
-    pub fn save_state(&self) -> Option<Save<'static>> {
-        let snapshot = self.snapshot.as_ref()?;
-        let waits = match snapshot.conflict {
-            _ if self.loading() => Some("Wait for the campaign to load."),
-            Some(_) => Some(CHANGED_ON_DISK),
-            None => None,
+    /// Splat read the file. The history of a package ends when its task has other words than
+    /// Splat last read or wrote.
+    fn compare(&mut self, file: &CampaignDocument, links: &Readable) {
+        let acts = &mut self.acts;
+        self.pasts.retain(|past| {
+            let same = Past::words(&past.package, file, links) == past.words;
+            if !same {
+                acts.end(Past::object(&past.package));
+            }
+            same
+        });
+    }
+
+    fn read_again(&mut self) -> Result<CampaignDocument, String> {
+        let snapshot = self.current()?;
+        let (now, catalogue) = (snapshot.file.again()?, Arc::clone(&snapshot.catalogue));
+        self.compare(&now, catalogue.links());
+        Ok(now)
+    }
+
+    /// Write one act on the choice of a package. The page then shows the file as written.
+    fn write(
+        &mut self,
+        package: (Option<Uuid>, &str),
+        choose: &Choose,
+        tick: Option<(Uuid, bool)>,
+        names: &PackageNames,
+    ) -> Result<ChoiceWrite, String> {
+        let now = self.read_again();
+        let snapshot = self.current()?;
+        let catalogue = Arc::clone(&snapshot.catalogue);
+        let own = |id: Uuid| {
+            let entry = catalogue.entries.get(&id);
+            entry.is_some_and(|item| Some(item.owner) == package.0) && catalogue.selectable(id)
         };
-        Some(Save {
-            changed: snapshot.changed(),
-            waits: waits.map(Into::into),
-            failed: snapshot.failed.is_some(),
-            ..Save::default()
-        })
-    }
-
-    pub fn save_error(&self) -> Option<&str> {
-        self.snapshot.as_ref()?.failed.as_deref()
-    }
-
-    pub fn save_now(&mut self) {
-        if !self.save_state().is_some_and(|save| save.can_save()) {
-            return;
+        let own: &dyn Fn(Uuid) -> bool = &own;
+        let take = match choose {
+            Choose::Nothing => Take::Nothing,
+            Choose::All => Take::All,
+            Choose::Only(entries) => Take::Only { entries, own },
+        };
+        // The file can have other words since the page read it, but not about this package.
+        let same = now.as_ref().is_ok_and(|now| now.text == snapshot.file.text);
+        let written = now.and_then(|now| {
+            if !same && now.task(package, names)? != snapshot.file.task(package, names)? {
+                return Err(choice_changed(package.1));
+            }
+            now.take(package, take, catalogue.links(), names)
+        });
+        match &written {
+            Ok(write) => self.wrote(&write.text.clone(), tick.filter(|_| same)),
+            Err(_) => self.refresh_pending = true,
         }
-        let Some(snapshot) = &mut self.snapshot else {
-            return;
-        };
-        let mut choices = snapshot.choices.ordered();
-        for choice in &mut choices {
-            if let Some(package) = snapshot.package(&choice.package) {
-                choice.name = Some(package.name.clone());
+        written
+    }
+
+    fn wrote(&mut self, text: &str, tick: Option<(Uuid, bool)>) {
+        // A reading that began before the act has the older choices.
+        self.refresh_pending |= self.pending.take().is_some();
+        if let Some(snapshot) = &mut self.snapshot {
+            self.refresh_pending |= snapshot.wrote(text, tick).is_err();
+            for past in &mut self.pasts {
+                past.words = Past::words(&past.package, &snapshot.file, snapshot.catalogue.links());
             }
         }
-        match snapshot.save(choices) {
-            Ok(()) => self.wrote_choices(),
-            Err(why) => snapshot.failed = Some(why),
-        }
-    }
-
-    fn wrote_choices(&mut self) {
+        self.read_old();
         self.review.checked_at = None;
         self.choices_written = true;
     }
 
-    pub fn discard_choices(&mut self) {
-        let Some(snapshot) = &mut self.snapshot else {
+    /// Say what an act on a package did, with its Undo.
+    fn did(
+        &mut self,
+        mut write: ChoiceWrite,
+        package: (Option<Uuid>, String),
+        words: String,
+        undo: String,
+    ) {
+        let object = Past::object(&package);
+        self.pasts
+            .retain(|past| past.package.0 != package.0 || past.package.1 != package.1);
+        if let Some(snapshot) = &self.snapshot {
+            let words = Past::words(&package, &snapshot.file, snapshot.catalogue.links());
+            self.pasts.push(Past { package, words });
+        }
+        self.acts.swap(object, words, undo, move |page| {
+            let swapped = page.read_again().and_then(|now| {
+                let names = page.current()?.catalogue.package_names();
+                write.swap(now, &names)
+            });
+            match &swapped {
+                Ok(()) => page.wrote(&write.text, None),
+                Err(_) => page.refresh_pending = true,
+            }
+            swapped
+        });
+    }
+
+    /// What waits in an old draft, and whether the DM can use some of it now.
+    pub fn old_draft(&self) -> Option<(String, bool)> {
+        match &self.old {
+            Old::Kept(old) | Old::Changed(old) => Some((old.words(), !old.left.is_empty())),
+            Old::None | Old::Settled => None,
+        }
+    }
+
+    /// The tasks of all these packages have the words that the page shows. Each write reads the
+    /// file again, so this comes before the first one.
+    fn as_shown(&mut self, left: &[OldChoice], names: &PackageNames) -> Result<(), String> {
+        let now = self.read_again()?;
+        let shown = self.current()?;
+        let mut faults = Vec::new();
+        for old in left {
+            let package = (Some(old.id), old.name.as_str());
+            match (now.task(package, names), shown.file.task(package, names)) {
+                (Err(why), _) => faults.push(why),
+                (now, shown) if now != shown => faults.push(choice_changed(&old.name)),
+                _ => {}
+            }
+        }
+        match faults.is_empty() {
+            true => Ok(()),
+            false => Err(format!("{} Nothing was changed.", faults.join(" "))),
+        }
+    }
+
+    /// Write the choices that Splat can write now. The others wait in the draft.
+    pub fn use_old_draft(&mut self) {
+        let names = match self.current() {
+            Ok(snapshot) => snapshot.catalogue.package_names(),
+            Err(why) => return self.acts.refuse(why),
+        };
+        let Some(old) = self.old.take() else { return };
+        let mut work = old.work;
+        if let Err(why) = self.as_shown(&old.left, &names) {
+            self.acts.refuse(why);
+            self.refresh_pending = true;
+            return self.keep_old(work);
+        }
+        for old in old.left {
+            match self.write((Some(old.id), &old.name), &old.choose, None, &names) {
+                Ok(write) => {
+                    work.0.retain(|choice| choice.package != old.package);
+                    work.1.retain(|choice| choice.package != old.package);
+                    if write.changed() {
+                        let words = format!("Changed the choice for “{}”.", old.name);
+                        let undo = format!("Undo change to {}", old.name);
+                        self.did(write, (Some(old.id), old.name), words, undo);
+                    }
+                }
+                Err(why) => {
+                    self.acts.refuse(why);
+                    break;
+                }
+            }
+        }
+        self.keep_old(work);
+    }
+
+    pub fn discard_old_draft(&mut self) {
+        let Some(OldDraft { work, .. }) = self.old.take() else {
             return;
         };
-        let choices = snapshot.choices.ordered();
-        let saved = snapshot.file.selections.clone();
-        let before = snapshot.conflict.take().unwrap_or_else(|| saved.clone());
-        snapshot.set(saved);
-        for package in &snapshot.catalogue.modules {
-            self.acts.changed(package.id);
-        }
+        self.old = Old::Settled;
         self.acts.done(
-            "discard",
-            "Discarded the Package selections draft.",
-            "Undo discard of Package selections",
+            "old draft",
+            "Discarded the choices that were not saved.",
+            "Undo discard of package choices",
             move |page| {
-                let snapshot = page.current()?;
-                if snapshot.changed() {
-                    return Err(CHOICES_CHANGED.into());
-                }
-                snapshot.restore(before.clone(), choices.clone());
+                page.current()?;
+                page.keep_old(work.clone());
                 Ok(())
             },
         );
     }
 
+    fn keep_old(&mut self, work: OldChoices) {
+        if let Some(snapshot) = &self.snapshot {
+            self.old = OldDraft::read(work, snapshot).map_or(Old::Settled, Old::Changed);
+        }
+    }
+
+    /// The file or the packages changed.
+    fn read_old(&mut self) {
+        if self.snapshot.is_some()
+            && let Some(old) = self.old.take()
+        {
+            self.keep_old(old.work);
+        }
+    }
+
     pub fn recover(&mut self, drafts: &mut Drafts) {
-        /// The choices that the draft began with, and its choices. The third value is not used.
-        type Choices = (
-            Vec<PackageSelection>,
-            Vec<PackageSelection>,
-            BTreeMap<Uuid, ()>,
-        );
         let Some(id) = drafts.campaign() else { return };
         let review = &mut self.review;
         if review.campaign.is_none_or(|owner| owner == id) {
@@ -702,48 +1046,40 @@ impl CampaignContent {
             }
         }
         let here = self.active.as_ref().is_some_and(|open| open.id == id);
-        let Some(snapshot) = self.snapshot.as_mut().filter(|_| here) else {
+        if !here || self.snapshot.is_none() {
             return;
+        }
+        let (claim, work) = drafts.claim::<OldChoices>(&self.editor, Kind::PACKAGE_CHOICES);
+        if let Some(work) = work {
+            self.keep_old(work);
+        }
+        self.old = match std::mem::take(&mut self.old) {
+            Old::Settled => {
+                claim.resolved(drafts);
+                Old::None
+            }
+            Old::Kept(old) if claim.is_open(drafts) => {
+                claim.unchanged(drafts);
+                Old::Kept(old)
+            }
+            Old::Changed(old) | Old::Kept(old) => {
+                claim.update(drafts, &old.work);
+                Old::Kept(old)
+            }
+            Old::None => {
+                claim.unchanged(drafts);
+                Old::None
+            }
         };
-        let (claim, work) = drafts.claim::<Choices>(&self.editor, Kind::PACKAGE_CHOICES);
-        if let Some((before, choices, _)) = work {
-            snapshot.restore(before, choices);
-        }
-        if !claim.can_write(drafts) {
-            return;
-        }
-        if snapshot.stored && claim.is_open(drafts) {
-            claim.unchanged(drafts);
-        } else if snapshot.changed() {
-            let before = snapshot.conflict.as_ref();
-            let before = Arc::new(before.unwrap_or(&snapshot.file.selections).clone());
-            let choices = snapshot.choices.clone();
-            let unused = BTreeMap::<Uuid, ()>::new();
-            claim.defer(drafts, move || {
-                (before.clone(), choices.ordered(), unused.clone())
-            });
-        } else {
-            claim.resolved(drafts);
-        }
-        snapshot.stored = true;
     }
 }
 
 /// Which packages and entries the campaign uses.
 impl CampaignContent {
-    /// How many entries the campaign has, for the page's header.
+    /// How many entries the campaign can use, as the Library counts them.
     pub fn context(&self) -> Option<String> {
         let snapshot = self.snapshot.as_ref()?;
-        let ticked = snapshot.counts.values().map(|counts| counts.ticked).sum();
-        let entries = match ticked {
-            0 => "0 package entries".into(),
-            _ => count(ticked, "package entry", "package entries"),
-        };
-        let when = match snapshot.changed() {
-            true => "after saving",
-            false => "available",
-        };
-        Some(format!("{entries} {when}"))
+        Some(count(snapshot.used, "entry", "entries"))
     }
 
     pub fn package_rows(&self) -> Vec<PackageRow> {
@@ -752,7 +1088,7 @@ impl CampaignContent {
         };
         let packages = snapshot.catalogue.modules.iter();
         let rows = packages.filter(|package| !package.private).map(|package| {
-            let chosen = snapshot.choices.chosen(package.id);
+            let chosen = snapshot.chosen(package.id);
             let Counts {
                 total,
                 required,
@@ -764,92 +1100,112 @@ impl CampaignContent {
                 total,
                 required,
                 ticked,
-                chosen: snapshot.choices.enabled(package.id),
-                checked: chosen.is_some_and(|choice| choice.selection == Selection::All),
+                chosen: chosen.is_some(),
+                checked: chosen == Some(&Selection::All),
             }
         });
         rows.collect()
     }
 
     pub fn toggle_package(&mut self, package: Uuid, on: bool) {
+        let (choose, words, verb) = match on {
+            true => (Choose::All, "Using", "use"),
+            false => (Choose::Nothing, "Cleared", "clear"),
+        };
+        self.choose(package, choose, None, |name| {
+            (format!("{words} “{name}”."), format!("Undo {verb} {name}"))
+        });
+    }
+
+    /// Choose or clear the entries on the list.
+    pub fn choose_found(&mut self, package: Uuid, on: bool) {
+        let found = self.found();
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        let name = snapshot.catalogue.package_label(package);
-        let (words, verb) = match on {
-            true => (format!("Using “{name}”."), "use"),
-            false => (format!("Cleared “{name}”."), "clear"),
+        let ids: BTreeSet<_> = found.ids.iter().copied().collect();
+        let entries = snapshot.chosen_with(package, |id| ids.contains(&id).then_some(on));
+        let (changed, verb) = match on {
+            true => (ids.len() - found.chosen, "Chose"),
+            false => (found.chosen, "Cleared"),
         };
-        let selection = on.then_some(Selection::All);
-        self.choice(package, selection, words, format!("Undo {verb} {name}"));
+        let changed = count(changed, "entry", "entries");
+        self.choose(package, Choose::Only(entries), None, |name| {
+            let words = format!("{verb} {changed} of “{name}”.");
+            (words, format!("Undo change to {name}"))
+        });
     }
 
-    fn choice(&mut self, id: Uuid, new: Option<Selection>, words: String, undo: String) {
-        let Some(snapshot) = &mut self.snapshot else {
+    fn choose(
+        &mut self,
+        package: Uuid,
+        choose: Choose,
+        tick: Option<(Uuid, bool)>,
+        words: impl FnOnce(&str) -> (String, String),
+    ) {
+        let Some(snapshot) = &self.snapshot else {
             return;
         };
-        let is_it = move |snapshot: &Snapshot, choice: &PackageSelection| {
-            snapshot.package(&choice.package).map(|package| package.id) == Some(id)
+        let label = snapshot.catalogue.package_label(package);
+        let name = snapshot.catalogue.package_name(package);
+        let whole = snapshot.chosen(package) == Some(&Selection::All);
+        let mut cleared = match &choose {
+            Choose::All => Vec::new(),
+            Choose::Nothing | Choose::Only(_) => snapshot.chosen_with(package, |_| None),
         };
-        let mut choices = snapshot.choices.ordered();
-        let found = choices.iter().position(|choice| is_it(snapshot, choice));
-        let at = found.unwrap_or(choices.len());
-        let before = found.map(|at| choices.remove(at));
-        if before.as_ref().map(|choice| &choice.selection) == new.as_ref() {
-            return;
+        if let Choose::Only(entries) = &choose {
+            let kept: BTreeSet<_> = entries.iter().collect();
+            cleared.retain(|id| !kept.contains(id));
         }
-        if let Some(selection) = new.clone() {
-            let name = snapshot.catalogue.package_name(id);
-            let whole = || PackageSelection::all(Some(name), id);
-            let mut choice = before.clone().unwrap_or_else(whole);
-            choice.selection = selection;
-            choices.insert(at, choice);
+        let names = snapshot.catalogue.package_names();
+        let write = match self.write((Some(package), &name), &choose, tick, &names) {
+            Err(why) => return self.acts.refuse(why),
+            Ok(write) if !write.changed() => return,
+            Ok(write) => write,
+        };
+        let (mut words, undo) = words(&label);
+        let required = |id: &&Uuid| {
+            let snapshot = self.snapshot.as_ref();
+            snapshot.is_some_and(|snapshot| snapshot.closure.required.contains_key(id))
+        };
+        let stays = cleared.iter().filter(required).count();
+        if whole && matches!(choose, Choose::Only(_)) {
+            words += &format!(
+                " {label} now uses individual choices. Entries that you add later are not included."
+            );
         }
-        snapshot.set(choices);
-        self.acts.changed("discard");
-        self.acts.done(id, words, undo, move |page| {
-            let snapshot = page.current()?;
-            let chosen = snapshot.choices.chosen(id);
-            if chosen.map(|choice| &choice.selection) != new.as_ref() {
-                return Err(CHOICES_CHANGED.into());
-            }
-            let mut choices = snapshot.choices.ordered();
-            choices.retain(|choice| !is_it(snapshot, choice));
-            if let Some(old) = &before {
-                choices.insert(at.min(choices.len()), old.clone());
-            }
-            snapshot.set(choices);
-            Ok(())
-        });
+        if stays > 0 {
+            let (entries, need) = match stays {
+                1 => ("entry stays", "needs it"),
+                _ => ("entries stay", "need them"),
+            };
+            words += &format!(" {stays} {entries}, because other entries {need}.");
+        }
+        self.did(write, (Some(package), name), words, undo);
     }
 
     pub fn toggle_entry(&mut self, package: Uuid, id: Uuid, checked: bool) {
         let Some(snapshot) = &mut self.snapshot else {
             return;
         };
-        let closure = &snapshot.closure;
-        if closure.required.contains_key(&id) || closure.direct.contains(&id) == checked {
+        let direct = snapshot.closure.direct.contains(&id);
+        let name = snapshot.catalogue.entries[&id].entry.name.clone();
+        if !checked && let Some(need) = snapshot.needed_without(id) {
+            return self.acts.refuse(format!("{name} stays: {need} it."));
+        }
+        if direct == checked {
             return;
         }
-        let whole = snapshot.choices.chosen(package);
-        if whole.is_none_or(|choice| choice.selection != Selection::All) {
-            self.acts.changed(package);
-            self.acts.changed("discard");
-            return snapshot.tick(package, id, checked);
-        }
-        let catalogue = &snapshot.catalogue;
-        let modules = catalogue
-            .modules
-            .iter()
-            .filter(|module| module.id == package);
-        let entries = modules.flat_map(|module| &module.entries);
-        let others = entries.filter(|other| **other != id && catalogue.selectable(**other));
-        let entries: Vec<_> = others.map(|other| EntryRef::id(*other)).collect();
-        let selection = (!entries.is_empty()).then_some(Selection::Selected { entries });
-        let name = catalogue.package_label(package);
-        let words =
-            format!("{name} now uses individual choices. Future additions are not included.");
-        self.choice(package, selection, words, format!("Undo change to {name}"));
+        let whole = snapshot.chosen(package) == Some(&Selection::All);
+        let entries = snapshot.chosen_with(package, |other| (other == id).then_some(checked));
+        let (words, verb) = match checked {
+            true => ("Using", "use"),
+            false => ("Cleared", "clear"),
+        };
+        let tick = (!whole).then_some((id, checked));
+        self.choose(package, Choose::Only(entries), tick, |_| {
+            (format!("{words} “{name}”."), format!("Undo {verb} {name}"))
+        });
     }
 
     pub fn needed_count(&self) -> usize {
@@ -857,24 +1213,41 @@ impl CampaignContent {
         snapshot.map_or(0, |snapshot| snapshot.closure.required.len())
     }
 
-    /// The entries of the open package that match the search, or the needed entries.
-    pub fn entry_ids(&mut self) -> Arc<Vec<Uuid>> {
-        let key = (self.module, self.search.to_lowercase());
+    /// The entries of the open package that match the search and the kind, or the needed entries.
+    pub fn found(&mut self) -> Arc<Found> {
+        let key = (self.module, self.search.to_lowercase(), self.kind);
         let Some(snapshot) = &mut self.snapshot else {
             return Arc::default();
         };
-        if let Some((last, found)) = &snapshot.listed
-            && *last == key
-        {
-            return found.clone();
+        if let Some(listed) = snapshot.listed.as_ref().filter(|last| last.key == key) {
+            return listed.found.clone();
         }
         let entries = &snapshot.catalogue.entries;
+        let section = |id: &Uuid| Section::for_entry(&entries[id].entry);
         let names = snapshot.names.get(&key.0);
         let found = names.map(|names| names.holding(&key.1).copied().collect());
         let mut ids: Vec<Uuid> = found.unwrap_or_default();
+        let mut each = HashMap::<_, usize>::new();
+        for id in &ids {
+            *each.entry(section(id)).or_default() += 1;
+        }
+        let groups = Section::GROUPS.iter().flat_map(|(_, sections)| *sections);
+        let kinds = groups.map(|kind| (*kind, each.get(kind).copied().unwrap_or_default()));
+        let open = |kind| kind == key.2 && kind != Section::All;
+        let kinds = kinds.filter(|(kind, count)| *count > 0 || open(*kind));
+        let kinds: Vec<_> = kinds.collect();
+        if key.2 != Section::All {
+            ids.retain(|id| section(id) == key.2);
+        }
         ids.sort_by_cached_key(|id| (entries[id].entry.name.to_lowercase(), *id));
-        let found = Arc::new(ids);
-        snapshot.listed = Some((key, found.clone()));
+        let direct = &snapshot.closure.direct;
+        let chosen = ids.iter().filter(|id| direct.contains(id)).count();
+        let ids = Arc::new(ids);
+        let found = Arc::new(Found { ids, kinds, chosen });
+        snapshot.listed = Some(Listed {
+            key,
+            found: found.clone(),
+        });
         found
     }
 
@@ -894,7 +1267,11 @@ impl CampaignContent {
                 0 => String::new(),
                 more => format!(" and {more} more"),
             };
-            format!("needed by {}{more}", names.join(", "))
+            let words = match &names[..] {
+                [one] => format!("Needed by {one}"),
+                _ => format!("Needed by {} entries", users.len()),
+            };
+            (words, format!("Needed by {}{more}", names.join(", ")))
         });
         let subtitle = match self.module {
             Some(_) => snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
@@ -977,8 +1354,8 @@ impl CampaignContent {
                     Some(("Use this folder", moved.path.clone())),
                 ),
                 (_, Some(from)) if gone => (
-                    format!("{name} is not registered. It was in {from}/."),
-                    known.map(|known| ("Register it again", known.path.clone())),
+                    format!("{name} is not in your packages. It was in {from}/."),
+                    known.map(|known| ("Add it again", known.path.clone())),
                 ),
                 (_, Some(from)) => (
                     format!("Splat cannot find {name}. It was in {from}/."),
@@ -986,7 +1363,7 @@ impl CampaignContent {
                 ),
                 (_, None) => (format!("Splat cannot find {name}."), None),
             };
-            if let Some(needs) = snapshot.needs.get(&index) {
+            if let Some(needs) = snapshot.needs.get(&choice.package.label()) {
                 words += &format!(" {needs}");
             }
             Missing {
@@ -1014,35 +1391,23 @@ impl CampaignContent {
     }
 
     pub fn remove(&mut self, campaigns: &Campaigns, index: usize) {
-        let clean = |snapshot: &&mut Snapshot| !snapshot.changed();
-        let Some(snapshot) = self.snapshot.as_mut().filter(clean) else {
+        let Some(snapshot) = &self.snapshot else {
             return;
         };
-        let before = snapshot.file.selections.clone();
-        let mut after = before.clone();
-        if index >= after.len() {
+        let Some(choice) = snapshot.file.selections.get(index) else {
             return;
+        };
+        let (id, name) = (choice.package.id, snapshot.missing_name(campaigns, choice));
+        let names = snapshot.catalogue.package_names();
+        match self.write((id, &name), &Choose::Nothing, None, &names) {
+            Err(why) => self.acts.refuse(why),
+            Ok(write) => self.did(
+                write,
+                (id, name.clone()),
+                format!("Removed “{name}” from this campaign."),
+                format!("Undo remove {name}"),
+            ),
         }
-        let name = snapshot.missing_name(campaigns, &after.remove(index));
-        if let Err(why) = snapshot.save(after) {
-            return self.acts.refuse(why);
-        }
-        let after = snapshot.file.selections.clone();
-        self.acts.done(
-            "removed",
-            format!("Removed “{name}” from this campaign."),
-            format!("Undo remove {name}"),
-            move |page| {
-                let snapshot = page.current()?;
-                if snapshot.changed() || snapshot.file.selections != after {
-                    return Err(CHOICES_CHANGED.into());
-                }
-                snapshot.save(before.clone())?;
-                page.wrote_choices();
-                Ok(())
-            },
-        );
-        self.wrote_choices();
     }
 }
 
@@ -1088,8 +1453,6 @@ impl CampaignContent {
         let review = &self.review;
         if review.checking() {
             Some("Checking the campaign package…")
-        } else if self.dirty() {
-            Some("Save or discard your selection changes first.")
         } else if !review.rows.iter().any(|change| review.chosen(change)) {
             Some("Tick a change to apply it.")
         } else {

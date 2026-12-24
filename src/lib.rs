@@ -25,14 +25,16 @@ mod recovery;
 mod rests;
 mod screen;
 mod settings;
+mod text_size;
 mod touchpad;
 #[path = "trackers/app.rs"]
 mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
+use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
@@ -42,7 +44,9 @@ use splat_encounters_ui::{
 };
 use splat_library_page::library;
 use splat_party::party;
-use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
+use splat_sessions_ui::{
+    credentials, processing, sessions, sessions::NewName, sessions::page::PlanAct, timeline,
+};
 use unsaved::SettingsForm;
 #[cfg(test)]
 use {
@@ -58,6 +62,7 @@ mod world {
 pub use gui::gallery::run as run_gallery;
 
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Run a command when there are arguments, else the window. One window for each computer.
@@ -89,8 +94,9 @@ struct Splat {
     /// A chosen sheet takes priority over inventory when only one fits.
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
+    text_size: text_size::TextSize,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
+    rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -155,8 +161,9 @@ impl Default for Splat {
             encounter_search_origin: None,
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
+            text_size: Default::default(),
             shown_page: Default::default(),
-            rail_preview: None,
+            rolled: None,
             notes_gave_way: false,
             close_state: CloseState::Open,
             file_writes: Default::default(),
@@ -193,7 +200,9 @@ impl Default for Splat {
 
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+#[derive(
+    Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 enum Page {
     Screen,
     Run,
@@ -216,9 +225,11 @@ enum CloseState {
     /// The files that a partial Save and close saved.
     Prompt(Vec<String>),
     AfterApply(Vec<unsaved::Work>),
+    /// After Save and close: the password manager takes a key. What the DM asked to save.
+    AfterKeys(Vec<String>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PageTab {
     Campaign(CampaignTab),
     Settings(SettingsTab),
@@ -323,7 +334,7 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 enum CampaignTab {
     #[default]
     Packages,
@@ -343,7 +354,7 @@ impl CampaignTab {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 enum SettingsTab {
     #[default]
     Account,
@@ -386,11 +397,13 @@ impl Splat {
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
+        self.text_size = saved.text_size;
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
+        self.world_page.restore(saved.world_places.clone());
         self.screen_kept = saved.dm_screen.clone();
         self.lookup.restore_recent(&saved.lookup_recent);
         self.page = saved
@@ -413,6 +426,7 @@ impl Splat {
         &self,
         column_widths: std::collections::BTreeMap<String, f32>,
         window: Option<ui_state::WindowPlace>,
+        last_places: std::collections::BTreeMap<Uuid, places::Item>,
     ) -> ui_state::UiState {
         let run = self.encounters.run();
         // With a run open, Close fight goes back to the page it began on after a restart.
@@ -424,11 +438,14 @@ impl Splat {
         ui_state::UiState {
             column_widths,
             window,
+            last_places,
             touchpad_speed: self.touchpad_speed,
+            text_size: self.text_size,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
+            world_places: self.world_page.left(),
             dm_screen: self.screen_kept.clone(),
             lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
@@ -533,8 +550,13 @@ impl Splat {
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
-        if self.recovery.would_lose_campaign() {
-            return Some("Save your drafts before changing campaigns.");
+        if self
+            .recovery
+            .campaign
+            .as_ref()
+            .is_some_and(recovery::File::at_risk)
+        {
+            return Some(unsaved::NOT_COPIED);
         }
         self.campaign_lock(true)
     }
@@ -600,6 +622,7 @@ impl Splat {
         self.lookup.reader.beside_editor =
             self.page == Page::Encounters && self.encounters.editor_open();
         let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
+        let last_session = self.sessions.last_link(&self.timeline);
         let day = self.timeline.shape().day_now();
         let run = self.encounters.run();
         let sides = run.map(|run| run.side_names());
@@ -608,6 +631,7 @@ impl Splat {
         for reader in self.readers() {
             reader.played.clone_from(&played);
             reader.played_id = played_id;
+            reader.last_session.clone_from(&last_session);
             reader.day = day;
             reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;
@@ -687,16 +711,14 @@ impl Splat {
     }
 
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
-    /// campaigns can change the open one, so Splat does not read it while something holds that
-    /// campaign. Then the answer is true.
-    fn reload_from_disk(&mut self) -> bool {
-        let list_held = self.blocked_switch().is_some();
-        if !list_held {
+    /// campaigns can change the open one, so Splat reads it only with `list`: nothing holds that
+    /// campaign.
+    fn reload_from_disk(&mut self, list: bool) {
+        if list {
             self.campaigns.reload_from_disk();
         }
         self.check_files();
         self.read_files_again();
-        list_held
     }
 
     fn read_files_again(&mut self) {
@@ -826,14 +848,16 @@ impl Splat {
         }
     }
 
-    fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        Some(&self.rail_preview.as_ref()?.1)
+    /// The last roll outside a fight, until the next one or another page.
+    fn number_preview(&self) -> Option<&Arc<rolls::NumberPreview>> {
+        Some(&self.rolled.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
         let campaign = self.campaigns.active_id();
-        self.rail_preview.take_if(|(id, _)| *id != campaign);
+        let hidden = rolls::take_hidden(ctx);
+        self.rolled.take_if(|(id, _)| hidden || *id != campaign);
         let mut run = self.encounters.run_mut().filter(|_| self.page == Page::Run);
         if let Some((caster, spell)) = rolls::take_cast(ctx)
             && let Some(run) = &mut run
@@ -843,12 +867,12 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
-        self.rail_preview = match run.filter(|_| ask.roller.is_some()) {
+        self.rolled = match run.filter(|_| ask.roller.is_some()) {
             Some(run) => {
                 run.roll_link(ask);
                 None
             }
-            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+            None => rolls::preview(ctx, &ask).map(|roll| (campaign, Arc::new(roll))),
         };
     }
 
@@ -907,10 +931,41 @@ impl Splat {
         self.library.keep_enter(self.around_library())
     }
 
+    /// Another file has the id of the entry: in the Library, or in Lookup, which reads the files at
+    /// other times.
+    pub(crate) fn shares_library_id(&self, at: usize) -> bool {
+        let library = &self.library;
+        let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
+        let in_lookup = library.note_file(at).zip(self.lookup.index());
+        twins.is_some_and(|twins| !twins.is_empty())
+            || in_lookup.is_some_and(|(own, index)| {
+                let mut files = index.files_with_id(own.id).iter();
+                files.any(|&file| index.entry_file(file).as_ref() != Some(&own))
+            })
+    }
+
+    /// A press on a row of the Library. A note with a page of its own opens there. It opens in the
+    /// Library beside a draft, while another file has its id, and when its page does not have it.
+    pub(crate) fn press_library_entry(&mut self, at: usize) -> bool {
+        let library = &self.library;
+        let note = library.loaded.as_ref().map(|loaded| &loaded.notes[at]);
+        let paged = note
+            .filter(|note| note.has_own_page() && !library.dirty() && !self.shares_library_id(at));
+        let entry = paged.and_then(|note| note.entry.as_ref());
+        match entry.map(|entry| (entry.id, entry.kind == "world")) {
+            Some((id, true)) => self.show_in_world(id),
+            Some((id, false)) if self.edit_encounter(id, None).is_ok() => {}
+            _ => return self.library.press(at),
+        }
+        true
+    }
+
     /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
-        self.library.follow_enter(self.around_library());
+        if let Some(at) = self.library.follow_enter(self.around_library()) {
+            self.library.entered = self.press_library_entry(at);
+        }
         if let Some(link) = ctx.take(requests::PRESSED_LINK) {
             let _ = self.answer(link, ctx);
         }
@@ -947,7 +1002,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();
@@ -1035,12 +1097,26 @@ impl Splat {
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
+            Ask::Evening(evening) => {
+                let index = self.lookup.index();
+                let (book, index) = (&self.timeline, index.as_deref());
+                self.sessions.take_evening(&evening, book, index);
+            }
             Ask::PlanLink(session, link) => {
                 if self.sessions.gv_selected() == Some(session) {
                     self.sessions.add_saved_to_plan(link);
                 }
             }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
+            Ask::EncounterRenamed(old, file) => {
+                let moved = match file {
+                    Ok(path) => self.sessions.move_links(&old, NewName::File(&path)),
+                    Err(why) => Err(why),
+                };
+                if let Err(why) = moved {
+                    self.encounters.acts.refuse(why);
+                }
+            }
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);
                 if self.campaigns.active_id() == Some(campaign.id) {
@@ -1221,8 +1297,14 @@ impl Splat {
     }
 
     pub(crate) fn continue_run(&mut self) {
-        if let Some(run) = self.encounters.run_mut() {
+        // The DM screen can open and continue the fight before the first poll.
+        self.recover_fight_event();
+        if let Some(run) = self.encounters.run_mut().filter(|run| run.ended()) {
+            let ended = run.timeline_fact();
             run.unend(&mut self.timeline);
+            if !run.ended() {
+                self.timeline.open_fight = Some(ended);
+            }
         }
     }
 
@@ -1268,6 +1350,13 @@ impl Splat {
             PlanAct::ReadEntry(id) => self.open_in_lookup(id),
             PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
         }
+    }
+
+    /// Makes an encounter with only a name, and adds it to the open plan.
+    pub(crate) fn plan_new_fight(&mut self, name: &str) -> Result<(), String> {
+        let link = self.encounters.make_named(name)?;
+        let added = self.sessions.add_link_to_plan(&link);
+        added.map_err(|why| format!("“{name}” is in Encounters, but not in the plan. {why}"))
     }
 
     fn edit_plan_group(&mut self, id: Uuid) {
@@ -1406,6 +1495,15 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        // The index of another campaign would make each note of this one a new note.
+        let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
+            let read = index.campaign.as_ref().map(|campaign| campaign.id);
+            read.is_some() && read == open.as_ref().map(|campaign| campaign.id)
+        };
+        if let Some(index) = self.lookup.index().filter(of_open) {
+            self.sessions.follow_evening(&index);
+        }
+        self.encounters.plans_read(self.sessions.planned());
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();
@@ -1439,13 +1537,7 @@ impl Splat {
         if fact == self.timeline.open_fight {
             return;
         }
-        // A failed first write may be the only record of this run's event.
-        if self.timeline.open_fight.is_none()
-            && let Some(drafts) = self.recovery.drafts_mut()
-            && drafts.campaign() == self.campaigns.active_id()
-        {
-            self.timeline.recover(drafts);
-        }
+        self.recover_fight_event();
         let before = self.timeline.open_fight.take();
         if let Some(fact) = &fact {
             let road = self.road_of_entering_fight(fact);
@@ -1460,6 +1552,16 @@ impl Splat {
             self.timeline.save();
         }
         self.timeline.open_fight = fact;
+    }
+
+    fn recover_fight_event(&mut self) {
+        // A failed first write may be the only record of this run's event.
+        if self.timeline.open_fight.is_none()
+            && let Some(drafts) = self.recovery.drafts_mut()
+            && drafts.campaign() == self.campaigns.active_id()
+        {
+            self.timeline.recover(drafts);
+        }
     }
 
     fn sync_party(&mut self, ctx: &StateContext) {
@@ -1487,7 +1589,7 @@ impl Splat {
             return None;
         }
         let left = std::mem::replace(&mut self.shown_page, self.page);
-        self.rail_preview = None;
+        self.rolled = None;
         self.sessions.clear_notice();
         match left {
             // Sync never stays paused behind a question that no page shows.

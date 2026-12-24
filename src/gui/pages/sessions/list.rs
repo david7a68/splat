@@ -67,20 +67,38 @@ fn keys(
             let delete = root.app.sessions.delete_label(id);
             let seen = root.app.sessions.session_files(id);
             let blocked = super::busy(root);
+            let note = root
+                .app
+                .sessions
+                .gv_note_of(id)
+                .filter(|n| n.also.is_empty());
+            let copy = note.and_then(|n| {
+                use splat_note_editor::LinkContext::Prose;
+                let file = super::note::document(&root.app.campaigns, &n.path)?;
+                let index = root.app.lookup.index()?;
+                let at = index.at_file(file.id(), file.path())?;
+                let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
+                Some(kit::RowCommand::copy(
+                    id.to_string().into(),
+                    link.text().to_owned(),
+                    |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
+                ))
+            });
+            let files = note.map(|n| kit::OpenFile::commands(n.path.clone()));
             let sessions = &root.app.sessions;
-            vec![
-                kit::RowCommand::keyed(
-                    kit::RowAction::Rename,
-                    "Rename…",
-                    move |root: &mut SplatRoot, _, cx| {
-                        super::choose_draft(root, id);
-                        if root.app.sessions.gv_selected() == Some(id) {
-                            root.app.sessions.gv_edit_details();
-                        }
-                        cx.notify();
-                    },
-                )
+            let mut rows = vec![
+                kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+                    super::choose_draft(root, id);
+                    if root.app.sessions.gv_selected() == Some(id) {
+                        root.app.sessions.gv_edit_details();
+                    }
+                    cx.notify();
+                })
                 .blocked(blocked),
+                copy.unwrap_or_else(kit::RowCommand::unavailable_link),
+            ];
+            rows.extend(files.into_iter().flatten());
+            rows.push(
                 kit::RowCommand::keyed(
                     kit::RowAction::Delete,
                     delete,
@@ -91,7 +109,8 @@ fn keys(
                     },
                 )
                 .blocked(blocked.or_else(|| sessions.delete_blocked(&root.app.timeline, id))),
-            ]
+            );
+            rows
         },
     )
 }
@@ -122,7 +141,7 @@ fn search(
         .opens_form()
         .name("New session")
         .icon(icons::ADD)
-        .hint("New session (Ctrl+N)")
+        .hint(kit::new_key::hint("New session"))
         .blocked(super::busy(root))
         .on_click(kit::clicked(cx, super::new_item));
     kit::h_flex()
@@ -187,6 +206,7 @@ fn row(
     let title = kit::list::title(note.label(), selected, &terms);
     let unsaved = sessions.unsaved_note();
     let item = kit::Row::new(super::id(format!("session-row-{id}")), name.clone())
+        .only_words(true)
         .height(row_height())
         .selected(selected)
         .unsaved(unsaved.is_some_and(|draft| draft.path == note.path))

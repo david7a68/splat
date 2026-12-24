@@ -1,7 +1,7 @@
 //! A pinned entry in its reader, and the search that pins one.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
-use crate::gui::pages::{party, reader::entry};
+use crate::gui::pages::{party, reader::entry, world};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
@@ -196,6 +196,23 @@ pub(crate) fn open_out(
         }),
     });
     Some((words, open))
+}
+
+/// Enter on a pin opens it where it can be changed: a tile only shows its words.
+pub(super) fn open_key(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    pin: &Pin,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let Some((_, open)) = open_out(root, key, pin, cx) else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        open(&gpui::ClickEvent::default(), window, cx)
+    });
+    true
 }
 
 pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
@@ -523,14 +540,46 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     };
     let (id, width) = (index.items[at].entry.id, room.content_width() - S);
     let member = party::shown_member(room.root, id, &place, width, room.cx);
+    let item = &index.items[at];
     let title = room.compact_entry.then(|| {
-        let name = index.items[at].entry.name.clone();
+        let name = item.entry.name.clone();
         let title = kit::text(Type::Name, colors().text, name).mb(XS);
         kit::find::searched(member.as_ref().map(|_| &find), title)
     });
-    let view = entry::pinned(&name, index.clone(), at, from, note, bold, member);
+    let world = item.entry.kind == "world" || item.is_world_note();
+    let facts = world.then(|| {
+        let reader = &room.root.app.lookup.reader;
+        let open = |to| -> world::Handler<gpui::ClickEvent> {
+            let (note, to) = (note.clone(), index.destination_of(to));
+            Box::new(move |_, window, cx| {
+                if let Some(to) = &to {
+                    note(to, window, cx);
+                }
+            })
+        };
+        let facts = world::reader::plain_values(&format!("pin-{name}"), item, index, reader, open);
+        kit::find::searched(Some(&find), facts)
+    });
+    let view = if world && crate::world::has_no_words(&item.entry.body) {
+        let none = kit::text(Type::Body, colors().muted, "Nothing written yet.");
+        let write = crate::world::edit::editable_text(item, index).then(|| {
+            room.link("write-here", "Write here", move |root, window, cx| {
+                lookup_for_link(root, &key, window, cx, |root| {
+                    root.app.lookup.open_id(id);
+                    root.app.lookup.reader.focus_text = Some(id);
+                });
+            })
+        });
+        let column = kit::v_flex().items_start().pt(S).child(none);
+        column.children(write).into_any_element()
+    } else {
+        let encounters = &mut room.root.app.encounters;
+        let roster = encounters.roster_words(&item.entry, item.revision());
+        let about = (member, roster);
+        entry::pinned(&name, index.clone(), at, from, note.clone(), bold, about)
+    };
     let id = ElementId::Name(format!("screen-{name}-reader").into());
-    let words = div().pr(S).children(title).child(view);
+    let words = div().pr(S).children(title).children(facts).child(view);
     div()
         .relative()
         .size_full()

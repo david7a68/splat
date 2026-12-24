@@ -36,6 +36,8 @@ pub struct State {
     to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
+    /// Where the columns of a stat block stand.
+    columns: kit::ColumnsTop,
     /// Where each entry was read to, the newest last.
     places: Vec<(Option<Uuid>, FileId, ScrollHandle)>,
     pub(crate) asked: kit::markdown::PaneJump<Reading>,
@@ -218,7 +220,10 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
-    root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    let pending = root.pages.library.keys.pending_reader(window);
+    root.app
+        .library
+        .begin(&root.ctx, &mut root.app.campaigns, pending);
     root.pages.library.form_origin.show(
         root.app.campaigns.active_id(),
         root.app.library.form != Form::Closed,
@@ -236,12 +241,22 @@ pub(crate) fn render(
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
+    let library = &root.app.library;
+    let held = (library.form == Form::Closed && library.entry_draft()).then(|| {
+        kit::pane_step::held_form(
+            "library-held",
+            "entry",
+            &library.new_entry.name,
+            kit::clicked(cx, |root| root.app.library.open_new_entry()),
+        )
+    });
     div()
         .id("library-page")
         .flex()
         .flex_col()
         .size_full()
         .child(header)
+        .children(held)
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -369,6 +384,7 @@ fn body(
                 let sections = list::sections_column(root, window, cx);
                 let columns = kit::ListDetail::new("library-columns-sections", size, sections);
                 let room = f32::from(columns.detail_width(px(width), cx));
+                kit::results::beside_editor(px(width - room), window, cx);
                 let reader = reader::pane(root, index, room, window, cx);
                 columns.detail(reader).into_any_element()
             }
@@ -406,6 +422,7 @@ fn body(
         kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };
     let room = f32::from(columns.detail_width(px(width), cx));
+    kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
 }

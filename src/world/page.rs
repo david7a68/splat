@@ -16,12 +16,14 @@ use crate::{
         texts::DraftUse,
     },
 };
+use serde::{Deserialize, Serialize};
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub use crate::world::UNSAVED_NPC;
@@ -44,7 +46,7 @@ fn heading(words: &str) -> GroupKey {
     (order, words.to_owned())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum View {
     #[default]
     Reader,
@@ -53,7 +55,7 @@ pub enum View {
     Problems,
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Layout {
     #[default]
     Places,
@@ -63,7 +65,7 @@ pub enum Layout {
     Reminders,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Scope {
     pub place: Uuid,
     pub nested: bool,
@@ -74,10 +76,11 @@ type PassageVisit = Option<Arc<Jump>>;
 #[derive(Debug, PartialEq)]
 struct Jump {
     id: u64,
-    target: Passage,
+    /// `None`: the note starts at its title.
+    target: Option<Passage>,
 }
 
-/// What the page shows. The history keeps copies of it.
+/// What the page shows. The history keeps copies of it, and a restart keeps [`Left`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
     pub note: Option<Uuid>,
@@ -92,12 +95,22 @@ pub struct Place {
 }
 
 impl Place {
+    /// The tab of the page, or the view that covers it.
+    pub fn tab(&self) -> &'static str {
+        match (self.view, self.layout) {
+            (View::Canvases, _) => "Canvases",
+            (View::Questions, _) => "Questions",
+            (View::Problems, _) => PROBLEMS_TITLE,
+            (View::Reader, Layout::Places | Layout::Types) => "Outline",
+            (View::Reader, Layout::Directory(_)) => "Directory",
+            (View::Reader, Layout::Storylines | Layout::Reminders) => "Storylines",
+        }
+    }
+
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
-        match self.view {
-            View::Canvases => Some("Canvases".into()),
-            View::Questions => Some("Questions".into()),
-            View::Problems => Some(PROBLEMS_TITLE.into()),
-            View::Reader => Some(index.shown_name(index.position(self.note?)?)),
+        match self.note.filter(|_| self.view == View::Reader) {
+            Some(note) => Some(index.shown_name(index.position(note)?)),
+            None => Some(self.tab().to_owned()),
         }
     }
 
@@ -105,7 +118,7 @@ impl Place {
         if self.view != View::Reader {
             return None;
         }
-        Some(match &self.passage.as_ref()?.target {
+        Some(match self.passage.as_ref()?.target.as_ref()? {
             Passage::Heading(words) => words.clone(),
             Passage::Match { line, column, .. } => format!("Line {line} · character {column}"),
             Passage::Section { index, words } => format!("Section {} · {words}", index + 1),
@@ -122,24 +135,39 @@ impl Place {
         })
     }
 
+    /// One visit. The first note that opens in a tab replaces the visit of the empty tab.
     pub fn is(&self, other: &Self) -> bool {
-        self.note == other.note
-            && self.view == other.view
+        let empty = |place: &Self| place.view == View::Reader && place.note.is_none();
+        self.tab() == other.tab()
             && self.list_visit == other.list_visit
-            && self.passage == other.passage
+            && (empty(self)
+                || empty(other)
+                || self.note == other.note && self.passage == other.passage)
     }
+}
+
+/// Where the DM left one campaign: the open note, and the list around it. The UI state keeps it
+/// for the next start, and reads it each frame, so the sets are shared.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Left {
+    note: Option<Uuid>,
+    /// How far the note is scrolled, as its pane counts it.
+    scroll: f32,
+    view: View,
+    layout: Layout,
+    folded: Arc<BTreeSet<GroupKey>>,
+    closed_places: Arc<BTreeSet<Uuid>>,
 }
 
 /// How the DM left the list of one campaign.
 #[derive(Default)]
 struct ListView {
-    layout: Layout,
+    left: Left,
     filter: Filter,
     searches: HashMap<Layout, (String, Filter)>,
     outline: Layout,
     stories: Option<Layout>,
-    folded: BTreeSet<GroupKey>,
-    closed_places: HashSet<Uuid>,
 }
 
 struct GroupsKept {
@@ -166,6 +194,9 @@ pub struct NewForm {
     given: String,
     #[serde(skip)]
     focus_name: bool,
+    /// The DM asked for the note without a name.
+    #[serde(skip)]
+    pub tried: bool,
 }
 
 impl NewForm {
@@ -178,6 +209,7 @@ impl NewForm {
             place,
             given: name.to_owned(),
             focus_name: true,
+            tried: false,
         }
     }
 
@@ -267,6 +299,8 @@ pub struct ListRow {
     pub detail: String,
     /// The part of the detail that a search result keeps.
     pub kept: String,
+    /// The NPC is dead, missing or not there for another reason.
+    pub away: bool,
 }
 
 #[derive(Default)]
@@ -300,6 +334,12 @@ pub struct WorldPage {
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
     reveal: Option<Uuid>,
+    /// The place in the open note that the next start opens.
+    scroll: Option<(Uuid, f32)>,
+    /// A place that still moves, and since when it is there.
+    scrolling: Option<((Uuid, f32), Instant)>,
+    /// The place of an earlier start, until the reader goes there.
+    resume_scroll: Option<(Uuid, f32)>,
     visits: world::passage::Visits<PassageVisit>,
 }
 
@@ -368,16 +408,25 @@ impl WorldPage {
         if self.campaign == Some(id) {
             return;
         }
+        self.rest_scroll();
+        let scroll = self.scroll_of_note();
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
-            (view.layout, view.filter) = (self.at.layout, std::mem::take(&mut self.at.filter));
+            view.left.note = self.at.note;
+            (view.left.view, view.left.layout) = (self.at.view, self.at.layout);
+            view.left.scroll = scroll;
+            view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
         self.at = Place {
-            layout: view.layout,
+            note: view.left.note,
+            view: view.left.view,
+            layout: view.left.layout,
             filter: view.filter.clone(),
             ..Place::default()
         };
+        self.scroll = view.left.note.map(|note| (note, view.left.scroll));
+        self.resume_scroll = self.scroll;
         self.acts.campaign(Some(id));
         self.widened = None;
         self.form = None;
@@ -385,8 +434,64 @@ impl WorldPage {
         self.card = None;
         self.open = Open::Note;
         self.answers.clear();
-        self.reveal = None;
+        self.reveal = self.at.note;
         self.reader.clear();
+    }
+
+    pub fn restore(&mut self, left: BTreeMap<Uuid, Left>) {
+        for (campaign, left) in left {
+            self.lists.entry(campaign).or_default().left = left;
+        }
+    }
+
+    pub fn left(&self) -> BTreeMap<Uuid, Left> {
+        let lists = self.lists.iter();
+        let mut left: BTreeMap<_, _> = lists.map(|(id, view)| (*id, view.left.clone())).collect();
+        if let Some(campaign) = self.campaign {
+            let now = left.entry(campaign).or_default();
+            now.note = self.at.note;
+            (now.view, now.layout) = (self.at.view, self.at.layout);
+            now.scroll = self.scroll_of_note();
+        }
+        left.retain(|_, left| *left != Left::default());
+        left
+    }
+
+    fn scroll_of_note(&self) -> f32 {
+        let own = self.scroll.filter(|(note, _)| self.at.note == Some(*note));
+        own.map_or(0., |(_, scroll)| scroll)
+    }
+
+    /// Where an earlier start left the note, one time.
+    pub fn resume_scroll(&mut self, id: Uuid) -> Option<f32> {
+        let (note, scroll) = self.resume_scroll.take()?;
+        (note == id).then_some(scroll)
+    }
+
+    /// The reader says its place on each frame. The place is kept when it rests, so a scroll
+    /// writes one file. Returns the time until then.
+    pub fn follow_scroll(&mut self, id: Uuid, scroll: f32) -> Option<Duration> {
+        const REST: Duration = Duration::from_millis(500);
+        let place = (id, scroll);
+        if self.scroll == Some(place) {
+            self.scrolling = None;
+            return None;
+        }
+        let since = self.scrolling.filter(|(at, _)| *at == place);
+        let (_, since) = *self
+            .scrolling
+            .insert(since.unwrap_or((place, Instant::now())));
+        let left = REST.checked_sub(since.elapsed());
+        if left.is_none() {
+            self.rest_scroll();
+        }
+        left
+    }
+
+    pub fn rest_scroll(&mut self) {
+        if let Some((place, _)) = self.scrolling.take() {
+            self.scroll = Some(place);
+        }
     }
 
     /// Follows the index of this frame.
@@ -553,12 +658,23 @@ impl WorldPage {
     /// Pressing the result that a pause just showed keeps its place in Back.
     pub fn open_result(&mut self, id: Uuid, target: Option<Passage>) {
         if self.row_selected(id)
-            && self.at.passage.as_ref().map(|jump| &jump.target) == target.as_ref()
+            && self
+                .at
+                .passage
+                .as_ref()
+                .and_then(|jump| jump.target.as_ref())
+                == target.as_ref()
         {
             self.reader.show_passage(Some(id), target);
             self.press_note(id);
         } else {
+            let named = target.is_none() && !self.at.search.trim().is_empty();
             self.open_passage(id, target);
+            if named {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.campaign, id, None);
+                self.at.passage = None;
+            }
         }
     }
 
@@ -571,11 +687,18 @@ impl WorldPage {
         self.press_note(id);
         if let Some((_, target)) = &self.reader.passage {
             let jump = |id| {
-                let target = target.clone();
+                let target = Some(target.clone());
                 Some(Arc::new(Jump { id, target }))
             };
             self.at.passage = self.visits.jump(self.campaign, id, jump);
         }
+    }
+
+    /// Opens the note at its title. Back still finds the places of its earlier visits.
+    pub fn start_note(&mut self, id: Uuid) {
+        self.press_note(id);
+        let jump = |id| Some(Arc::new(Jump { id, target: None }));
+        self.at.passage = self.visits.jump(self.campaign, id, jump);
     }
 
     pub fn passage(&self) -> u64 {
@@ -590,8 +713,8 @@ impl WorldPage {
         }
     }
 
-    pub fn place(&self) -> Option<Place> {
-        (self.at.note.is_some() || self.at.view != View::Reader).then(|| self.at.clone())
+    pub fn place(&self) -> Place {
+        self.at.clone()
     }
 
     pub fn shows(&self, place: &Place) -> bool {
@@ -745,13 +868,19 @@ impl WorldPage {
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
-        let Some(form) = self.new_form() else {
+        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
+        let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
         };
-        if self.campaign != Some(campaign.id) || form.name.trim().is_empty() {
+        if form.name.trim().is_empty() {
+            form.tried = true;
             return;
         }
         let (kind, place) = (form.world_type(), form.place.as_ref());
+        // The form says such a fault at its button.
+        if world::destination(index, &form.name, &kind).is_err() {
+            return;
+        }
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
                 self.form = None;
@@ -1225,24 +1354,28 @@ impl WorldPage {
         now.ok_or_else(|| "Nothing was written.".into())
     }
 
-    /// The rows above the notes: the questions and the suggestions, while there are any.
-    pub fn check_rows(&self) -> Vec<(View, &'static str, String)> {
+    /// The lists under the notes, the questions and the suggestions, while there are any: each
+    /// with its title, its short count and its words.
+    pub fn check_rows(&self) -> Vec<(View, &'static str, String, String)> {
         let Some(checks) = self.checks() else {
             return Vec::new();
         };
         let (open, resolved) = (checks.questions.len(), checks.resolved.len());
         let mut rows = Vec::new();
         if open + resolved > 0 || self.at.view == View::Questions || self.has_answers() {
+            let mut count = open.to_string();
             let mut detail = format!("{open} open · {resolved} resolved");
             if self.has_answers() {
-                detail.push_str(&format!(" · {} unfinished", self.answers.len()));
+                let unfinished = format!(" · {} unfinished", self.answers.len());
+                count.push_str(&unfinished);
+                detail.push_str(&unfinished);
             }
-            rows.push((View::Questions, "Questions", detail));
+            rows.push((View::Questions, "Questions", count, detail));
         }
         let problems = checks.problems();
         if problems > 0 || self.at.view == View::Problems {
             let detail = design::count(problems, "suggestion", "suggestions");
-            rows.push((View::Problems, PROBLEMS_TITLE, detail));
+            rows.push((View::Problems, PROBLEMS_TITLE, problems.to_string(), detail));
         }
         rows
     }
@@ -1359,7 +1492,10 @@ impl WorldPage {
         self.show_list(layout);
         if self.at.note.is_none() && matches!(self.pane(index), Pane::Empty) {
             let groups = self.groups(index);
-            if let Some(&(at, _)) = groups.values().flatten().next() {
+            // A story that is set aside or resolved waits for the DM to choose it.
+            let live = |(key, _): &(&GroupKey, _)| key.0 <= world::stories::LIVE;
+            let mut live = groups.iter().filter(live).flat_map(|(_, notes)| notes);
+            if let Some(&(at, _)) = live.next() {
                 self.press_note(index.items[at].entry.id);
             }
         }
@@ -1431,7 +1567,7 @@ impl WorldPage {
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
-        if tree && !self.list_view().closed_places.is_empty() {
+        if tree && !self.list_view().left.closed_places.is_empty() {
             let mut child = id;
             while !index.in_place_loop(child)
                 && let Some(parent) = index.place_of(child)
@@ -1445,34 +1581,40 @@ impl WorldPage {
 
     pub fn folded(&self, key: &GroupKey) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        self.at.search.trim().is_empty() && view.is_some_and(|view| view.folded.contains(key))
+        self.at.search.trim().is_empty() && view.is_some_and(|view| view.left.folded.contains(key))
     }
 
     pub fn set_folded(&mut self, key: &GroupKey, open: bool) {
         if self.at.search.trim().is_empty() {
-            let folded = &mut self.list_view().folded;
-            let changed = if open {
-                folded.remove(key)
-            } else {
-                folded.insert(key.clone())
+            let folded = &mut self.list_view().left.folded;
+            if folded.contains(key) != open {
+                return;
+            }
+            let folded = Arc::make_mut(folded);
+            match open {
+                true => folded.remove(key),
+                false => folded.insert(key.clone()),
             };
-            self.folds += u64::from(changed);
+            self.folds += 1;
         }
     }
 
     pub fn place_open(&self, id: Uuid) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        view.is_none_or(|view| !view.closed_places.contains(&id))
+        view.is_none_or(|view| !view.left.closed_places.contains(&id))
     }
 
     pub fn set_place_open(&mut self, id: Uuid, open: bool) {
-        let closed = &mut self.list_view().closed_places;
-        let changed = if open {
-            closed.remove(&id)
-        } else {
-            closed.insert(id)
+        let closed = &mut self.list_view().left.closed_places;
+        if closed.contains(&id) != open {
+            return;
+        }
+        let closed = Arc::make_mut(closed);
+        match open {
+            true => closed.remove(&id),
+            false => closed.insert(id),
         };
-        self.folds += u64::from(changed);
+        self.folds += 1;
     }
 
     /// Whether the list shows the places as a tree.
@@ -1497,6 +1639,18 @@ impl WorldPage {
 
     pub fn list_row(&self, index: &ContentIndex, position: usize) -> ListRow {
         let mut row = list_row(index, position);
+        let item = &index.items[position];
+        // The heading says the stage, so the row says what comes next.
+        if self.at.layout == Layout::Storylines
+            && row.kept.is_empty()
+            && world::stories::is_story(item)
+        {
+            let next = index.world_checks.questions.on(position).first();
+            let next = next.map(|task| task.words.clone());
+            let target = index.stories.targets(position).next();
+            let target = || target.map(|at| index.shown_name(at));
+            row.detail = next.or_else(target).unwrap_or_default();
+        }
         if self.at.layout == Layout::Places
             && !self.tree_shown()
             && let Some(parent) = index.place_of(index.items[position].entry.id)
@@ -1521,13 +1675,22 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    let status = world::status(entry);
+    // Only what is unusual stands out: an NPC is alive.
+    let npc = world::world_type(entry) == WorldType::NPC;
+    let status = world::status_words(entry);
+    let status = if npc && status == "Alive" {
+        ""
+    } else {
+        &*status
+    };
+    let away = npc && !status.is_empty();
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
             name,
             detail: words.clone(),
             kept: words,
+            away,
         };
     }
     if index.shared_folder(position).is_some() {
@@ -1535,6 +1698,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             name,
             detail: joined([&*entry.path, status]),
             kept: entry.path.clone(),
+            away,
         };
     }
     let detail = if world::stories::is_story(item) {
@@ -1550,6 +1714,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
         name,
         detail,
         kept: String::new(),
+        away,
     }
 }
 

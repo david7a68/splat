@@ -1,6 +1,6 @@
 //! What the run page and its keys do and say.
 use super::attack::Stage;
-use super::command::same_roll;
+use super::command::{read_condition, same_roll};
 use super::rolling::Share;
 use super::{
     Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State,
@@ -47,13 +47,28 @@ pub fn other_effects(
         .collect()
 }
 
-fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
+pub const ONE_FIRST: &str = "Choose one creature first.";
+
+/// One act on each of the rows, as one step.
+pub fn on_each(mut commands: Vec<Command>) -> Command {
+    match commands.len() {
+        1 => commands.remove(0),
+        _ => Command::Several(commands),
+    }
+}
+
+fn other_effect_command(
+    p: &Participant,
+    index: usize,
+    typed: &str,
+    read: &super::Condition,
+) -> Command {
     let mut names = p.conditions.iter().map(super::Condition::name);
     let exhausted = names.any(|name| exhaustion(name).is_some());
-    let level = exhaustion(&typed).filter(|_| exhausted);
-    match level.filter(|_| !super::Condition::read(&typed).is_effect()) {
+    let level = exhaustion(typed).filter(|_| exhausted);
+    match level.filter(|_| !read.is_effect()) {
         Some(level) => set_exhaustion(index, level),
-        None => Command::Condition(index, typed),
+        None => Command::Condition(index, typed.to_owned()),
     }
 }
 
@@ -286,7 +301,7 @@ impl Run {
         });
         let tied: Vec<_> = tied.collect();
         let tied: Vec<_> = tied.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&tied);
+        let words = splat_combat::encounter_run::some_names(&tied);
         (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 
@@ -402,6 +417,15 @@ impl Run {
         ));
     }
 
+    /// Alt+C. It waits for one creature, as the button does.
+    pub fn concentrate_by_key(&mut self) {
+        if self.several().is_some() {
+            self.error = Some(ONE_FIRST.into());
+        } else {
+            self.toggle_concentration(self.key_row());
+        }
+    }
+
     pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
@@ -419,6 +443,28 @@ impl Run {
     pub fn targets(&self) -> Vec<usize> {
         let rows = self.state.listed().into_iter();
         rows.filter(|index| self.is_target(*index)).collect()
+    }
+
+    /// The targets as the panel names them. The row that F and H act on is always the first.
+    pub fn named_targets(&self) -> Vec<usize> {
+        let (mut rows, next) = (self.targets(), self.next_save());
+        if let Some(at) = rows.iter().position(|row| Some(*row) == next) {
+            rows[..=at].rotate_right(1);
+        }
+        rows
+    }
+
+    /// The rows that Conditions and Effect change: each target, else the row that the panel names.
+    pub fn subjects(&self) -> Vec<usize> {
+        match self.several() {
+            Some(_) => self.targets(),
+            None => vec![self.page.selected],
+        }
+    }
+
+    /// How many creatures the panel is about, if more than one.
+    pub fn several(&self) -> Option<usize> {
+        Some(self.targets().len()).filter(|count| *count > 1)
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
@@ -449,6 +495,14 @@ impl Run {
         };
         let [was, now] = step.rows.get(&row)?;
         Some(life(now)? - life(was)?).filter(|change| *change != 0)
+    }
+
+    /// The last step put the row in the fight. It is so until the next step.
+    pub fn just_joined(&self, row: usize) -> bool {
+        let step = self.next_step(false);
+        let step = step.filter(|_| self.state.phase == Phase::Running);
+        step.and_then(|step| step.rows.get(&row))
+            .is_some_and(|[was, now]| was.is_none() && now.is_some())
     }
 
     /// Makes the panel name `row`. One of several targets comes first and leaves none out.
@@ -516,15 +570,32 @@ impl Run {
         self.focus_row(row, RowFocus::Conditions);
     }
 
+    /// Of several targets, one that has the condition keeps it, with its time.
+    fn give_effect(&mut self, typed: &str) -> Result<(), String> {
+        let read = read_condition(&self.state, typed)?;
+        let name = read.name();
+        let mut rows = self.subjects();
+        if rows.len() > 1 {
+            rows.retain(|row| !self.rows()[*row].conditions.iter().any(|c| c.named(name)));
+        }
+        if rows.is_empty() {
+            return Err(format!(
+                "Each target has {name}. Choose one creature to change it."
+            ));
+        }
+        let command = |row: usize| other_effect_command(&self.rows()[row], row, typed, &read);
+        let commands = rows.into_iter().map(command).collect();
+        self.apply(on_each(commands))
+    }
+
     pub fn submit_effect(&mut self, key: &str) {
         let Some(index) = self.row_of(key) else {
             return;
         };
         let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
         let typed = typed.to_owned();
-        let command = other_effect_command(&self.rows()[index], index, typed.clone());
         if !typed.is_empty()
-            && let Err(why) = self.apply(command)
+            && let Err(why) = self.give_effect(&typed)
         {
             self.effect_refused = Some((typed, why));
             return;
@@ -562,6 +633,11 @@ impl Run {
 
     pub fn sync_needs_sign_in(&self) -> bool {
         !self.connected && !self.simulate_connection && !self.linked_participants().is_empty()
+    }
+
+    /// Its sheets sync, and only an account is missing.
+    pub fn sync_waits_for_account(&self) -> bool {
+        self.sync_needs_sign_in() && !self.party_sync_off()
     }
 
     pub fn save_state(&self) -> design::Save<'static> {
@@ -996,6 +1072,7 @@ mod tests {
                 "As printed → +1 on each hit · in Splat’s rolls",
             ),
             ("1000000", "-28", false, false, "1,000,000 → −28"),
+            ("21", "21", false, false, "Fixed at 21"),
         ] {
             let (label, base, changed) = ("Speed", base.into(), changed.into());
             assert_eq!(

@@ -1,6 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
-use super::super::screen::Paused;
+use super::super::screen::{Paused, placement, resume_part};
 use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
@@ -337,7 +337,7 @@ fn change(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let note = drawn_note(root, base).filter(|_| !root.app.sessions.gv_conflict());
+    let note = drawn_note(root, base);
     let Some(((_, headings), id)) = note.zip(root.app.sessions.gv_selected()) else {
         return;
     };
@@ -411,7 +411,7 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         return;
     }
     let starts = show || sessions.gv_explicit_play().is_none();
-    if starts && !sessions.gv_start_play(id) {
+    if starts && !plays(root, id, cx) {
         return;
     }
     if show {
@@ -420,6 +420,23 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         (state.live, state.preview) = (None, None);
     }
     enter_screen(root, id, cx);
+}
+
+/// Play of the open session starts, or the page says why not.
+fn plays(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> bool {
+    let played = root.app.sessions.play_shown(id);
+    let plays = played.is_ok();
+    if !plays {
+        started(root, id, played, cx);
+    }
+    plays
+}
+
+/// Play goes from another session to the open one.
+pub(super) fn switch_play(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
+    if plays(root, id, cx) {
+        enter_screen(root, id, cx);
+    }
 }
 
 /// Play started where the DM is. A refusal shows with the session that it names: on its page, or
@@ -481,22 +498,19 @@ pub(super) fn play_controls(
             resume.into(),
         ];
     }
-    let locked = sessions.gv_locked();
-    let locked = locked.then_some("Choose what to keep before playing.");
     let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
     if playing.is_some() {
         let back = match words_only {
             true => main("Return").name("Return to play").hint("Return to play"),
             false => main("Return to play"),
         };
-        let back = back.blocked(locked).on_click(press).into();
+        let back = back.on_click(press).into();
         let end = playing == Some(id);
         let end = end.then(|| end_button("session-end-play", root, cx).into());
         return end.into_iter().chain([back]).collect();
     }
-    let blocked = locked.or_else(|| sessions.play_blocked(Some(id)));
     let play = main("Play session").hint("Start play on the DM screen");
-    let play = play.blocked(blocked);
+    let play = play.blocked(sessions.resume_blocked(id));
     let asks = root.app.sessions.play_question(id, &root.app.timeline);
     let Some(asks) = asks else {
         return vec![play.on_click(press).into()];
@@ -623,28 +637,13 @@ fn outline_actions(
             cx.notify();
         }));
     let mut actions = vec![link, story];
-    if let Some(at) = at
-        && let Some(active) = root.app.campaigns.active_campaign()
-        && let Some(note) = root.app.sessions.gv_note_of(id)
-    {
-        let path = crate::world::indexed_path(&active.path, &note.path);
-        let name = model.headings.as_slice()[at].words.clone();
-        let blocked = if root.app.screen.screen().is_err() {
-            Some("Fix DM screen.json before pinning.")
-        } else {
-            let unique = model.twins(at).len() == 1;
-            (!unique).then_some("Give this section a unique name before pinning.")
-        };
+    if let Some((section, blocked)) = at.and_then(|at| section_pin(root, id, model, at)) {
         let pin = action("outline-pin", "Pin")
             .icon(icons::PIN)
             .blocked(blocked);
         actions.push(pin.on_click(cx.listener(move |root, _, window, cx| {
-            let section = crate::screen::Section {
-                target: crate::screen::Target::Note(path.clone()),
-                heading: name.clone(),
-            };
-            let kind = crate::screen::Kind::Section(section);
-            super::super::screen::placement::open(root, kind, window, cx)
+            let kind = crate::screen::Kind::Section(section.clone());
+            placement::open(root, kind, window, cx)
         })));
     }
     if show {
@@ -655,6 +654,29 @@ fn outline_actions(
         })));
     }
     actions
+}
+
+/// The section of a heading to pin, and why it cannot be pinned.
+fn section_pin(
+    root: &mut SplatRoot,
+    session: Uuid,
+    model: &Outline,
+    at: usize,
+) -> Option<(crate::screen::Section, Option<&'static str>)> {
+    let active = root.app.campaigns.active_campaign()?;
+    let note = root.app.sessions.gv_note_of(session)?;
+    let path = crate::world::indexed_path(&active.path, &note.path);
+    let section = crate::screen::Section {
+        target: crate::screen::Target::Note(path),
+        heading: model.headings.as_slice()[at].words.clone(),
+    };
+    let blocked = if root.app.screen.screen().is_err() {
+        Some("Fix DM screen.json before pinning.")
+    } else {
+        let unique = model.twins(at).len() == 1;
+        (!unique).then_some("Give this section a unique name before pinning.")
+    };
+    Some((section, blocked))
 }
 
 pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -676,6 +698,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     let actions = outline_actions(root, &model, at, show, cx);
 
     let (acted, source, index) = (model.clone(), from.clone(), model.index.clone());
+    let pinned = model.clone();
     let keys = kit::Keys::new(
         model.rows.len(),
         8,
@@ -700,7 +723,18 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         },
     )
     .start_at(at.map(|at| format!("heading-{at}")))
-    .indexed(move |_| index.clone());
+    .rows(
+        move |_| index.clone(),
+        move |root, row| {
+            let Some(at) = row.strip_prefix("heading-").and_then(|at| at.parse().ok()) else {
+                return Vec::new();
+            };
+            let pin = section_pin(root, id, &pinned, at);
+            let pin = pin.map(|(section, blocked)| placement::section_command(section, blocked));
+            pin.into_iter().collect()
+        },
+    )
+    .menus_on(|row| row.starts_with("heading-"));
     // Keep Link and the other actions near a short outline. A longer one
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
@@ -722,7 +756,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         };
         let selected = heading.is_some() && heading == at;
-        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let color = [colors().text, colors().muted][usize::from(to.is_some())];
         let ty = if selected { Type::Strong } else { Type::Body };
         let is_live = heading.is_some() && heading == live;
         let words = kit::h_flex()
@@ -863,7 +897,15 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 }
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_end_play() {
+    let app = &mut root.app;
+    let place = app.sessions.live_place().or(app.sessions.resume_offer());
+    let ended = place.map(|place| place.session);
+    if app.sessions.gv_end_play() {
+        if let Some(ended) = ended {
+            let index = app.lookup.index();
+            app.sessions
+                .offer_evening(ended, &app.timeline, index.as_deref());
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }
@@ -876,7 +918,7 @@ pub(super) fn resume_message(
     let offer = root.app.sessions.resume_offer()?.clone();
     let blocked = root.app.sessions.resume_blocked(offer.session);
     let (words, _) = last_played(root, &offer);
-    let words = [Some(&*words), blocked].into_iter().flatten();
+    let words = [Some(&*words), blocked.as_deref()].into_iter().flatten();
     let words = words.collect::<Vec<_>>().join(" ");
     let resume = kit::Button::secondary("resume-session", RESUME).blocked(blocked);
     let resume = resume_button(resume, offer, false, cx).density(Density::Read);
@@ -920,18 +962,16 @@ impl LiveIssue {
     }
 }
 
-/// The section on the DM screen. The tile, its name, the keys and each act read this one answer. A
-/// conflicted draft must never stand in for the session on the screen.
+/// The section on the DM screen. The tile, its name, the keys and each act read this one answer.
 fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
     let sessions = &mut root.app.sessions;
     let on = sessions.on_screen();
     let id = on.session().ok_or(LiveIssue::NoSession)?;
     let open = sessions.gv_selected() == Some(id);
     let Some(note) = sessions.gv_shown_snapshot(id) else {
-        return Err(LiveIssue::Note(match open && sessions.gv_conflict() {
-            _ if sessions.gv_note_of(id).is_none() => NO_NOTE,
-            true => "The session note changed on disk",
-            false => "The session note could not be opened",
+        return Err(LiveIssue::Note(match sessions.gv_note_of(id) {
+            None => NO_NOTE,
+            Some(_) => "The session note could not be opened",
         }));
     };
     let state = &mut root.pages.sessions.planner;
@@ -1052,7 +1092,7 @@ pub(crate) fn play_bar(
     let on = root.app.sessions.on_screen();
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
-        let actions = resume_fight(root, cx).into_iter();
+        let actions = resume_part(root, cx).into_iter();
         let actions = actions.chain([new_session(root, cx).into()]).collect();
         let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
         return play_line(bar.child(at_end(actions)), None, cx);
@@ -1077,7 +1117,7 @@ pub(crate) fn play_bar(
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
-    let mut bar = kit::button::inset_toolbar(prep);
+    let mut bar = kit::button::flush_toolbar(prep);
     let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
     let words = words.id("play-session").min_w_0();
     bar = bar.child(words.with_tooltip(label));
@@ -1088,7 +1128,7 @@ pub(crate) fn play_bar(
             .selected(root.app.sessions.notes_open)
             .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
         actions.push(notes.into());
-        actions.extend(resume_fight(root, cx));
+        actions.extend(resume_part(root, cx));
     }
     let mut blocked = None;
     if playing {
@@ -1132,7 +1172,7 @@ fn at_end(actions: Vec<Action>) -> gpui::Div {
 }
 
 /// Under the bar: why play cannot start, with the way to the page that repairs it.
-fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRoot>) -> AnyElement {
+fn play_line(bar: gpui::Div, blocked: Option<String>, cx: &Context<SplatRoot>) -> AnyElement {
     let blocked = blocked.map(|why| {
         let open = kit::Link::new("play-repair", "Open Session")
             .on_click(cx.listener(|root, _, _, cx| show_session(root, cx)));
@@ -1155,27 +1195,27 @@ pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     root.show_page(crate::Page::Sessions, cx);
 }
 
-/// The most of a bar that the name of a fight takes. Its hint has the whole name.
-const FIGHT_WIDTH: Pixels = px(240.);
-
-fn resume_fight(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
-    let button = Paused::of(root)?.button(cx).density(Density::Read);
-    Some(div().max_w(FIGHT_WIDTH).child(button).into())
-}
-
 fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
     let locked = root.app.sessions.gv_locked();
     kit::Button::secondary("screen-new-session", "New session")
         .opens_form()
         .icon(icons::ADD)
+        .hint(kit::new_key::hint("New session"))
         .density(Density::Read)
         .blocked(locked.then_some(OTHERS_WAIT))
         .on_click(cx.listener(|root, _, _, cx| start_new(root, cx)))
 }
 
 fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    root.app.sessions.gv_start_new_session();
+    start_new_session(root);
     root.show_page(crate::Page::Sessions, cx);
+}
+
+/// Ctrl+N on the DM screen.
+pub(crate) fn start_new_session(root: &mut SplatRoot) {
+    if !root.app.sessions.gv_locked() {
+        root.app.sessions.gv_start_new_session();
+    }
 }
 
 const OTHERS_WAIT: &str = "Other sessions wait until you choose what to keep.";
@@ -1191,6 +1231,7 @@ fn more_menu(
     if !playing {
         let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
         let new = kit::MenuItem::new("New session…").blocked(locked);
+        let new = new.icon(icons::ADD).key(kit::new_key::CHORD.words());
         menu = menu.item(new.on_click(cx.listener(|root, _, _, cx| start_new(root, cx))));
     }
     let instead = root.app.sessions.gv_instead();
@@ -1207,9 +1248,9 @@ fn more_menu(
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
             menu = menu.item(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
         }
-        if let Some(paused) = Paused::of(root) {
-            let item = kit::MenuItem::new(paused.words).blocked(paused.blocked);
-            menu = menu.item(item.on_click(Paused::press(paused.target, cx)));
+        for paused in Paused::all(root) {
+            let words = paused.words();
+            menu = menu.item(paused.item(words, cx));
         }
         let notes = kit::MenuItem::new("Notes").key("Ctrl+J");
         menu = menu.item(notes.on_click(cx.listener(|root, _, window, cx| {

@@ -166,7 +166,13 @@ pub struct SplatRoot {
     dialog_origin: kit::pane_step::Detour<(Option<uuid::Uuid>, Page)>,
     window: Option<WindowPlace>,
     title: String,
-    keys_for_note: bool,
+    keys: keys::Panel,
+    /// The text size that the window draws.
+    text_size: Option<crate::text_size::TextSize>,
+    /// The place whose Report a problem the DM pressed last.
+    reported: Option<&'static str>,
+    /// The address that the press shows scrolls into view once.
+    reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -193,12 +199,15 @@ impl SplatRoot {
             undo: Default::default(),
             copied: None,
             state_retry: None,
-            places: Default::default(),
+            places: crate::places::Places::from(saved.last_places),
             keyboard: Default::default(),
             dialog_origin: Default::default(),
             window: saved.window,
             title: String::new(),
-            keys_for_note: false,
+            keys: Default::default(),
+            text_size: None,
+            reported: None,
+            reveal_report: Default::default(),
             file_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),
@@ -232,7 +241,8 @@ impl SplatRoot {
             let keeps = kit::pane_step::back(window, cx)
                 .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
                 .or_else(|| pages::canvas::board_focus(root))
-                .or_else(|| window.focus_lost_restore_target(cx));
+                .or_else(|| window.focus_lost_restore_target(cx))
+                .or_else(|| pages::screen::last_tile(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });
@@ -251,6 +261,7 @@ impl SplatRoot {
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
             kit::roll_link::dismiss(&ctx, window);
+            kit::roll_link::leave_place(&ctx, window, cx);
             if matches!(&*key.key, "enter" | "escape") || key.modifiers.control {
                 ctx.set(recovery::SUBMITTED, ());
             }
@@ -272,6 +283,8 @@ impl SplatRoot {
                                 .unwrap_or(false));
             if took {
                 cx.stop_propagation();
+            } else {
+                kit::link_card::key_pressed(window, cx);
             }
         });
         let activation = cx.observe_window_activation(window, |root, window, cx| {
@@ -315,9 +328,11 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
+                self.app.world_page.rest_scroll();
+                self.remember(cx);
                 return true;
             }
             if !matches!(self.app.close_state, CloseState::Prompt(_)) {
@@ -349,6 +364,7 @@ impl SplatRoot {
         pages::sessions::note::leave_page_text(self);
         self.app.page = page;
         self.copied = None;
+        self.reported = None;
         cx.notify();
     }
 
@@ -364,14 +380,6 @@ impl SplatRoot {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
         let applied = app.campaign_content.tick(ctx, &app.campaigns);
-        // A restart can open the Library or Copy before Packages has read its local draft.
-        let pending = app
-            .recovery
-            .drafts_mut()
-            .filter(|drafts| drafts.is_pending(splat_content::recovery::key::PACKAGE_CHOICES));
-        let pending = pending.and_then(|drafts| drafts.campaign());
-        let draft = app.campaign_content.selection_draft().or(pending);
-        app.campaigns.selection_draft = draft;
         let activated = ctx.get(requests::WINDOW_ACTIVATED).is_some();
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
@@ -391,9 +399,9 @@ impl SplatRoot {
             kit::pane_step::request(show.into(), window, cx);
         }
         app.route_rolls(ctx);
-        let preview = app.number_preview().map(|roll| roll.answer.as_str());
+        let rolled = app.number_preview().cloned();
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
-        kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
+        kit::roll_link::show(ctx, rolled, run.and_then(|run| run.card_roll()));
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
@@ -403,21 +411,37 @@ impl SplatRoot {
             pages::screen::tiles_hidden(self);
         }
         pages::end_heading_asks(self);
-        if self.close_after_apply(applied, window, cx) {
+        if self.close_after_wait(applied, window, cx) {
             window.remove_window();
             return;
         }
         self.poll_drafts();
         self.follow_window(window);
+        self.show_text_size(window, cx);
         self.remember(cx);
     }
 
-    fn close_after_apply(
+    fn close_after_wait(
         &mut self,
         applied: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let CloseState::AfterKeys(asked) = &mut self.app.close_state {
+            if self.app.processing.changing_keys() {
+                self.ctx.request_repaint();
+                return false;
+            }
+            let mut saved = std::mem::take(asked);
+            let left = self.app.processing.unsaved_keys();
+            saved.retain(|name| !left.contains(name));
+            self.app.close_state = CloseState::Open;
+            let closes = self.should_close(window, cx);
+            if let CloseState::Prompt(names) = &mut self.app.close_state {
+                *names = saved;
+            }
+            return closes;
+        }
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
@@ -476,7 +500,8 @@ impl SplatRoot {
             return;
         }
         let widths = kit::edge::column_widths(cx);
-        let now = self.app.ui_state_now(widths, self.window);
+        let last = self.places.last.clone();
+        let now = self.app.ui_state_now(widths, self.window, last);
         if self.app.ui_store.save(&now) {
             self.state_retry = None;
         } else {
@@ -587,19 +612,27 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.campaigns.active_id().is_none() {
-            self.app.lookup.close();
-            self.show_page(Page::Sessions, cx);
+        if self.app.campaigns.active_id().is_none() && self.app.page == Page::Sessions {
+            // The page itself asks for a campaign.
             if self.app.campaigns.all().is_empty() {
                 self.app.campaigns.focus_add();
+                cx.notify();
             } else {
                 kit::menu::open_popup("active-campaign", window, cx);
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -609,7 +642,26 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Ctrl+W, from any place. The words in the panel stay as its close button keeps them.
+    fn close_panel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        // The same order as `side_column`: close the panel that shows.
+        if self.lookup_beside() {
+            self.app.lookup.close();
+            window.focus(&self.focus, cx);
+        } else if self.notes_beside() {
+            self.app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else {
+            return cx.propagate();
+        }
+        cx.notify();
+    }
+
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }
@@ -673,10 +725,16 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if kit::field::has_own_escape(window)
-            || (left.is_none() && self.page_field_beside_panel(window, cx))
-            || pages::canvas::takes_escape(self, window, cx)
-        {
+        if kit::field::has_own_escape(window) || pages::canvas::takes_escape(self, window, cx) {
+            return false;
+        }
+        // A search in the Lookup tile is also a field on the page beside Notes.
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        if in_lookup && self.escape_in_lookup(true, window, cx) {
+            cx.notify();
+            return true;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -688,10 +746,9 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let close_notes =
             self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
-        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
+        if !in_lookup && !close_notes && self.escape_in_lookup(false, window, cx) {
             cx.notify();
             return true;
         }
@@ -751,6 +808,12 @@ impl SplatRoot {
             && app.lookup.reading_tracker_history()
         {
             pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else if in_lookup
+            && !trackers
+            && app.lookup.place() == Place::Tile
+            && !app.lookup.reader.takes_escape()
+        {
+            return pages::screen::leave_lookup(self, window, cx);
         } else {
             return false;
         }
@@ -758,7 +821,8 @@ impl SplatRoot {
     }
 
     fn page_field_beside_panel(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+        (self.focus.contains_focused(window, cx)
+            || pages::run::beside_has_keyboard(self, window, cx))
             && kit::field::typing(window)
             && (self.notes_beside() || self.lookup_beside())
     }
@@ -833,43 +897,90 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The way on from a panel that needs a campaign: the menu of campaigns, or the form for the
+    /// first one.
+    fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
+        let add = self.app.campaigns.all().is_empty();
+        let label = match add {
+            true => "Go to campaign setup",
+            false => self.app.campaigns.switcher_label(),
+        };
+        let go = cx.listener(move |root, _, window, cx| {
+            if !add {
+                return kit::menu::open_popup("active-campaign", window, cx);
+            }
+            root.app.lookup.close();
+            root.app.sessions.notes_open = false;
+            if root.app.content_page().is_none() {
+                root.app.campaigns.focus_add();
+                cx.notify();
+            } else {
+                root.add_campaign_in_settings(cx);
+            }
+        });
+        kit::Button::secondary(id, label.to_owned()).on_click(go)
+    }
+
+    /// The page before the first campaign, or while none is open.
     fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
-        let library = kit::Button::quiet("no-campaign-library", "Open the Library")
+        let first = self.app.campaigns.all().is_empty();
+        let words = if first {
+            "Look at the Library first"
+        } else {
+            "Open the Library"
+        };
+        let library = kit::Button::quiet("no-campaign-library", words)
             .icon(icons::LIBRARY)
             .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
-        let (title, then, action) = if self.app.campaigns.all().is_empty() {
+        let (title, then, action) = if first {
+            let folder = kit::Button::quiet("no-campaign-folder", "Open an existing folder")
+                .icon(icons::phosphor::FOLDER)
+                .opens_form()
+                .blocked(pages::settings::campaign_list::list_lock(self))
+                .on_click(kit::clicked(
+                    cx,
+                    pages::settings::campaign_list::open_folder,
+                ));
             let alone = self.app.settings.account() == crate::settings::Account::NotConnected;
             let connect = alone.then(|| {
                 kit::Button::quiet("no-campaign-connect", "Connect to D&D Beyond")
                     .opens_form()
                     .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
             });
+            let steps = [folder, library].into_iter().chain(connect);
             let form = v_flex()
                 .w_full()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
-                .child(kit::empty::steps([library].into_iter().chain(connect)));
+                .child(kit::empty::steps(steps));
             (
-                "No campaign yet",
-                "Splat keeps a campaign in a folder of Markdown notes. You can edit them in any editor too, and the Library works without one.",
-                form.into_any_element(),
+                "Welcome to Splat",
+                "Prepare sessions, run fights and keep your world in one place.",
+                form,
             )
         } else {
-            let label = self.app.campaigns.switcher_label().to_owned();
-            let open = kit::Button::primary("no-campaign-action", label)
-                .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
             (
                 "No campaign open",
-                "Choose one of your campaigns to work in. The Library works without one.",
-                kit::empty::steps([open, library]).into_any_element(),
+                "Choose one of your campaigns. The Library also works without one.",
+                pages::settings::campaign_list::choices(self, cx)
+                    .child(kit::empty::steps([library])),
             )
         };
-        let empty = pages::page_empty(page, icons::CAMPAIGN, title, Some(then), action);
+        let body = v_flex()
+            .gap(theme::L)
+            .child(kit::body_text(page.says(None)))
+            .child(action);
+        let empty = kit::empty_state(icons::CAMPAIGN, title, then, Some(body));
         v_flex()
             .size_full()
             .child(kit::Header::new(page.name()).draw(self.page_width(window, cx), window, cx))
-            .child(empty)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(kit::scroll_column("no-campaign", empty)),
+            )
             .into_any_element()
     }
 
@@ -887,6 +998,41 @@ impl SplatRoot {
         };
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
         self.tabbed(header, tabs, PageTab::Settings(tab), body, window, cx)
+    }
+
+    /// The window tells its observers of the new sizes, so it changes after this frame.
+    fn show_text_size(&mut self, window: &Window, cx: &mut App) {
+        let size = self.app.text_size;
+        if self.text_size.replace(size) != Some(size) {
+            let least = gpui::size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1));
+            window.defer(cx, move |window, cx| {
+                window.set_content_zoom(size.factor(), least, cx);
+            });
+        }
+    }
+
+    fn text_size_control(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        use crate::text_size::TextSize;
+        let name = "Text size";
+        let size = Some(self.app.text_size);
+        let choice = kit::Dropdown::keyed("text-size", name, TextSize::ALL, size)
+            .width(theme::CONTROL_HEIGHT * 4.0)
+            .on_select(kit::on_edit(cx, |root, size: &TextSize| {
+                root.app.text_size = *size;
+            }));
+        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page. Outside a note, Ctrl+0 goes back to 100%.";
+        let limited = window.content_zoom() + 0.005 < self.app.text_size.factor();
+        let limited = limited.then(|| {
+            let percent = (window.content_zoom() * 100.0).floor();
+            kit::help(format!(
+                "This window has room for {percent}%. Make it larger to see the size that you chose."
+            ))
+        });
+        v_flex()
+            .child(kit::field(name, Some(help.into()), None, choice))
+            .children(limited)
+            .max_w(theme::READER_MEASURE)
+            .into_any_element()
     }
 
     fn touchpad_control(&self, cx: &Context<Self>) -> AnyElement {
@@ -987,7 +1133,8 @@ impl SplatRoot {
             self.review_dialog(window, cx),
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
+                CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },
@@ -1023,7 +1170,11 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
+        kit::results::begin(window, cx);
         let previous = self.app.shown_page;
+        if self.places.arrive(&mut self.app) {
+            self.ctx.request_repaint();
+        }
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
@@ -1057,24 +1208,33 @@ impl Render for SplatRoot {
         // On a very wide window the panel ends before the window does.
         let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         let side = side.zip(column).map(|(side, column)| {
-            let side = div()
+            let head = pages::run::beside(self, column.width(room, cx), window, cx);
+            let side = v_flex()
                 .size_full()
                 .border_l(theme::HAIRLINE_WIDTH)
                 .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
-                .child(side);
+                .children(head)
+                .child(div().flex_1().min_h_0().child(side));
             column.render(room, side, window, cx)
         });
-        let row = flex_row().flex_1().min_h_0().max_w(room);
+        pages::run::end_draw(self);
+        let results = kit::results::Overlay {
+            width: self.page_width(window, cx),
+            screen: self.app.page == crate::Page::Screen,
+        };
+        let row = flex_row().relative().flex_1().min_h_0().max_w(room);
         let main = v_flex()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .bg(c.page)
             .children(strip)
-            .child(row.child(page).children(side))
+            .child(row.child(page).children(side).child(results))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
+            .children(pages::settings::ready::notice(self, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self, window, cx);
@@ -1128,6 +1288,7 @@ impl SplatRoot {
             .key_context("SplatRoot")
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
+                kit::roll_link::leave_place(&ctx, window, cx);
                 kit::link_card::pressed(window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();
@@ -1191,6 +1352,7 @@ impl SplatRoot {
         places::listeners(keys::listeners(surface, cx), cx)
             .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
+            .on_key_down(cx.listener(pages::rename_key))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {
                     if event.modifiers.alt != alt {

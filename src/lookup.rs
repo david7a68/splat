@@ -33,6 +33,8 @@ pub mod filters;
 mod load;
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
+#[path = "lookup/rule_links.rs"]
+mod rule_links;
 #[path = "lookup/search.rs"]
 mod search;
 pub use panel_view::*;
@@ -332,6 +334,8 @@ pub struct ContentIndex {
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
     generation: u64,
+    /// Generation of the last successful read of all folders. Following a note keeps it.
+    last_full_read: u64,
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
     tables: Arc<load::Tables>,
@@ -686,6 +690,18 @@ fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<Strin
         }
     }
     named
+}
+
+/// Whether a link that says `name` can mean another file of the campaign than `own`: by its name, its
+/// file or an alias. A plain note counts too.
+pub fn another_has_name(catalogue: &Catalogue, campaign: &Campaign, own: Uuid, name: &str) -> bool {
+    let name = splat::content::links::fold(name.trim());
+    let mut notes = catalogue
+        .entries
+        .values()
+        .filter(|found| found.private && found.owner == campaign.id && found.entry.id != own);
+    notes.any(|found| splat::content::links::names_of(&found.entry).contains(&name))
+        || beside_catalogue(catalogue, campaign).contains_key(&name)
 }
 
 /// The World notes with a creature, and the stat block that each names.
@@ -1098,7 +1114,7 @@ impl ContentIndex {
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
         let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_campaign::encounter_run::effect::CONDITIONS
+        if !splat_content::combat::CONDITIONS
             .iter()
             .any(|(_, official)| official.eq_ignore_ascii_case(&name))
         {
@@ -1106,6 +1122,24 @@ impl ContentIndex {
         }
         let wanted = format!("{name} [condition]");
         self.titled(&wanted).next()
+    }
+
+    /// The name and the words of a condition's rule, without the heading that repeats the name.
+    pub fn condition_text(&self, condition: &str) -> Option<(String, String)> {
+        let entry = &self.items.get(self.condition_rule(condition)?)?.entry;
+        let body = crate::body_search::visible_body(entry);
+        let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
+        // The values that Splat reads are no words of the rule.
+        let sections = sections.iter();
+        let sections = sections.filter(|section| !section.body.contains("<!-- splat:"));
+        let texts = sections.map(|section| {
+            let text = presentation::overview_markdown(section.body);
+            match ["Source text", "Overview", entry.name.as_str()].contains(&&*section.title) {
+                true => text,
+                false => format!("**{}**\n\n{text}", section.title),
+            }
+        });
+        Some((entry.name.clone(), Vec::from_iter(texts).join("\n\n")))
     }
 
     pub fn npc_tables(&self) -> crate::npc_generator::Tables {
@@ -1226,11 +1260,22 @@ impl ContentIndex {
     }
 
     pub(crate) fn world_value_target(&self, value: &Value) -> Option<usize> {
+        self.world_target_among(value, |_| true)
+    }
+
+    /// Where the value of a World field leads once the note at `gone` is not there.
+    pub(crate) fn world_value_target_without(&self, value: &Value, gone: usize) -> Option<usize> {
+        self.world_target_among(value, |at| at != gone)
+    }
+
+    fn world_target_among(&self, value: &Value, there: impl Fn(usize) -> bool) -> Option<usize> {
         let named = |name: &str| {
             let item = |at: usize| (at, &self.items[at].entry, self.items[at].is_private());
-            self.named_items(name).map(item).collect()
+            let found = self.named_items(name).filter(|&at| there(at));
+            found.map(item).collect()
         };
-        world_link(value, |to| self.position_of(to), named)
+        let exact = |to: &Reference| self.position_of(to).filter(|&at| there(at));
+        world_link(value, exact, named)
     }
 
     /// Whether the value of a World field leads to a new note with this file and name, once it is there.
@@ -1300,6 +1345,17 @@ impl ContentIndex {
             }
             path.push(next);
         }
+    }
+
+    /// The places that hold this one, the nearest first. In a loop, each of them one time.
+    pub(crate) fn places_above(&self, place: usize) -> Vec<usize> {
+        let mut above = Vec::new();
+        let mut next = self.parents.get(&place);
+        while let Some(&at) = next.filter(|at| !above.contains(*at)) {
+            above.push(at);
+            next = self.parents.get(&at);
+        }
+        above
     }
 
     pub fn in_place_loop(&self, id: Uuid) -> bool {
@@ -1626,8 +1682,14 @@ impl ContentIndex {
     }
 
     pub fn place_named(&self, lower: &str) -> Option<&Entry> {
+        self.place_named_without(lower, None)
+    }
+
+    /// The same once the note at `gone` is not there.
+    pub(crate) fn place_named_without(&self, lower: &str, gone: Option<usize>) -> Option<&Entry> {
         let mut found = self
             .named_items(lower)
+            .filter(|&at| Some(at) != gone)
             .filter_map(|at| self.location(at))
             .filter(|entry| Self::location_names(entry).any(|name| name.to_lowercase() == lower));
         let entry = found.next()?;
@@ -1973,6 +2035,8 @@ pub struct WorldLists {
     type_folders: world::TypeFolders,
     pub custom_types: ChoiceList<world::WorldType>,
     pub(crate) templates: imbl::OrdMap<String, String>,
+    /// The template names of `custom_types`.
+    pub(crate) own_templates: HashSet<String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     /// Locations, then the notes of the campaign's own types.
@@ -2053,11 +2117,16 @@ impl WorldLists {
                 .iter()
                 .map(|&at| (index.items[at].entry.path.as_str(), kind(at))),
         );
-        let custom = type_folders
+        let custom: Vec<_> = type_folders
             .kinds()
             .filter(|kind| !kind.is_none() && kind.definition().is_none())
-            .map(|kind| (kind.clone(), kind.as_str().to_owned(), None))
             .collect();
+        let own_templates = custom.iter().map(|kind| world::template_name(kind));
+        let own_templates = own_templates.collect();
+        let custom = custom
+            .iter()
+            .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
+        let custom = custom.collect();
         let mut templates = imbl::OrdMap::new();
         let folder = index.campaign.as_ref().map(|campaign| {
             let own = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
@@ -2077,6 +2146,7 @@ impl WorldLists {
         let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
         Self {
             templates,
+            own_templates,
             filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
             custom_types: list_after(before.map(|b| &b.custom_types), custom),
             notes: list(before.map(|b| &b.notes), &mut notes.iter().copied()),

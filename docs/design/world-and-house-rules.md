@@ -332,10 +332,11 @@ row shows no time.
 - **Tuning.** Editing `start` corrects the past. To change a value from today, the DM adds a change. The history
   shows the start value at its top.
 - **Undo.** The result of an act has **Undo: <label>**. It takes the act's entries out of the file. Undo of an entry
-  that raised a notice removes the notice and its entries. Undo is held in memory and does not outlive a restart.
+  that raised a notice removes that notice. Redo restores the entries in place, including the original rolls.
+  An event added to the Timeline has its own Undo. History ends on campaign change or close.
   When a later change needs the act, Undo refuses with its reason, and **Review delete…** offers to delete both.
 - **History.** A tracker's history shows in the house rule note's reader. There **Delete tracker change** takes an
-  entry out of the ledger, with one Undo. It takes the others of its press and the entries of each notice it raised,
+  entry out of the ledger, with Undo and Redo. It takes the others of its press and the entries of each notice it raised,
   so no entry is left naming a notice that is gone. A delete that takes the changes of other acts asks first. It
   writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
   followed, so acts made since keep their places. Neither reverses later spending that relied on the old value.

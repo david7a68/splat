@@ -1,65 +1,31 @@
---- a/src/style.rs
-+++ b/src/style.rs
-@@ -509,6 +509,9 @@
-     /// Create a new text style with the given highlighting applied.
-     pub fn highlight(mut self, style: impl Into<HighlightStyle>) -> Self {
-         let style = style.into();
-+        if let Some(family) = style.font_family {
-+            self.font_family = SharedString::new_static(family);
-+        }
-         if let Some(weight) = style.font_weight {
-             self.font_weight = weight;
-         }
-@@ -575,9 +578,12 @@
- }
-
- /// A highlight style to apply, similar to a `TextStyle` except
--/// for a single font, uniformly sized and spaced text.
-+/// for uniformly sized and spaced text.
- #[derive(Copy, Clone, Debug, Default, PartialEq)]
- pub struct HighlightStyle {
-+    /// A font family for this run, at the surrounding text size.
-+    pub font_family: Option<&'static str>,
-+
-     /// The color of the text
-     pub color: Option<Hsla>,
-
-@@ -604,6 +610,7 @@
-
- impl Hash for HighlightStyle {
-     fn hash<H: Hasher>(&self, state: &mut H) {
-+        self.font_family.hash(state);
-         self.color.hash(state);
-         self.font_weight.hash(state);
-         self.font_style.hash(state);
-@@ -899,6 +906,7 @@
- impl From<&TextStyle> for HighlightStyle {
-     fn from(other: &TextStyle) -> Self {
-         Self {
-+            font_family: None,
-             color: Some(other.color),
-             font_weight: Some(other.font_weight),
-             font_style: Some(other.font_style),
-@@ -933,6 +941,7 @@
-                     }
-                 })
-                 .or(self.color),
-+            font_family: other.font_family.or(self.font_family),
-             font_weight: other.font_weight.or(self.font_weight),
-             font_style: other.font_style.or(self.font_style),
-             background_color: other.background_color.or(self.background_color),
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -12,7 +12,7 @@
+ [package]
+ edition = "2024"
+ name = "gpui"
+-version = "0.3.0"
++version = "0.3.0+splat.3"
+ build = "build.rs"
+ publish = true
+ autolib = false
 --- a/src/app/headless_app_context.rs
 +++ b/src/app/headless_app_context.rs
-@@ -125,6 +125,31 @@
+@@ -125,6 +125,36 @@ impl HeadlessAppContext {
          )
      }
-
+ 
 +    /// Deliver one display signal, including callbacks queued for this frame.
 +    pub fn simulate_frame(&self, window: AnyWindowHandle) {
 +        test_window(&self.app, window).simulate_frame_request(crate::RequestFrameOptions {
 +            require_presentation: true,
 +            ..Default::default()
 +        });
++    }
++
++    /// Deliver an event as the platform does, at its place in the window.
++    pub fn simulate_platform_input(&self, window: AnyWindowHandle, event: crate::PlatformInput) {
++        test_window(&self.app, window).simulate_input(event);
 +    }
 +
 +    /// Request a native close, respecting the app's veto before delivering on_close.
@@ -82,71 +48,18 @@
      /// Runs all pending tasks until parked.
      pub fn run_until_parked(&self) {
          self.dispatcher.run_until_parked();
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -13,5 +13,5 @@
- edition = "2024"
- name = "gpui"
--version = "0.3.0"
-+version = "0.3.0+splat.2"
- build = "build.rs"
- publish = true
---- a/src/platform/test/window.rs
-+++ b/src/platform/test/window.rs
-@@ -92,4 +92,18 @@
-
- impl TestWindow {
-+    pub(crate) fn ensure_renderer(
-+        &self,
-+        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn PlatformHeadlessRenderer>>>,
-+    ) -> anyhow::Result<Option<Arc<dyn PlatformAtlas>>> {
-+        let mut state = self.0.lock();
-+        if state.renderer.is_some() {
-+            return Ok(None);
-+        }
-+        let renderer = create()?.ok_or_else(|| anyhow::anyhow!("no headless renderer"))?;
-+        state.sprite_atlas = renderer.sprite_atlas();
-+        state.renderer = Some(renderer);
-+        Ok(Some(state.sprite_atlas.clone()))
-+    }
-+
-     #[cfg(feature = "bench-support")]
-     pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
---- a/src/window.rs
-+++ b/src/window.rs
-@@ -3548,4 +3548,23 @@
-     }
-
-+    /// Attach a renderer to a test window on first use. Returns true when attached.
-+    /// Draw the refreshed frame before reading its pixels.
-+    #[cfg(any(test, feature = "test-support"))]
-+    pub fn ensure_headless_renderer(
-+        &mut self,
-+        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn crate::PlatformHeadlessRenderer>>>,
-+    ) -> anyhow::Result<bool> {
-+        let window = self.platform_window.as_test().expect("a test window");
-+        let Some(atlas) = window.ensure_renderer(create)? else {
-+            return Ok(false);
-+        };
-+        // Cached tiles and retained paint commands refer to the old atlas.
-+        self.sprite_atlas = atlas;
-+        self.glyph_cache.clear();
-+        self.image_atlas_cache = WindowImageAtlasCache::new(self.image_atlas_cache.max_inactive_bytes);
-+        self.refresh();
-+        Ok(true)
-+    }
-+
-     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
-     /// This does not present the frame to screen - useful for visual testing where we want
 --- a/src/elements/list.rs
 +++ b/src/elements/list.rs
-@@ -63,4 +63,5 @@
+@@ -62,6 +62,7 @@ struct StateInner {
+     last_layout_bounds: Option<Bounds<Pixels>>,
      last_padding: Option<Edges<Pixels>>,
      items: SumTree<ListItem>,
 +    resize_hints: Option<SumTree<ListItem>>,
      scroll_anchor: Option<ScrollAnchor>,
      alignment: ListAlignment,
-@@ -309,8 +310,20 @@
+     overdraw: Pixels,
+@@ -308,10 +309,22 @@ impl ListState {
+     /// be measured even though they are not visible. This can help ensure
      /// that the list doesn't flicker or pop in when scrolling.
      pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
 +        Self::new_with_height_hint(item_count, alignment, overdraw, None)
@@ -168,29 +81,312 @@
 +            items,
              scroll_anchor: None,
              alignment,
-@@ -384,4 +397,5 @@
+             overdraw,
+@@ -383,6 +396,7 @@ impl ListState {
+         state.measuring_behavior.reset();
          state.set_scroll_anchor(None);
          state.scrollbar_drag_start_height = None;
 +        state.resize_hints = None;
          state.items = Self::unmeasured_items(count, size_hint);
      }
-@@ -498,4 +512,5 @@
+ 
+@@ -497,6 +511,7 @@ impl ListState {
+     ) {
          let state = &mut *self.0.borrow_mut();
-
+ 
 +        state.resize_hints = None;
          let mut spliced_count = 0;
          let replacements = focus_handles.into_iter().map(|focus_handle| {
-@@ -1552,5 +1567,5 @@
+             spliced_count += 1;
+@@ -1551,13 +1566,13 @@ impl Element for List {
+         if last_item_width
              .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
          {
 -            let new_items = SumTree::from_iter(
 +            let new_items = state.resize_hints.clone().unwrap_or_else(|| SumTree::from_iter(
                  state.items.iter().map(|item| ListItem::Unmeasured {
                      size_hint: None,
-@@ -1558,5 +1573,5 @@
+                     focus_handle: item.focus_handle(),
                  }),
                  (),
 -            );
 +            ));
-
+ 
              state.items = new_items;
+             state.measuring_behavior.reset();
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -824,6 +824,45 @@ pub enum PlatformInput {
+ }
+ 
+ impl PlatformInput {
++    /// A platform reports positions of the window. The content has its own, smaller ones when it
++    /// is drawn larger. A wheel's lines and a pinch have no size.
++    pub(crate) fn unzoomed(mut self, zoom: f32) -> Self {
++        if zoom == 1. {
++            return self;
++        }
++        let position = match &mut self {
++            Self::KeyDown(_) | Self::KeyUp(_) | Self::ModifiersChanged(_) => return self,
++            Self::MouseDown(event) => &mut event.position,
++            Self::MouseUp(event) => &mut event.position,
++            Self::MousePressure(event) => &mut event.position,
++            Self::MouseMove(event) => &mut event.position,
++            Self::MouseExited(event) => &mut event.position,
++            Self::Scroll(event) => {
++                if let ScrollDelta::Pixels(delta) = &mut event.delta {
++                    *delta = *delta / zoom;
++                }
++                &mut event.position
++            }
++            Self::Pinch(event) => &mut event.position,
++            Self::FileDrop(
++                FileDropEvent::Entered { position, .. }
++                | FileDropEvent::Pending { position }
++                | FileDropEvent::Submit { position },
++            ) => position,
++            Self::Touch(event) => {
++                let predicted = &mut event.predicted_position;
++                *predicted = predicted.map(|position| position / zoom);
++                &mut event.position
++            }
++            // The window makes these from the touches.
++            Self::FileDrop(_) | Self::LongPress(_) | Self::TouchDrag(_) | Self::BackGesture(_) => {
++                return self;
++            }
++        };
++        *position = *position / zoom;
++        self
++    }
++
+     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
+         match self {
+             PlatformInput::KeyDown { .. } => None,
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -2370,7 +2370,10 @@ impl PlatformInputHandler {
+ 
+     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
++            .update(|window, cx| {
++                let bounds = self.handler.bounds_for_range(range_utf16, window, cx)?;
++                Some(bounds.map(|side| side * window.content_zoom()))
++            })
+             .ok()
+             .flatten()
+     }
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -91,6 +91,20 @@ impl HasDisplayHandle for TestWindow {
+ }
+ 
+ impl TestWindow {
++    pub(crate) fn ensure_renderer(
++        &self,
++        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn PlatformHeadlessRenderer>>>,
++    ) -> anyhow::Result<Option<Arc<dyn PlatformAtlas>>> {
++        let mut state = self.0.lock();
++        if state.renderer.is_some() {
++            return Ok(None);
++        }
++        let renderer = create()?.ok_or_else(|| anyhow::anyhow!("no headless renderer"))?;
++        state.sprite_atlas = renderer.sprite_atlas();
++        state.renderer = Some(renderer);
++        Ok(Some(state.sprite_atlas.clone()))
++    }
++
+     #[cfg(feature = "bench-support")]
+     pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
+         match self.0.lock().renderer.as_mut() {
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -509,6 +509,9 @@ impl TextStyle {
+     /// Create a new text style with the given highlighting applied.
+     pub fn highlight(mut self, style: impl Into<HighlightStyle>) -> Self {
+         let style = style.into();
++        if let Some(family) = style.font_family {
++            self.font_family = SharedString::new_static(family);
++        }
+         if let Some(weight) = style.font_weight {
+             self.font_weight = weight;
+         }
+@@ -575,9 +578,12 @@ impl TextStyle {
+ }
+ 
+ /// A highlight style to apply, similar to a `TextStyle` except
+-/// for a single font, uniformly sized and spaced text.
++/// for uniformly sized and spaced text.
+ #[derive(Copy, Clone, Debug, Default, PartialEq)]
+ pub struct HighlightStyle {
++    /// A font family for this run, at the surrounding text size.
++    pub font_family: Option<&'static str>,
++
+     /// The color of the text
+     pub color: Option<Hsla>,
+ 
+@@ -604,6 +610,7 @@ impl Eq for HighlightStyle {}
+ 
+ impl Hash for HighlightStyle {
+     fn hash<H: Hasher>(&self, state: &mut H) {
++        self.font_family.hash(state);
+         self.color.hash(state);
+         self.font_weight.hash(state);
+         self.font_style.hash(state);
+@@ -899,6 +906,7 @@ impl From<TextStyle> for HighlightStyle {
+ impl From<&TextStyle> for HighlightStyle {
+     fn from(other: &TextStyle) -> Self {
+         Self {
++            font_family: None,
+             color: Some(other.color),
+             font_weight: Some(other.font_weight),
+             font_style: Some(other.font_style),
+@@ -933,6 +941,7 @@ impl HighlightStyle {
+                     }
+                 })
+                 .or(self.color),
++            font_family: other.font_family.or(self.font_family),
+             font_weight: other.font_weight.or(self.font_weight),
+             font_style: other.font_style.or(self.font_style),
+             background_color: other.background_color.or(self.background_color),
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1566,6 +1566,9 @@ pub struct Window {
+     modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
++    content_zoom: f32,
++    /// The zoom that the app asked for, and the smallest viewport that it can draw.
++    asked_zoom: (f32, Size<Pixels>),
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
+@@ -2583,7 +2586,9 @@ impl Window {
+             let mut cx = cx.to_async();
+             Box::new(move |event| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        window.dispatch_event(event.unzoomed(window.content_zoom), cx)
++                    })
+                     .with_context(|| {
+                         format!("dispatching input for window {:?}", handle.window_id())
+                     })
+@@ -2770,6 +2775,8 @@ impl Window {
+             modifiers,
+             capslock,
+             scale_factor,
++            content_zoom: 1.,
++            asked_zoom: (1., Size::default()),
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+             appearance_observers: SingleSubscriberSet::new(),
+@@ -3453,16 +3460,22 @@ impl Window {
+     /// the platform window, then notifies observers. Normally called automatically
+     /// by the platform's resize callback, but exposed publicly for test infrastructure.
+     pub fn bounds_changed(&mut self, cx: &mut App) {
+-        let scale_factor = self.platform_window.scale_factor();
++        let content = self.platform_window.content_size();
++        let (asked, least) = self.asked_zoom;
++        let width = content.width / least.width.max(px(1.));
++        let room = width.min(content.height / least.height.max(px(1.)));
++        self.content_zoom = asked.min(room.max(1.));
++        let zoom = self.content_zoom;
++        let scale_factor = self.platform_window.scale_factor() * zoom;
+         if self.scale_factor != scale_factor {
+             self.scale_factor = scale_factor;
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
+         }
+-        self.viewport_size = self.platform_window.content_size();
++        self.viewport_size = content.map(|side| side / zoom);
+         cx.sync_window_update_display(self);
+-        self.mouse_position = self.platform_window.mouse_position();
++        self.mouse_position = self.platform_window.mouse_position() / zoom;
+ 
+         self.refresh();
+ 
+@@ -3547,6 +3560,25 @@ impl Window {
+         self.platform_window.insets()
+     }
+ 
++    /// Attach a renderer to a test window on first use. Returns true when attached.
++    /// Draw the refreshed frame before reading its pixels.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn ensure_headless_renderer(
++        &mut self,
++        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn crate::PlatformHeadlessRenderer>>>,
++    ) -> anyhow::Result<bool> {
++        let window = self.platform_window.as_test().expect("a test window");
++        let Some(atlas) = window.ensure_renderer(create)? else {
++            return Ok(false);
++        };
++        // Cached tiles and retained paint commands refer to the old atlas.
++        self.sprite_atlas = atlas;
++        self.glyph_cache.clear();
++        self.image_atlas_cache = WindowImageAtlasCache::new(self.image_atlas_cache.max_inactive_bytes);
++        self.refresh();
++        Ok(true)
++    }
++
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+@@ -3625,7 +3657,7 @@ impl Window {
+     /// During drawing this is a consistent frame snapshot. Outside drawing it
+     /// reflects the latest platform sample, not a synchronous geometry query.
+     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.visual_viewport_bounds()
++        self.platform_window.visual_viewport_bounds() / self.content_zoom
+     }
+ 
+     /// Returns a conservative rectangle avoiding platform-known obscured content.
+@@ -3686,7 +3718,7 @@ impl Window {
+ 
+     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
+     pub fn show_window_menu(&self, position: Point<Pixels>) {
+-        self.platform_window.show_window_menu(position)
++        self.platform_window.show_window_menu(position * self.content_zoom)
+     }
+ 
+     /// Handle window movement for Linux and macOS.
+@@ -3700,7 +3732,7 @@ impl Window {
+     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     pub fn set_client_inset(&mut self, inset: Pixels) {
+         self.client_inset = Some(inset);
+-        self.platform_window.set_client_inset(inset);
++        self.platform_window.set_client_inset(inset * self.content_zoom);
+     }
+ 
+     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
+@@ -3819,6 +3851,21 @@ impl Window {
+         self.scale_factor
+     }
+ 
++    /// Draw all content larger, as a browser does. The window keeps its size, and its viewport
++    /// gets smaller as the content grows. The zoom stops where the viewport would be smaller than
++    /// `least`, and follows the window when that grows.
++    pub fn set_content_zoom(&mut self, zoom: f32, least: Size<Pixels>, cx: &mut App) {
++        if self.asked_zoom != (zoom, least) {
++            self.asked_zoom = (zoom, least);
++            self.bounds_changed(cx);
++        }
++    }
++
++    /// The zoom that the window draws with. See [`Self::set_content_zoom`].
++    pub fn content_zoom(&self) -> f32 {
++        self.content_zoom
++    }
++
+     /// Overrides the display scale factor for tests.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn set_scale_factor(&mut self, scale_factor: f32) {
+@@ -7689,6 +7736,7 @@ impl Window {
+         self.on_next_frame(|window, cx| {
+             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
+                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
++                    let bounds = bounds.map(|side| side * window.content_zoom);
+                     window.platform_window.update_ime_position(bounds);
+                 }
+                 window.platform_window.set_input_handler(input_handler);

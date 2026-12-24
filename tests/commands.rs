@@ -54,7 +54,7 @@ fn check_reports_each_unreadable_file_and_writes_nothing() {
     }
     let output = failed(dir.path());
     for line in [
-        "Rook.md:1: Unsupported content schema; expected 2",
+        "Rook.md:1: splat_schema must be 2, the format that Splat reads.",
         "Broken.md:",
         "Timeline.md:2: Unsupported timeline version (expected 3).",
     ] {

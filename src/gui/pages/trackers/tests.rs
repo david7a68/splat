@@ -94,7 +94,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
         );
         root.app.sessions.gv_note_set(&words);
         let id = root.app.sessions.gv_selected().unwrap();
-        assert!(root.app.sessions.gv_start_play(id));
+        assert!(root.app.sessions.play_shown(id).is_ok());
         root.app.sessions.flush();
     });
 }
@@ -225,8 +225,7 @@ fn the_first_house_rule() {
         "one draft after a folder move"
     );
     shell = shell.reopen("trackers-empty");
-    shell.open_draft("Tracker drafts");
-    shell.click("Draft · Suspicion");
+    shell.open_draft("Suspicion · Trackers");
     shell.press("ctrl-s");
     shell.expect_words("Enter a whole number for Start.");
     shell.replace_in("Start", "2");
@@ -425,7 +424,7 @@ fn change_a_tracker() {
     shell.type_text("Rations");
     shell.type_in("Remind me at", "1");
     shell.press("enter");
-    shell.click_through(&["1 older result", "Undo edit tracker"]);
+    shell.click_through(&["Recent actions", "Undo edit tracker"]);
     let both = read();
     assert!(
         both.contains("name: Rations")
@@ -547,6 +546,33 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-z");
     shell.expect_words("Nothing more to undo.");
     shell.expect_focus("Enter room");
+    // Redo restores each press in turn, including the result that a later press hid.
+    let file = ledger_file(&mut shell);
+    for expected in [10, 20] {
+        shell.press("ctrl-shift-z");
+        assert_eq!(
+            value(&mut shell, "race_clock", None),
+            expected,
+            "Redo Enter room"
+        );
+        shell.expect_unclipped("Undo: Enter room");
+    }
+    shell.click("Enter room");
+    let three = fs::read(&file).unwrap();
+    for expected in [20, 10, 0] {
+        shell.press("ctrl-z");
+        assert_eq!(value(&mut shell, "race_clock", None), expected);
+    }
+    shell.expect_no_target("Show notice", "Undo took the Bell away");
+    shell.expect_no_target("Add to Timeline", "no press remains");
+    for expected in [10, 20, 30] {
+        shell.press("ctrl-shift-z");
+        assert_eq!(value(&mut shell, "race_clock", None), expected);
+        assert_eq!(shell.bounds("Show notice").is_some(), expected == 20);
+        shell.expect_unclipped("Add to Timeline");
+    }
+    assert_eq!(fs::read(&file).unwrap(), three);
+    shell.press("ctrl-z ctrl-z ctrl-z");
     // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
     shell.press("ctrl-t");
     let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
@@ -643,7 +669,7 @@ fn quick_actions_amounts_and_values() {
     shell.expect_focus("Roll Rival Track");
     shell.press("ctrl-z");
     assert_eq!(shell.due_count(), 2);
-    shell.click("Undo: Fight minute");
+    shell.click_through(&["Recent actions", "Undo: Fight minute"]);
     assert_eq!(
         (value(&mut shell, "race_clock", None), shell.due_count()),
         (0, 0)
@@ -671,9 +697,35 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
-    shell.expect_focus(Query::under("lookup-panel", "Show event"));
-    let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
+    let event = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.timeline
+                .events()
+                .iter()
+                .find(|event| event.title == "Crowd loves it")
+                .cloned()
+                .unwrap()
+        })
+    };
+    let added = event(&mut shell);
+    shell.expect_focus(Query::under("window-results", "Show event"));
+    let undo_add = || "Undo add Crowd loves it";
     shell.expect_no_target("Add to Timeline", "the event is there");
+    shell.click_through(&["Recent actions", "Undo: Crowd loves it"]);
+    assert_eq!(
+        (events(&mut shell), value(&mut shell, "favor", None)),
+        (count + 1, 0)
+    );
+    shell.expect_contains("stays on the Timeline.");
+    assert_eq!(event(&mut shell), added);
+    shell.capture("trackers__undo-keeps-event__1200x800");
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        (events(&mut shell), value(&mut shell, "favor", None)),
+        (count + 1, 1)
+    );
+    shell.expect_no_target("Add to Timeline", "Redo must not offer a second event");
+    assert_eq!(event(&mut shell), added);
     // The Timeline page takes the event away, brings it back, and takes it away again.
     for there in [false, true, false] {
         shell.update_and_notify(|root| {
@@ -687,6 +739,9 @@ fn quick_actions_amounts_and_values() {
                 book.undo(act);
             }
         });
+        if !there {
+            shell.click("Recent actions");
+        }
         let offered = shell.bounds("Add to Timeline").is_some();
         assert_eq!(offered, !there);
     }
@@ -717,6 +772,7 @@ fn quick_actions_amounts_and_values() {
     shell.click(undo_add());
     let left = fs::read_to_string(&timeline).unwrap();
     assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
+    shell.click("Recent actions");
     shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);
 
@@ -878,7 +934,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t ctrl-t");
     shell.expect_unclipped("Roll Rival Track");
     shell.expect_focus("Find a tracker");
-    shell.click("Show notice");
+    shell.click_through(&["Recent actions", "Show notice"]);
     shell.expect_focus("Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
     // A physical die: a wrong one rolls nothing.
@@ -899,6 +955,10 @@ fn a_notice_from_its_mark_to_done() {
     assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
     shell.click("Undo: Rival Track roll");
     assert!(shell.shows_text("Next Old Guard · 0 of 3 rolled"));
+    shell.press("ctrl-shift-z");
+    assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
+    shell.capture("trackers__redo-roll__960x640");
+    shell.click("Undo: Rival Track roll");
     shell.click("Roll Rival Track");
     shell.capture("trackers__04-rolled__960x640");
     // The press that raised the notice waits for the roll made on it.
@@ -939,7 +999,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t");
     shell.press("ctrl-t");
     shell.expect_focus("Find a tracker");
-    shell.click("Undo: Bell done");
+    shell.click_through(&["Recent actions", "Undo: Bell done"]);
     assert_eq!(shell.due_count(), 1);
     shell.type_in("Find a tracker", "favor");
     shell.expect_no_target("Roll Rival Track", "the filter hides the Bell");
@@ -957,6 +1017,26 @@ fn a_notice_from_its_mark_to_done() {
         let rules = &root.app.trackers.rules;
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
+    // The count stands after the word. The bell and the word have one place with any count.
+    let rail = |shell: &mut Shell, due: usize| {
+        let row = shell.read_app(|app| app.trackers.due_rows[0].clone());
+        shell.update_app(|app| app.trackers.due_rows = vec![row.clone(); due]);
+        let parts = ["icon of Trackers", "word of Trackers"];
+        let places = parts.map(|part| shell.expect_unclipped(part));
+        if due == 0 {
+            shell.expect_no_target("First due notice", "nothing is due");
+        } else {
+            let count = shell.expect_unclipped("First due notice");
+            assert!(places[1].right() <= count.left() && count.size.width >= px(24.));
+            assert!(count.right() <= shell.expect_unclipped("id:nav-lookup").right());
+        }
+        shell.update_app(|app| app.trackers.due_rows = vec![row]);
+        places
+    };
+    let places = [0, 1, 99, 100].map(|due| rail(&mut shell, due));
+    // The word gives room to the count, so its right edge can move.
+    let starts = places.map(|places| places.map(|part| part.origin));
+    assert_eq!(starts, [starts[0]; 4]);
     shell.click("First due notice");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
@@ -992,7 +1072,7 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.due_count(), 1);
     shell.click("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Crowd loves it");
-    shell.click("id:trackers-acts-older");
+    shell.click("id:older-results");
     shell.expect_bounds("Undo: Lose seal", "older results share the short pane");
     shell.click("id:trackers-show-due");
     shell.expect_focus("Roll Encounters (1, 1d6)");
@@ -1033,6 +1113,28 @@ fn a_notice_from_its_mark_to_done() {
     shell.capture("trackers__second-bell__960x640");
     shell.click("id:trackers-show-due");
     shell.expect_contains("The Cistern floods");
+
+    // A change that the DM unticked leads back to its notice, with the keyboard on it.
+    let note = shell.campaign().path.join("Tournament.md");
+    let text = fs::read_to_string(&note).unwrap();
+    let wagon = "> day_marks:\n>   wagon:\n>     name: Supply wagon\n>     at: 1\n>     \
+                 say: The wagon arrives.\n>     changes:\n>     - {tracker: favor, add: 1}\n";
+    let marked = text.replacen("> trackers:\n", &format!("{wagon}> trackers:\n"), 1);
+    shell.synced_change_of("Tournament.md", marked.as_bytes(), |root| {
+        root.app.trackers.rules.day_marks.len() == 1
+    });
+    shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+    assert_eq!(shell.due_count(), 3);
+    let change = shell.update_app(|app| {
+        let mut rows = app.trackers.due_rows.iter();
+        let (words, tick) = rows.find_map(|row| row.checks.first().cloned()).unwrap();
+        app.trackers.set_ticked(&tick, false);
+        words
+    });
+    shell.press("ctrl-t");
+    shell.open_draft("Changes left unchecked · Trackers");
+    shell.expect_unclipped(&*change);
+    shell.expect_focus(&*change);
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,

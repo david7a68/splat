@@ -9,13 +9,18 @@ use splat::content::creature_filter::{Choices, Facet, Filter};
 pub type Query = ((index::Place, String), Sort);
 
 /// What the list is narrowed to. A search has its own filter, and so has the list of all kinds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct View {
     pub scope: Scope,
     pub section: Section,
+    #[serde(skip)]
     pub filter: Filter,
+    #[serde(skip)]
     pub all_filter: Filter,
+    #[serde(skip)]
     pub search_filter: Filter,
+    #[serde(skip)]
     pub search: String,
 }
 
@@ -68,16 +73,43 @@ impl View {
     }
 }
 
-/// A place in the history: an entry and the list beside it.
-#[derive(Clone, Debug, PartialEq)]
+/// A place in the history: an entry and the list beside it. A restart keeps the fields of `kept`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub file: FileId,
+    /// The entry in the file, if it could be read.
+    #[serde(default)]
+    pub id: Option<Uuid>,
     pub view: View,
+    #[serde(skip)]
     pub sort: Sort,
+    #[serde(default)]
     pub preview: bool,
+    #[serde(skip)]
     pub list: Option<design::list_place::ListPlace>,
     /// The group `Recent` of the list.
+    #[serde(skip)]
     pub recent: Arc<[FileId]>,
+}
+
+impl Place {
+    /// The entry, the scope and the section, for the next time that the campaign opens.
+    pub fn kept(&self) -> Self {
+        let (scope, section) = (self.view.scope, self.view.section);
+        Self {
+            file: self.file.clone(),
+            id: self.id,
+            view: View {
+                scope,
+                section,
+                ..View::default()
+            },
+            sort: Sort::default(),
+            preview: self.preview,
+            list: None,
+            recent: Arc::default(),
+        }
+    }
 }
 
 /// Where the list scrolls to.
@@ -137,7 +169,11 @@ pub struct Rows {
 
 impl Rows {
     pub fn id(&self, row: usize) -> Option<String> {
-        Some(format!("{:?}#{}", self.load, self.found.note(row)?))
+        Some(self.note_id(self.found.note(row)?))
+    }
+
+    pub fn note_id(&self, at: usize) -> String {
+        format!("{:?}#{at}", self.load)
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
@@ -180,20 +216,16 @@ impl Library {
         waits
     }
 
-    /// The Enter that waits opens the best match when the rows come. It ends when the DM sees
-    /// anything else than at the press.
-    pub fn follow_enter(&mut self, rest: SeenAround) {
-        let Some(kept) = &self.enter else { return };
-        let same = *kept == self.seen(rest);
+    /// The best match, when the rows come that the Enter waits for: the caller presses it. The wait
+    /// ends when the DM sees anything else than at the press.
+    pub fn follow_enter(&mut self, rest: SeenAround) -> Option<usize> {
+        let same = *self.enter.as_ref()? == self.seen(rest);
         if same && self.rows_wait() {
-            return;
+            return None;
         }
         self.enter = None;
         let row = self.leading_row().unwrap_or(0);
-        let best = self.found().and_then(|found| found.note(row));
-        if let Some(at) = best.filter(|_| same) {
-            self.entered = self.press(at);
-        }
+        self.found()?.note(row).filter(|_| same)
     }
 
     /// The rows came, and Enter opened the one it is for.
@@ -235,7 +267,7 @@ impl Library {
 
     /// Search again when the words, the filter or the notes changed. Only the DM's own change opens
     /// another best match. An entry that the DM opened stays while the list holds it.
-    pub(super) fn find_rows(&mut self) {
+    pub(super) fn find_rows(&mut self, pending: Option<&str>) {
         let query = self.query();
         let Some(loaded) = &self.loaded else { return };
         let old = self.found.as_ref();
@@ -284,8 +316,15 @@ impl Library {
         if self.draft_holds() || self.search.busy() || about_stays || linked {
             return;
         }
-        let row = self.leading_row().or((!plain).then_some(0));
+        // A late answer can move the row. Only a missing choice gives way to the best match.
+        if pending.and_then(|id| self.rows()?.row_of(id)).is_some() {
+            return;
+        }
+        let first = || self.found().and_then(|found| found.first());
+        let row = self.leading_row().or_else(|| first().filter(|_| !plain));
         let note = row.and_then(|row| self.found()?.note(row));
+        let previews = |at: usize| self.note(at).is_some_and(|note| !note.has_own_page());
+        let note = note.filter(|&at| self.open == Some(at) || previews(at));
         self.best_opens = false;
         match note {
             Some(at) if self.open == Some(at) => {}
@@ -295,13 +334,21 @@ impl Library {
     }
 
     /// The row that the reader shows, that Enter opens and that Down goes on from: the best match
-    /// for new words or beside a draft, else the open entry.
+    /// for new words, beside a draft or with no open entry, else the open entry. A best match with a
+    /// page of its own opens on Enter only.
     pub fn leading_row(&self) -> Option<usize> {
-        if self.view.searching() && (self.best_opens || self.draft_holds()) {
-            Some(0)
+        let best = self.best_opens || self.draft_holds() || self.open.is_none();
+        if self.view.searching() && best {
+            self.found()?.first()
         } else {
             self.selected_row()
         }
+    }
+
+    /// The name of the best match, when it opens on Enter only.
+    pub fn waits_for_enter(&self) -> Option<&str> {
+        let note = self.note(self.found()?.note(self.leading_row()?)?)?;
+        note.has_own_page().then(|| note.name())
     }
 
     fn draft_holds(&self) -> bool {

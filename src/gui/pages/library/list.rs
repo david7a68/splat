@@ -480,7 +480,8 @@ pub(super) fn entries_column(
     }
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
     let columns = Columns::new(&root.app.library, gutters, width, window);
-    let count = root.app.library.found().map_or(0, |found| found.len());
+    let found = root.app.library.found();
+    let (count, entries) = found.map_or((0, 0), |found| (found.len(), found.entries()));
     let reveal = root.app.library.take_reveal();
     let keys = entry_keys(root, count, reveal.as_ref());
     let to_list = std::mem::take(&mut root.pages.library.to_list);
@@ -506,7 +507,7 @@ pub(super) fn entries_column(
     let mut heading = kit::flex_row().flex_1().min_w_0().items_center().gap(S);
     let mut foot = None;
     if compact {
-        heading = heading.children(section_menu(root, counted.map(|_| count), cx));
+        heading = heading.children(section_menu(root, counted.map(|_| entries), cx));
         foot = match searching {
             true => Some(kit::searching().into_any_element()),
             false => more.map(IntoElement::into_any_element),
@@ -514,10 +515,10 @@ pub(super) fn entries_column(
     } else if searching {
         heading = heading.child(kit::searching());
     } else {
-        let title = title.map(|title| kit::text::group_label(title, count).flex_none());
+        let title = title.map(|title| kit::text::group_label(title, entries).flex_none());
         heading = heading.children(title).children(more);
     }
-    let heading = if let Some((facts, entries)) = facts {
+    let heading = if let Some((facts, what)) = facts {
         let help = "Counts include all entries in the selected sources.";
         let bar = kit::FilterBar::new(
             "library-filter",
@@ -529,7 +530,7 @@ pub(super) fn entries_column(
         let bar = bar
             .counts_help(help)
             .facts(facts)
-            .entries(entries)
+            .entries(what)
             .on_change(kit::on_edit(cx, |root, filter: &Filter| {
                 root.app.library.set_filter(filter.clone());
             }));
@@ -609,6 +610,7 @@ pub(super) fn entries_column(
             .height(height)
             .selected(open)
             .unsaved(unsaved && !columns.table)
+            .only_words(!columns.table)
             .child(content)
             .children(columns.cells(&entry))
             .drags(entry.file.map(ghost));
@@ -665,31 +667,49 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     }
     let lead = library.leading_row().filter(|row| *row < count);
     let open = library.selected_row();
-    let shown = library.rows();
+    // A click and a paused arrow both use the exact row index drawn for this handler.
+    // Only the lookup of the chosen id uses the current load.
+    let ids = Rc::new(EntryIds(library.rows()));
+    let shown = ids.clone();
     let keys = kit::Keys::new(
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
         move |root: &mut SplatRoot, row, window, cx| {
-            let library = &mut root.app.library;
+            let library = &root.app.library;
             // The row that the DM saw, also when another answer came after it.
-            let pressed = shown.as_ref().and_then(|rows| rows.id(row));
+            let pressed = shown.0.as_ref().and_then(|rows| rows.id(row));
             let note = pressed.and_then(|id| library.rows()?.note_of(&id));
             let Some(at) = note else {
                 return false;
             };
-            let taken = library.press(at);
+            let taken = root.app.press_library_entry(at);
             find_after_open(root, window);
             cx.notify();
             taken
         },
     )
     .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
-    .start_at(open.and_then(|row| library.rows()?.id(row)))
-    .rows(
-        |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
-        entry_commands,
-    );
+    .comparison(|root| {
+        root.app.library.peek_id()?;
+        super::super::lookup::shown_focus(root)
+    })
+    .start_at(
+        ids.0
+            .as_ref()
+            .and_then(|rows| library.selected().map(|at| rows.note_id(at))),
+    )
+    .with_reader(library.form == Form::Closed, |root| {
+        let library = &mut root.app.library;
+        if library.dirty() {
+            library
+                .acts
+                .refuse("Kept the entry open because it had unsaved changes.");
+            return false;
+        }
+        true
+    })
+    .rows(move |_| ids.clone(), entry_commands);
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();
@@ -721,17 +741,14 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
 }
 
 fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
-    use splat_content_ui::note_editor::LinkContext::Prose;
+    use splat_note_editor::LinkContext::Prose;
     let index = super::link_index(root)?;
     let at = index.at_entry_file(file).ok()?;
     let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
     let (owner, link) = (SharedString::from(id.to_owned()), link.text().to_owned());
-    Some(kit::RowCommand::keyed(
-        kit::RowAction::CopyLink,
-        "Copy link",
-        move |root: &mut SplatRoot, window, cx| {
-            let keys = &mut root.pages.library.keys;
-            keys.copy_link(owner.clone(), link.clone(), window, cx);
-        },
+    Some(kit::RowCommand::copy(
+        owner,
+        link,
+        |root: &mut SplatRoot| &mut root.pages.library.keys,
     ))
 }

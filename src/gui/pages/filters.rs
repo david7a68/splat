@@ -82,17 +82,11 @@ pub(super) fn world(
 ) -> (AnyElement, kit::FilterBar) {
     let edit = field.search_edit(window, cx);
     let query = Rc::new(Query::parse(&edit.words));
-    let mut menu = kit::v_flex()
-        .items_start()
-        .child(kit::secondary_text("Edit search"));
+    let mut menu = kit::v_flex().items_start();
     menu = menu.children(chips(Host::World, &edit, &query));
-    for op in Op::ALL {
-        let label = if op == Op::Type {
-            "Insert type filter"
-        } else {
-            op.label()
-        };
-        let input = edit.clone();
+    // The menu has the types already, each with a check box.
+    for op in Op::ALL.into_iter().filter(|&op| op != Op::Type) {
+        let (input, label) = (edit.clone(), op.label());
         menu = menu.child(
             kit::Button::quiet(Host::World.id(op.prefix()), format!("{label}…"))
                 .density(Density::Read)
