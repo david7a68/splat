@@ -225,7 +225,7 @@ fn the_first_house_rule() {
         "one draft after a folder move"
     );
     shell = shell.reopen("trackers-empty");
-    shell.open_draft("Tracker draft · Suspicion");
+    shell.open_draft("Suspicion · Trackers");
     shell.press("ctrl-s");
     shell.expect_words("Enter a whole number for Start.");
     shell.replace_in("Start", "2");
@@ -956,6 +956,26 @@ fn a_notice_from_its_mark_to_done() {
         let rules = &root.app.trackers.rules;
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
+    // The count stands after the word. The bell and the word have one place with any count.
+    let rail = |shell: &mut Shell, due: usize| {
+        let row = shell.read_app(|app| app.trackers.due_rows[0].clone());
+        shell.update_app(|app| app.trackers.due_rows = vec![row.clone(); due]);
+        let parts = ["icon of Trackers", "word of Trackers"];
+        let places = parts.map(|part| shell.expect_unclipped(part));
+        if due == 0 {
+            shell.expect_no_target("First due notice", "nothing is due");
+        } else {
+            let count = shell.expect_unclipped("First due notice");
+            assert!(places[1].right() <= count.left() && count.size.width >= px(24.));
+            assert!(count.right() <= shell.expect_unclipped("id:nav-lookup").right());
+        }
+        shell.update_app(|app| app.trackers.due_rows = vec![row]);
+        places
+    };
+    let places = [0, 1, 99, 100].map(|due| rail(&mut shell, due));
+    // The word gives room to the count, so its right edge can move.
+    let starts = places.map(|places| places.map(|part| part.origin));
+    assert_eq!(starts, [starts[0]; 4]);
     shell.click("First due notice");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
@@ -1051,7 +1071,7 @@ fn a_notice_from_its_mark_to_done() {
         words
     });
     shell.press("ctrl-t");
-    shell.open_draft("Trackers · Changes left unchecked");
+    shell.open_draft("Changes left unchecked · Trackers");
     shell.expect_unclipped(&*change);
     shell.expect_focus(&*change);
 }

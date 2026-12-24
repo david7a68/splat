@@ -5,13 +5,14 @@ mod settings;
 
 use crate::design::{Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
+use crate::library::Library;
 use crate::sessions::page::CloseWork as Session;
 use crate::world::{Reader, texts::Place};
 use crate::{
     Page, PageTab, SettingsTab, Splat, StateContext,
     encounter_run::{Participant, Phase},
 };
-pub(crate) use settings::SettingsForm;
+pub(crate) use settings::{API_KEY, SettingsForm};
 use splat_content::recovery::key;
 use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
 use std::rc::Rc;
@@ -47,6 +48,7 @@ enum Lock {
 #[derive(Clone, Copy)]
 enum Save {
     Library,
+    Recording,
     Session(Session),
 }
 
@@ -55,7 +57,7 @@ enum Save {
 pub(crate) struct Work {
     /// Names the row for the keyboard. Two rows can have the same words.
     pub key: String,
-    /// The words of the drafts menu, or nothing for a row that is not in it.
+    /// The name of the work, or nothing for a row that is in no menu. `label` adds the page.
     pub name: String,
     /// The words of the close prompt, or nothing when a close loses nothing.
     pub line: String,
@@ -115,10 +117,19 @@ impl Work {
         }
     }
 
+    /// The words of a menu: the name of the work, then the page that has it.
+    pub(crate) fn label(&self) -> String {
+        match self.kind == Kind::Run || self.name == self.place {
+            true => self.name.clone(),
+            false => format!("{} · {}", self.name, self.place),
+        }
+    }
+
     /// This can parse the whole note: only the close prompt asks.
     pub(crate) fn can_save(&self, app: &Splat) -> bool {
         match self.save {
             Some(Save::Library) => app.library.can_save_and_close(),
+            Some(Save::Recording) => app.processing.can_save_on_close(),
             Some(Save::Session(item)) => app.sessions.can_save_on_close(item),
             None => false,
         }
@@ -329,30 +340,31 @@ impl Splat {
                 draft: key::LIBRARY_SOURCE,
                 save: Some(Save::Library),
                 lock: Lock::Always,
-                ..Work::new("library", "Library draft", "Library", open)
+                ..Work::new("library", name, "Library", open)
             });
         }
-        let mut form = |held: bool, name: &str, open: fn(&mut crate::library::Library)| {
+        let mut form = |held: bool, kind: &str, name, open: fn(&mut Library)| {
             let open = move |root: &mut SplatRoot| {
                 root.app.page = Page::Library;
                 open(&mut root.app.library);
             };
             rows.extend(held.then(|| Work {
-                line: format!("The {} is not saved.", name.to_lowercase()),
+                line: format!("The {kind} draft is not saved."),
                 draft: key::LIBRARY_FORMS,
                 lock: Lock::Copy,
-                ..Work::new(name, name, "Library", open)
+                ..Work::new(kind, name, "Library", open)
             }));
         };
-        form(self.library.package_draft(), "Package draft", |library| {
+        let (library, package) = (&self.library, self.library.package.shown_name());
+        form(library.package_draft(), "package", package, |library| {
             // Its fields open over a changed entry. Only its actions wait.
             library.open_package_form(match library.package.path.is_empty() {
                 true => crate::library::PackageFocus::Name,
                 false => crate::library::PackageFocus::Folder,
             });
         });
-        let entry = crate::library::Library::open_new_entry;
-        form(self.library.entry_draft(), "Entry draft", entry);
+        let (entry, open) = (library.new_entry.shown_name(), Library::open_new_entry);
+        form(library.entry_draft(), "entry", entry, open);
     }
 
     fn world_work(&self, rows: &mut Vec<Work>) {
@@ -371,15 +383,16 @@ impl Splat {
                 line: format!("The repair of “{path}” has unsaved changes."),
                 draft: key::WORLD_REPAIRS,
                 lock: Lock::Always,
-                ..Work::new(path, format!("Repair · {path}"), "World", open)
+                ..Work::new(path, path, "World", open)
             });
         }
         let mut npc = |name: Option<&str>, place, draft, open: fn(&mut SplatRoot)| {
+            let name = name.map(|name| crate::design::short_name(name, "New NPC"));
             rows.extend(name.map(|name| Work {
                 line: format!("The generated NPC “{name}” is not saved."),
                 draft,
                 lock: Lock::Always,
-                ..Work::new(draft, format!("{name} · {place}"), place, open)
+                ..Work::new(draft, name, place, open)
             }));
         };
         let held = self.world_page.held_npc();
@@ -423,7 +436,7 @@ impl Splat {
                 }
                 Place::Lookup => root.app.open_in_lookup(id),
             };
-            let (key, row) = (format!("{name}-{id}"), format!("{title} · {name}"));
+            let key = format!("{name}-{id}");
             let stuck = reader.texts().stuck_at(id, place) || reader.field_stuck(id);
             Work {
                 line: format!("Edits to “{title}” are not saved."),
@@ -437,7 +450,7 @@ impl Splat {
                     true => Lock::Always,
                     false => Lock::Writes,
                 },
-                ..Work::new(key, row, name, open)
+                ..Work::new(key, title, name, open)
             }
         }));
         rows[start..].sort_by(|a, b| a.name.cmp(&b.name));
@@ -448,22 +461,27 @@ impl Splat {
         for editor in page.editors().filter(|open| open.kept()) {
             let Some(id) = editor.id() else { continue };
             let name = editor.title().unwrap_or_default().1;
-            let kind = if editor.group.is_some() {
-                "Group"
+            let (kind, unnamed) = match editor.group {
+                Some(_) => ("Group", "New group"),
+                None => ("Encounter", "New encounter"),
+            };
+            let shown = Some(name.trim()).filter(|name| !name.is_empty());
+            let shown = shown.unwrap_or(unnamed);
+            let in_plan = page.open.id() == Some(id)
+                && page.group_open_in_plan()
+                && self.sessions.group_session.is_some();
+            let home = if in_plan {
+                Page::Sessions
             } else {
-                "Encounter"
+                Page::Encounters
             };
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                if app.encounters.open.id() == Some(id)
-                    && app.encounters.group_open_in_plan()
-                    && app.sessions.group_session.is_some()
-                {
-                    app.page = Page::Sessions;
+                app.page = home;
+                if home == Page::Sessions {
                     app.sessions.show_group_plan();
                 } else {
                     app.encounters.resume_draft(id);
-                    app.page = Page::Encounters;
                     app.encounters.refocus_draft();
                 }
             };
@@ -472,12 +490,7 @@ impl Splat {
                 line: format!("{kind} “{name}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
                 lock: Lock::Copy,
-                ..Work::new(
-                    format!("encounter:{id}"),
-                    format!("{kind} draft · {name}"),
-                    Page::Encounters.name(),
-                    open,
-                )
+                ..Work::new(format!("encounter:{id}"), shown, home.name(), open)
             });
         }
         let Some(run) = page.run() else {
@@ -539,7 +552,7 @@ impl Splat {
                 line: "A character on the Party page has unsaved changes.".to_owned(),
                 draft: key::PARTY_CHARACTER,
                 lock: Lock::Copy,
-                ..Work::new("character", "Character draft", place, |root| {
+                ..Work::new("character", party.by_hand.shown_name(), place, |root| {
                     pages::party::uncover(root);
                     root.app.page = Page::Party;
                 })
@@ -569,8 +582,8 @@ impl Splat {
         }
         let kept = self.recovery.campaign_saved();
         rows.extend(party.pending_sheets().map(|sheet| {
-            let name = format!("Sheet changes · {}", sheet.name);
             let (key, open) = (format!("{:?}", sheet.owner), pages::party::review_changes);
+            let name = format!("{} · Sheet changes", sheet.name);
             Work {
                 line: format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
                 advice: sheet.advice.to_owned(),
@@ -587,11 +600,11 @@ impl Splat {
             let mut files = self.sessions.edited_files();
             let stuck = files.any(|(of, draft)| of == item && draft.needs_attention());
             let file = if stuck { Lock::Always } else { Lock::Writes };
-            let (draft, lock) = match item {
-                Session::Form(_) => (key::SESSION_FORM, Lock::Copy),
-                Session::Scene(_) => (key::SESSION_SCENES, Lock::Copy),
-                Session::Note => (key::SESSION_NOTE, file),
-                Session::Template => (key::TEMPLATE_BODY, file),
+            let (draft, lock, place) = match item {
+                Session::Form(_) => (key::SESSION_FORM, Lock::Copy, "Session"),
+                Session::Scene(_) => (key::SESSION_SCENES, Lock::Copy, "Session"),
+                Session::Note => (key::SESSION_NOTE, file, "Session"),
+                Session::Template => (key::TEMPLATE_BODY, file, "Templates"),
             };
             let open = move |root: &mut SplatRoot| open_session(root, item);
             let lost = matches!(item, Session::Scene(id) if self.sessions.lost_scene(id).is_some());
@@ -603,7 +616,7 @@ impl Splat {
                 stuck,
                 save: Some(Save::Session(item)),
                 lock,
-                ..Work::new(format!("{item:?}"), name, "Session", open)
+                ..Work::new(format!("{item:?}"), name, place, open)
             }
         }));
         let failed = self.timeline.not_saved();
@@ -725,10 +738,13 @@ impl Splat {
             return false;
         }
         let saves = || items.iter().filter_map(|work| work.save);
-        if saves().any(|save| matches!(save, Save::Library)) && !self.library.save_for_close() {
+        if saves().any(|save| matches!(save, Save::Library)) && !self.library.save_for_close()
+            || saves().any(|save| matches!(save, Save::Recording))
+                && !self.processing.save_for_close()
+        {
             return false;
         }
-        if saves().all(|save| matches!(save, Save::Library)) {
+        if !saves().any(|save| matches!(save, Save::Session(_))) {
             return true;
         }
         let details = saves().any(|save| matches!(save, Save::Session(Session::Form(_))));

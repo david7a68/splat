@@ -216,6 +216,8 @@ enum CloseState {
     /// The files that a partial Save and close saved.
     Prompt(Vec<String>),
     AfterApply(Vec<unsaved::Work>),
+    /// After Save and close: the password manager takes a key. What the DM asked to save.
+    AfterKeys(Vec<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

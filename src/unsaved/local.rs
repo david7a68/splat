@@ -57,7 +57,7 @@ impl SplatRoot {
                         app.sessions.notes_open = false;
                     }
                 };
-                local("run/", field, format!("Fight · {label}"), "Run", open)
+                local("run/", field, label, "Run", open)
             }));
         }
         // The words of a fight that is not open wait for it.
@@ -72,7 +72,8 @@ impl SplatRoot {
             .into_iter()
             .filter_map(|id| fights.unfinished_with_id(id));
         rows.extend(fights.map(|fight| {
-            let (name, path) = (format!("Fight · {}", fight.label), fight.path.clone());
+            let name = format!("{} · Paused fight", fight.encounter);
+            let path = fight.path.clone();
             let open = move |root: &mut SplatRoot| {
                 root.app.encounters.show_paused_run(&path);
                 root.app.page = Page::Encounters;
@@ -94,7 +95,7 @@ impl SplatRoot {
             rows.push(local(key::WORLD_ANSWER, "", name, "World", open));
         }
         if let Some(form) = app.world_page.held_form() {
-            let name = format!("New note · {}", form.title());
+            let name = form.title().to_owned();
             rows.push(local(key::WORLD_FORM, "", name, "World", |root| {
                 root.app.world_page.open_held_form();
                 root.app.page = Page::World;
@@ -102,7 +103,7 @@ impl SplatRoot {
         }
         let forms = app.tracker_forms.drafts.iter().filter(|form| form.dirty());
         rows.extend(forms.map(|form| {
-            let (owner, name) = (form.owner(), format!("Tracker draft · {}", form.title()));
+            let (owner, name) = (form.owner(), form.title().to_owned());
             let open = {
                 let owner = owner.clone();
                 move |root: &mut SplatRoot| pages::trackers::resume_draft(root, &owner)
@@ -114,20 +115,13 @@ impl SplatRoot {
                 let notice = root.app.trackers.first_unticked();
                 pages::trackers::show(root, notice);
             };
-            let name = "Trackers · Changes left unchecked".to_owned();
+            let name = "Changes left unchecked".to_owned();
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
         let index = app.lookup.index();
         for card in pages.canvas.text_drafts(campaign) {
             let (board, id) = (card.board.clone(), card.id.clone());
-            let title: String = card
-                .words
-                .lines()
-                .next()
-                .unwrap_or("Empty card")
-                .chars()
-                .take(48)
-                .collect();
+            let title = crate::design::short_name(&card.words, "Empty card");
             let key = format!("{board}/{id}");
             let name = format!("Text card · {board} · {title}");
             let work = local(key::CANVAS_TEXT, key, name, "World", move |root| {
@@ -162,10 +156,9 @@ impl SplatRoot {
             let (host, draft) = (held.host, held.label);
             let (place, name) = (host.place(), host.name(app));
             let title = match name.as_deref() {
-                None => format!("{draft} · {place} · Not found"),
-                Some("") => format!("{draft} · {place}"),
-                Some(name) if place == "Session" => format!("{draft} · {name}"),
-                Some(name) => format!("{draft} · {place} · {name}"),
+                None => format!("{draft} · Not found"),
+                Some("") => draft,
+                Some(name) => format!("{draft} · {name}"),
             };
             let missing = held.name.is_none() && name.is_none();
             let name = name.unwrap_or_default();

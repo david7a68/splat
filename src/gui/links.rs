@@ -1287,7 +1287,7 @@ mod tests {
         shell.expect_index();
         shell.expect_unclipped("Draft not read");
         shell.click("id:rail-saved-drafts-trigger");
-        assert!(shell.has_target("Review NPC · Mey · Session · Not found"));
+        assert!(shell.has_target("Review NPC · Mey · Not found · Session"));
         assert!(!path.exists());
         assert!(!shell.campaign().path.join("NPCs/Mey.md").exists());
     }

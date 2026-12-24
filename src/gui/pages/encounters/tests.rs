@@ -1249,7 +1249,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         shell.encounter_dirty(),
         "Ctrl+S under the close prompt saves nothing"
     );
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     shell.press("ctrl-s");
     assert!(!shell.encounter_dirty(), "Ctrl+S saves");
     let open = |shell: &mut Shell| shell.read_app(|app| app.encounters.open_encounter());

@@ -372,7 +372,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     shell.expect_index();
     shell.click_through(&[
         "id:rail-saved-drafts-trigger",
-        "DM screen · Table · New quick actions tile",
+        "Table · New quick actions tile · DM screen",
     ]);
     let file = shell.screen_file();
     file.expect_bytes(empty.as_bytes(), "recovery adds no tile");
@@ -557,6 +557,10 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     // The words fit inside the tile, but the outer grid can hide them below its edge.
     let deep = lookup.replace(r#""row": 4"#, r#""row": 30"#);
     write_screen(&mut shell, &format!("{}{deep} ] }} ] }}", &file[..none]));
+    // A wide rail has room for the count and the key.
+    let count = shell.expect_unclipped("First due notice");
+    let key = shell.expect_text(Query::under("rail", "Ctrl+T"));
+    assert!(count.right() <= key.left());
     shell.click("First due notice");
     shell.expect_no_target("id:trackers-show-due", "the Bell starts in view");
     let search = shell.expect_unclipped("Find a tracker");

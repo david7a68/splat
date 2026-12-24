@@ -1119,7 +1119,7 @@ fn plan_scene_field() {
     shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
-    shell.click_through(&["Keep editing", field]);
+    shell.click_through(&["id:close-stay", field]);
     let note = shell.expect_unclipped("Note text");
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(4000.)));
     shell.scroll(note.center(), up, Default::default());
@@ -1663,13 +1663,19 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
+    // The row names the page that it opens: the plan, while the group is open there.
+    shell.show_page(Page::Timeline);
+    shell.open_draft("Grey Pack · Session");
+    assert!(shell.page() == Page::Sessions && is_open(shell));
+    shell.expect_unclipped("Group name");
     // The row of the scene opens its field in the place of the group, which waits.
-    shell.open_draft("Scene draft · Session 1: The Crossing");
+    shell.open_draft("The toll bridge · Session");
     shell.click("Plan a scene: words, a person or a place");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("The toll bridge", "the scene is on screen");
     shell.press("ctrl-a backspace escape");
-    shell.open_draft("Group draft · Grey Pack");
+    shell.open_draft("Grey Pack · Encounters");
+    assert_eq!(shell.page(), Page::Encounters);
     shell.click("Group name");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Grey Pack", "the group waited");
