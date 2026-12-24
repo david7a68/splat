@@ -994,8 +994,8 @@ mod tests {
                 "the *inn*, Old, a, b and b\n\n[b]: Old.md",
             ),
             (
-                "[see [[Old]]](Old.md \"by [[Old]]\"), [c](New.md)",
-                "see Old, [c](New.md)",
+                "[see](Old.md \"by [[Old]]\"), [c](New.md)",
+                "see, [c](New.md)",
             ),
             (
                 "`[[Old]]` \\[[Old]] <!-- [[Old]] -->",

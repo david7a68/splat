@@ -5360,7 +5360,7 @@ fn world_file_commands() {
     assert!(!path.exists());
     let linked = |words: &str| {
         for file in ["North.md", "South.md"] {
-            assert_eq!(read_note(&root.join(file)), words, "{file}");
+            assert_eq!(read_note(root.join(file)), words, "{file}");
         }
     };
     linked("Ash and Ash.");
