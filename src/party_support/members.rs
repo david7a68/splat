@@ -6,7 +6,7 @@ use crate::content::{Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
-use splat_campaign::file_batch::{Print, remove_seen, write};
+use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
 use splat_content::recovery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -17,6 +17,7 @@ mod yaml_edit;
 
 pub const FOLDER: &str = "Characters";
 pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
+const NAME_TAKEN: &str = "Another note in Characters has this name. Change the name to save.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -864,7 +865,15 @@ impl ByHand {
             reason = "the party form owns this member draft"
         )]
         let written = planned.and_then(|(path, old, text)| {
-            splat_content_ui::file_act::save_entry(&root, &path, old, &text)
+            let written = splat_content_ui::file_act::save_entry(&root, &path, old, &text);
+            match written {
+                Err(why)
+                    if draft.of.is_none() && why == Refusal::Exists.words(Path::new(&path)) =>
+                {
+                    Err(NAME_TAKEN.into())
+                }
+                other => other,
+            }
         });
         match written {
             Ok((entry, _)) => {

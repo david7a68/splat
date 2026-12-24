@@ -638,7 +638,13 @@ impl Run {
                 Some(Enter::RollDamage) => "rolls the damage",
                 _ => "deals damage",
             };
-            many.then(|| format!("{count} targets. Enter {does}. H halves one share."))
+            let row = self.key_row();
+            let share = self.can_toggle_half(row).then(|| {
+                let share = if self.takes_half(row) { "full" } else { "half" };
+                format!(" H: {share} for {}.", self.rows()[row].shown_name())
+            });
+            let share = share.unwrap_or_default();
+            many.then(|| format!("{count} targets. Enter {does}.{share}"))
         }
     }
 

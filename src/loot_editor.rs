@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 pub use splat_campaign::loot::{Item, Sources};
 
-use crate::matching::{LiteralIndex, NameList, Postings, Shown, name_rank};
-use splat_content::content::creature_filter::{Choices, FactIndex, Filter, Query, choices};
+use crate::matching::{NameList, SearchIndex, Shown, asked::Asked, shelf::Shelf};
+use splat_content::content::creature_filter::{Choices, FactIndex, Filter, choices};
 use splat_content::dice::Random;
 use std::collections::HashMap;
 
@@ -26,8 +26,7 @@ pub struct Catalogue {
     by_key: HashMap<String, usize>,
     by_name: HashMap<String, Option<usize>>,
     by_link: HashMap<String, usize>,
-    words: LiteralIndex,
-    facts: FactIndex,
+    shelf: Shelf,
     all: Arc<Vec<usize>>,
 }
 
@@ -97,18 +96,20 @@ impl Catalogue {
                 .collect(),
             by_name,
             by_link,
-            words: LiteralIndex::new(items.len(), |i, add| {
-                add(&items[i].lower.replace('’', "'"));
-                for text in items[i].facts.texts() {
-                    add(&text.to_lowercase());
-                }
-            }),
-            facts: FactIndex::new(
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| (i as u32, &item.facts)),
-            ),
+            shelf: Shelf {
+                lines: SearchIndex::new(items.len(), |i, add| {
+                    add(&items[i].lower);
+                    for text in items[i].facts.texts() {
+                        add(&text.to_lowercase());
+                    }
+                }),
+                facts: FactIndex::new(
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| (i as u32, &item.facts)),
+                ),
+            },
             choices: choices(items.iter().map(|item| &item.facts)),
             all: Arc::new(all),
             sources,
@@ -137,34 +138,19 @@ impl Catalogue {
     }
 
     fn find_items(&self, typed: &str, filter: &Filter) -> Arc<Vec<usize>> {
-        let query = Query::parse(&typed.replace('’', "'"));
-        let Some(posting) = Postings::narrowest(
-            [
-                self.facts.filter_candidates(filter),
-                self.facts.term_candidates(&query),
-            ],
-            |limit| self.words.containing(query.words.split(' '), limit),
-        ) else {
+        let asked = Asked::read(typed);
+        let named = asked.facts.clone();
+        let Some(mut found) = self.shelf.by_line(asked, filter, false) else {
             return self.all.clone();
         };
         let items = &self.sources.items;
-        let mut matches: Vec<_> = posting
-            .iter()
-            .map(|&i| i as usize)
-            .filter(|&i| {
-                let item = &items[i];
-                filter.matches(&item.facts)
-                    && query.matches_facts(&item.facts)
-                    && query.words_in(&item.lower.replace('’', "'"), &item.facts)
-            })
-            .collect();
-        matches.sort_by_key(|&i| {
-            (
-                name_rank(&items[i].lower, &query.words).unwrap_or(4),
-                &items[i].lower,
-            )
+        found.retain(|&(rank, i)| {
+            let facts = &items[i as usize].facts;
+            // This list does not say that a name is only close to the words.
+            !rank.typo && filter.matches(facts) && named.matches_facts(facts)
         });
-        Arc::new(matches)
+        found.sort_by_key(|&(rank, i)| (rank, &items[i as usize].lower));
+        Arc::new(found.into_iter().map(|(_, i)| i as usize).collect())
     }
 }
 
