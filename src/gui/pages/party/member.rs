@@ -67,7 +67,7 @@ pub(crate) fn shown(
     let from = from.collect::<Vec<_>>().join(" · ");
     let numbers = kit::v_flex()
         .gap(XS)
-        .child(sheet::comparisons(hp, numbers))
+        .child(sheet::comparisons(hp, numbers, None))
         .child(kit::secondary_text(from))
         .children(conditions)
         .children(by_hand)

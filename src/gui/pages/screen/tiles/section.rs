@@ -117,6 +117,8 @@ type Of = (NoteId, Revision, String);
 #[derive(Default)]
 pub(crate) struct Kept {
     editor: Option<((NoteDraft, String), kit::NoteHandle)>,
+    /// Where the keyboard was before Ctrl+J put it in this editor.
+    back: Option<Back>,
     found: Option<(Of, Found, SharedString)>,
     copied: Option<kit::Copied<BodyRevision>>,
     scroll: Option<Reading>,
@@ -144,7 +146,11 @@ pub(crate) fn poll_editor(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> Option<Composing> {
-    let tabs = &root.pages.screen.loaded.as_ref()?.tabs;
+    let tabs = &mut root.pages.screen.loaded.as_mut()?.tabs;
+    for Kept { editor, back, .. } in tabs.values_mut().map(|tab| &mut tab.kind.section) {
+        let stays = |(_, editor): &(_, kit::NoteHandle)| editor.focused(window, cx);
+        back.take_if(|_| !editor.as_ref().is_some_and(stays));
+    }
     let (key, (draft, _), handle) = tabs.iter().find_map(|(key, state)| {
         let (of, handle) = state.kind.section.editor.as_ref()?;
         handle.focused(window, cx).then_some((key, of, handle))
@@ -153,6 +159,12 @@ pub(crate) fn poll_editor(
         key: key.clone(),
         draft: *draft,
     })
+}
+
+/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor or its search again.
+struct Back {
+    focus: gpui::FocusHandle,
+    tab: Option<(TabKey, bool)>,
 }
 
 fn kept_editor<'a>(
@@ -282,6 +294,8 @@ fn writing(
 }
 
 const PLAY_FIRST: &str = "Play this session to write here.";
+/// Why Ctrl+J opened the Notes panel beside a grid with a log.
+const LOG_WAITS: &str = "The What happened tile takes words only in play, so Notes opened.";
 const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
 
 /// The session whose note the tiles read, and why they cannot write in it. Only play opens the
@@ -304,11 +318,7 @@ fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
 /// The note of the session on the screen.
 fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
     let (session, read_only) = session_here(root).ok_or(Stop::NoSession)?;
-    let sessions = &mut root.app.sessions;
-    // The words of an open draft in conflict show too, with the way to the choice.
-    let open = sessions.gv_selected() == Some(session);
-    let draft = sessions.gv_note_snapshot().filter(|_| open);
-    let words = draft.or_else(|| sessions.gv_shown_snapshot(session));
+    let words = root.app.sessions.gv_shown_snapshot(session);
     let words = words.ok_or_else(|| not_opened(root, session))?;
     Ok(Source {
         read_only,
@@ -478,8 +488,8 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
         .map(|_| (added, caret))
 }
 
-fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
-    splat_content_ui::note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
+fn window_of(heading: String) -> splat_note_editor::PartRule {
+    splat_note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
         let found = unique_section(&crate::sessions::headings(words), &heading);
         found
             .ok()
@@ -577,7 +587,7 @@ pub(super) fn tick_scene(
         return Err(why);
     }
     let sessions = &root.app.sessions;
-    let open = sessions.gv_selected() == Some(session) && !sessions.gv_conflict();
+    let open = sessions.gv_selected() == Some(session);
     let seen = seen.filter(|seen| open && seen.revision == revision);
     // Opening the note for this edit makes a new revision of the same words.
     let now = sessions.gv_note_snapshot().zip(seen);
@@ -713,30 +723,6 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     if let Some((tone, words)) = source.notice {
         let message = kit::Message::new(tone, words.clone()).small();
         view = view.under(words, message);
-    }
-    if let Some(session) = session
-        && room.root.app.sessions.gv_selected() == Some(session)
-        && room.root.app.sessions.gv_conflict()
-        && let Some(note) = room.root.app.sessions.gv_note_of(session)
-    {
-        let words = format!("“{}” changed on disk.", note.label());
-        let panel = room.root.app.sessions.notes_open && !room.root.app.lookup.open;
-        let place = match panel {
-            true => "Choose in Notes",
-            false => "Choose in Session",
-        };
-        let choose = room.link("choose", place, move |root, _, cx| {
-            if panel {
-                root.app.lookup.open = false;
-                root.app.sessions.notes_open = true;
-            } else {
-                root.show_page(crate::Page::Sessions, cx);
-            }
-        });
-        let color = theme::colors().result.warning;
-        let line = kit::wrapping_row().gap_x(theme::S);
-        let line = line.child(kit::text(Type::Small, color, words.clone()).min_w_0());
-        view = view.under(words, line.child(choose.small().wrap()));
     }
     view
 }
@@ -1046,8 +1032,8 @@ fn copy_draft(room: &mut Room, path: String) -> Option<gpui::Div> {
     Some(kit::button::flush_line([copy]))
 }
 
-/// Give the section the keyboard, with a heading and a line to write on. `end` puts the caret
-/// after its last word.
+/// Give the section the keyboard, with a heading and a line to write on. `end` opens a new line
+/// under its last word.
 fn open(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -1060,15 +1046,16 @@ fn open(
         return;
     };
     let words = &snapshot.words;
+    // The new line is in the note from its first word on.
+    let fresh = match found {
+        Found::Words(_) => end,
+        Found::Empty { line, .. } => !line,
+        _ => false,
+    };
     let (added, caret) = match found {
         Found::Repeated => return,
         Found::Words(range) => (None, end.then_some(range.end)),
-        Found::Empty { at, line: true } => (None, Some(at)),
-        Found::Empty { at, line: false } => {
-            let mut added = words.to_string();
-            added.insert(at, '\n');
-            (Some(added), Some(at + usize::from(at == words.len())))
-        }
+        Found::Empty { at, .. } => (None, Some(at)),
         Found::Missing { .. } => match with_heading(words, &section.heading) {
             Some((added, caret)) => (Some(added), Some(caret)),
             None => return,
@@ -1083,6 +1070,10 @@ fn open(
     let handle = editor(root, key, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
     match caret {
+        Some(at) if fresh => {
+            let line = crate::sessions::fresh_line_at(&snapshot.words, at);
+            handle.open_line(line, window, cx);
+        }
         Some(at) => handle.set_caret(at, window, cx),
         None if handle.at_rest(cx) => handle.move_to_end(window, cx),
         None => {}
@@ -1090,15 +1081,18 @@ fn open(
     handle.focus(window, cx);
 }
 
-pub(crate) fn write_notes(
+/// Ctrl+J on the screen: the caret goes to a new line of the log, and a second press gives the
+/// keyboard back. False when no log here takes words. The Notes panel opens then.
+pub(crate) fn notes_key(
     root: &mut SplatRoot,
-    grid: &crate::screen::ShownGrid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if root.pages.screen.composing.is_some() {
+    let screen = &root.pages.screen;
+    let busy = screen.arranging || screen.form.is_some() || screen.composing.is_some();
+    let Some(grid) = super::super::shown(root).filter(|_| !busy) else {
         return false;
-    }
+    };
     let (mut hidden, mut visible) = (Vec::new(), Vec::new());
     for (key, tile) in grid.tiles() {
         let selected = super::super::selected(root, &key, tile).map(|tab| tab.id.clone());
@@ -1112,17 +1106,50 @@ pub(crate) fn write_notes(
             }
         }
     }
-    let switch = visible.is_empty() && hidden.len() == 1;
-    for (key, section) in if switch { hidden } else { visible } {
-        let found = draft_found(root, &key, section, cx);
+    let switch = visible.is_empty();
+    let logs = if switch { hidden } else { visible };
+    for (key, section) in &logs {
+        let inside = writing(root, key, section, window, cx).is_some();
+        let back = root.pages.screen.tab(key, cx).kind.section.back.take();
+        if let Some(Back { focus, tab }) = back.filter(|_| inside) {
+            window.focus(&focus, cx);
+            if let Some((tab, wrote)) = tab
+                && tabs::choose(root, &tab, window, cx)
+                && wrote
+            {
+                match kept_editor(root, &tab) {
+                    Some((_, editor)) => editor.clone().focus(window, cx),
+                    None => root.app.lookup.take_keyboard(),
+                }
+            }
+            return true;
+        }
+        let found = draft_found(root, key, section, cx);
         if !matches!(found, Some((.., Found::Words(_) | Found::Empty { .. }))) {
             continue;
         }
-        if switch && !tabs::choose(root, &key, window, cx) {
+        let tile = root.pages.screen.tile(&key.tile, cx).focus.clone();
+        // The control that has the keyboard goes with its tab.
+        let goes = switch && tile.contains_focused(window, cx);
+        let focus = if goes { Some(tile) } else { window.focused(cx) };
+        let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
+        let tab = tab.map(|tab| {
+            let editor = kept_editor(root, &tab).map(|(_, editor)| editor.clone());
+            let searches = grid.lookup_tab().as_ref() == Some(&tab) && kit::field::typing(window);
+            let wrote = editor.map_or(searches, |editor| editor.focused(window, cx));
+            (tab, wrote)
+        });
+        let back = focus.map(|focus| Back { focus, tab });
+        if switch && !tabs::choose(root, key, window, cx) {
             return false;
         }
-        open(root, &key, section, true, window, cx);
+        open(root, key, section, true, window, cx);
+        root.pages.screen.tab(key, cx).kind.section.back = back.filter(|_| !inside);
+        root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile.clone());
         return true;
+    }
+    if !logs.is_empty() && matches!(session_here(root), Some((_, Some(PLAY_FIRST)))) {
+        root.app.screen.acts.refuse(LOG_WAITS);
     }
     false
 }
@@ -1322,9 +1349,8 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
         return Vec::new();
     }
     let mut seen = std::collections::HashSet::new();
-    let (best, _) = index.search_best(&query.trim().to_lowercase(), 32);
-    best.into_iter()
-        .filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
+    let best = index.search_best(query, 32).into_iter();
+    best.filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
         .filter(|&at| index.at_path(&index.items[at].entry.path) == Some(at))
         .map(|at| index.items[at].entry.path.clone())
         .take(4)

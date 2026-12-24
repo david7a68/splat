@@ -140,7 +140,9 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                 ComingWhat::Continue(state, saved.target(), encounter)
             }
             [_, _, ..] => {
-                let paths = saved.iter().map(|saved| saved.path.display().to_string());
+                let paths = saved
+                    .iter()
+                    .map(|saved| plan.saved_runs.display_path(&saved.path));
                 ComingWhat::Many(paths.collect())
             }
             _ => return None,
@@ -361,7 +363,7 @@ fn row(
     let title = link.and_then(|id| {
         let index = kit::markdown::link_index_of(room.cx);
         let to = index.and_then(|index| index.destination_of(id));
-        controls.link(name.clone(), to, open.clone(), room)
+        controls.name_link(name.clone(), to, open.clone(), room)
     });
     let title = title.unwrap_or_else(|| {
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()

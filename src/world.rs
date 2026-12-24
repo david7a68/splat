@@ -326,7 +326,7 @@ pub(crate) fn plain_note(
             .map(crate::lookup::text_hash),
         session_links: front
             .filter(|front| role == Role::Session && front.contains("[["))
-            .map(str::to_lowercase),
+            .map(|front| crate::link_rename::names_as_read(front).to_lowercase()),
         properties,
     })
 }
@@ -820,6 +820,11 @@ impl StartFight {
             npc: self.npc,
         })
     }
+
+    /// Why no fight can take the creature: several files have its id.
+    pub fn refused(&self, index: &ContentIndex) -> Option<String> {
+        index.one_file(self.creature?).err()
+    }
 }
 
 pub fn is_world(item: &Item) -> bool {
@@ -1183,7 +1188,7 @@ pub struct NoteFaults {
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups_filtered("", &Default::default());
+        let groups = index.world_groups(index.world_pages().iter().copied());
         let notes = groups.values().flatten().enumerate();
         let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
         let faults = rows.iter();
@@ -1385,6 +1390,23 @@ fn default_folder(kind: &WorldType) -> String {
 
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
+}
+
+/// A note with headings only, or with nothing.
+pub fn has_no_words(body: &str) -> bool {
+    body.lines().all(|line| {
+        let words = line.trim_start_matches('#');
+        line.trim().is_empty() || words.len() < line.len() && !words.starts_with(|c| c != ' ')
+    })
+}
+
+fn plain_body(name: &str, details: &str) -> String {
+    let mut text = new_body(name);
+    if !details.is_empty() {
+        text.push('\n');
+        text.push_str(details);
+    }
+    text
 }
 
 fn is_unwritten(entry: &Entry) -> bool {
@@ -1652,7 +1674,7 @@ fn create_at(
     let path = note_path(&campaign.path, &relative)?;
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        new_body(name)
+        plain_body(name, details)
     } else {
         let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
         match field {
@@ -1670,9 +1692,6 @@ fn create_at(
             details.strip_suffix('\n').unwrap_or(details)
         };
         text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
-    } else if !details.is_empty() {
-        text.push('\n');
-        text.push_str(details);
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;

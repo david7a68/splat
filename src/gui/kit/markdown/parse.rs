@@ -15,6 +15,7 @@ pub(crate) use events::relative_note;
 use events::{commented, outside};
 use gpui::{Hsla, Pixels, SharedString};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use splat_content_ui::markdown_source::highlights;
 use splat_content_ui::note_draft::headings::block_id_start;
 use splat_content_ui::note_editor::{BlockKind, Managed, callout, excess_cells, segments_with};
 use std::collections::HashMap;
@@ -36,6 +37,8 @@ pub(crate) struct Look {
     pub fill: Option<Hsla>,
     pub slant: bool,
     pub icon: bool,
+    /// A link to a note that is not there.
+    pub missing: bool,
 }
 
 impl Look {
@@ -48,6 +51,7 @@ impl Look {
             fill: None,
             slant: false,
             icon: false,
+            missing: false,
         }
     }
 }
@@ -61,6 +65,12 @@ pub(crate) struct Words {
 }
 
 impl Words {
+    /// The words of links to notes that are not there.
+    pub(super) fn missing(&self) -> Vec<Range<usize>> {
+        let missing = self.looks.iter().filter(|(_, look)| look.missing);
+        missing.map(|(range, _)| range.clone()).collect()
+    }
+
     /// Everything that can change their height.
     pub fn hash_height(&self, key: &mut impl Hasher) {
         (&self.text, self.line).hash(key);
@@ -95,13 +105,32 @@ impl Words {
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
     }
 
-    fn truncate(&mut self, len: usize) {
-        self.text.truncate(len);
-        self.looks.retain(|(range, _)| range.start < len);
-        if let Some((range, _)) = self.looks.last_mut() {
-            range.end = range.end.min(len);
+    /// Puts the mark colour behind the words between two `==`. The signs stay, and are faint.
+    fn highlight(&mut self) {
+        let c = colors();
+        let code = |at| {
+            let mut looks = self.looks.iter();
+            looks.any(|(range, look)| range.contains(&at) && look.role == Type::Mono)
+        };
+        for part in highlights(&self.text, |at| !code(at)) {
+            let (first, last) = (part.start + 2, part.end - 2);
+            for (range, look) in std::mem::take(&mut self.looks) {
+                let ends = [range.start, part.start, first, last, part.end, range.end];
+                let ends = ends.map(|at| at.clamp(range.start, range.end));
+                for own in ends.windows(2).map(|ends| ends[0]..ends[1]) {
+                    let mut look = look;
+                    if part.contains(&own.start) {
+                        look.fill = look.fill.or(Some(c.highlight));
+                        if own.start < first || own.start >= last {
+                            look.color = c.faint;
+                        }
+                    }
+                    if !own.is_empty() {
+                        self.looks.push((own, look));
+                    }
+                }
+            }
         }
-        Rc::make_mut(&mut self.source).truncate(len);
     }
 }
 
@@ -151,6 +180,19 @@ pub(crate) struct Paragraph {
 }
 
 impl Paragraph {
+    fn truncate(&mut self, len: usize) {
+        let cut = |range: &mut Range<usize>| {
+            range.end = range.end.min(len);
+            range.start < range.end
+        };
+        self.words.text.truncate(len);
+        self.words.looks.retain_mut(|(range, _)| cut(range));
+        self.links.retain_mut(|link| cut(&mut link.range));
+        let source = Rc::make_mut(&mut self.words.source);
+        source.skip_spelling.retain_mut(cut);
+        source.truncate(len);
+    }
+
     /// Draws a list item as the first one of a list one level deeper.
     pub fn nest(&mut self) {
         self.depth += 1;
@@ -341,6 +383,8 @@ pub(crate) struct Inputs<'a> {
     pub index: Option<&'a crate::lookup::ContentIndex>,
     pub from: Option<&'a crate::lookup::NoteFile>,
     pub source: Source,
+    /// The words before it do not show.
+    pub start: usize,
     pub art: Option<Art<'a>>,
     pub managed: Option<Managed>,
     /// Draw each `##` heading as a section's. `true`: the first one stands at the page's top.
@@ -461,7 +505,7 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let Blocks { blocks, sources } = match inputs.source {
         Source::Literal => literal::blocks(out, note, lines, inputs.managed),
         Source::Visual => {
-            let filled = fill_source_lines(out, note, lines, inputs.managed);
+            let filled = fill_source_lines(out, note, lines, inputs);
             let mut out = with_previews(filled, note, inputs.previews);
             page::space(&mut out.blocks, &out.sources, inputs.writing);
             out
@@ -552,16 +596,21 @@ impl Reader<'_> {
         let dense = self.dense();
         let (strong, emphasis) = (self.strong > 0, self.emphasis > 0);
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
-        let linked = self.link.is_some() && !missing;
-        let color = match linked {
+        let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
+        let linked = self.link.is_some() && !missing && !roll;
+        // A name in a table is plain. Its line shows on hover and focus (`Draw::linked_words`).
+        let blue = linked && self.table.is_none();
+        let color = match blue {
             _ if missing => colors().muted,
             true => colors().accent,
             false => self.plain(Type::Stat).color,
         };
         let marked = Look {
-            underline: linked,
+            underline: blue,
+            fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
+            missing,
             ..Look::plain(Type::Stat, color)
         };
         if let Some(table) = &self.table {
@@ -626,7 +675,7 @@ impl Reader<'_> {
             to.words.line = line;
             to.lead.iter_mut().for_each(|lead| lead.line = line);
         }
-        let words = &mut to.words;
+        let words = &to.words;
         let last = words.looks.last().map_or(0, |(range, _)| range.start);
         if plain
             && let Some(caret) = block_id_start(&words.text)
@@ -634,9 +683,7 @@ impl Reader<'_> {
         {
             let id = words.text[caret + 1..].trim_end().to_owned();
             let len = words.text[..caret].trim_end().len();
-            words.truncate(len);
-            let cut = |link: &mut Link| link.range.end = link.range.end.min(len);
-            to.links.iter_mut().for_each(cut);
+            to.truncate(len);
             self.push(Block::Anchor(id), span.clone());
         }
         let role = role.unwrap_or(self.inputs.prose());
@@ -648,6 +695,9 @@ impl Reader<'_> {
             Some(_) if self.page() => page::BELOW - self.line_gap(),
             _ => S,
         };
+        if !to.code_block {
+            to.words.highlight();
+        }
         to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
         true
@@ -988,7 +1038,7 @@ impl Reader<'_> {
                     self.add(&rest, look, self.line(), range.end..range.end);
                     len += rest.len();
                 }
-                self.next.to.words.truncate(len);
+                self.next.to.truncate(len);
                 self.flush();
             }
             TagEnd::BlockQuote(_) => {
@@ -1059,16 +1109,9 @@ impl Reader<'_> {
                 self.in_figure = true;
                 return;
             }
-            if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
-                target = Some(LinkTarget::Missing(name.to_owned()));
-                let look = Look::plain(self.inputs.prose(), colors().result.warning);
-                let line = self.line();
-                let words = &mut self.next.to.words;
-                let at = range.start..range.start;
-                let icon = Look { icon: true, ..look };
-                words.push(icons::WARN, icon, line, at.clone(), false);
-                words.push(" ", look, line, at, false);
-            }
+        }
+        if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
+            target = Some(LinkTarget::Missing(name.to_owned()));
         }
         let start = self.sink().0.text.len();
         self.link = target.map(|target| (start, target, range.start));
@@ -1348,14 +1391,11 @@ impl Reader<'_> {
     }
 }
 
-/// Give every source line a block, by the note editor's segments.
-fn fill_source_lines(
-    prepared: Blocks,
-    note: &str,
-    lines: &Lines,
-    managed: Option<Managed>,
-) -> Blocks {
-    let segments = segments_with(note, managed);
+/// Give every source line a block, by the note editor's segments. The empty lines from the first line
+/// that shows are a block of their own, as in the editor.
+fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Inputs) -> Blocks {
+    let segments = segments_with(note, inputs.managed);
+    let top = lines.line(inputs.start);
     let mut segment_of = Vec::with_capacity(lines.len());
     for segment in &segments {
         segment_of.resize(lines.line(segment.text.end) + 1, segment);
@@ -1366,7 +1406,10 @@ fn fill_source_lines(
         while *covered < end {
             let first = *covered;
             let segment = segment_of[first];
-            let same = |line: &usize| segment_of[*line].text.start == segment.text.start;
+            let same = |line: &usize| {
+                let own = segment_of[*line].text.start == segment.text.start;
+                own && (*line == first || *line != top)
+            };
             *covered += (first..end).take_while(same).count();
             let block = match segment.kind {
                 BlockKind::Blank => Block::Blank(Type::Prose.line_px() * (*covered - first) as f32),

@@ -135,6 +135,11 @@ impl Sessions {
             && (!self.gv_form_open() || self.gv_editing_details())
     }
 
+    /// The note is open to write in, on its page or in the panel.
+    pub fn note_visible(&self) -> bool {
+        self.notes_open || self.notebook_visible() && !self.gv_form_open()
+    }
+
     pub fn panel_available(&self) -> bool {
         self.view == View::Notes
             && !self.gv_form_open()

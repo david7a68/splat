@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::reader::human_label;
-use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, L, TypeExt};
+use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
 use gpui::px;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
@@ -20,6 +20,13 @@ fn label(words: impl Into<SharedString>) -> Div {
 
 pub(super) fn labelled(words: &'static str, field: impl IntoElement) -> Div {
     kit::wrapping_row().gap(S).child(label(words)).child(field)
+}
+
+fn inline(words: &'static str, field: impl IntoElement) -> Div {
+    kit::wrapping_row()
+        .gap(S)
+        .child(kit::secondary_text(words))
+        .child(field)
 }
 
 fn wrong(words: impl Into<SharedString>) -> kit::Message {
@@ -59,7 +66,7 @@ fn close_changes(root: &mut SplatRoot) {
     root.app.encounters.open.expanded = None;
 }
 
-fn toggle(root: &mut SplatRoot, key: &str) {
+fn toggle(root: &mut SplatRoot, key: &str, field: &'static str) {
     let page = &mut root.app.encounters;
     page.toggle_row(key);
     let state = &mut root.pages.encounters;
@@ -69,7 +76,7 @@ fn toggle(root: &mut SplatRoot, key: &str) {
         return;
     }
     if page.open.expanded.is_some() {
-        state.focus = Some((key.to_owned(), "name"));
+        state.focus = Some((key.to_owned(), field));
     }
     state.reveal = Some(key.to_owned());
 }
@@ -78,7 +85,7 @@ fn toggle(root: &mut SplatRoot, key: &str) {
 pub(super) fn open(root: &mut SplatRoot, key: &str) {
     root.app.encounters.pane = NarrowPane::Roster;
     root.app.encounters.open.expanded = None;
-    toggle(root, key);
+    toggle(root, key, "review");
 }
 
 fn facts(parts: &[Fact], more: bool) -> Div {
@@ -117,14 +124,15 @@ pub(super) fn row(
     let id = |part: &str| name_id(format!("roster-{part}:{key}"));
     let press = |cx: &mut Context<SplatRoot>| {
         let key = key.clone();
-        super::press(cx, move |root| toggle(root, &key))
+        super::press(cx, move |root| toggle(root, &key, "name"))
     };
     let open = root.app.encounters.open.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
+    let changed = line.changed.as_ref().filter(|_| !open);
     let mut detail = facts(
         &line.facts,
-        line.gone.is_some() || needs_cr || line.changed.is_some(),
+        line.gone.is_some() || needs_cr || changed.is_some(),
     );
     if let Some(gone) = &line.gone {
         let tone = if gone.error {
@@ -149,25 +157,40 @@ pub(super) fn row(
             .child(div().text_color(c.result.warning).child("XP not known"))
             .child(" · ")
             .child(link)
-            .children(line.changed.is_some().then_some(" · "));
+            .children(changed.is_some().then_some(" · "));
     }
-    if let Some(changed) = &line.changed {
-        let link = kit::Link::new(id("change"), changed.clone()).small();
+    if let Some(changed) = changed {
+        let link = kit::Link::new(id("change"), changed.clone()).small().wrap();
         detail = detail
             .child(small_icon(icons::CHANGED, c.muted).mr(XS))
             .child(link.on_click(press(cx)));
     }
-    let title = line.title();
+    let title = if open && line.gone.is_none() {
+        format!("Changes for {}", line.name)
+    } else {
+        line.title()
+    };
     let drag = Dragged {
         table,
         key: key.clone(),
         at,
     };
+    let name = match line.creature {
+        Some(creature) => {
+            let link = if root.app.encounters.creature_form().is_some() {
+                finder::creature_link(id("read"), title.clone(), creature, cx)
+            } else {
+                finder::row_link(id("read"), title.clone(), creature, key, window, cx)
+            };
+            kit::flex_row().child(link.cut()).into_any_element()
+        }
+        None => kit::text::one_line(Type::Strong, c.text, title.clone()).into_any_element(),
+    };
     let text = kit::v_flex()
         .id(id("drag"))
         .flex_1()
         .min_w_0()
-        .child(kit::text::one_line(Type::Strong, c.text, title.clone()))
+        .child(name)
         .child(detail);
     let ghost = kit::drag::Ghost::new(icons::DRAG, title);
     let text = kit::drag::source(text, Some((drag.clone(), ghost)));
@@ -224,9 +247,6 @@ pub(super) fn row(
     let action = action.density(Density::Read);
 
     let mut items = Vec::new();
-    if !open && line.gone.as_ref().is_none_or(|gone| gone.repair.is_none()) {
-        items.push(kit::MenuItem::new(edit).on_click(press(cx)));
-    }
     if let Some(creature) = line.creature {
         let peek = app_act(cx, move |app| app.peek_creature(creature));
         items.push(kit::MenuItem::new("Open in Lookup").on_click(peek));
@@ -274,7 +294,7 @@ pub(super) fn row(
         kit::h_flex()
             .gap(S)
             .min_h(Density::Scan.row())
-            .py(XS)
+            .pb(XS)
             .child(kit::target(facts, format!("Facts of row {}", at + 1)))
             .child(div().flex_none().child(action))
             .child(row_menu(id("menu"), &line.name, items)),
@@ -358,40 +378,8 @@ fn form(
     let focus = focus.take_if(|(row, _)| row == key).map(|(_, field)| field);
     let id = |part: &str| name_id(format!("changes-{part}:{key}"));
     let mut column = kit::v_flex().gap(XS).pb(S);
-    if table == Table::Roster {
-        let side = side_choice(
-            root,
-            (format!("roster-side:{key}"), key, "side", "Side"),
-            &row.side,
-            |page, key, side| page.set_side(key, side),
-            cx,
-        );
-        let group = row.extra.get("initiative_group");
-        let group = group.and_then(|group| group.as_str()).unwrap_or_default();
-        let group = kit::TextField::new(name_id(format!("roster-group:{key}")), group.to_owned())
-            .name("Initiative group (optional)")
-            .placeholder("Optional")
-            .width(LABEL_WIDTH)
-            .on_change(on_row(key, cx, |page, key, words| {
-                page.set_initiative_group(key, words);
-            }));
-        column = column
-            .child(labelled("Side", side))
-            .children(hostility(
-                root,
-                format!("roster-side:{key}"),
-                table,
-                &row.side,
-                cx,
-            ))
-            .child(labelled("Initiative group", group));
-    }
-    let title = format!("Changes for {}", line.name);
-    column = column.child(
-        kit::h_flex()
-            .min_h(Density::Read.control())
-            .child(kit::text::group_label(title, 0)),
-    );
+    let mut common = kit::wrapping_row().gap(S).items_start();
+    let mut more = kit::v_flex().gap(XS);
     let values = match &now.values {
         Ok(values) => values,
         Err(error) => {
@@ -400,18 +388,33 @@ fn form(
         }
     };
     let changed = values.side.as_deref();
-    if changed.is_some() || table != Table::Roster {
+    if row.edits_base_side() {
+        let side = side_choice(
+            root,
+            (format!("roster-side:{key}"), key, "side", "Side"),
+            &row.side,
+            Encounters::set_side,
+            cx,
+        );
+        common = common.child(
+            kit::v_flex()
+                .child(inline("Side", side))
+                .children(hostility(
+                    root,
+                    format!("roster-side:{key}"),
+                    table,
+                    &row.side,
+                    cx,
+                )),
+        );
+    } else {
         let side = changed.unwrap_or(&now.base.side);
         let ids = format!("changes-side:{key}");
         let choice = side_choice(
             root,
             (ids.clone(), key, "changed side", "Changed side"),
             side,
-            |page, key, side| {
-                let side = side.trim().to_lowercase();
-                let side = (!side.is_empty()).then_some(side);
-                page.change(key, |values| values.side = side);
-            },
+            Encounters::set_side,
             cx,
         );
         let words = match table {
@@ -421,12 +424,29 @@ fn form(
         let same = kit::Button::quiet(id("same-side"), words)
             .density(Density::Read)
             .on_click(act(key, cx, |page, key| {
+                page.type_in(key, "changed side", None);
                 page.change(key, |values| values.side = None);
             }));
         let hostile = changed.and_then(|side| hostility(root, ids, table, side, cx));
-        column = column
-            .child(labelled("Side", choice).children(changed.map(|_| same)))
-            .children(hostile);
+        common = common.child(
+            kit::v_flex()
+                .child(inline("Side", choice).children(changed.map(|_| same)))
+                .children(hostile),
+        );
+    }
+    if table == Table::Roster {
+        let group = row.extra.get("initiative_group");
+        let group = group.and_then(|group| group.as_str()).unwrap_or_default();
+        let group = kit::TextField::new(name_id(format!("roster-group:{key}")), group.to_owned())
+            .name("Initiative group (optional)")
+            .placeholder("Optional")
+            .width(LABEL_WIDTH)
+            .on_change(on_row(key, cx, |page, key, words| {
+                page.set_initiative_group(key, words);
+            }));
+        more = more
+            .child(labelled("Initiative group", group))
+            .child(starting(root, key, cx));
     }
     let typed = page.typed(key, "name").map(str::to_owned);
     let name = typed
@@ -441,7 +461,7 @@ fn form(
             "Display name",
             name,
             hint,
-            focus == Some("name"),
+            matches!(focus, Some("name" | "review")),
             rename,
         ))
         .children(typed.map(|_| {
@@ -456,9 +476,10 @@ fn form(
         }
         let (drawn, fault) = stat_row(root, key, stat, values, &now.base, cx);
         faulty |= fault;
-        column = column.child(drawn);
-        if stat.key == "max_hp" && table == Table::Roster {
-            column = column.child(starting(root, key, cx));
+        if stat.key == "max_hp" {
+            common = common.child(drawn);
+        } else {
+            more = more.child(drawn);
         }
     }
     if let Some(error) = now.wrong.as_ref().filter(|_| !faulty) {
@@ -466,7 +487,7 @@ fn form(
     }
     if !now.linked || !values.conditions.is_empty() {
         let focus = focus == Some("effect");
-        column = column.child(conditions(root, key, &values.conditions, focus, cx));
+        more = more.child(conditions(root, key, &values.conditions, focus, cx));
     }
     let note = values.note.clone().unwrap_or_default();
     let hint = "Why this creature differs";
@@ -474,11 +495,53 @@ fn form(
         let note = (!words.trim().is_empty()).then(|| words.to_owned());
         page.change(key, |values| values.note = note);
     });
-    let id = id("Note");
-    column = column.child(text_row(id, "Note", note, hint.into(), false, write));
-    let loot = loot::list(root, key, &line.name, false, window, cx);
-    let loot = div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot);
-    column.child(loot)
+    let note_id = id("Note");
+    more = more.child(text_row(note_id, "Note", note, hint.into(), false, write));
+    let mut heading = String::from("More changes");
+    if let Some(words) = &line.changed {
+        heading.push_str(" · ");
+        heading.push_str(words);
+    }
+    // Open on a new fault, but let the DM fold it again while the heading says what is wrong.
+    enum Fold {
+        Folded(Vec<String>),
+        Open,
+    }
+    let shown = window.use_keyed_state(id("show-more"), cx, |_, _| Fold::Folded(Vec::new()));
+    let problems = line.problems.clone();
+    if let Fold::Folded(known) = shown.read(cx) {
+        if matches!(focus, Some("review" | "effect"))
+            || problems.iter().any(|problem| !known.contains(problem))
+        {
+            shown.update(cx, |state, _| *state = Fold::Open);
+        } else if known != &problems {
+            shown.update(cx, |state, _| *state = Fold::Folded(problems.clone()));
+        }
+    }
+    let expanded = matches!(shown.read(cx), Fold::Open);
+    if expanded {
+        let loot = loot::list(root, key, &line.name, false, window, cx);
+        more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));
+    }
+    let title = kit::text(Type::Strong, colors().text, heading.clone())
+        .min_w_0()
+        .flex_1();
+    let extra = kit::FoldHeading::new(id("more"), heading, expanded)
+        .child(title)
+        .on_toggle(move |to, window, cx| {
+            shown.update(cx, |state, _| {
+                *state = if *to {
+                    Fold::Open
+                } else {
+                    Fold::Folded(problems.clone())
+                };
+            });
+            window.refresh();
+        });
+    column
+        .child(common)
+        .child(extra)
+        .children(expanded.then(|| more.pl(ICON_SLOT)))
 }
 
 fn text_row(
@@ -543,7 +606,11 @@ fn stat_row(
         .width(px(86.0))
         .density(Density::Read)
         .on_select(choose);
-    let mut line = labelled(stat.label, menu);
+    let (mut line, indent) = if stat.key == "max_hp" {
+        (inline(stat.label, menu), px(0.))
+    } else {
+        (labelled(stat.label, menu), LABEL_WIDTH + S)
+    };
     if how == How::Same {
         let same = read(&Overrides::default());
         line = line.children(same.map(|value| {
@@ -576,7 +643,7 @@ fn stat_row(
         Some(words) => Some(wrong(words).into_any_element()),
         None => preview.map(|words| kit::secondary_text(words).into_any_element()),
     };
-    let below = below.map(|words| div().pl(LABEL_WIDTH + S).child(words));
+    let below = below.map(|words| div().pl(indent).child(words));
     let block = kit::v_flex().gap(XS).child(line).children(below);
     (block, faulty)
 }
@@ -715,15 +782,10 @@ pub(super) fn side_choice(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let page = &root.app.encounters;
-    let mut sides = vec!["party".to_owned(), "enemies".to_owned()];
-    for other in page
-        .sides()
-        .chain([side])
-        .filter(|side| !side.trim().is_empty())
-    {
-        if !sides.iter().any(|known| known == other) {
-            sides.push(other.to_owned());
-        }
+    let choices = page.sides();
+    let mut sides: Vec<_> = choices.names().map(str::to_owned).collect();
+    if !side.is_empty() && !sides.iter().any(|known| known == side) {
+        sides.push(side.to_owned());
     }
     let typed = page.typed(key, field);
     let other = typed.is_some() || root.pages.encounters.other_side.as_ref() == Some(&id);
@@ -839,6 +901,7 @@ fn replacement(
         }
     };
     let owner = key.clone();
+    let none = (total == 0).then(|| kit::NoMatches::new(id("search"), "creatures", &query));
     let field = kit::TextField::new(id("search"), query)
         .search()
         .name("Replacement creature")
@@ -858,10 +921,7 @@ fn replacement(
         }
     };
     let field = picker_keys(field, picker, names, true, pick, cx);
-    let mut block = kit::v_flex().gap(XS).pb(S).child(field);
-    if total == 0 {
-        block = block.child(kit::help(crate::design::no_matches("creatures")));
-    }
+    let mut block = kit::v_flex().gap(XS).pb(S).child(field).children(none);
     if packages {
         block = block.child(packages_link(id("packages"), cx));
     }

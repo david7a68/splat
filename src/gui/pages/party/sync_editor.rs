@@ -1,13 +1,13 @@
-//! The editor of one sheet's combat values, for the Party page's Sync tab and the run's
-//! Correct tab.
-use crate::gui::kit::{self, Button, Checkbox, Link, Stepper, stepper};
+//! The rows that change one sheet's combat values, for the values on the Party page and the run's
+//! Edit tab.
+use crate::gui::kit::{self, Button, Checkbox, Stepper, stepper};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
 };
-use splat_party::combat_sync::editor::{Editor, Step};
+use splat_party::combat_sync::editor::{Editor, Field, Step};
 use splat_party::combat_sync::{CombatSync, READ_ONLY, SheetAction, UNSENT_SHEET_CHANGES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,20 @@ impl Host {
         if let Some(sync) = sync {
             act(sync);
         }
+    }
+
+    fn set(self, root: &mut SplatRoot, field: &Field, to: i64) {
+        match self {
+            Host::Party(owner) => root.app.party.set_value(owner, field, to),
+            Host::Run(_) => self.with(root, |sync| sync.set(field, to)),
+        }
+    }
+
+    /// The one way to a rest's form. A rest that a close kept comes back first, so no new form
+    /// takes its place.
+    pub(super) fn open_form(self, root: &mut SplatRoot, open: impl FnOnce(&mut CombatSync)) {
+        root.app.recover_rests();
+        self.with(root, open);
     }
 
     fn id(self, part: impl std::fmt::Display) -> ElementId {
@@ -45,6 +59,19 @@ impl Host {
 
     fn check(self, part: impl std::fmt::Display, label: &'static str, on: bool) -> Checkbox {
         Checkbox::new(self.id(part), label, on)
+    }
+
+    /// A tick that is a value of the sheet.
+    fn tick(
+        self,
+        field: Field,
+        label: &'static str,
+        on: bool,
+        cx: &Context<SplatRoot>,
+    ) -> Checkbox {
+        let part = format!("{}-{}", field.key(), field.part());
+        let press = kit::clicked(cx, move |root| self.set(root, &field, (!on).into()));
+        self.check(part, label, on).on_click(press)
     }
 }
 
@@ -102,7 +129,7 @@ pub(crate) fn result(
     lines.map(IntoElement::into_any_element).collect()
 }
 
-fn state(sync: &CombatSync) -> kit::Status {
+pub(super) fn state(sync: &CombatSync) -> kit::Status {
     let c = colors();
     if let Some(progress) = sync.progress() {
         kit::Status::new(icons::BUSY, progress, c.connection.busy)
@@ -116,149 +143,60 @@ fn state(sync: &CombatSync) -> kit::Status {
     }
 }
 
+/// The run's Edit tab. Its fight holds the HP, so the rows below the HP are the sheet's.
 pub(crate) fn panel(
-    host: Host,
+    index: usize,
     sync: Option<&CombatSync>,
     name: &str,
-    party: Option<(&super::State, LastRead)>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let (party, read) = party.unzip();
+    let host = Host::Run(index);
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
     let mut column = kit::v_flex().gap(XS);
     if !sync.enabled {
-        let Some(read) = read else {
-            let help =
-                "Choose Start combat sync to read and update all linked sheets in this fight.";
-            return column.child(kit::help(help)).into_any_element();
-        };
-        let how = "Turn on Combat sync to change these values.";
-        return column.child(read.view(how)).into_any_element();
+        let help = "Choose Start combat sync to read and update all linked sheets in this fight.";
+        return column.child(kit::help(help)).into_any_element();
     }
-    let in_party = matches!(host, Host::Party(_));
-    if !in_party {
-        column = column.child(kit::status(&kit::Status::of(
+    let refresh = Button::secondary(host.id("check-now"), "Refresh sheet")
+        .density(Density::Read)
+        .blocked(sync.busy().then_some("Wait for the current request."))
+        .on_click(host.press(cx, CombatSync::check_now));
+    column = column
+        .child(kit::status(&kit::Status::of(
             &crate::encounter_run::view::sync_status(sync.state()),
-        )));
-    }
-    // On Party the header's Refresh reads this sheet too.
-    let refresh = (!in_party).then(|| {
-        Button::secondary(host.id("check-now"), "Refresh sheet")
-            .density(Density::Read)
-            .blocked(sync.busy().then_some("Wait for the current request."))
-            .on_click(host.press(cx, CombatSync::check_now))
-    });
-    column = column.child(
-        kit::h_flex()
-            .gap(S)
-            .children(refresh)
-            .child(kit::status(&state(sync)).whitespace_nowrap()),
-    );
-    if in_party {
-        column = column.child(conflicts(host, sync, name, cx));
-    }
+        )))
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(refresh)
+                .child(kit::status(&state(sync)).whitespace_nowrap()),
+        );
     let Some(editor) = sync.editor() else {
         let help = "If the first sheet read does not come, check the connection in Settings.";
-        return column
-            .child(read.map_or_else(|| kit::help(help), |read| read.view(help)))
-            .into_any_element();
+        return column.child(kit::help(help)).into_any_element();
     };
-    let read_only = kit::Status::new(icons::READ_ONLY, READ_ONLY, c.sync.read_only);
-    let read_only = (sync.read_only()).then(|| kit::status(&read_only));
-    column = column.children(read_only).children(
-        editor
-            .unread
-            .clone()
-            .map(|words| kit::Message::new(kit::Tone::Warning, words)),
-    );
-    if in_party {
-        column = column
-            .child(block_label("Hit points"))
-            .child(life(host, sync, &editor, None, window, cx));
-    }
     let form = form(host, sync, name, window, cx);
     column
+        .children(limits(sync, &editor))
         .child(block_label("Rests and recovery"))
         .child(recovery(host, sync, cx))
         .children(form)
-        .child(sections(host, sync, &editor, party, window, cx))
+        .child(sections(host, sync, &editor, window, cx))
         .into_any_element()
 }
 
-/// The values that the last read brought, where the DM cannot change them now.
-pub(crate) struct LastRead {
-    pub editor: Option<std::sync::Arc<Editor>>,
-    pub age: String,
-}
-
-impl LastRead {
-    fn view(&self, how: &str) -> Div {
-        let words = kit::help(format!("Read {}. {how}", self.age));
-        kit::v_flex().child(words).children(self.facts())
-    }
-
-    pub fn offline(&self, cx: &Context<SplatRoot>) -> AnyElement {
-        let line = kit::wrapping_row()
-            .gap_x(XS)
-            .child(kit::help(format!("Read {}.", self.age)))
-            .child(super::connect("party-sync-connect", cx).small())
-            .child(kit::help("to change these values."));
-        let column = kit::v_flex().child(line);
-        column.children(self.facts()).into_any_element()
-    }
-
-    /// A zero says nothing, except where it counts what is left.
-    fn facts(&self) -> Option<Div> {
-        let editor = self.editor.as_ref()?;
-        let fact = |label: &str, step: &Step| {
-            let note = step.note.iter().map(|note| format!(" {note}"));
-            let words = format!("{}{}", step.value, note.collect::<String>());
-            let says = step.value != 0 || step.note.is_some();
-            says.then(|| kit::fact::fact_line(label, [words]))
-        };
-        let group = |title: &str, facts: Vec<Div>| {
-            let row = kit::wrapping_row().gap_x(L);
-            let row = (!facts.is_empty()).then(|| row.children(facts));
-            row.map(|row| {
-                kit::v_flex()
-                    .child(block_label(title.to_owned()))
-                    .child(row)
-            })
-        };
-        let life = editor.life.iter();
-        let mut life: Vec<_> = life.filter_map(|step| fact(&step.label, step)).collect();
-        let inspired = editor.inspiration == Some(true);
-        life.extend(inspired.then(|| kit::fact::fact_line("Inspiration", ["Yes"])));
-        let conditions = editor.conditions.iter().flatten();
-        let conditions = conditions.filter(|(.., on)| *on).map(|(_, name, _)| {
-            let level = editor.exhaustion.as_ref().filter(|_| *name == "Exhaustion");
-            let level = level.map_or_else(String::new, |step| format!(" {}", step.value));
-            kit::body_text(format!("{name}{level}"))
-        });
-        let sections = editor.sections.iter().map(|part| {
-            // The Equipment tab has the items. Here are the ones that lose charges.
-            let charges = part.id == INVENTORY;
-            let title = if charges { "Item charges" } else { &part.title };
-            let steps = part.things.iter().flat_map(|(name, steps)| {
-                let steps = steps
-                    .iter()
-                    .filter(|step| !charges || step.field == "charges");
-                steps.map(move |step| (if charges { name } else { &step.name }, step))
-            });
-            group(
-                title,
-                steps
-                    .filter_map(|(label, step)| fact(label, step))
-                    .collect(),
-            )
-        });
-        let column = kit::v_flex().children(group("Hit points", life));
-        let column = column.children(group("Sheet conditions", conditions.collect()));
-        Some(column.children(sections.flatten()))
-    }
+/// What this sign-in or Splat cannot change on the sheet.
+pub(super) fn limits(sync: &CombatSync, editor: &Editor) -> Vec<AnyElement> {
+    let read_only = kit::Status::new(icons::READ_ONLY, READ_ONLY, colors().sync.read_only);
+    let read_only = sync.read_only().then(|| kit::status(&read_only));
+    let unread = editor.unread.clone();
+    let unread = unread.map(|words| kit::Message::new(kit::Tone::Warning, words));
+    let read_only = read_only.map(IntoElement::into_any_element).into_iter();
+    read_only
+        .chain(unread.map(IntoElement::into_any_element))
+        .collect()
 }
 
 pub(crate) const USE_SHEET: &str = "Use D&D Beyond’s value";
@@ -269,6 +207,16 @@ pub(crate) fn conflicts(
     name: &str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    conflicts_of(host, sync, name, |_| true, cx).into_any_element()
+}
+
+pub(super) fn conflicts_of(
+    host: Host,
+    sync: &CombatSync,
+    name: &str,
+    shown: impl Fn(&str) -> bool,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let c = colors();
     let in_party = matches!(host, Host::Party(_));
     let value = |label: &'static str, value: String| {
@@ -280,7 +228,8 @@ pub(crate) fn conflicts(
             .child(kit::text(Type::Strong, c.text, value))
     };
     let mut block = kit::v_flex().gap(XS);
-    for row in sync.conflict_rows() {
+    let rows = sync.conflict_rows().into_iter();
+    for row in rows.filter(|row| shown(&row.key)) {
         let title = if in_party {
             row.title.clone()
         } else {
@@ -310,7 +259,7 @@ pub(crate) fn conflicts(
                     .on_click(host.press(cx, move |sync| sync.keep_local(&kept))),
             ]));
     }
-    block.into_any_element()
+    block
 }
 
 fn block_label(words: impl Into<gpui::SharedString>) -> Div {
@@ -330,11 +279,11 @@ fn row(label: &str, width: Pixels, value: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().child(value))
 }
 
-const LABEL: Pixels = px(200.);
+pub(super) const LABEL: Pixels = px(200.);
 
 type Columns = (Pixels, Pixels);
 
-fn step_row(
+pub(super) fn step_row(
     host: Host,
     sync: &CombatSync,
     step: &Step,
@@ -342,7 +291,20 @@ fn step_row(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let changed = step.clone();
+    step_row_of(host, sync, step, (label, well), false, window, cx)
+}
+
+/// `first`: the layer that opens gives this number the keyboard.
+pub(super) fn step_row_of(
+    host: Host,
+    sync: &CombatSync,
+    step: &Step,
+    (label, well): Columns,
+    first: bool,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let changed = Field::of(step);
     let digits = stepper::digits(step.value).max(3);
     let stepper = Stepper::new(
         host.id(format!("{}-{}", step.key, step.field)),
@@ -354,14 +316,22 @@ fn step_row(
     .beside()
     .of(step.note.clone())
     .blocked(sync.edit_blocker(&step.key))
+    .focus_selected(first)
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
-        host.with(root, |sync| sync.step(&changed, *value));
+        host.set(root, &changed, *value);
     }));
+    let stepper = match host {
+        Host::Party(_) => stepper.on_escape(|window, cx| {
+            kit::menu::close_open_popup(window, cx);
+        }),
+        Host::Run(_) => stepper,
+    };
     let note = step.note.clone().map(kit::help);
     let stepper = kit::h_flex().gap(S).child(stepper).children(note);
     row(&step.label, label, stepper)
 }
 
+/// The rows under the fight's own HP.
 pub(crate) fn run_life(
     index: usize,
     sync: &CombatSync,
@@ -371,37 +341,23 @@ pub(crate) fn run_life(
 ) -> Option<Div> {
     let editor = sync.editor()?;
     let host = Host::Run(index);
-    Some(life(host, sync, &editor, Some(columns), window, cx))
-}
-
-fn life(
-    host: Host,
-    sync: &CombatSync,
-    editor: &Editor,
-    given: Option<Columns>,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let steps = editor.life.iter().filter(|step| {
-        given.is_none() || (step.key.as_str(), step.field) != ("hp", "removedHitPoints")
-    });
-    let columns = given.unwrap_or((LABEL, Pixels::ZERO));
-    let mut grid = kit::v_flex().gap(XS);
-    for step in steps {
-        grid = grid.child(step_row(host, sync, step, columns, window, cx));
-    }
+    let steps = editor.life.iter();
+    let steps = steps.filter(|step| step.label != "Current HP");
+    let steps = steps.map(|step| step_row(host, sync, step, columns, window, cx));
+    let grid = kit::v_flex().gap(XS).children(steps.collect::<Vec<_>>());
     let blocked = sync.edit_blocker("inspiration");
-    grid.children(editor.inspiration.map(|on| {
-        kit::h_flex().child(
-            host.check("inspiration", "Inspiration", on)
-                .blocked(blocked)
-                .on_click(host.press(cx, move |sync| sync.set_inspiration(!on))),
-        )
-    }))
+    Some(grid.children(editor.inspiration.map(|on| {
+        let tick = host.tick(Field::Inspiration, "Inspiration", on, cx);
+        kit::h_flex().child(tick.blocked(blocked))
+    })))
 }
 
 /// D&D Beyond applies each of these itself. Restore to life is for a character at 0 HP.
-fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui::AnyElement {
+pub(super) fn recovery(
+    host: Host,
+    sync: &CombatSync,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::AnyElement {
     let button = |part: &str, label: &'static str| {
         Button::secondary(host.id(part), label)
             .density(Density::Read)
@@ -410,8 +366,8 @@ fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui:
     let rest = |part, label, icon, long| {
         button(part, label)
             .icon(icon)
-            .on_click(host.press(cx, move |sync| {
-                sync.open_rest(long);
+            .on_click(opens(cx, move |root| {
+                host.open_form(root, |sync| sync.open_rest(long));
             }))
     };
     let mut buttons = vec![
@@ -420,14 +376,27 @@ fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui:
     ];
     if sync.at_zero_hp() {
         buttons.push(
-            button("open-restore", "Restore to life…")
-                .on_click(host.press(cx, CombatSync::open_restore)),
+            button("open-restore", "Restore to life…").on_click(opens(cx, move |root| {
+                host.open_form(root, CombatSync::open_restore);
+            })),
         );
     }
     kit::button::line(buttons).into_any_element()
 }
 
-fn form(
+/// A form takes the place of the layer that has its button.
+fn opens(
+    cx: &Context<SplatRoot>,
+    open: impl Fn(&mut SplatRoot) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let open = kit::clicked(cx, open);
+    move |event, window, cx| {
+        kit::menu::close_open_popup(window, cx);
+        open(event, window, cx);
+    }
+}
+
+pub(super) fn form(
     host: Host,
     sync: &CombatSync,
     name: &str,
@@ -545,67 +514,44 @@ fn form(
     Some(dialog.present(window, cx))
 }
 
-const COINS: &str = "section-currency";
 const INVENTORY: &str = "section-inventory";
 
-pub(super) fn personal(cx: &Context<SplatRoot>) -> Div {
-    let link = Link::new("party-personal", "Sheet coins and items").small();
-    let link = link.on_click(kit::clicked(cx, |root| {
-        let state = &mut root.pages.party;
-        state.page = super::sheet::SYNC_PAGE;
-        state.open.extend([COINS, INVENTORY].map(str::to_owned));
-        state.reveal.set(Some(COINS.to_owned()));
-    }));
-    kit::h_flex().child(link)
+pub(super) fn conditions(
+    host: Host,
+    sync: &CombatSync,
+    editor: &Editor,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<Div> {
+    let blocked = sync.edit_blocker("conditions");
+    let boxes = editor.conditions.as_ref()?.iter().map(|(id, name, on)| {
+        let tick = host.tick(Field::Condition(*id, name), name, *on, cx);
+        tick.blocked(blocked)
+    });
+    let boxes = kit::flex_row()
+        .flex_wrap()
+        .gap_x(L)
+        .gap_y(XS)
+        .children(boxes.collect::<Vec<_>>());
+    let columns = (LABEL, Pixels::ZERO);
+    let exhaustion = editor.exhaustion.as_ref();
+    let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));
+    Some(kit::v_flex().gap(XS).child(boxes).children(exhaustion))
 }
 
 fn sections(
     host: Host,
     sync: &CombatSync,
     editor: &Editor,
-    party: Option<&super::State>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let section = |part: &'static str, title: &str, cx: &mut Context<SplatRoot>| {
-        let open = party.is_some_and(|state| state.open.contains(part));
-        let section = kit::Section::new(host.id(part), title.to_owned(), open);
-        if party.is_none() {
-            return section;
-        }
-        section
-            .focus(party.is_some_and(|state| state.reveals(part)))
-            .on_toggle(kit::on_edit(cx, move |root, expanded: &bool| {
-                let open = &mut root.pages.party.open;
-                if *expanded {
-                    open.insert(part.into());
-                } else {
-                    open.remove(part);
-                }
-            }))
-    };
+    let section =
+        |part: &'static str, title: &str| kit::Section::new(host.id(part), title.to_owned(), false);
     let mut column = kit::v_flex().gap(XS).pt(S);
-    if let Some(present) = &editor.conditions {
-        let blocked = sync.edit_blocker("conditions");
-        let boxes = present.iter().map(|(id, name, on)| {
-            let (id, on) = (*id, *on);
-            host.check(format!("condition-{id}"), name, on)
-                .blocked(blocked)
-                .on_click(host.press(cx, move |sync| sync.set_condition(id, !on)))
-        });
-        let boxes = kit::flex_row()
-            .flex_wrap()
-            .gap_x(L)
-            .gap_y(XS)
-            .children(boxes);
-        let columns = (LABEL, Pixels::ZERO);
-        let exhaustion = editor.exhaustion.as_ref();
-        let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));
-        column = column.child(
-            section("section-conditions", "Sheet conditions", cx)
-                .child(boxes)
-                .children(exhaustion),
-        );
+    if let Some(conditions) = conditions(host, sync, editor, window, cx) {
+        let title = "Sheet conditions";
+        column = column.child(section("section-conditions", title).child(conditions));
     }
     for part in &editor.sections {
         let named = part.things.iter().any(|(name, _)| !name.is_empty());
@@ -625,11 +571,7 @@ fn sections(
         }
         let help = "Open Party inventory on the Party page for shared items. Manage coins in containers on D&D Beyond.";
         let help = (part.id == INVENTORY).then(|| kit::help(help));
-        column = column.child(
-            section(part.id, &part.title, cx)
-                .child(block)
-                .children(help),
-        );
+        column = column.child(section(part.id, &part.title).child(block).children(help));
     }
     column
 }

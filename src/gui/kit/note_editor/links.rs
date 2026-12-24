@@ -1,5 +1,5 @@
 //! The link picker: `[[`, `/` and Ctrl+K at the caret, and what a pick writes into the note.
-use super::choices::{LinkKey, LinkView, Mode, Rows};
+use super::choices::{FIRST_KINDS, LinkKey, LinkView, Mode, Rows};
 use super::commands::{
     Command, command_owner, commands, link_words, name_command, saved_command, starts_command,
     table_command,
@@ -16,11 +16,11 @@ use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
 use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::{
+use splat_content_ui::npc_generator::{Generated, OpenCard};
+use splat_note_editor::markdown_keys::MarkdownKey;
+use splat_note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
-use splat_content_ui::npc_generator::{Generated, OpenCard};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -134,7 +134,7 @@ impl Picker {
 pub(super) struct Links {
     pub source: Option<NoteLinks>,
     pub open: Option<Open>,
-    just_written: Option<Stamped<NoteByte>>,
+    just_written: Option<Stamped<(NoteByte, bool)>>,
     pub added: Vec<super::results::Added>,
     pub hidden_npc: Option<uuid::Uuid>,
     pub refused: Option<String>,
@@ -145,9 +145,14 @@ pub(super) struct Links {
 impl Links {
     /// The end of the link that Splat just wrote, while the caret is still there.
     pub(super) fn just_written(&self, model: &NoteModel) -> Option<usize> {
-        let end = *model.read(self.just_written.as_ref()?)?;
+        self.last_link(model).map(|(end, _)| end.get())
+    }
+
+    /// A second press at the end of an inserted block continues the same list.
+    fn last_link(&self, model: &NoteModel) -> Option<(NoteByte, bool)> {
+        let last = *model.read(self.just_written.as_ref()?)?;
         let selection = model.selection()?;
-        (selection.head == end && selection.range().is_empty()).then_some(end.get())
+        (selection.head == last.0 && selection.range().is_empty()).then_some(last)
     }
 
     fn end(&mut self) -> bool {
@@ -251,8 +256,8 @@ impl NoteState {
         Some(range.start.get()..range.end.get())
     }
 
-    fn remember_link(&mut self, end: usize) {
-        self.picker.just_written = Some(self.model.stamp(self.model.byte(end)));
+    fn remember_link(&mut self, end: usize, block: bool) {
+        self.picker.just_written = Some(self.model.stamp((self.model.byte(end), block)));
     }
 
     pub(super) fn change_npc(
@@ -270,8 +275,10 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
         if let Some(open) = &self.s.picker.open {
-            let links = links.clone();
-            open.view.update(self.cx, |view, _| view.links = links);
+            let (links, from) = (links.clone(), self.host.links.from.clone());
+            open.view.update(self.cx, |view, _| {
+                (view.links, view.from) = (links, from);
+            });
         }
         self.picker.source = Some(links);
         self.links_check();
@@ -460,6 +467,7 @@ impl Ed<'_, '_> {
         let selection = matches!(stage, Stage::Selection { .. });
         let view = LinkView {
             links: links.clone(),
+            from: self.host.links.from.clone(),
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
@@ -472,9 +480,9 @@ impl Ed<'_, '_> {
             let (words, view) = (self.model.source().to_owned(), view.clone());
             let (links, around) = (links.clone(), range.clone());
             self.cx.defer(move |cx| {
-                let near = links.near((&words[..around.start], &words[around.end..]), cx);
+                let around = (&words[..around.start], &words[around.end..]);
                 view.update(cx, |view, cx| {
-                    view.near = near;
+                    view.near = links.near(view.from.as_ref(), around, cx);
                     cx.notify();
                 });
             });
@@ -636,6 +644,15 @@ impl Ed<'_, '_> {
                     open.view.update(self.cx, |view, _| view.subject = title);
                 }
             }
+            Pick::Row(LinkKey::Make(kind)) => {
+                self.links_make(Made::Entry {
+                    kind,
+                    name: query.name.to_owned(),
+                    shown,
+                    place: None,
+                    summary: String::new(),
+                });
+            }
             Pick::Row(LinkKey::Type(kind)) => {
                 let name = open.view.read(self.cx).subject.trim().to_owned();
                 self.links_make(Made::Entry {
@@ -792,7 +809,7 @@ impl Ed<'_, '_> {
                 if let Some(card) = open.card() {
                     links.npc_action(NpcAction::Saved(card.id));
                 }
-                self.remember_link(written.range.end);
+                self.remember_link(written.range.end, false);
                 self.picker.add(file, open.heading, written);
                 self.links_close();
             }
@@ -818,7 +835,7 @@ impl Ed<'_, '_> {
         match link {
             Ok(link) => {
                 if let Some((written, _)) = self.links_replace(&link) {
-                    self.remember_link(written.range.end);
+                    self.remember_link(written.range.end, false);
                 }
                 self.links_close();
             }
@@ -858,9 +875,41 @@ impl Ed<'_, '_> {
         self.flush().then_some(self.cache).flatten()
     }
 
-    pub(super) fn insert_link(&mut self, key: &NoteKey) -> Result<(), String> {
+    pub(super) fn insert_link(
+        &mut self,
+        key: &NoteKey,
+        at_rest: impl FnOnce(&mut String, &str) -> Result<Range<usize>, String>,
+    ) -> Result<Range<usize>, String> {
         let model = &self.model;
-        let (mut place, mut shown) = (model.insert_place(), None);
+        let default = model.selection().is_none()
+            || self.picker.last_link(model).is_some_and(|(_, block)| block);
+        // A new draft may already have opened a blank line for the first item.
+        // Continue a list there only if the page would write in that same place.
+        let mut place = model.insert_place();
+        let at = place.range.start;
+        let line = (place.range.is_empty()
+            && (at == 0 || model.source()[..at].ends_with('\n') || !place.before.is_empty()))
+        .then_some(at + place.before.len());
+        if default || line.is_some() {
+            let links = self
+                .picker
+                .source
+                .as_ref()
+                .ok_or("The campaign’s notes are still loading.")?;
+            let link = links.link(key, None, LinkContext::Prose)?;
+            let mut words = model.source().to_owned();
+            let block = at_rest(&mut words, link.text());
+            if default || block.as_ref().is_ok_and(|range| Some(range.start) == line) {
+                let range = block?;
+                let made = self.dm(|model| model.insert_block(&words, range.end));
+                if !self.edited(made) || !self.flush() {
+                    return Err("The note changed. Choose the link again.".to_owned());
+                }
+                self.remember_link(range.end, true);
+                return Ok(range);
+            }
+        }
+        let mut shown = None;
         if let Some((range, label)) = chosen(model) {
             place = over(range);
             shown = Some(label);
@@ -872,9 +921,14 @@ impl Ed<'_, '_> {
         {
             place.before = " ";
         }
-        self.insert_with(place, |links, context| {
+        let range = self.insert_with(place, |links, context| {
             links.link(key, shown.as_deref(), context)
-        })
+        })?;
+        if self.picker.just_written(&self.model) != Some(range.end) {
+            self.program(|model| model.jump_to(range.end));
+            self.remember_link(range.end, false);
+        }
+        Ok(range)
     }
 
     pub(super) fn drop_entry(&mut self, entry: &crate::lookup::EntryFile, place: InsertPlace) {
@@ -892,7 +946,7 @@ impl Ed<'_, '_> {
         &mut self,
         place: InsertPlace,
         write: impl FnOnce(&NoteLinks, LinkContext) -> Result<NoteLink, String>,
-    ) -> Result<(), String> {
+    ) -> Result<Range<usize>, String> {
         let links = self.picker.source.as_ref();
         let links = links.ok_or("The campaign’s notes are still loading.")?;
         let context = self.model.link_context_for(&place.range);
@@ -900,13 +954,14 @@ impl Ed<'_, '_> {
             context.ok_or("No link can go here: it is code, a comment or the front matter.")?;
         let link = write(links, context)?;
         let written = format!("{}{}{}", place.before, link.text(), place.then);
-        let end = place.range.start + written.len();
+        let start = place.range.start + place.before.len();
+        let end = start + link.text().len();
         self.write_exact(place.range, &written, LinkEdit::Insert)
             .ok_or("The note changed as the link went in, so nothing was written.")?;
         if place.then.is_empty() {
-            self.remember_link(end);
+            self.remember_link(end, false);
         }
-        Ok(())
+        Ok(start..end)
     }
 
     pub(super) fn attach_at(&mut self, place: InsertPlace, images: Vec<NewImage>) {
@@ -1044,7 +1099,7 @@ fn links_list(
             picker.update(window, cx, |ed| ed.links_pick(pick, &words));
         });
     };
-    let types = act.clone();
+    let other = act.clone();
     let list = Hosted::new(
         id,
         name,
@@ -1058,9 +1113,17 @@ fn links_list(
     );
     match mode {
         Mode::Commands(_) => list.compact().wrap_arrows(cx),
-        Mode::Notes => list.create_alternate("Create by type…", move |_, words, window, cx| {
-            types(Pick::Row(LinkKey::ChooseType), words, window, cx);
-        }),
+        Mode::Notes => {
+            let list = FIRST_KINDS.iter().fold(list, |list, definition| {
+                let (make, kind) = (other.clone(), definition.kind());
+                list.create_kind(definition.command, move |_, words, window, cx| {
+                    make(Pick::Row(LinkKey::Make(kind.clone())), words, window, cx);
+                })
+            });
+            list.create_alternate("Create by type…", move |_, words, window, cx| {
+                other(Pick::Row(LinkKey::ChooseType), words, window, cx);
+            })
+        }
         Mode::Types | Mode::Create(_) => list.stacked(),
     }
 }
