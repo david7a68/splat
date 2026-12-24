@@ -552,6 +552,17 @@ fn the_global_keys_open_and_close_panels() {
     assert!(shell.library_search().is_empty() && shell.lookup_open());
     shell.press("escape escape");
     assert!(!shell.lookup_open());
+    // Ctrl+Tab steps the tabs of the page from a field that is in no pane with tabs.
+    shell.type_in("id:library-search", "Captain Varra");
+    let varra = shell.target_starting("Captain Varra · ");
+    shell.click_through(&[&varra, "id:library-search"]);
+    for (key, source) in [("ctrl-tab", true), ("ctrl-shift-tab", false)] {
+        shell.click("id:library-search");
+        shell.expect_focus("Search the Library");
+        assert_eq!(shell.library_source_open(), !source, "before {key}");
+        shell.press(key);
+        assert_eq!(shell.library_source_open(), source, "{key}");
+    }
     // Report a problem never replaces the words the DM copied.
     shell.click("id:library-search");
     shell.press("ctrl-,");
@@ -615,15 +626,6 @@ fn the_global_keys_open_and_close_panels() {
     assert!(keys_open(&mut shell), "Ctrl+/ shows the keys");
     shell.press("ctrl-/ f5");
     shell.expect_words("Splat reads the files again.");
-    // Ctrl+Tab steps the tabs of the page from any place on it, and a note keeps its words.
-    shell.click("World");
-    let view = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout);
-    let outline = view(&mut shell);
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("ctrl-tab");
-    assert!(view(&mut shell) != outline, "the next tab of the page");
-    shell.press("ctrl-shift-tab");
-    assert!(view(&mut shell) == outline, "and back");
     shell.click("DM screen");
     shell.press("ctrl-j");
     assert!(shell.read_app(|app| app.sessions.notes_open));

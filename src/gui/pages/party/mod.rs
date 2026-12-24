@@ -477,7 +477,7 @@ pub(crate) fn render(
         pending::pane(root, cx)
     } else if empty {
         kit::pane_step::home(add.clone(), window, cx);
-        empty_page(root, &add, connected, linked, cx)
+        empty_page(root, &add, (connected, linked), window, cx)
     } else {
         body(root, connected, room, window, cx)
     };
@@ -537,9 +537,9 @@ const NO_CHARACTERS: &str = "No characters yet";
 fn empty_page(
     root: &SplatRoot,
     add: &gpui::FocusHandle,
-    connected: bool,
-    linked: bool,
-    cx: &Context<SplatRoot>,
+    (connected, linked): (bool, bool),
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &root.app.party.reader;
     let title = if linked && reader.loading() {
@@ -549,7 +549,8 @@ fn empty_page(
     } else {
         NO_CHARACTERS
     };
-    let steps = kit::empty::steps([new_character("party-empty-add", true, add, cx)]);
+    let new = new_character("party-empty-add", true, add, cx).new_key(window, cx);
+    let steps = kit::empty::steps([new]);
     let inventory = (connected && linked).then(|| {
         Button::secondary("party-empty-inventory", "Party inventory")
             .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))

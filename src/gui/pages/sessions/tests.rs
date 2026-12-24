@@ -4339,6 +4339,11 @@ fn the_page_uses_the_window() {
         assert!(canvas.right() < note.left(), "{canvas:?} beside {note:?}");
         let more = (canvas.size.width - note.size.width).abs();
         assert!(more < px(48.), "{canvas:?} beside {note:?}");
+        shell.click("Card Mara Venn");
+        shell.press("f2");
+        let form = shell.read_app(|app| app.sessions.form.is_some());
+        assert!(!form, "F2 on a card leaves the title of the session");
+        shell.press("escape");
         shell.choose_menu("Left panel view", "Recordings");
         shell.click(&process);
         let (recording, _) = first_recording(shell);
