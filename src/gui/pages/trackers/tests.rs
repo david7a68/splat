@@ -628,6 +628,70 @@ fn change_a_tracker() {
     );
     shell.click("Undo new tracker");
     assert_eq!(fs::read_to_string(dir.join("Other.md")).unwrap(), copy);
+    // A reminder without words of its own says one time what the value reached.
+    shell.click("New tracker");
+    shell.type_text("Hunger");
+    shell.type_in("Remind me at", "2");
+    shell.press("enter");
+    for (typed, words) in [
+        ("2", "Hunger reached 2."),
+        (
+            "1",
+            "Hunger changed to 1. Hunger reached 2 is no longer due.",
+        ),
+        ("5", "Hunger changed to 5. Hunger reached 2."),
+    ] {
+        shell.click("Set value: Hunger");
+        shell.type_text(typed);
+        shell.press("enter");
+        let said = shell.read_app(|app| {
+            let act = app.trackers.acts.newest_first().next();
+            act.map(|act| act.words.clone())
+        });
+        assert_eq!(said.as_deref(), Some(words));
+    }
+    // The name can have a period, and the tracker can have a line for each name.
+    let signs = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let rows = app.trackers.due_rows.iter();
+            rows.map(|row| row.is_due()).collect::<Vec<_>>()
+        })
+    };
+    shell.click("New tracker");
+    shell.type_text("Dr. Vale");
+    shell.type_in("Remind me at", "2");
+    shell.press("enter");
+    shell.click("Set value: Dr. Vale");
+    shell.type_text("2");
+    shell.press("enter");
+    let due = [
+        "Send a guard is due",
+        "Hunger reached 2",
+        "Dr. Vale reached 2",
+    ];
+    assert_eq!(signs(&mut shell), due);
+    let made = fs::read_to_string(dir.join("Other.md")).unwrap();
+    let name = made.lines().find(|line| line.ends_with("name: Hunger"));
+    let name = name.unwrap();
+    let per = name.replace("name: Hunger", "per: [Harpers]");
+    let lines = made.replace(name, &format!("{name}\n{per}"));
+    fs::write(dir.join("Other.md"), lines).unwrap();
+    shell.update_app(|app| app.read_files_again());
+    shell.click("Set value: Hunger · Harpers");
+    shell.type_text("2");
+    shell.press("enter");
+    assert!(signs(&mut shell).contains(&"Hunger for Harpers reached 2".to_owned()));
+    // Trackers over Lookup: the search fields stand in one place, and one button leads back.
+    shell.press("ctrl-t ctrl-k");
+    shell.type_text("wolf");
+    let lookup = shell.expect_bounds("Search everything", "the search of Lookup");
+    shell.press("ctrl-t");
+    let trackers = shell.expect_bounds("Find a tracker", "the search of Trackers");
+    assert_eq!(trackers.top(), lookup.top());
+    shell.expect_no_target("Back", "`Lookup` leads there");
+    shell.capture("tracker-changes__over-lookup__1200x800");
+    shell.click("id:trackers-lookup");
+    shell.expect_focus("Search everything");
 }
 
 /// Each tracker press has its own Undo.

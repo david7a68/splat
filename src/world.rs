@@ -1121,7 +1121,7 @@ fn typed_text(
         ));
     };
     let stamp = crate::hermetic::local_stamp();
-    let mut filled = fill_world(template.body?, name, &stamp);
+    let mut filled = fill_world(template.body?, name, &campaign.name, &stamp);
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
     let titled = body

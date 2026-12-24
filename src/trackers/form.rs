@@ -2,9 +2,9 @@
 #[path = "form/note.rs"]
 mod note;
 
-use super::view::reminder;
 use super::{
-    Amount, Definition, Does, RuleSource, Rules, Start, validate_day_mark, validate_definition,
+    Amount, Definition, Does, RuleSource, Rules, Start, reminder, validate_day_mark,
+    validate_definition,
 };
 use crate::{Splat, design, hermetic, library};
 use note::{Members, Piece};

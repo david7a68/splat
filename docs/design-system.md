@@ -2061,8 +2061,8 @@ or discards it, also through a restart ([Keeping a draft](#keeping-a-draft)). Wh
 one row names it with `Show`. Name and places scroll above Save, reroll and Discard.
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
-held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go to the search with its words
-selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
+held, or closes the panel when Ctrl+T opened it. Its search field stands where the search of Lookup stands.
+Ctrl+K and `Lookup` always go to the search with its words selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
 Close closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in a note](#links-in-a-note)).
 Ctrl+T restores the last tracker control and scroll position. When a notice is due, clear the search
 and start at the top. Focus the search when the last control is gone or outside that view, and the setup action when no
@@ -2130,7 +2130,8 @@ below the list. The room ends as the DM scrolls, searches or presses Ctrl+T.
 
 Ctrl+Z takes back one tracker press. Ctrl+Shift+Z restores the same entries, rolls and result.
 An event made with `Add to Timeline` has its own Undo. Taking back the press leaves that event in place.
-An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo. It
+An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo.
+A reminder without words of its own is one sentence: `Hunger reached 2.` It
 offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
 event is there. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
 the DM saw it, and says so (`Nothing was recorded for <action>.`). A failed save records nothing and nothing
@@ -4034,8 +4035,8 @@ stay with the editor.
 else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 for a name, shows the file's path, and starts with the title line only. A template shows its fields as
-written, and **Insert field** puts one at the caret: `{{title}}`, `{{date}}` and `{{time}}`. Only sessions also
-fill `{{number}}` and `{{campaign}}`. The template of a World type, also one that the DM named, does not offer them. A template that cannot be read names its file and offers **Try again**; it still takes the place
+written, and **Insert field** puts one at the caret: `{{title}}`, `{{date}}`, `{{time}}` and `{{campaign}}`. Only
+sessions also fill `{{number}}`. The template of a World type, also one that the DM named, does not offer it. A template that cannot be read names its file and offers **Try again**; it still takes the place
 of its built-in.
 
 ### Links in a note

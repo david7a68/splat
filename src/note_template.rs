@@ -215,7 +215,7 @@ fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<S
 }
 
 /// Adapt only the default heading at the start of the body, before filling any names.
-pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
+pub fn fill_world(mut template: String, title: &str, campaign: &str, stamp: &str) -> String {
     let body = crate::session_notes::split_note(&template)
         .map_or(template.as_str(), |(_, body)| body)
         .trim_start_matches(['\r', '\n']);
@@ -223,7 +223,10 @@ pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
         let start = template.len() - body.len();
         template.replace_range(start..start + SESSION_TITLE.len(), WORLD_TITLE);
     }
-    fill(&template, &Values::now(title, stamp))
+    let own = [("campaign", campaign.to_owned())];
+    let own = &own;
+    let now = Values::now(title, stamp);
+    fill(&template, &Values { own, ..now })
 }
 
 pub fn fill(template: &str, values: &Values<'_>) -> String {

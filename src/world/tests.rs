@@ -2563,6 +2563,15 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let plain = create_made(&campaign, "Watch notes", &WorldType::NONE, "").unwrap();
     assert_eq!(plain.id, note_id("Notes/Watch notes.md"));
     assert_eq!(desk.read(&plain.relative), "# Watch notes\n");
+    // A template of a type fills in the campaign too. A word that Splat does not know stays.
+    desk.put(
+        "Sessions/Templates/Organization.md",
+        "{{campaign}}, {{tale}}\n",
+    );
+    let guild = create_made(&campaign, "Ash Hand", &WorldType::ORGANIZATION, "").unwrap();
+    let filled = format!("# Ash Hand\n\n{}, {{{{tale}}}}\n", campaign.name);
+    let text = desk.read(&guild.relative);
+    assert!(text.ends_with(&filled), "{text}");
     desk.load();
     let index = desk.index.clone();
     for bad in [

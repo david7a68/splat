@@ -205,25 +205,21 @@ fn insert_field(
     handle: &kit::NoteHandle,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let fields: &[(&'static str, &'static str)] = match world {
-        true => &[
-            ("Title", "{{title}}"),
-            ("Date", "{{date}}"),
-            ("Time", "{{time}}"),
-        ],
-        false => &[
-            ("Title", "{{title}}"),
-            ("Number", "{{number}}"),
-            ("Date", "{{date}}"),
-            ("Time", "{{time}}"),
-            ("Campaign", "{{campaign}}"),
-        ],
-    };
+    let fields = [
+        ("Title", "{{title}}"),
+        ("Number", "{{number}}"),
+        ("Date", "{{date}}"),
+        ("Time", "{{time}}"),
+        ("Campaign", "{{campaign}}"),
+    ];
+    let fields = fields
+        .into_iter()
+        .filter(|field| !world || field.0 != "Number");
     let button = kit::Button::quiet("template-field", "Insert field").icon(icons::ADD);
     let menu = kit::MenuButton::new("template-field-menu", button);
-    fields.iter().fold(menu, |menu, (label, words)| {
+    fields.fold(menu, |menu, (label, words)| {
         let (path, handle) = (path.clone(), handle.clone());
-        let item = kit::MenuItem::new(*label);
+        let item = kit::MenuItem::new(label);
         menu.item(item.on_click(cx.listener(move |root, _, window, cx| {
             let draft = root.app.sessions.editor_draft(true);
             let Some(now) = draft.filter(|draft| *draft.path == *path) else {

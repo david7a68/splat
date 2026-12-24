@@ -1,7 +1,7 @@
 //! The words of the trackers: results, refusals, the Due rows and the quick actions.
 use super::{
     ActionRef, Amount, Change, ChangeLookup, Definition, Effect, Notice, Rules, Says, State, head,
-    mark_of, notice_name, place_name, roll_range, short_name,
+    mark_of, notice_name, place_name, plain_reminder, reminder, roll_range, short_name,
 };
 use crate::design::{parse_signed, signed};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
@@ -165,7 +165,13 @@ pub(super) fn result_words(
         };
         let (key, line) = (change.tracker.as_str(), change.instance.as_deref());
         let effect = state.effects.get(&entry.id);
-        if let Some(Effect { value: after, .. }) = effect {
+        // A mark without words of its own says the value, so one sentence is enough.
+        let plain = |at: &&i64| plain_reminder(rules, key, line, **at).is_some();
+        let all = effect.iter().flat_map(|did| &did.raised);
+        let (reached, worded): (Vec<_>, Vec<_>) = all.partition(plain);
+        if let Some(Effect { value: after, .. }) = effect
+            && !reached.contains(&after)
+        {
             let name = rules.def(key).map_or(key, |def| def.name.as_str());
             let line = line.map_or(String::new(), |line| format!(" for {line}"));
             words.push(format!("{name}{line} changed to {after}."));
@@ -177,7 +183,8 @@ pub(super) fn result_words(
             });
         }
         let named = |at: &i64| (short_name(rules, key, line, *at), *at);
-        raised.extend(effect.iter().flat_map(|did| &did.raised).map(named));
+        words.extend(reached.into_iter().map(|at| format!("{}.", named(at).0)));
+        raised.extend(worded.into_iter().map(named));
         lowered.extend(effect.iter().flat_map(|did| &did.lowered).map(named));
     }
     let [raised, lowered] = [raised, lowered].map(told_apart);
@@ -307,6 +314,14 @@ pub struct DueRoll {
     pub left: usize,
 }
 
+impl DueRow {
+    /// The notice as one sentence. A reminder without words of its own is one already.
+    pub fn is_due(&self) -> String {
+        let due = || format!("{} is due", self.short);
+        self.plain.clone().unwrap_or_else(due)
+    }
+}
+
 impl DueRoll {
     pub(super) fn number(&self, typed: &str) -> Option<i64> {
         let (low, high) = self.range;
@@ -331,6 +346,8 @@ pub struct DueRow {
     pub other_results: Vec<String>,
     pub checks: Vec<(String, Tick)>,
     pub short: String,
+    /// The whole notice, for a mark without words of its own.
+    plain: Option<String>,
     pub finish: String,
     pub dismiss_series: Option<String>,
 }
@@ -354,10 +371,6 @@ pub(super) fn due_rows(rules: &Rules, state: &State) -> Vec<DueRow> {
         }
     }
     rows
-}
-
-pub fn reminder(name: &str, at: i64) -> String {
-    format!("{name} reached {at}.")
 }
 
 fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
@@ -419,6 +432,7 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
         other_results,
         checks: checks.zip(ticks(notice, mark)).collect(),
         short: notice.name(rules),
+        plain: None,
         finish: "Done".into(),
         dismiss_series: None,
         notice: notice.clone(),
@@ -436,7 +450,10 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
     } else if let NoticeRef::Value { at, .. } = &notice.id {
         let name = place_name(rules, &notice.key, notice.instance.as_deref());
         let cause = reminder(&name, *at);
-        if row.words != cause {
+        row.plain = plain_reminder(rules, &notice.key, notice.instance.as_deref(), *at);
+        if row.plain.is_some() {
+            row.words = cause;
+        } else if row.words != cause {
             row.words = format!("{cause} {}", row.words);
         }
     }

@@ -122,8 +122,8 @@ there is one. If the body starts with the default session heading
 `# Session {{number}}: {{title}}`, World uses `# {{title}}` there. The template
 file stays unchanged. Splat fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:<format>}}`
 and `{{time:<format>}}` with Obsidian's format words, such as
-`{{date:dddd, MMMM Do YYYY}}`. A session template also gets `{{number}}` and
-`{{campaign}}`. Splat leaves any other `{{…}}` as written. A template's own
+`{{date:dddd, MMMM Do YYYY}}`, and `{{campaign}}` with the name of the campaign.
+A session template also gets `{{number}}`. Splat leaves any other `{{…}}` as written. A template's own
 properties stay, and Splat adds its fields to them. A template that holds a
 note's identity (a copy of a Splat note, with `splat_id`, `splat_kind` and the
 like) makes no note: Splat names the template and those properties.

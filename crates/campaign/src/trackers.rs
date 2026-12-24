@@ -833,7 +833,30 @@ pub fn mark_of<'a>(rules: &'a Rules, notice: &Notice) -> Option<Says<'a>> {
     }
 }
 
+/// The words of a mark that the DM gave none.
+pub fn reminder(name: &str, at: i64) -> String {
+    format!("{name} reached {at}.")
+}
+
+/// The notice of a mark without words of its own, as one sentence without its period.
+pub fn plain_reminder(
+    rules: &Rules,
+    tracker: &str,
+    instance: Option<&str>,
+    at: i64,
+) -> Option<String> {
+    let def = rules.def(tracker)?;
+    let plain = reminder(&def.name, at);
+    let mut marks = def.marks.iter();
+    marks.find(|mark| mark.at == at && mark.say == plain)?;
+    let line = instance.map_or(String::new(), |line| format!(" for {line}"));
+    Some(format!("{}{line} reached {at}", def.name))
+}
+
 pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64) -> String {
+    if let Some(words) = plain_reminder(rules, tracker, instance, at) {
+        return words;
+    }
     let mut marks = rules.def(tracker).into_iter().flat_map(|def| &def.marks);
     let mark = marks.find(|mark| mark.at == at);
     let first = mark.map_or("Notice", |mark| first_sentence(&mark.say));
