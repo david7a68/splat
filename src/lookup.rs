@@ -1182,11 +1182,22 @@ impl ContentIndex {
     }
 
     pub(crate) fn world_value_target(&self, value: &Value) -> Option<usize> {
+        self.world_target_among(value, |_| true)
+    }
+
+    /// Where the value of a World field leads once the note at `gone` is not there.
+    pub(crate) fn world_value_target_without(&self, value: &Value, gone: usize) -> Option<usize> {
+        self.world_target_among(value, |at| at != gone)
+    }
+
+    fn world_target_among(&self, value: &Value, there: impl Fn(usize) -> bool) -> Option<usize> {
         let named = |name: &str| {
             let item = |at: usize| (at, &self.items[at].entry, self.items[at].is_private());
-            self.named_items(name).map(item).collect()
+            let found = self.named_items(name).filter(|&at| there(at));
+            found.map(item).collect()
         };
-        world_link(value, |to| self.position_of(to), named)
+        let exact = |to: &Reference| self.position_of(to).filter(|&at| there(at));
+        world_link(value, exact, named)
     }
 
     /// Whether the value of a World field leads to a new note with this file and name, once it is there.
@@ -1583,8 +1594,14 @@ impl ContentIndex {
     }
 
     pub fn place_named(&self, lower: &str) -> Option<&Entry> {
+        self.place_named_without(lower, None)
+    }
+
+    /// The same once the note at `gone` is not there.
+    pub(crate) fn place_named_without(&self, lower: &str, gone: Option<usize>) -> Option<&Entry> {
         let mut found = self
             .named_items(lower)
+            .filter(|&at| Some(at) != gone)
             .filter_map(|at| self.location(at))
             .filter(|entry| Self::location_names(entry).any(|name| name.to_lowercase() == lower));
         let entry = found.next()?;

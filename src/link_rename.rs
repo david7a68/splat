@@ -2,8 +2,8 @@
 //! a file that changed or cannot be written is kept and named.
 use crate::file_act::{self, WriteUndo};
 use splat::content::{
-    links::{Edit, Inside, LinkText, with_edits},
-    uses::link_spans,
+    links::{Edit, Inside, LinkText, NOTE_LINK, RelativePath, with_edits},
+    uses::{link_spans, map_link_words},
 };
 use std::{
     borrow::Cow,
@@ -102,20 +102,19 @@ type NewDestination<'a> = &'a dyn Fn(&str, &str, bool) -> Follows;
 pub enum Shows<'a> {
     /// Its own words.
     Same,
-    /// Its own words, or the new name when they are the old name.
-    Name { old: &'a str, new: &'a str },
+    /// Its own words, or the new name when they are the old name. In a file of `own`, only the
+    /// words that a rename wrote.
+    Name {
+        old: &'a str,
+        new: &'a str,
+        own: &'a OwnWords,
+    },
     /// The link becomes its words.
     Text,
 }
 
-impl<'a> Shows<'a> {
-    fn label(self, label: &str) -> Option<&'a str> {
-        match self {
-            Self::Name { old, new } if label.trim() == old && old != new => Some(new),
-            _ => None,
-        }
-    }
-}
+/// By file: for each link that shows the name of the note, whether a rename wrote those words.
+pub type OwnWords = BTreeMap<String, Vec<bool>>;
 
 #[derive(Clone, Copy)]
 pub struct Renames<'a> {
@@ -139,13 +138,15 @@ impl To {
     /// The file that this link names, with its folder when it has one. The heading, the coding of
     /// a destination and `.md` are not a part of it.
     pub(crate) fn file(&self) -> Option<String> {
-        match self {
-            Self::Markdown(to, _) => Some(splat::content::links::RelativePath::of(to)?.path),
-            Self::Name(_, name) | Self::Card(name) => {
-                let name = name.split('#').next().unwrap_or(name).trim();
-                Some(crate::world::files::path_and_stem(name).0.to_owned())
-            }
-        }
+        let name = match self {
+            Self::Markdown(to, _) => match to.strip_prefix(NOTE_LINK) {
+                Some(name) => name,
+                None => return Some(RelativePath::of(to)?.path),
+            },
+            Self::Name(_, name) | Self::Card(name) => name,
+        };
+        let name = name.split('#').next().unwrap_or(name).trim();
+        Some(crate::world::files::path_and_stem(name).0.to_owned())
     }
 }
 
@@ -156,10 +157,32 @@ pub(crate) struct Seen {
     pub new: Option<String>,
 }
 
+/// A link of the note whose words are its new name.
+#[derive(Debug)]
+struct Shown {
+    /// The words of its line around it.
+    around: String,
+    /// They were the old name, and the rename changed them.
+    own: bool,
+}
+
+impl Shown {
+    fn new(own: bool, words: &str, at: &Range<usize>) -> Self {
+        let start = words[..at.start].rfind('\n').map_or(0, |line| line + 1);
+        let end = words[at.end..].find('\n');
+        let end = end.map_or(words.len(), |line| at.end + line);
+        // Another rename can change the other links of the line.
+        let part = |at: Range<usize>| map_link_words(&words[at], |_| "");
+        let around = format!("{}\n{}", part(start..at.start), part(at.end..end));
+        Self { around, own }
+    }
+}
+
 /// Each link that a rename read in one file, and why some of them stay.
 #[derive(Default)]
 pub(crate) struct Asked {
     links: Vec<Seen>,
+    shown: Vec<Shown>,
     pub stays: Vec<String>,
 }
 
@@ -174,6 +197,55 @@ impl Asked {
             new: new.clone(),
         });
         new
+    }
+
+    /// The new words of a link that changes. `label`: its own words, at `at` in `words`.
+    fn label<'a>(
+        &mut self,
+        shows: Shows<'a>,
+        path: &str,
+        label: &str,
+        (words, at): (&str, &Range<usize>),
+    ) -> Option<&'a str> {
+        let Shows::Name { old, new, own } = shows else {
+            return None;
+        };
+        let label = label.trim();
+        if old == new || label != old && label != new {
+            return None;
+        }
+        let own = own.get(path).is_none_or(|own| {
+            let turn = self.shown.iter().filter(|shown| shown.own).count();
+            own.get(turn) == Some(&true)
+        });
+        self.shown.push(Shown::new(label == old, words, at));
+        (label == old && own).then_some(new)
+    }
+
+    /// For each link in `now` that shows the name that this rename wrote, whether the rename wrote
+    /// it there. A line that is not the same now has the DM's words.
+    fn own_words(&self, now: &Self) -> Vec<bool> {
+        let now: Vec<_> = now.shown.iter().filter(|shown| shown.own).collect();
+        if self.shown.iter().all(|shown| shown.own) && now.len() <= self.shown.len() {
+            return vec![true; now.len()];
+        }
+        let mut was = BTreeMap::<&str, Vec<bool>>::new();
+        for shown in &self.shown {
+            was.entry(&shown.around).or_default().push(shown.own);
+        }
+        let mut is = BTreeMap::<&str, usize>::new();
+        for shown in &now {
+            *is.entry(&shown.around).or_default() += 1;
+        }
+        let mut turns = BTreeMap::<&str, usize>::new();
+        let own = now.iter().map(|shown| {
+            let around = shown.around.as_str();
+            let turn = turns.entry(around).or_default();
+            *turn += 1;
+            let was = was.get(around).filter(|was| was.len() == is[around]);
+            was.is_some_and(|was| was[*turn - 1])
+        });
+        own.collect()
     }
 }
 
@@ -204,9 +276,14 @@ impl Renames<'_> {
         let mut edits = link_edits(
             words,
             &marks.without_links(),
-            self.shows,
+            matches!(self.shows, Shows::Text),
             &|_| false,
-            |name| asked.link(To::Name(None, name.to_owned()), (self.link)(place, name)),
+            |name, label, at| {
+                let new = asked.link(To::Name(None, name.to_owned()), (self.link)(place, name))?;
+                let label =
+                    label.and_then(|label| asked.label(self.shows, path, label, (words, at)));
+                Some((new, label.map(str::to_owned)))
+            },
         );
         let Some(markdown) = self.markdown else {
             return edits;
@@ -228,7 +305,9 @@ impl Renames<'_> {
                 let name = if label.is_empty() { name } else { "" };
                 edits.push((link.at.start..link.label.start, name.to_owned()));
                 edits.push((link.label.end..link.at.end, String::new()));
-            } else if let Some(name) = self.shows.label(label).filter(|_| !link.label_is_key) {
+            } else if !link.label_is_key
+                && let Some(name) = asked.label(self.shows, path, label, (words, &link.at))
+            {
                 edits.push((link.label, name.to_owned()));
             }
         }
@@ -252,11 +331,19 @@ impl Renames<'_> {
                 let doubled = |at| values.iter().any(|value| value.contains(&(start + at)));
                 let mut marks = Marks::default();
                 marks.read(line, line.len() - line.trim_start().len()..line.len());
-                let found =
-                    link_edits(line, &marks.without_links(), self.shows, &doubled, |name| {
+                let found = link_edits(
+                    line,
+                    &marks.without_links(),
+                    matches!(self.shows, Shows::Text),
+                    &doubled,
+                    |name, label, at| {
                         let to = To::Name(key.map(str::to_owned), name.to_owned());
-                        asked.link(to, (self.link)(Place { path, key }, name))
-                    });
+                        let new = asked.link(to, (self.link)(Place { path, key }, name))?;
+                        let label = label
+                            .and_then(|label| asked.label(self.shows, path, label, (line, at)));
+                        Some((new, label.map(str::to_owned)))
+                    },
+                );
                 let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
                 edits.extend(found.into_iter().map(moved));
             }
@@ -374,15 +461,17 @@ impl Marks {
     }
 }
 
-/// The edits that give each `[[link]]` outside `skip` another name, or make it the text that it
-/// shows. The rest of a link stays with another name, and so does `\[[text]]`. `doubled`: whether the
-/// words at this place have two apostrophes for one, as in a `'…'` value of the properties.
+/// The edits that give each `[[link]]` outside `skip` another name, or with `as_text` make it the
+/// text that it shows. The rest of a link stays with another name, and so does `\[[text]]`.
+/// `doubled`: whether the words at this place have two apostrophes for one, as in a `'…'` value of
+/// the properties. `new_name` gets the name, the words after `|` and the place of the link, and gives
+/// the new name and the new words.
 fn link_edits(
     words: &str,
     skip: &[Range<usize>],
-    shows: Shows<'_>,
+    as_text: bool,
     doubled: &dyn Fn(usize) -> bool,
-    mut new_name: impl FnMut(&str) -> Option<String>,
+    mut new_name: impl FnMut(&str, Option<&str>, &Range<usize>) -> Option<(String, Option<String>)>,
 ) -> Vec<Edit> {
     let escaped = |at: usize| {
         let before = words[..at].bytes().rev();
@@ -415,10 +504,11 @@ fn link_edits(
                     true => words.replace('\'', "''"),
                     false => words.to_owned(),
                 };
-                let Some(new) = new_name(&read(name)) else {
+                let shown = label.map(read);
+                let Some((new, new_label)) = new_name(&read(name), shown.as_deref(), &link) else {
                     continue;
                 };
-                if matches!(shows, Shows::Text) {
+                if as_text {
                     let embed = words[..link.start].ends_with('!');
                     let shown = label.map(str::trim).filter(|label| !label.is_empty());
                     let shown = shown.map_or_else(|| written(&new), str::to_owned);
@@ -427,10 +517,10 @@ fn link_edits(
                 }
                 edits.push((at..at + name.len(), written(&new)));
                 if let Some(label) = label
-                    && let Some(new) = shows.label(&read(label))
+                    && let Some(new) = new_label
                 {
                     let end = link.end - 2;
-                    edits.push((end - label.len()..end, written(new)));
+                    edits.push((end - label.len()..end, written(&new)));
                 }
             }
             start += line.len();
@@ -523,10 +613,11 @@ pub(crate) fn names_as_read(front: &str) -> Cow<'_, str> {
 /// The words with another name in each `[[link]]` that `new_name` changes, and how many it changed.
 pub fn rename_links_with(
     words: &str,
-    new_name: impl FnMut(&str) -> Option<String>,
+    mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
     let skip = Marks::of(words).without_links();
-    let edits = link_edits(words, &skip, Shows::Same, &|_| false, new_name);
+    let new = |name: &str, _: Option<&str>, _: &Range<usize>| Some((new_name(name)?, None));
+    let edits = link_edits(words, &skip, false, &|_| false, new);
     (with_edits(words, &edits), edits.len())
 }
 
@@ -545,7 +636,7 @@ pub(crate) fn encoded(name: &str, angled: bool) -> String {
 pub struct PlannedEdits {
     changes: Vec<(Linking, String)>,
     /// The links that the plan read in each file, also in one that gets no edit.
-    seen: BTreeMap<String, Vec<Seen>>,
+    seen: BTreeMap<String, Asked>,
     /// Why each of these files stays, or a part of it. The result names a file one time.
     kept: BTreeMap<String, String>,
     /// The files that have the name of a note that goes, and no link that must change.
@@ -557,6 +648,10 @@ impl PlannedEdits {
     pub(crate) fn stays(&self) -> Option<(&str, &str)> {
         let (path, reason) = self.kept.first_key_value()?;
         Some((path, reason))
+    }
+
+    pub(crate) fn changes(&self) -> impl Iterator<Item = (&Linking, &str)> {
+        self.changes.iter().map(|(file, after)| (file, &**after))
     }
 
     pub(crate) fn into_changes(self) -> Vec<(Linking, String)> {
@@ -584,13 +679,13 @@ impl PlannedEdits {
         root: &Path,
         path: String,
         edit: Result<Option<(String, String)>, String>,
-        asked: Asked,
+        mut asked: Asked,
     ) {
         let why = edit.as_ref().err().cloned();
-        for reason in why.into_iter().chain(asked.stays) {
+        for reason in why.into_iter().chain(asked.stays.drain(..)) {
             self.keep(&path, reason);
         }
-        self.seen.insert(path.clone(), asked.links);
+        self.seen.insert(path.clone(), asked);
         if let Ok(Some((text, after))) = edit {
             let root = root.to_owned();
             self.changes.push((Linking { root, path, text }, after));
@@ -683,7 +778,7 @@ pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
         for (at, _) in Marks::of(words).destinations.into_values() {
             let destination = &words[at];
             if destination.contains('%')
-                && let Some(link) = splat::content::links::RelativePath::of(destination)
+                && let Some(link) = RelativePath::of(destination)
             {
                 add(&link.path.to_lowercase());
             }
@@ -718,7 +813,7 @@ struct Written {
     root: PathBuf,
     path: String,
     undo: WriteUndo,
-    links: Vec<Seen>,
+    links: Asked,
 }
 
 /// What the Undo of a rename does with one file that the rename wrote.
@@ -755,7 +850,7 @@ impl Written {
             };
         let words = splat_content::normalise_line_endings;
         let (mut changed, mut stayed) = (Vec::new(), Vec::new());
-        for link in &self.links {
+        for link in &self.links.links {
             if link.new.is_some() {
                 &mut changed
             } else {
@@ -837,6 +932,16 @@ impl LinkEdits {
         self.written.iter().map(|file| file.path.as_str())
     }
 
+    /// The words that a rename to the old name must leave, when `back` is that rename and would
+    /// change words that this one did not write.
+    pub(crate) fn own_words(&self, back: &PlannedEdits) -> OwnWords {
+        let files = self.written.iter().filter_map(|file| {
+            let own = file.links.own_words(back.seen.get(&file.path)?);
+            own.contains(&false).then(|| (file.path.clone(), own))
+        });
+        files.collect()
+    }
+
     /// The edits of the Undo. `back` holds the edits of a rename to the old name. `stays` is the
     /// reason of each file with a link that keeps the new name: this act did not write the file, or
     /// the link does not lead to the note now.
@@ -861,7 +966,7 @@ impl LinkEdits {
         for file in &self.written {
             let edit = edits.remove(&file.path);
             let now = seen.get(&file.path);
-            let left = now.is_some_and(|now| file.leaves(now, links));
+            let left = now.is_some_and(|now| file.leaves(&now.links, links));
             let left = left.then_some(stays);
             match file.back(edit.is_some(), left, links) {
                 Back::Exact(text) => {
@@ -1001,6 +1106,11 @@ mod tests {
                 "`[[Old]]` \\[[Old]] <!-- [[Old]] -->",
                 "`[[Old]]` \\[[Old]] <!-- Old -->",
             ),
+            // No `]]` ends the first link, so its words are text.
+            (
+                "[[Old#Log] has the key. Ask [[New]] or [[Old|the inn [[Old]].",
+                "[[Old#Log] has the key. Ask [[New]] or [[Old|the inn Old.",
+            ),
             (
                 "---\na: '[[Old|Ann''s]]'\nb: ['By [[Old]]']\n---\n[[Old]]",
                 "---\na: 'Ann''s'\nb: ['By Old']\n---\nOld",
@@ -1019,6 +1129,7 @@ mod tests {
             shows: Shows::Name {
                 old: "Old",
                 new: "Lee's",
+                own: &OwnWords::new(),
             },
         };
         for (before, after) in [

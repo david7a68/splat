@@ -4,14 +4,14 @@ use super::{file_fault::read_note, *};
 use crate::{
     design::Acts,
     link_rename::{
-        self, Asked, Follows, Kept, LinkEdits, LinkReport, Linking, Place, PlannedEdits, Renames,
-        Returns, Seen, Shows, To,
+        self, Asked, Follows, Kept, LinkEdits, LinkReport, Linking, OwnWords, Place, PlannedEdits,
+        Renames, Returns, Seen, Shows, To,
     },
     lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
 };
 use splat::content::{
     Requirements,
-    links::{LinkText, RelativePath, same_name},
+    links::{LinkText, NOTE_LINK, RelativePath, same_name},
     uses::{self, UseTarget},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -913,8 +913,15 @@ impl Moved {
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;
         let target = Target::of(&index.items[at].entry, index);
-        let links = NoteLinks::moves(index, at, &self.from, &self.name);
+        let mut links = NoteLinks::moves(index, at, &self.from, &self.name);
         let (_, mut back) = plan_links(campaign, &links, false)?;
+        let own = self.links.own_words(&back);
+        if !own.is_empty()
+            && let Some(moves) = &mut links.moves
+        {
+            moves.own = own;
+            (_, back) = plan_links(campaign, &links, false)?;
+        }
         back.done(&self.from);
         let writes: Vec<_> = self.links.paths().collect();
         target.settled(texts, index, campaign.id, &writes)?;
@@ -995,10 +1002,11 @@ fn plan_links(
     let renames = Renames {
         link: &link,
         markdown: Some(&markdown),
-        shows: match new_name {
-            Some(new) => Shows::Name {
+        shows: match moves {
+            Some(moves) => Shows::Name {
                 old: &entry.name,
-                new,
+                new: moves.name,
+                own: &moves.own,
             },
             None => Shows::Text,
         },
@@ -1096,7 +1104,19 @@ fn plan_links(
         text: before.clone(),
     }));
     edits.plan(linking, renames);
-    plan_timeline(campaign, &sessions, renames, &mut edits);
+    if moves.is_none() {
+        let other = |(file, after): (&Linking, &str)| {
+            Some((
+                file.path.clone(),
+                links.names_another(&file.path, &file.text, after)?,
+            ))
+        };
+        let others: Vec<_> = edits.changes().filter_map(other).collect();
+        for (path, why) in others {
+            edits.keep(&path, why);
+        }
+    }
+    plan_timeline(campaign, &sessions, links, renames, &mut edits);
     if placed {
         let book = indexed_path(&campaign.path, &book);
         match new_name {
@@ -1203,6 +1223,7 @@ fn outside_notes(
 fn plan_timeline(
     campaign: &Campaign,
     sessions: &Path,
+    links: &NoteLinks<'_>,
     renames: Renames<'_>,
     edits: &mut PlannedEdits,
 ) {
@@ -1222,11 +1243,15 @@ fn plan_timeline(
         let unread =
             "Splat could not read it after the change, so its links stay. Change them in Obsidian.";
         let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
-        if after.is_some() || day_stays {
-            timeline::parse(&before)?;
-        }
-        if after.as_ref().is_some_and(|after| timeline::parse(after).is_err()) {
-            return Err(unread.into());
+        let events = match after.is_some() || day_stays {
+            true => timeline::parse(&before)?,
+            false => Vec::new(),
+        };
+        if let Some(after) = &after {
+            let then = timeline::parse(after).map_err(|_| unread)?;
+            if let Some(why) = links.places_another(&events, &then) {
+                return Err(why);
+            }
         }
         if day_stays {
             asked.stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
@@ -1250,6 +1275,7 @@ struct Moves<'a> {
     to: &'a str,
     /// The name of the note after the move.
     name: &'a str,
+    own: OwnWords,
 }
 
 impl Returns for NoteLinks<'_> {
@@ -1303,8 +1329,14 @@ impl Returns for NoteLinks<'_> {
 impl<'a> NoteLinks<'a> {
     fn moves(now: &'a ContentIndex, at: usize, to: &'a str, name: &'a str) -> Self {
         let then = now.after_move(at, to, name);
+        let own = OwnWords::new();
         Self {
-            moves: Some(Moves { then, to, name }),
+            moves: Some(Moves {
+                then,
+                to,
+                name,
+                own,
+            }),
             ..Self::goes(now, at)
         }
     }
@@ -1417,7 +1449,51 @@ impl<'a> NoteLinks<'a> {
         }
     }
 
+    /// Why a file with links to the note cannot have their words as text: a World field finds a
+    /// note by its name, and with the note gone the words name another one.
+    fn names_another(&self, path: &str, before: &str, after: &str) -> Option<String> {
+        let [before, after] = [before, after].map(|words| Entry::parse(path, words).ok());
+        let (before, after) = (before?, after?);
+        let values = |entry: &Entry| {
+            let world = entry.fields.get("splat_world");
+            let values = world.into_iter().flat_map(uses::world_references);
+            values.cloned().collect::<Vec<_>>()
+        };
+        let (before, after) = (values(&before), values(&after));
+        let mut changed = before.iter().zip(&after).filter(|(was, is)| was != is);
+        changed.find_map(|(_, is)| {
+            let other = self.now.world_value_target_without(is, self.at)?;
+            let words = is.as_str().or_else(|| is.get("link")?.as_str())?;
+            Some(another_there(words, &self.now.items[other].entry))
+        })
+    }
+
+    /// The same for the places of the Timeline.
+    fn places_another(
+        &self,
+        before: &[timeline::Event],
+        after: &[timeline::Event],
+    ) -> Option<String> {
+        if self.moves.is_some() {
+            return None;
+        }
+        let mut changed = before
+            .iter()
+            .zip(after)
+            .filter(|(was, is)| was.place != is.place);
+        changed.find_map(|(_, is)| {
+            let place = is.place.trim();
+            let other = self
+                .now
+                .place_named_without(&place.to_lowercase(), Some(self.at))?;
+            Some(another_there(place, other))
+        })
+    }
+
     fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
+        if let Some(name) = destination.strip_prefix(NOTE_LINK) {
+            return self.leads(index, path, name, false);
+        }
         let from = NoteFile::new(Uuid::nil(), path);
         match index.relative_link(destination, Some(&from)) {
             Some(RelativeLink::Note(at, _)) => at == self.at,
@@ -1427,6 +1503,18 @@ impl<'a> NoteLinks<'a> {
     }
 
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
+        if let Some(note) = destination.strip_prefix(NOTE_LINK) {
+            let (name, section) = note.split_at(note.find('#').unwrap_or(note.len()));
+            let new = self.link(Place { path, key: None }, name.trim())?;
+            let (Some(new), Some(Moves { to, .. })) = (&new, &self.moves) else {
+                return Ok(new);
+            };
+            // This destination has no coding of its own.
+            return match angled || !new.contains([' ', '(', ')', '<', '>']) {
+                true => Ok(Some(format!("{NOTE_LINK}{new}{section}"))),
+                false => Err(no_way(to, destination)),
+            };
+        }
         let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
         let Some(Moves { then, to, .. }) = &self.moves else {
             let link = RelativePath::of(destination).filter(|_| leads(self.now, destination));
@@ -1462,6 +1550,11 @@ impl<'a> NoteLinks<'a> {
             _ => false,
         }
     }
+}
+
+fn another_there(words: &str, other: &Entry) -> String {
+    let other = &other.path;
+    format!("Without the link, “{words}” there would mean {other}. Change that value first.")
 }
 
 fn no_way(to: &str, link: &str) -> String {
