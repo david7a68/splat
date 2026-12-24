@@ -160,7 +160,7 @@ fn add_to_draft(
     let state = &mut root.pages.library;
     state.added.clear();
     state.added_to = Some((key, row));
-    let many = encounters::add_to::times(count);
+    let many = super::encounters::add_to::times(count);
     let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added

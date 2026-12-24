@@ -960,7 +960,7 @@ impl<V: 'static> Keys<V> {
         }
         // A list that opens each row it moves to marks the open one, and its keys act on that row.
         // The menu of another row leaves the mark there.
-        if self.live.is_none() {
+        if !matches!(self.follow, Follow::Each(..)) {
             self.set_active(view, row);
         } else if from_key {
             (self.owner)(view).reveal(row);
