@@ -4,6 +4,8 @@ use crate::timeline::page::Session;
 use gpui::{Context, ElementId};
 use uuid::Uuid;
 
+impl kit::Identity for Session {}
+
 type Sessions = kit::picker::Indexed<SplatRoot, Session, u64>;
 
 /// `no_session`: list the events without a session as a choice too.

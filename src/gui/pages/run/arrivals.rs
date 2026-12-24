@@ -28,6 +28,8 @@ pub(super) fn open(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
+impl kit::Identity for Arrival {}
+
 struct Arrivals;
 
 impl kit::PickerSource<SplatRoot> for Arrivals {

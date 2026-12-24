@@ -786,6 +786,12 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.encounters.list.keys,
+        |root: &mut SplatRoot| {
+            let column = root.pages.encounters.list.column.as_ref();
+            column
+                .map(|column| Rc::clone(&column.index))
+                .unwrap_or_default()
+        },
         |root: &mut SplatRoot, at, _, cx| {
             let column = root.pages.encounters.list.column.as_ref();
             let Some(row) = column.and_then(|column| column.row(at)) else {
@@ -799,27 +805,19 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             true
         },
     )
-    .rows(
-        |root: &mut SplatRoot| {
-            let column = root.pages.encounters.list.column.as_ref();
-            column
-                .map(|column| Rc::clone(&column.index))
-                .unwrap_or_default()
-        },
-        |root: &mut SplatRoot, id| {
-            let column = root.pages.encounters.list.column.as_ref();
-            let row = column.and_then(|column| column.row(column.index.row_of(id)?));
-            let Some(row) = row else { return Vec::new() };
-            let mut commands: Vec<_> = row.items.iter().map(command).collect();
-            let at = row
-                .items
-                .iter()
-                .position(|item| item.removes)
-                .unwrap_or(commands.len());
-            commands.splice(at..at, file_commands(root, row));
-            commands
-        },
-    )
+    .commands(|root: &mut SplatRoot, id| {
+        let column = root.pages.encounters.list.column.as_ref();
+        let row = column.and_then(|column| column.row(column.index.row_of(id)?));
+        let Some(row) = row else { return Vec::new() };
+        let mut commands: Vec<_> = row.items.iter().map(command).collect();
+        let at = row
+            .items
+            .iter()
+            .position(|item| item.removes)
+            .unwrap_or(commands.len());
+        commands.splice(at..at, file_commands(root, row));
+        commands
+    })
     .no_menus()
 }
 

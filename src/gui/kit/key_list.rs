@@ -174,7 +174,7 @@ impl KeyList {
     }
 
     /// The command that the key gave: a step has moved the active row.
-    pub fn key(
+    pub(super) fn key(
         &mut self,
         keystroke: &Keystroke,
         count: usize,
@@ -203,14 +203,15 @@ impl KeyList {
         }
     }
 
-    pub fn select(&mut self, row: usize) {
+    /// A row by its place, for the kit only: a page chooses an object with [`Keys`].
+    pub(super) fn select(&mut self, row: usize) {
         self.track_row(row, None);
         self.reveal(row);
     }
 
-    pub fn replace_results(&mut self, row: Option<usize>, id: Option<SharedString>, reveal: bool) {
+    pub fn replace_results(&mut self, row: Option<(usize, Option<SharedString>)>, reveal: bool) {
         self.reset();
-        if let Some(row) = row {
+        if let Some((row, id)) = row {
             self.track_row(row, id);
             if reveal {
                 self.reveal(row);
@@ -305,7 +306,7 @@ impl KeyList {
 
     /// The keyboard came to the list. The wheel, a narrower pane or a save can have moved the active
     /// row out of view.
-    pub fn enter(&mut self, count: usize, window: &mut Window, cx: &mut App) {
+    pub(super) fn enter(&mut self, count: usize, window: &mut Window, cx: &mut App) {
         let focus = self.focus_handle(cx);
         if (super::focus::arrived(&focus, window, cx) || super::focus::due(&focus, window, cx))
             && let Some(row) = self.active(count)
@@ -316,7 +317,7 @@ impl KeyList {
     }
 
     /// A short list whose owner draws and marks its rows. `enter` calls [`Self::enter`].
-    pub fn draw<R: IntoElement + 'static>(
+    pub(super) fn draw<R: IntoElement + 'static>(
         &mut self,
         (id, name): (ElementId, SharedString),
         row_height: Pixels,
@@ -624,15 +625,66 @@ impl KeptIndex {
     }
 }
 
-type IndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
-type CommandsOf<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
+/// In each test: a row that moves takes its key along. A key that stays at the place, such as
+/// `row-3`, gives Enter another object when a sync puts a row above.
+#[cfg(test)]
+pub(super) mod keys_move {
+    use gpui::{ElementId, EntityId, SharedString};
+    use std::{cell::RefCell, collections::HashMap};
+
+    /// The keys of the rows in one draw, by the name of the row. `None`: two rows have the name.
+    type Names = HashMap<SharedString, Option<SharedString>>;
+
+    thread_local! {
+        static BOUND: RefCell<HashMap<(usize, usize), SharedString>> = RefCell::default();
+        static DRAWN: RefCell<HashMap<(EntityId, ElementId), [Names; 2]>> = RefCell::default();
+    }
+
+    pub fn bind(list: usize, at: usize, name: SharedString) {
+        BOUND.with_borrow_mut(|bound| bound.insert((list, at), name));
+    }
+
+    pub fn drawn(view: EntityId, id: &ElementId, (list, at): (usize, usize), key: &SharedString) {
+        let Some(name) = BOUND.with_borrow_mut(|bound| bound.remove(&(list, at))) else {
+            return;
+        };
+        DRAWN.with_borrow_mut(|drawn| {
+            let [_, now] = drawn.entry((view, id.clone())).or_default();
+            let names = now.entry(name).or_insert_with(|| Some(key.clone()));
+            names.take_if(|other| other != key);
+        });
+    }
+
+    /// The next draw begins: compare the last two.
+    pub fn check(view: EntityId, id: &ElementId) {
+        let moved = DRAWN.with_borrow_mut(|drawn| {
+            let [before, now] = drawn.entry((view, id.clone())).or_default();
+            let moved = stayed(before, now);
+            *before = std::mem::take(now);
+            moved
+        });
+        if let Some((name, old, new)) = moved {
+            panic!("{id}: the key of “{name}” is its place. It was {old} and is now {new}.");
+        }
+    }
+
+    /// A row with a new key, while a row with another name has its old key.
+    pub fn stayed(
+        before: &Names,
+        now: &Names,
+    ) -> Option<(SharedString, SharedString, SharedString)> {
+        now.iter().find_map(|(name, key)| {
+            let (new, old) = (key.as_ref()?, before.get(name)?.as_ref()?);
+            let taken = || now.values().flatten().any(|key| key == old);
+            (new != old && taken()).then(|| (name.clone(), old.clone(), new.clone()))
+        })
+    }
+}
+
+type IndexOf<V> = Rc<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
+type CommandsOf<V> = Rc<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
 type Keeps<V> = Rc<dyn Fn(&mut V) -> bool>;
-
-struct Rows<V> {
-    index: IndexOf<V>,
-    commands: CommandsOf<V>,
-}
 
 enum Follow<V> {
     Press,
@@ -646,7 +698,8 @@ pub struct Keys<V> {
     toggle: Option<RowAct<V>>,
     count: usize,
     page: usize,
-    rows: Option<Rc<Rows<V>>>,
+    index: IndexOf<V>,
+    commands: Option<CommandsOf<V>>,
     /// The objects whose rows show a menu button.
     menus: Option<ShowsMenu>,
     start: Option<SharedString>,
@@ -663,7 +716,8 @@ impl<V> Clone for Keys<V> {
             toggle: self.toggle.clone(),
             count: self.count,
             page: self.page,
-            rows: self.rows.clone(),
+            index: Rc::clone(&self.index),
+            commands: self.commands.clone(),
             menus: self.menus.clone(),
             start: self.start.clone(),
             follow: match &self.follow {
@@ -682,16 +736,25 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 }
 
 impl<V: 'static> Keys<V> {
+    /// The clones of one list have one number.
+    #[cfg(test)]
+    pub(super) fn number(&self) -> usize {
+        Rc::as_ptr(&self.owner).addr()
+    }
+
     pub fn listed(&self) -> super::list::Listed {
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
     /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
     /// goes to the row of the open object ([`Self::start_at`]), while the list shows it.
-    pub fn new(
+    /// `index` names the object of each row, never its place: the list may change between an arrow
+    /// and Enter, and the chosen row goes with its object.
+    pub fn new<I: RowIds + 'static>(
         count: usize,
         page: usize,
         owner: impl Fn(&mut V) -> &mut KeyList + 'static,
+        index: impl Fn(&mut V) -> Rc<I> + 'static,
         act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool + 'static,
     ) -> Self {
         Self {
@@ -700,7 +763,8 @@ impl<V: 'static> Keys<V> {
             toggle: None,
             count,
             page,
-            rows: None,
+            index: Rc::new(move |view| index(view) as Rc<dyn RowIds>),
+            commands: None,
             menus: None,
             start: None,
             follow: Follow::Press,
@@ -724,20 +788,11 @@ impl<V: 'static> Keys<V> {
         self
     }
 
-    /// Rows without commands: each keeps its object.
-    pub fn indexed<I: RowIds + 'static>(self, index: impl Fn(&mut V) -> Rc<I> + 'static) -> Self {
-        self.rows(index, |_, _| Vec::new()).no_menus()
-    }
-
-    pub fn rows<I: RowIds + 'static>(
+    pub fn commands(
         mut self,
-        index: impl Fn(&mut V) -> Rc<I> + 'static,
         commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
-        self.rows = Some(Rc::new(Rows {
-            index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
-            commands: Box::new(commands),
-        }));
+        self.commands = Some(Rc::new(commands));
         self.menus_on(|_| true)
     }
 
@@ -793,7 +848,7 @@ impl<V: 'static> Keys<V> {
             if !list.focus.as_ref()?.is_rendered(window) || super::layer::raised_drawn(window, cx) {
                 return None;
             }
-            let row = (keys.rows.as_ref()?.index)(view).row_of(&chosen)?;
+            let row = (keys.index)(view).row_of(&chosen)?;
             if may_leave(view) && (keys.act)(view, row, window, cx) {
                 super::pane_step::preview((keys.owner)(view).id.clone()?, window, cx);
             }
@@ -866,9 +921,9 @@ impl<V: 'static> Keys<V> {
         if list.active.is_some() && !list.suggested() {
             return self.follow(view);
         }
-        let id = row.and_then(|row| self.id(view, row));
+        let row = row.map(|row| (row, self.id(view, row)));
         let list = (self.owner)(view);
-        list.replace_results(row, id, reveal);
+        list.replace_results(row, reveal);
         list.mark_suggested();
     }
 
@@ -912,14 +967,13 @@ impl<V: 'static> Keys<V> {
 
     /// The row of the open object, while the list shows it.
     fn open_row(&self, view: &mut V) -> Option<usize> {
-        let (rows, open) = (self.rows.as_ref()?, self.start.as_ref()?);
-        (rows.index)(view)
-            .row_of(open)
+        (self.index)(view)
+            .row_of(self.start.as_ref()?)
             .filter(|&at| at < self.count)
     }
 
     fn id(&self, view: &mut V, row: usize) -> Option<SharedString> {
-        (self.rows.as_ref()?.index)(view).id(row)
+        (self.index)(view).id(row)
     }
 
     /// A heading gives way to the first row after it.
@@ -933,11 +987,12 @@ impl<V: 'static> Keys<V> {
 
     /// The active row is its object's row now.
     fn follow(&self, view: &mut V) {
-        let Some(rows) = &self.rows else { return };
-        let index = (rows.index)(view);
+        let index = (self.index)(view);
         let list = (self.owner)(view);
         if let Some(id) = &list.active_id {
-            if let Some(row) = index.row_of(id) {
+            // Two copies of a file can have one id: the second row keeps the place.
+            let stays = |row: &usize| index.id(*row).as_ref() == Some(id);
+            if let Some(row) = list.active.filter(stays).or_else(|| index.row_of(id)) {
                 list.active = Some(row);
             } else if let Some(row) = list
                 .active
@@ -957,10 +1012,7 @@ impl<V: 'static> Keys<V> {
 
     /// The nearest row with an object, first in the direction of the step.
     fn object_row(&self, view: &mut V, row: usize, down: bool) -> usize {
-        let Some(rows) = &self.rows else {
-            return row;
-        };
-        let index = (rows.index)(view);
+        let index = (self.index)(view);
         let is_object = |at: &usize| index.id(*at).is_some();
         let after = (row..self.count).find(is_object);
         let before = || (0..=row).rev().find(is_object);
@@ -982,13 +1034,13 @@ impl<V: 'static> Keys<V> {
     ) -> bool {
         let from_key = id.is_none();
         let id = id.or_else(|| (self.owner)(view).active_id.clone());
-        let (Some(rows), Some(id)) = (self.rows.clone(), id) else {
+        let (Some(commands), Some(id)) = (self.commands.clone(), id) else {
             return false;
         };
-        let Some(row) = (rows.index)(view).row_of(&id) else {
+        let Some(row) = (self.index)(view).row_of(&id) else {
             return false;
         };
-        let mut commands = (rows.commands)(view, &id).into_iter();
+        let mut commands = commands(view, &id).into_iter();
         if key != Menu {
             if from_key {
                 (self.owner)(view).reveal(row);
@@ -1060,11 +1112,8 @@ impl<V: 'static> Keys<V> {
         list.open.clone_from(&self.start);
         let arrived = super::focus::arrived(&focus, window, cx);
         let target = list.take_target(changed, window);
-        if !target
-            && (changed || arrived)
-            && let Some(rows) = &self.rows
-        {
-            let index = (rows.index)(view);
+        if !target && (changed || arrived) {
+            let index = (self.index)(view);
             (self.owner)(view).start_at(self.start.as_ref(), index.as_ref());
         }
         arrived || super::focus::due(&focus, window, cx) || changed && focus.is_focused(window)
@@ -1230,6 +1279,8 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
+        #[cfg(test)]
+        keys_move::check(entity.entity_id(), &list_id);
         let focus = list.focus_handle(cx);
         // Each row that the keys reach from the field opens, so the chosen look is its mark.
         let field = list
@@ -1239,12 +1290,16 @@ impl<V: 'static> Keys<V> {
         let copied = list.copied_row().map(str::to_owned);
         let refused = list.refused.clone();
         let active = list.active(self.count);
-        let index = self.rows.as_ref().map(|rows| (rows.index)(view));
+        let index = (self.index)(view);
         move |at, row, stop, window, cx| {
             visit(1);
             let selected = active == Some(at);
             let c = colors();
-            let object = index.as_ref().and_then(|index| index.id(at));
+            let object = index.id(at);
+            #[cfg(test)]
+            if let Some(key) = &object {
+                keys_move::drawn(entity.entity_id(), &list_id, (keys.number(), at), key);
+            }
             let stop = stop == Some(at);
             let ring = active.map_or(stop, |i| i == at)
                 && row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
@@ -1414,11 +1469,11 @@ impl<V: 'static> Keys<V> {
         view: &mut V,
         active: Option<usize>,
     ) -> impl Fn(Range<usize>) -> Option<usize> + 'static {
-        let index = self.rows.as_ref().map(|rows| (rows.index)(view));
+        let index = (self.index)(view);
         move |mut range| {
-            active.filter(|at| range.contains(at)).or_else(|| {
-                range.find(|&at| index.as_ref().is_none_or(|index| index.id(at).is_some()))
-            })
+            active
+                .filter(|at| range.contains(at))
+                .or_else(|| range.find(|&at| index.id(at).is_some()))
         }
     }
 
@@ -1597,6 +1652,32 @@ mod tests {
     fn key(list: &mut KeyList, key: &'static str, from_field: bool) -> Option<(usize, bool)> {
         let taken = list.key(&Keystroke::parse(key).unwrap(), 40, 10, from_field)?;
         Some((list.active(40).unwrap(), taken == Open))
+    }
+
+    #[test]
+    fn a_key_of_a_place_does_not_move_with_its_row() {
+        use super::keys_move::stayed;
+        let names = |rows: &[(&'static str, &'static str)]| {
+            let rows = rows.iter();
+            rows.map(|&(name, key)| (name.into(), Some(key.into())))
+                .collect()
+        };
+        let before = names(&[("Ford", "row-0"), ("Mill", "row-1")]);
+        for (rows, wrong) in [
+            (
+                &[("Camp", "row-0"), ("Ford", "row-1"), ("Mill", "row-2")][..],
+                true,
+            ),
+            (
+                &[("Camp", "camp"), ("Ford", "row-0"), ("Mill", "row-1")],
+                false,
+            ),
+            (&[("Old ford", "row-0"), ("Mill", "row-1")], false),
+            // Another set of results names each row again.
+            (&[("Mill", "next-0"), ("Ford", "next-1")], false),
+        ] {
+            assert_eq!(stayed(&before, &names(rows)).is_some(), wrong, "{rows:?}");
+        }
     }
 
     #[test]

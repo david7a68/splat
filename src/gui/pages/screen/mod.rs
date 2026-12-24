@@ -103,6 +103,8 @@ pub struct State {
     measured: std::rc::Rc<viewport::Measured>,
     pub(crate) arranging: bool,
     pub(crate) form: Option<settings::Form>,
+    /// The headings that the form offers while the DM picks one.
+    headings: kit::KeyList,
     pub(crate) arrange: arrange::State,
     pub(crate) offered: tiles::Offered,
     /// The section of play in this frame. It is the name of its tile.

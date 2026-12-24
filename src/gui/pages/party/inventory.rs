@@ -178,12 +178,19 @@ pub(super) fn pane(
         }
         _ => state.catalog.page(Density::Read.row(), 8),
     };
-    let mut keys = kit::Keys::new(count, page, key_list, choose);
     let mut lines = count;
-    if let Some(shown) = inv.catalog_matches() {
+    let keys = if let Some(shown) = inv.catalog_matches() {
         let definitions = std::rc::Rc::new(Definitions(shown.clone()));
-        keys = keys.indexed(move |_| definitions.clone());
-    } else if !adding {
+        kit::Keys::new(count, page, key_list, move |_| definitions.clone(), choose)
+    } else if adding {
+        kit::Keys::new(
+            0,
+            page,
+            key_list,
+            |_| std::rc::Rc::<kit::RowIndex>::default(),
+            choose,
+        )
+    } else {
         let (shown, items) = inv.stacks();
         let index = state.stacks.of(shown, |shown| {
             let id = |place: &Option<usize>| Some(items[(*place)?].id.to_string().into());
@@ -192,26 +199,25 @@ pub(super) fn pane(
         let columns = width >= px(760.0) && !filtered;
         let in_column = |i: usize| shown[i].is_some_and(|at| items[at].contents.is_none());
         lines = state.keys.two_columns(&index, columns, 12, in_column);
+        let rows = index.clone();
+        let keys = kit::Keys::new(count, page, key_list, move |_| index.clone(), choose)
+            .commands(move |root, id| {
+                rows.row_of(id)
+                    .map_or_else(Vec::new, |at| commands(root, at))
+            })
+            .no_menus();
         if inv.containers() > 0 && !filtered {
-            keys = keys.tree(stock_node, |root, at, open| {
+            keys.tree(stock_node, |root, at, open| {
                 let inv = &mut root.app.party.reader.inventory;
                 let id = inv.stack(at).map(|item| item.id);
                 if let Some(id) = id.filter(|id| inv.collapsed(*id) == open) {
                     inv.toggle(id);
                 }
-            });
+            })
+        } else {
+            keys
         }
-        let rows = index.clone();
-        keys = keys
-            .rows(
-                move |_| index.clone(),
-                move |root, id| {
-                    rows.row_of(id)
-                        .map_or_else(Vec::new, |at| commands(root, at))
-                },
-            )
-            .no_menus();
-    }
+    };
     let leave = kit::on_window_act(cx, |root, window, cx| {
         escape(root, window, cx);
     });

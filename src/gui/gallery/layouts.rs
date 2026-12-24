@@ -7,9 +7,9 @@ pub(super) struct Samples {
     pub players: i64,
     notes: Vec<(String, String)>,
     query: String,
-    matches: Vec<usize>,
+    pub matches: Vec<usize>,
     list: kit::KeyList,
-    selected: usize,
+    pub selected: usize,
 }
 
 impl Default for Samples {
@@ -42,6 +42,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         count,
         samples.list.page(Density::Scan.row(), 10),
         |root: &mut V| &mut root.gallery_mut().layouts.list,
+        move |_| index.clone(),
         |root, at, _, cx| {
             let samples = &mut root.gallery_mut().layouts;
             samples.selected = samples.matches[at];
@@ -51,23 +52,20 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     )
     .start_at(Some(samples.selected.to_string()))
     .with_reader(true, |_| true)
-    .rows(
-        move |_| index.clone(),
-        |root, id| {
-            let Some((title, _)) = id
-                .parse::<usize>()
-                .ok()
-                .and_then(|at| root.gallery().layouts.notes.get(at))
-            else {
-                return Vec::new();
-            };
-            vec![kit::RowCommand::copy(
-                id.to_owned().into(),
-                format!("[[{title}]]"),
-                |root: &mut V| &mut root.gallery_mut().layouts.list,
-            )]
-        },
-    );
+    .commands(|root, id| {
+        let Some((title, _)) = id
+            .parse::<usize>()
+            .ok()
+            .and_then(|at| root.gallery().layouts.notes.get(at))
+        else {
+            return Vec::new();
+        };
+        vec![kit::RowCommand::copy(
+            id.to_owned().into(),
+            format!("[[{title}]]"),
+            |root: &mut V| &mut root.gallery_mut().layouts.list,
+        )]
+    });
     let search = kit::TextField::search_for(
         "g-find",
         samples.query.clone(),
@@ -85,13 +83,14 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
                 .filter_map(|(at, (title, _))| title.to_lowercase().contains(&q).then_some(at))
                 .collect();
             samples.list.reset();
-            if !samples.matches.is_empty() {
-                samples.list.select(0);
-            }
         },
     )
     .clearable("g-clear", "Clear search");
     let search = keys.field(search, cx);
+    if count > 0 && !samples.query.trim().is_empty() && keys.active(root).is_none() {
+        keys.suggest(root, Some(0), true);
+    }
+    let samples = &root.gallery().layouts;
     let rows = if count == 0 {
         kit::NoMatches::new("g-find", "sessions", &samples.query).into_any_element()
     } else {

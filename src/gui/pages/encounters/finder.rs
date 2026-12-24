@@ -305,6 +305,7 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
         count,
         PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.finder.keys,
+        move |root: &mut SplatRoot| index(root, roster),
         move |root: &mut SplatRoot, at, _, cx| {
             let found = found(root, roster);
             let row = found.rows.get(at);
@@ -317,10 +318,7 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             true
         },
     )
-    .rows(
-        move |root: &mut SplatRoot| index(root, roster),
-        move |root: &mut SplatRoot, id| commands(root, roster, id),
-    )
+    .commands(move |root: &mut SplatRoot, id| commands(root, roster, id))
     .opens_as_it_moves(count, |root, _, _, _| {
         root.pages.encounters.finder.reading = None
     })
@@ -817,11 +815,17 @@ fn other_search(
     keys.field(field.focus_selected(focus), cx)
 }
 
-fn other_keys(count: usize, add: impl Fn(&mut SplatRoot, usize) + 'static) -> kit::Keys<SplatRoot> {
+fn other_keys(
+    ids: impl Iterator<Item = Uuid>,
+    add: impl Fn(&mut SplatRoot, usize) + 'static,
+) -> kit::Keys<SplatRoot> {
+    let ids = ids.map(|id| Some(id.to_string().into()));
+    let index = Rc::new(kit::RowIndex::new(ids));
     kit::Keys::new(
-        count,
+        index.len(),
         PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.finder.keys,
+        move |_| Rc::clone(&index),
         move |root: &mut SplatRoot, at, _, cx| {
             add(root, at);
             cx.notify();
@@ -841,7 +845,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     let words = root.pages.encounters.finder.words.clone();
     let rows = Arc::new(root.app.encounters.party_choices(&words));
     let picked = Arc::clone(&rows);
-    let keys = other_keys(rows.len(), move |root, at| {
+    let keys = other_keys(rows.iter().map(|row| row.id), move |root, at| {
         if let Some(row) = picked.get(at).filter(|row| row.unavailable.is_none()) {
             root.app.encounters.set_party_member(row.id, true);
         }
@@ -932,7 +936,7 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     *kept = Some((key, Arc::clone(&found)));
     let picked = Arc::clone(&found);
     let count = found.len();
-    let keys = other_keys(count, move |root, at| {
+    let keys = other_keys(found.iter().map(|group| group.id), move |root, at| {
         if let Some(group) = picked.get(at) {
             root.app.encounters.add_saved_group(group);
         }

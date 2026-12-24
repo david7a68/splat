@@ -383,9 +383,10 @@ fn unfolds(
             if root.app.lookup.offers_results() {
                 root.app.lookup.open_results();
             } else if Recent::of(root).is_some_and(|recent| !recent.shown.is_empty()) {
-                let state = &mut root.pages.lookup;
-                state.expanded_recent = Some(root.app.lookup.showing());
-                state.recent_keys.select(0);
+                root.pages.lookup.expanded_recent = Some(root.app.lookup.showing());
+                if let Some(keys) = Recent::of(root).and_then(|recent| recent.keys) {
+                    keys.set_active(root, 0);
+                }
             } else {
                 return;
             }
@@ -737,6 +738,7 @@ impl Recent {
                 shown.len(),
                 shown.len(),
                 |root: &mut SplatRoot| &mut root.pages.lookup.recent_keys,
+                move |_| index.clone(),
                 move |root: &mut SplatRoot, row, window, cx| {
                     root.pages.lookup.expanded_recent = None;
                     // The next Enter in the search is not for this row.
@@ -747,7 +749,6 @@ impl Recent {
                     true
                 },
             )
-            .indexed(move |_| index.clone())
         });
         Some(Self { shown, keys })
     }
@@ -837,14 +838,15 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
     if state.result_index.replace(shown) != Some(shown) || requested {
         let keys = &mut state.result_keys;
         let row = lookup.here.highlight.filter(|&row| row < shown.count);
-        let id = row.and_then(|row| kit::RowIds::id(&shown, row));
-        keys.replace_results(row, id, requested);
+        let row = row.map(|row| (row, kit::RowIds::id(&shown, row)));
+        keys.replace_results(row, requested);
     }
     let rows = std::rc::Rc::new(shown);
     kit::Keys::new(
         shown.count,
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
+        move |_| rows.clone(),
         move |root: &mut SplatRoot, row, window, cx| {
             let opened = root.app.lookup.open_result(shown, row);
             if opened {
@@ -862,15 +864,10 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
             }
         },
     )
-    .rows(
-        move |_| rows.clone(),
-        move |root, id| match kit::RowIds::row_of(&shown, id) {
-            Some(row) if root.app.lookup.results() == shown => {
-                result_commands(root, shown, id, row)
-            }
-            _ => Vec::new(),
-        },
-    )
+    .commands(move |root, id| match kit::RowIds::row_of(&shown, id) {
+        Some(row) if root.app.lookup.results() == shown => result_commands(root, shown, id, row),
+        _ => Vec::new(),
+    })
 }
 
 /// What the reader offers for the same entry, then the acts on the row.

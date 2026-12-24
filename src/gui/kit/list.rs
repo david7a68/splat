@@ -94,6 +94,8 @@ impl Row {
         at: usize,
         owner: gpui::WeakEntity<V>,
     ) -> Self {
+        #[cfg(test)]
+        super::key_list::keys_move::bind(keys.number(), at, self.press.name.clone());
         let keys = keys.clone();
         self.listed(keys.listed()).on_click(move |_, window, cx| {
             let _ = owner.update(cx, |view, cx| keys.act(view, at, window, cx));

@@ -5,7 +5,7 @@ use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
     SplatRoot, icons,
-    kit::{self, WithTooltip as _},
+    kit::{self, RowIds as _, WithTooltip as _},
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
@@ -56,8 +56,6 @@ impl State {
         }
         self.error = None;
         let model = Rc::new(Outline::new(session, note));
-        let row = |of: &Outline, state: &Self| of.find(state.chosen.as_ref());
-        let before = old.as_ref().and_then(|old| row(old, self));
         // The sections follow a rename through the editor's log.
         if let Some(old) = &old
             && let Some(steps) = history::path(note, old.note.revision, None)
@@ -73,8 +71,7 @@ impl State {
                 }
             }
         }
-        // The keys of the rows are places in this note.
-        if old.is_some_and(|old| old.session != session) || before != row(&model, self) {
+        if old.is_some_and(|old| old.session != session) {
             self.outline.reset();
         }
         self.model.insert(model).clone()
@@ -107,6 +104,8 @@ enum Line {
     Heading(usize),
     Link(String),
 }
+
+const HEADING_ROW: &str = "heading";
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.
 pub(crate) struct Outline {
@@ -154,21 +153,32 @@ impl Outline {
         // A link in a heading comes after its row.
         rows.sort_by_key(|(at, line)| (*at, matches!(line, Line::Link(_))));
         let rows: Vec<_> = rows.into_iter().map(|(_, line)| line).collect();
-        let keys = rows.iter().enumerate().map(|(row, line)| {
-            Some(SharedString::from(match line {
-                Line::Heading(at) => format!("heading-{at}"),
-                Line::Link(_) => format!("link-{row}"),
-            }))
+        // A row is its words, and which one it is among the rows with equal words.
+        let mut seen = std::collections::HashMap::new();
+        let keys = rows.iter().map(|line| {
+            let (kind, words) = match line {
+                Line::Heading(at) => (HEADING_ROW, &headings.as_slice()[*at].words),
+                Line::Link(name) => ("link", name),
+            };
+            let nth = seen.entry((kind, words)).or_insert(0usize);
+            *nth += 1;
+            Some(SharedString::from(format!("{kind}:{nth}:{words}")))
         });
+        let index = Rc::new(kit::RowIndex::new(keys));
         Self {
             session,
             note: note.clone(),
             order: HeadingOrder::new(&headings),
             beside: beside(headings.as_slice()),
-            index: Rc::new(kit::RowIndex::new(keys)),
+            index,
             headings,
             rows,
         }
+    }
+
+    fn row_id(&self, at: usize) -> Option<SharedString> {
+        let row = |line: &Line| matches!(line, Line::Heading(heading) if *heading == at);
+        self.index.id(self.rows.iter().position(row)?)
     }
 
     fn section(&self, at: usize) -> &str {
@@ -727,6 +737,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         model.rows.len(),
         8,
         |root: &mut SplatRoot| &mut root.pages.sessions.planner.outline,
+        move |_| index.clone(),
         move |root, row, window, cx| {
             let base = acted.note.revision;
             if drawn_note(root, base).is_none() {
@@ -746,19 +757,17 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             true
         },
     )
-    .start_at(at.map(|at| format!("heading-{at}")))
-    .rows(
-        move |_| index.clone(),
-        move |root, row| {
-            let Some(at) = row.strip_prefix("heading-").and_then(|at| at.parse().ok()) else {
-                return Vec::new();
-            };
-            let pin = section_pin(root, id, &pinned, at);
-            let pin = pin.map(|(section, blocked)| placement::section_command(section, blocked));
-            pin.into_iter().collect()
-        },
-    )
-    .menus_on(|row| row.starts_with("heading-"));
+    .start_at(at.and_then(|at| model.row_id(at)))
+    .commands(move |root, row| {
+        let row = pinned.index.row_of(row);
+        let Some(&Line::Heading(at)) = row.and_then(|row| pinned.rows.get(row)) else {
+            return Vec::new();
+        };
+        let pin = section_pin(root, id, &pinned, at);
+        let pin = pin.map(|(section, blocked)| placement::section_command(section, blocked));
+        pin.into_iter().collect()
+    })
+    .menus_on(|row| row.starts_with(HEADING_ROW));
     // Keep Link and the other actions near a short outline. A longer one
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
