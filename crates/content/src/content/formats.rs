@@ -608,15 +608,6 @@ pub struct Readable {
     by_key: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
-    registered: Vec<Registered>,
-}
-
-/// A package in the settings.
-#[derive(Clone, Debug)]
-pub struct Registered {
-    pub id: Uuid,
-    pub name: String,
-    pub path: std::path::PathBuf,
 }
 
 impl Readable {
@@ -670,20 +661,6 @@ impl Readable {
             .collect()
     }
 
-    /// The packages alone, to keep for later.
-    pub fn packages(&self) -> Self {
-        let packages = self.entries.iter().filter(|entry| entry.kind == "package");
-        Self {
-            registered: self.registered.clone(),
-            ..Self::new(packages)
-        }
-    }
-
-    pub fn with_registered(mut self, packages: Vec<Registered>) -> Self {
-        self.registered = packages;
-        self
-    }
-
     /// The one package that has this name, as far as Splat can read the packages.
     pub fn package(&self, raw: &str) -> Option<Uuid> {
         self.resolve(raw, |entry| entry.kind == "package").ok()
@@ -701,15 +678,6 @@ impl Readable {
             raw = target;
         }
         raw
-    }
-
-    /// A registered package whose manifest Splat cannot read now. Its names are not known.
-    pub fn unread(&self) -> Option<&Registered> {
-        self.registered.iter().find(|package| {
-            let folder = super::read_folder(&package.path).ok();
-            let mut entries = folder.iter().flat_map(|folder| &folder.entries);
-            !entries.any(|entry| entry.kind == "package" && entry.id == package.id)
-        })
     }
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {

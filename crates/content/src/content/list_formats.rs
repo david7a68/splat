@@ -2,6 +2,7 @@
 use super::{
     DataFence, Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind, apply},
+    package_names::{PackageNames, Unusable},
     patch_fields,
 };
 use super::{Yaml, map};
@@ -1820,21 +1821,24 @@ fn tasks_of(
 }
 
 /// The one task of a package, for an act on it. Two of them are for the DM to sort out. A task
-/// without an ID has no known owner while Splat cannot read a registered package.
+/// without an ID has no known owner while Splat cannot use a registered package.
 fn task_of(
     text: &str,
     package: (Option<Uuid>, &str),
-    entries: &formats::Readable,
+    names: &PackageNames,
 ) -> Result<Option<PackageTask>, String> {
-    let mut tasks = tasks_of(text, package, entries);
+    let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    if let Some(task) = tasks.iter().find(|&task| named(task))
-        && let Some(unread) = entries.unread()
-    {
-        return Err(no_owner(&task.name, unread));
+    if let Some(unusable) = &names.unusable {
+        // Without a task of its own, any of them can be the one of the package itself.
+        let own = tasks.is_empty() && package.0 == Some(unusable.id);
+        let all = own.then(|| package_tasks(text)).unwrap_or_default();
+        if let Some(task) = tasks.iter().chain(&all).find(|&task| named(task)) {
+            return Err(no_owner(&task.name, unusable));
+        }
     }
     tasks.retain(|task| {
-        !named(task) || package.0.is_none() || entries.package(&task.name) == package.0
+        !named(task) || package.0.is_none() || names.known.package(&task.name) == package.0
     });
     match tasks.len() {
         0 | 1 => Ok(tasks.pop()),
@@ -1842,15 +1846,10 @@ fn task_of(
     }
 }
 
-fn no_owner(task: &str, unread: &formats::Registered) -> String {
-    let repair = match unread.path.is_dir() {
-        true => "Repair its Package.md",
-        false => "Bring the folder back",
-    };
+fn no_owner(task: &str, Unusable { name, repair, .. }: &Unusable) -> String {
+    let task = formats::Readable::bare(task);
     format!(
-        "Splat cannot read “{}”, so it does not know which package “{}” in Campaign.md means. {repair}, or add the ID in Campaign.md.",
-        unread.name,
-        formats::Readable::bare(task),
+        "Splat cannot read “{name}”, so it does not know which package “{task}” in Campaign.md means. {repair}, or add the ID in Campaign.md."
     )
 }
 
@@ -1872,9 +1871,10 @@ pub fn take_package(
     (id, name): (Option<Uuid>, &str),
     take: Take,
     entries: &formats::Readable,
+    names: &PackageNames,
 ) -> Result<Taken, String> {
     let text = whole_lines(text);
-    let task = task_of(&text, (id, name), entries)?;
+    let task = task_of(&text, (id, name), names)?;
     let link = |id: &Uuid| {
         let reference = map([("id", id.to_string().into())]);
         match entries.entry(*id) {
@@ -1992,10 +1992,10 @@ pub fn swap_package_row(
     now: &str,
     package: (Option<Uuid>, &str),
     [from, to]: [&str; 2],
-    entries: &formats::Readable,
+    names: &PackageNames,
 ) -> Result<Option<String>, String> {
     let mut now = whole_lines(now);
-    let Some(span) = task_of(&now, package, entries)?.map(|task| task.span()) else {
+    let Some(span) = task_of(&now, package, names)?.map(|task| task.span()) else {
         return Ok(from.is_empty().then(|| with_new_row(now, to)));
     };
     let same = now[span.start..].starts_with(from) && span.len() <= from.len();

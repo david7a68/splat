@@ -373,9 +373,17 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
     assert!(drafts.is_empty() && content.old_draft().is_none());
 }
 
-/// A task without an ID can be the one of any package while Splat cannot read one of them.
+/// A task without an ID can be the one of any package while Splat cannot read one of them. Here
+/// it is the task of the other package.
 #[test]
 fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
+    for other in ["Guide", "Northern Guide"] {
+        acts_with_a_package_that_splat_cannot_read(other);
+    }
+}
+
+#[cfg(test)]
+fn acts_with_a_package_that_splat_cannot_read(other: &str) {
     let (_temp, active, ..) = one_package();
     let file = active.path.join("Campaign.md");
     let read = || fs::read_to_string(&file).unwrap();
@@ -383,52 +391,52 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
     let with_row =
         |row: &str| original.replacen("## Packages\n", &format!("## Packages\n{row}"), 1);
     let folders = tempfile::tempdir().unwrap();
-    let make = |name: &str, notes: &[&str]| {
-        let namespace = name.to_lowercase().replace(' ', "_");
-        let folder = folders.path().join(&namespace);
-        fs::create_dir(&folder).unwrap();
-        let text = crate::library::note_text(name, "package", Some(&namespace));
-        fs::write(folder.join("Package.md"), text).unwrap();
+    let make = |folder: &str, name: &str, notes: &[&str]| {
+        let path = folders.path().join(folder);
+        fs::create_dir(&path).unwrap();
+        let mut text = crate::library::note_text(name, "package", Some(folder));
+        if name != "Guide" {
+            text = text.replacen("---\n", "---\naliases: [Guide]\n", 1);
+        }
+        fs::write(path.join("Package.md"), text).unwrap();
         for note in notes {
             let text = crate::library::note_text(note, "item", None);
-            fs::write(folder.join(format!("{note}.md")), text).unwrap();
+            fs::write(path.join(format!("{note}.md")), text).unwrap();
         }
-        crate::library::local_module(&folder).unwrap()
+        crate::library::local_module(&path).unwrap()
     };
     // The built-in package has a Scout, so a link to that name alone finds two entries.
-    let guide = make("Guide", &["Ash Ranger", "Ash Scout", "Ash Wolf"]);
-    let northern = make("Northern Guide", &["North Ranger"]);
+    let guide = make("guide", "Guide", &["Ash Ranger", "Ash Scout", "Ash Wolf"]);
+    let northern = make("northern", other, &["North Ranger"]);
     let modules = [guide.clone(), northern.clone()];
     let mut campaigns = Campaigns::at(folders.path().join("settings.json"));
     for module in &modules {
         campaigns.register_module(module.clone()).unwrap();
     }
     campaigns.open_for_test(&active);
-    let (manifest, gone) = (
-        northern.path.join("Package.md"),
-        folders.path().join("gone"),
-    );
+    let manifest = northern.path.join("Package.md");
+    let copy = northern.path.join("Package (conflict).md");
+    let gone = folders.path().join("gone");
     let good = fs::read_to_string(&manifest).unwrap();
     let fault = |kind: &str, on: bool| {
         match (kind, on) {
             ("away", true) => fs::rename(&northern.path, &gone),
             ("away", false) => fs::rename(&gone, &northern.path),
+            ("two files", true) => fs::write(&copy, &good),
+            ("two files", false) => fs::remove_file(&copy),
             (_, true) => fs::write(&manifest, "---\nsplat_id: [\n---\n"),
             (_, false) => fs::write(&manifest, &good),
         }
         .unwrap();
     };
-    let press = |content: &mut CampaignContent, act: &str| {
+    let note = |content: &mut CampaignContent, name: &str| {
         let entries = &content.current().unwrap().catalogue.entries;
-        let named = |name: &str| {
-            let mut entries = entries.values().filter(|item| item.owner == guide.id);
-            entries
-                .find(|item| item.entry.name == name)
-                .unwrap()
-                .entry
-                .id
-        };
-        let (scout, wolf) = (named("Ash Scout"), named("Ash Wolf"));
+        let mut own = entries.values().filter(|item| item.owner == guide.id);
+        let found = own.find(|item| item.entry.name == name);
+        found.unwrap().entry.id
+    };
+    let press = |content: &mut CampaignContent, act: &str| {
+        let (scout, wolf) = (note(content, "Ash Scout"), note(content, "Ash Wolf"));
         match act {
             "whole" => content.toggle_package(guide.id, true),
             "only some" => {
@@ -449,7 +457,7 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
         }
         content.acts.refusal().map(str::to_owned)
     };
-    for kind in ["away", "broken"] {
+    for kind in ["away", "broken", "two files"] {
         for act in [
             "whole",
             "only some",
@@ -461,50 +469,79 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
             "Undo",
             "Redo",
         ] {
-            let case = format!("{kind}, {act}");
-            let more = match act {
-                "clear the last" => "",
-                _ => ", [[Ash Ranger]], [[North Ranger|Mira's scout]]",
-            };
-            let row = format!("- [x] Guide\n  - Only: [[Ash Scout|Mira's label]]{more}\n");
-            fs::write(&file, with_row(&row)).unwrap();
-            let mut content = loaded_page(&active, &modules);
-            match act {
-                "Undo" => assert_eq!(press(&mut content, "whole"), None, "{case}"),
-                "Redo" => {
-                    assert_eq!(press(&mut content, "whole"), None, "{case}");
-                    assert_eq!(press(&mut content, "Undo"), None, "{case}");
-                }
-                "use an old draft" => {
-                    let was = content.current().unwrap().file.selections.clone();
-                    let mut wanted = was.clone();
-                    for choice in &mut wanted {
-                        choice.selection = Selection::All;
+            // The page as it was, the page after it reads the folders again, and that page when
+            // the fault is gone and it did not read them since.
+            for when in ["as it was", "read again", "mended"] {
+                let case = format!("{other}, {kind}, {act}, {when}");
+                let more = match act {
+                    "clear the last" => "",
+                    _ => ", [[Ash Ranger]], [[North Ranger|Mira's scout]]",
+                };
+                let row = format!("- [x] Guide\n  - Only: [[Ash Scout|Mira's label]]{more}\n");
+                fs::write(&file, with_row(&row)).unwrap();
+                let mut content = loaded_page(&active, &modules);
+                match act {
+                    "Undo" => assert_eq!(press(&mut content, "whole"), None, "{case}"),
+                    "Redo" => {
+                        assert_eq!(press(&mut content, "whole"), None, "{case}");
+                        assert_eq!(press(&mut content, "Undo"), None, "{case}");
                     }
-                    assert_ne!(was, wanted, "{case}");
-                    content.keep_old((was, wanted, BTreeMap::new()));
+                    "use an old draft" => {
+                        let scout = EntryRef::id(note(&mut content, "Ash Scout"));
+                        let wanted = PackageSelection::all(Some("Guide".into()), guide.id);
+                        let mut was = wanted.clone();
+                        was.selection = Selection::Selected {
+                            entries: vec![scout],
+                        };
+                        content.keep_old((vec![was], vec![wanted], BTreeMap::new()));
+                    }
+                    _ => {}
                 }
-                _ => {}
+                let before = read();
+                assert!(before.contains(&row), "{case}");
+                fault(kind, true);
+                if when != "as it was" {
+                    read_files(&mut content, &active, &modules);
+                }
+                // An entry that the page does not show as chosen has nothing to clear.
+                let scout = note(&mut content, "Ash Scout");
+                let chosen = content.entry_row(scout).unwrap().checked;
+                let nothing = act.starts_with("clear") && !chosen;
+                assert!(
+                    !nothing || when == "as it was" || (other, kind) == ("Guide", "broken"),
+                    "{case}"
+                );
+                if when != "mended" {
+                    if !nothing {
+                        let why = press(&mut content, act).expect(&case);
+                        let words = format!(
+                            "Splat cannot read “{other}”, so it does not know which package “Guide” in Campaign.md means."
+                        );
+                        assert!(why.contains(&words), "{case}: {why}");
+                    }
+                    assert_eq!(read(), before, "{case}");
+                    fault(kind, false);
+                    continue;
+                }
+                fault(kind, false);
+                assert_eq!(press(&mut content, act), None, "{case}");
+                // The name is the one of two packages, so the act has its own task or none.
+                assert!(read().contains(&row), "{case}: {}", read());
+                let same = nothing || ["clear the last", "off"].contains(&act);
+                assert_eq!(read() == before, same, "{case}");
             }
-            let before = read();
-            fault(kind, true);
-            // The page as it was, and after it reads the folders again.
-            for _ in 0..2 {
-                let why = press(&mut content, act).expect(&case);
-                let words = "Splat cannot read “Northern Guide”, so it does not know which package “Guide” in Campaign.md means.";
-                assert!(why.contains(words), "{case}: {why}");
-                assert_eq!(read(), before, "{case}");
-                read_files(&mut content, &active, &modules);
-            }
-            fault(kind, false);
-            read_files(&mut content, &active, &modules);
-            let why = press(&mut content, act).filter(|why| why.contains("cannot read"));
-            assert_eq!(why, None, "{case}");
-            assert_ne!(read(), before, "{case}");
         }
 
-        // A task with the ID, and a package without a task.
+        // The package itself: its task can be the one without an ID.
+        let row = "- [x] Guide\n";
+        fs::write(&file, with_row(row)).unwrap();
+        let mut content = loaded_page(&active, &modules);
         fault(kind, true);
+        content.toggle_package(northern.id, true);
+        assert!(content.acts.refusal().is_some(), "{other}, {kind}");
+        assert_eq!(read(), with_row(row), "{other}, {kind}");
+
+        // A task with the ID, and a package without a task.
         let row = format!("- [x] Mine ^{}\n", guide.id);
         fs::write(&file, with_row(&row)).unwrap();
         let mut content = loaded_page(&active, &modules);

@@ -397,6 +397,10 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
         entry(3, "Wolf", "creature"),
     ];
     let entries = formats::Readable::new(&entries);
+    let names = super::package_names::PackageNames {
+        known: entries.clone(),
+        ..Default::default()
+    };
     let task = format!("Marches ^{}", id(1));
     let (ash, wolf) = (id(2), id(3));
     let new = |name: &str, id| format!("[[{name}|{name}]] %% splat id={id} %%");
@@ -459,7 +463,7 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     ];
     let package = (Some(id(1)), "Marches");
     let swap = |now: &str, row: [&String; 2]| {
-        swap_package_row(now, package, row.map(String::as_str), &entries).unwrap()
+        swap_package_row(now, package, row.map(String::as_str), &names).unwrap()
     };
     let campaign = |row: &str, more: &str| {
         let text = fixture("campaign");
@@ -467,7 +471,7 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     };
     for (row, take, wanted) in &rows {
         let text = campaign(row, "");
-        let taken = take_package(&text, package, *take, &entries).unwrap();
+        let taken = take_package(&text, package, *take, &entries, &names).unwrap();
         let [before, after] = &taken.row;
         assert!(taken.text.contains(wanted.as_str()), "{}", taken.text);
         if !row.is_empty() {
@@ -495,16 +499,16 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
         }
     }
     let two = campaign(&whole, "- [ ] [[Marches]]\n");
-    let error = take_package(&two, package, Take::Nothing, &entries).err();
+    let error = take_package(&two, package, Take::Nothing, &entries, &names).err();
     assert_eq!(error, Some(two_tasks("Marches")));
-    let undo = swap_package_row(&two, package, [&whole, ""], &entries).err();
+    let undo = swap_package_row(&two, package, [&whole, ""], &names).err();
     assert_eq!(undo, Some(two_tasks("Marches")));
 
     // A new task has its own line, also with a heading directly below the last one.
     let head = "# Mine\n\n## Packages\n\n- [x] Other ^00000000-0000-0000-0000-000000000009\n";
     for rest in ["## Rule choices\n", "\n## Rule choices\n", ""] {
         let text = format!("{head}{rest}");
-        let taken = take_package(&text, package, Take::All, &entries).unwrap();
+        let taken = take_package(&text, package, Take::All, &entries, &names).unwrap();
         assert_eq!(taken.text, format!("{head}{whole}{rest}"));
         assert_eq!(swap(&taken.text, [&whole, &String::new()]), Some(text));
     }

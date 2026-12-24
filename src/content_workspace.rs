@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
 use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
+use splat::content::package_names::{PackageNames, Registered};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
 use std::{
@@ -612,7 +613,12 @@ pub fn use_in_campaign(
 ) -> Result<(), String> {
     let document = CampaignDocument::load(campaign)?;
     let take = entry.map_or(Take::All, Take::Also);
-    document.take((Some(package), package_name), take, &Default::default())?;
+    document.take(
+        (Some(package), package_name),
+        take,
+        &Default::default(),
+        &Default::default(),
+    )?;
     Ok(())
 }
 
@@ -651,13 +657,11 @@ impl Campaigns {
             .ok_or("Package is no longer registered.")?;
         let document = CampaignDocument::load(&campaign)?;
         let folder = content::read_folder(&module.path)?;
+        let entries = content::formats::Readable::new(&folder.entries);
         // A name in the file can be the name of any registered package.
-        let others = self.modules().iter().filter(|other| other.id != package);
-        let others = manifests(others.flat_map(|other| content::read_folder(&other.path)));
-        let entries = content::formats::Readable::new(folder.entries.iter().chain(&others));
-        let entries = entries.with_registered(registered(self.modules()));
+        let names = PackageNames::read(registered(self.modules()));
         let take = entry.map_or(Take::All, Take::Also);
-        document.take((Some(module.id), &module.name), take, &entries)
+        document.take((Some(module.id), &module.name), take, &entries, &names)
     }
 }
 
@@ -683,10 +687,9 @@ fn manifests(folders: impl Iterator<Item = Arc<content::Folder>>) -> Vec<Entry> 
         .collect()
 }
 
-fn registered(modules: &[Module]) -> Vec<content::formats::Registered> {
+fn registered(modules: &[Module]) -> Vec<Registered> {
     let modules = modules.iter().cloned();
-    let registered =
-        modules.map(|Module { id, name, path }| content::formats::Registered { id, name, path });
+    let registered = modules.map(|Module { id, name, path }| Registered { id, name, path });
     registered.collect()
 }
 
@@ -864,6 +867,7 @@ pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
     pub modules: Vec<ModuleIndex>,
     package_labels: HashMap<Uuid, String>,
+    registered: Vec<Registered>,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
@@ -1302,7 +1306,7 @@ impl Catalogue {
             result.campaign_files = Some(folder);
         }
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
-        let readable = readable.with_registered(registered(modules));
+        result.registered = registered(modules);
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
             let source = result.files.get(&entry.id);
             let source = source.map_or("", |(_, source)| source.as_ref());
@@ -1474,6 +1478,12 @@ impl Catalogue {
         }
         self.modules.extend(package);
         Ok(())
+    }
+
+    /// The names of the packages for one act. Splat reads the package files again, because a
+    /// folder can come or go after the page read it.
+    pub fn package_names(&self) -> PackageNames {
+        PackageNames::read(self.registered.clone())
     }
 
     pub fn links(&self) -> &content::formats::Readable {
@@ -1956,7 +1966,14 @@ impl CampaignDocument {
         let text = content::formats::patch_model(&text, &[("splat_id", id)])?;
         let builtin = builtin_manifest();
         let package = (Some(builtin.id), builtin.name.as_str());
-        let text = take_package(&text, package, Take::All, &Default::default())?.text;
+        let text = take_package(
+            &text,
+            package,
+            Take::All,
+            &Default::default(),
+            &Default::default(),
+        )?
+        .text;
         let text = Self::with_metadata(&text, campaign)?;
         let entry = Entry::parse("Campaign.md", &text)?;
         Self::from_entry(campaign.clone(), &entry, text, None)
@@ -2009,18 +2026,19 @@ impl CampaignDocument {
         package: (Option<Uuid>, &str),
         take: Take,
         entries: &content::formats::Readable,
+        names: &PackageNames,
     ) -> Result<ChoiceWrite, String> {
-        let Taken { text, row } = take_package(&self.text, package, take, entries)?;
+        let Taken { text, row } = take_package(&self.text, package, take, entries, names)?;
         let write = ChoiceWrite {
             campaign: self.campaign.clone(),
             path: self.path.clone(),
             package: (package.0, package.1.to_owned()),
-            packages: entries.packages(),
+            registered: names.registered.clone(),
             text,
             row,
         };
         if write.changed() {
-            let now = self.checked(package, &write.text, entries)?;
+            let now = self.checked(package, &write.text, &names.known)?;
             let wrong = match take {
                 Take::Nothing => now.is_some(),
                 Take::Only { entries: [], .. } => false,
@@ -2101,9 +2119,10 @@ impl CampaignDocument {
     pub fn task(
         &self,
         package: (Option<Uuid>, &str),
-        links: &content::formats::Readable,
+        names: &PackageNames,
     ) -> Result<String, String> {
-        let [now, _] = take_package(&self.text, package, Take::Nothing, links)?.row;
+        let entries = Default::default();
+        let [now, _] = take_package(&self.text, package, Take::Nothing, &entries, names)?.row;
         Ok(now)
     }
 
@@ -2194,6 +2213,7 @@ impl CampaignDocument {
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self) -> Result<(), String> {
         let entries = content::formats::Readable::new(content::builtin::entries());
+        let names = PackageNames::read(Vec::new());
         let key = |choice: &PackageSelection| {
             let link = choice.package.link.clone();
             let id = choice.package.id.map(|id| id.to_string());
@@ -2203,7 +2223,7 @@ impl CampaignDocument {
         let mut text = self.text.clone();
         let mut act = |choice: &PackageSelection, take: Take| {
             let (id, name) = key(choice);
-            text = take_package(&text, (id, &name), take, &entries)?.text;
+            text = take_package(&text, (id, &name), take, &entries, &names)?.text;
             Ok::<_, String>(())
         };
         for old in selections_of(&Entry::parse(&self.path, &self.text)?)? {
@@ -2906,7 +2926,7 @@ pub struct ChoiceWrite {
     campaign: Campaign,
     path: String,
     package: (Option<Uuid>, String),
-    packages: content::formats::Readable,
+    registered: Vec<Registered>,
     /// The file as the act left it.
     pub text: String,
     row: [String; 2],
@@ -2920,19 +2940,15 @@ impl ChoiceWrite {
     /// Put the task of this one package back. Everything else in the file stays as it is now.
     pub fn undone(&self) -> Result<FileEdit, String> {
         let now = CampaignDocument::read(&self.campaign, &self.path)?;
-        self.undone_in(now, &self.packages)
+        self.undone_in(now, &PackageNames::read(self.registered.clone()))
     }
 
-    fn undone_in(
-        &self,
-        now: CampaignDocument,
-        packages: &content::formats::Readable,
-    ) -> Result<FileEdit, String> {
+    fn undone_in(&self, now: CampaignDocument, names: &PackageNames) -> Result<FileEdit, String> {
         let [before, after] = &self.row;
         let package = (self.package.0, self.package.1.as_str());
-        let text = swap_package_row(&now.text, package, [after, before], packages)?
+        let text = swap_package_row(&now.text, package, [after, before], names)?
             .ok_or_else(|| choice_changed(package.1))?;
-        now.checked(package, &text, packages)?;
+        now.checked(package, &text, &names.known)?;
         Ok((self.campaign.path.clone(), now.path, now.text, text))
     }
 
@@ -2941,12 +2957,8 @@ impl ChoiceWrite {
     }
 
     /// Undo the act in the file as read now, or make it again after its Undo.
-    pub fn swap(
-        &mut self,
-        now: CampaignDocument,
-        packages: &content::formats::Readable,
-    ) -> Result<(), String> {
-        let edit = self.undone_in(now, packages)?;
+    pub fn swap(&mut self, now: CampaignDocument, names: &PackageNames) -> Result<(), String> {
+        let edit = self.undone_in(now, names)?;
         self.text.clone_from(&edit.3);
         ContentEdits::write(vec![edit])?;
         self.row.swap(0, 1);
@@ -3830,7 +3842,12 @@ mod tests {
             assert!(document.selections.is_empty(), "{first}");
             let package = (Some(modules[1].id), "Guide");
             let act = document
-                .take(package, Take::All, catalogue.links())
+                .take(
+                    package,
+                    Take::All,
+                    catalogue.links(),
+                    &catalogue.package_names(),
+                )
                 .unwrap();
             assert_eq!(act.text, after, "{first}");
             act.undo().unwrap();

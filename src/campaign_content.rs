@@ -14,7 +14,7 @@ use crate::{
 use splat::character::campaign_package::{self, Applied, Move, Outcome, Proposal, Undone};
 use splat::content::{
     Requirements, formats::Readable, layout::FlagKind, list_formats, list_formats::Take,
-    required_references,
+    package_names::PackageNames, required_references,
 };
 use splat_content::matching::KeyedNames;
 use splat_content::recovery::{Drafts, Editor, Kind};
@@ -861,6 +861,7 @@ impl CampaignContent {
         package: (Option<Uuid>, &str),
         choose: &Choose,
         tick: Option<(Uuid, bool)>,
+        names: &PackageNames,
     ) -> Result<ChoiceWrite, String> {
         let now = self.read_again();
         let snapshot = self.current()?;
@@ -876,13 +877,12 @@ impl CampaignContent {
             Choose::Only(entries) => Take::Only { entries, own },
         };
         // The file can have other words since the page read it, but not about this package.
-        let links = catalogue.links();
         let same = now.as_ref().is_ok_and(|now| now.text == snapshot.file.text);
         let written = now.and_then(|now| {
-            if !same && now.task(package, links)? != snapshot.file.task(package, links)? {
+            if !same && now.task(package, names)? != snapshot.file.task(package, names)? {
                 return Err(choice_changed(package.1));
             }
-            now.take(package, take, links)
+            now.take(package, take, catalogue.links(), names)
         });
         match &written {
             Ok(write) => self.wrote(&write.text.clone(), tick.filter(|_| same)),
@@ -922,8 +922,8 @@ impl CampaignContent {
         }
         self.acts.swap(object, words, undo, move |page| {
             let swapped = page.read_again().and_then(|now| {
-                let packages = Arc::clone(&page.current()?.catalogue);
-                write.swap(now, packages.links())
+                let names = page.current()?.catalogue.package_names();
+                write.swap(now, &names)
             });
             match &swapped {
                 Ok(()) => page.wrote(&write.text, None),
@@ -943,14 +943,13 @@ impl CampaignContent {
 
     /// The tasks of all these packages have the words that the page shows. Each write reads the
     /// file again, so this comes before the first one.
-    fn as_shown(&mut self, left: &[OldChoice]) -> Result<(), String> {
+    fn as_shown(&mut self, left: &[OldChoice], names: &PackageNames) -> Result<(), String> {
         let now = self.read_again()?;
         let shown = self.current()?;
-        let links = shown.catalogue.links();
         let mut faults = Vec::new();
         for old in left {
             let package = (Some(old.id), old.name.as_str());
-            match (now.task(package, links), shown.file.task(package, links)) {
+            match (now.task(package, names), shown.file.task(package, names)) {
                 (Err(why), _) => faults.push(why),
                 (now, shown) if now != shown => faults.push(choice_changed(&old.name)),
                 _ => {}
@@ -964,18 +963,19 @@ impl CampaignContent {
 
     /// Write the choices that Splat can write now. The others wait in the draft.
     pub fn use_old_draft(&mut self) {
-        if let Some(why) = self.current().err() {
-            return self.acts.refuse(why);
-        }
+        let names = match self.current() {
+            Ok(snapshot) => snapshot.catalogue.package_names(),
+            Err(why) => return self.acts.refuse(why),
+        };
         let Some(old) = self.old.take() else { return };
         let mut work = old.work;
-        if let Err(why) = self.as_shown(&old.left) {
+        if let Err(why) = self.as_shown(&old.left, &names) {
             self.acts.refuse(why);
             self.refresh_pending = true;
             return self.keep_old(work);
         }
         for old in old.left {
-            match self.write((Some(old.id), &old.name), &old.choose, None) {
+            match self.write((Some(old.id), &old.name), &old.choose, None, &names) {
                 Ok(write) => {
                     work.0.retain(|choice| choice.package != old.package);
                     work.1.retain(|choice| choice.package != old.package);
@@ -1153,7 +1153,8 @@ impl CampaignContent {
             let kept: BTreeSet<_> = entries.iter().collect();
             cleared.retain(|id| !kept.contains(id));
         }
-        let write = match self.write((Some(package), &name), &choose, tick) {
+        let names = snapshot.catalogue.package_names();
+        let write = match self.write((Some(package), &name), &choose, tick, &names) {
             Err(why) => return self.acts.refuse(why),
             Ok(write) if !write.changed() => return,
             Ok(write) => write,
@@ -1391,7 +1392,8 @@ impl CampaignContent {
             return;
         };
         let (id, name) = (choice.package.id, snapshot.missing_name(campaigns, choice));
-        match self.write((id, &name), &Choose::Nothing, None) {
+        let names = snapshot.catalogue.package_names();
+        match self.write((id, &name), &Choose::Nothing, None, &names) {
             Err(why) => self.acts.refuse(why),
             Ok(write) => self.did(
                 write,
