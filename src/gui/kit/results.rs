@@ -31,6 +31,8 @@ pub(super) struct Results {
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
+    /// Where the pointer pressed a menu row. The row went with its menu.
+    menu_press: Option<Point<Pixels>>,
 }
 
 struct Shown {
@@ -73,6 +75,11 @@ pub(crate) fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
 pub(super) fn hide(window: &mut Window, cx: &mut App) {
     layer::of(window, cx).results.shown = None;
     window.refresh();
+}
+
+/// A row of a menu acts, and the menu closes: the bar has nothing there to stay clear of.
+pub(super) fn menu_pressed(window: &Window, cx: &mut App) {
+    layer::of(window, cx).results.menu_press = Some(window.mouse_position());
 }
 
 /// How much of the end of `column` the line stands over, once the frame is laid out.
@@ -279,6 +286,7 @@ impl Overlay {
             results.shown = None;
         }
         let area = results.area;
+        let menu_press = &mut results.menu_press;
         let shown = results.shown.as_mut()?;
         // The screen can have a second row for pan keys or Arrange. Keep the
         // bottom controls and the scroll lane free even when the older rows unfold.
@@ -286,9 +294,11 @@ impl Overlay {
         let foot = Density::Read.row() * rows + S * 3.0 + SCROLL_BAR_WIDTH;
         // An action by key leaves the bar in its usual place, wherever the pointer rests.
         let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
-        let lift = *shown
-            .lift
-            .get_or_insert_with(|| lift(area, foot, width, pointer));
+        let lift = *shown.lift.get_or_insert_with(|| {
+            let pressed = menu_press.take();
+            let pointer = pointer.filter(|at| pressed != Some(*at));
+            lift(area, foot, width, pointer)
+        });
         let message = latest.then(|| lines.remove(&id).unwrap().message.unwrap());
         let count = lines.len();
         let additions = lines.values().all(|line| line.addition);

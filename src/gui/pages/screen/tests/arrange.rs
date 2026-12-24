@@ -776,8 +776,11 @@ fn a_tile_goes_to_another_grid() {
         picture(&mut shell, "01-one-grid");
         shell.click(Query::menu("Duplicate grid"));
         shell.expect_grid("Table copy", "a copy made in play shows");
+        let after_menu = shell.expect_unclipped("Window results").bottom();
         shell.click("Arrange");
         shell.press("alt-1 delete ctrl-1");
+        let usual = shell.expect_unclipped("Window results").bottom();
+        assert_eq!(after_menu, usual, "the pressed row went with its menu");
         shell.expect_grid("Table", "the first grid");
         let before = file.read().unwrap();
         shell.click("Tile actions for “Party”");

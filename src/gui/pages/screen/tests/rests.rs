@@ -229,10 +229,8 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click(LONG);
     assert_eq!(rests(&mut shell), 1, "no ask: nothing leaves Splat");
     assert!(!shell.read_app(|app| app.rests.waiting()));
-    assert_eq!(
-        files(),
-        [before.replace("- [ ] Long", "- [x] Long"), unread]
-    );
+    let ticked = [before.replace("- [ ] Long", "- [x] Long"), unread.clone()];
+    assert_eq!(files(), ticked);
     shell.click("Party");
     let old = "From the sheet, which says 58/62 HP. A long rest in Splat fills only HP.";
     shell.expect_words(old);
@@ -253,6 +251,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.capture("screen-rest-one__03-lookup__1920x1080");
     shell.click_through(&["Recent actions", "Undo add Long rest"]);
     assert_eq!(rests(&mut shell), 0);
+    assert_eq!(files(), [before.clone(), unread], "the tick goes back too");
     hp(&mut shell, "58");
     shell.expect_contains("HP from the sheet");
     assert!(!shell.shows_text(old));
@@ -260,6 +259,16 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Party");
     assert!(!shell.has_text(|words| words.contains("A long rest in Splat")));
     shell.click("DM screen");
+    // Redo ticks again. A line that the DM changed since stays, and the pane says why.
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!((rests(&mut shell), files()), (1, ticked.clone()));
+    let mine = ticked[0].replace("Long rest", "Long rest in the mill");
+    fs::write(&played, &mine).unwrap();
+    shell.click_through(&["Recent actions", "Undo add Long rest"]);
+    assert_eq!((rests(&mut shell), &files()[0]), (0, &mine));
+    shell.expect_painted("The plan keeps “Long rest” as it is.", "the reason");
+    shell.capture("screen-rest-one__06-kept__1920x1080");
+    fs::write(&played, &before).unwrap();
     // A double click is one rest. A later press is one more, and the line counts them.
     shell.click(LONG);
     let at = shell.expect_unclipped(LONG).center();

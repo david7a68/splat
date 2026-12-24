@@ -1100,7 +1100,8 @@ Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
 It takes no space from a note, list or grid. When the DM presses a control where the message comes,
-the message stands above the pointer, so the DM can press that control again. When an act adds words to a
+the message stands above the pointer, so the DM can press that control again. A row of a menu goes with its
+menu, so its message comes at the usual place. When an act adds words to a
 note, they come into view above the message, if the note has the room. Put Undo after the words, then
 **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
@@ -1132,7 +1133,9 @@ always names the action and asks. For an inventory count or package Apply, the s
 the page to show the reply. A plan shows the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A note editor, a document
 and a Find field keep their own keys. So does a text field once the DM edits it, also after its edits are
-stepped back. A text field of one line with no edits passes both keys on, for example the title that takes the keyboard after **Start Day**. On Run, a running fight
+stepped back. When Enter or leaving the field puts its value in the shared history, the edits of the field
+end (`FieldState::end_edits`). An act without an Undo, such as a roll in **Dice**, does not end them. A text field of one line with no edits passes both keys on, for example the
+title that takes the keyboard after **Start Day**. On Run, a running fight
 has both keys to itself while the keyboard is in the roster, the dock or Amount. In the panel beside it
 (Lookup, Trackers, Notes), in setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
@@ -4471,7 +4474,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
   A double click is one rest. A later press adds one more, and the result counts them:
-  `Added 2 long rests to Session 8.` Each Undo takes the last one back. An event that changed or went no longer
+  `Added 2 long rests to Session 8.` Each Undo takes the last one back, with its tick in the plan. When the DM
+  changed that line since, the plan keeps it and says why. An event that changed or went no longer
   counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D

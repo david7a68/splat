@@ -338,7 +338,7 @@ impl Inventory {
     }
 
     pub fn set_count(&mut self, item: &Item, left: u32) {
-        self.queue(item, left, ResultOrder::step());
+        self.queue(item, left, ResultOrder::step().has_undo());
     }
 
     fn queue(&mut self, item: &Item, left: u32, ticket: ResultOrder) {
@@ -1016,6 +1016,11 @@ mod tests {
         reader.inventory.set_count(&oil, 6);
         reader.inventory.set_count(&rope, 2);
         let reserved = ResultOrder::latest();
+        assert_eq!(
+            ResultOrder::latest_with_undo(),
+            reserved,
+            "before the reply"
+        );
         tick(&mut reader);
         assert_eq!(
             (held(&reader), reader.inventory.amount(&oil)),

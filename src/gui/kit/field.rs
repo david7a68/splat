@@ -1,4 +1,5 @@
 use super::{button::element_name, target};
+use crate::design::ResultOrder;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
     CONTROL_HEIGHT, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, TypeFace,
@@ -21,7 +22,8 @@ type OnKey = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 struct FieldState<M: InputModeKind> {
     input: Entity<InputBaseState<M>>,
     last: SharedString,
-    /// The field has edits to step through. Words from outside end them.
+    /// The field has edits to step through. Words from outside end them, and so does an Enter or a
+    /// leave that puts the words in the app's history.
     edited: bool,
     on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
@@ -48,8 +50,10 @@ impl<M: InputModeKind> FieldState<M> {
                 }
                 match event {
                     InputEvent::Blur => {
-                        if let Some(on_blur) = this.on_blur.clone() {
-                            on_blur(window, cx);
+                        if let Some(on_blur) = this.on_blur.clone()
+                            && takes_step(&on_blur, window, cx)
+                        {
+                            this.end_edits(window, cx);
                         }
                     }
                     InputEvent::Focus if this.number => {
@@ -98,6 +102,25 @@ impl<M: InputModeKind> FieldState<M> {
             false => input.set_value(words.clone(), window, cx),
         });
     }
+
+    /// The app's history has these words now, so Ctrl+Z goes there and not to the old edits.
+    fn end_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edited = false;
+        self.input.update(cx, |input, cx| {
+            let (caret, reversed) = (input.selected_range(), input.is_selection_reversed());
+            input.set_value(input.value(), window, cx);
+            input.set_selected_range_with_direction(caret, reversed, cx);
+        });
+        cx.notify();
+    }
+}
+
+/// Whether the act added a step with an Undo to the app's history. A refused value, a search or a
+/// roll adds none, so the field keeps its own Undo.
+fn takes_step(act: &super::OnAct, window: &mut Window, cx: &mut App) -> bool {
+    let before = ResultOrder::latest_with_undo();
+    act(window, cx);
+    ResultOrder::latest_with_undo() != before
 }
 
 /// A number that the keyboard comes to is selected, so the DM types the new one.
@@ -471,7 +494,7 @@ impl RenderOnce for TextField {
             context.add("FilledSearch");
         }
         if set.number && !set.disabled {
-            let pressed = state.clone();
+            let (pressed, released) = (state.clone(), state.clone());
             frame = frame
                 .capture_any_mouse_down(move |down, window, cx| {
                     pressed.update(cx, |field, cx| {
@@ -485,9 +508,9 @@ impl RenderOnce for TextField {
                     });
                 })
                 .on_mouse_up(gpui::MouseButton::Left, move |up, window, cx| {
-                    let at = state.update(cx, |field, _| field.first_press.take());
+                    let at = released.update(cx, |field, _| field.first_press.take());
                     if at.is_some_and(|at| !past_slop(at, up.position)) {
-                        let field = state.read(cx).input.clone();
+                        let field = released.read(cx).input.clone();
                         select_number(&field, window, cx);
                     }
                 });
@@ -534,13 +557,15 @@ impl RenderOnce for TextField {
         }
         for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
-                let input = input.clone();
+                let (input, state) = (input.clone(), state.clone());
                 frame = frame.on_key_down(move |event, window, cx| {
                     if event.keystroke.key == key
                         && !event.keystroke.modifiers.modified()
                         && (key != "enter" || !input.read(cx).is_composing())
                     {
-                        act(window, cx);
+                        if takes_step(&act, window, cx) {
+                            state.update(cx, |state, cx| state.end_edits(window, cx));
+                        }
                         cx.stop_propagation();
                     }
                 });
