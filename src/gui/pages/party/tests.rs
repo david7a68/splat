@@ -7,7 +7,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::theme::{Type, TypeFace as _};
-use gpui::{Bounds, px};
+use gpui::{Bounds, Pixels, px};
 use splat_character::character::EntitySnapshot;
 use splat_party::party::SHEETS_ASKED;
 
