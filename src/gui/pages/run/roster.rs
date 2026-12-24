@@ -759,6 +759,8 @@ impl States {
             if need <= free {
                 free -= need;
             } else if free >= FEW_LETTERS {
+                // Only the note gives room: a condition that fits stays whole.
+                parts.iter_mut().for_each(|part| part.gives = false);
                 (free, whole) = (px(0.0), false);
             } else {
                 note.shorten();
