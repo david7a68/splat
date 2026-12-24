@@ -274,12 +274,12 @@ fn world_list_and_new_npc() {
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
     shell.expect_no_target(undo, "Save ended the creation result");
-    // The first result is the active row and shows its menu. The button covers the end of the row,
+    // The best match is the active row and shows its menu. The button covers the end of the row,
     // so the words have the same room when another row is active.
     shell.world_entry("Setting guide.md", "lore", "");
     shell.reload_index(None);
     shell.type_in("Search the world", "Setting");
-    let next = shell.target_starting("Setting guide · ");
+    let other = shell.target_starting("Setting guide · ");
     let row = shell.target_starting("Setting · ");
     let row = shell.expect_unclipped(&row);
     let menu = || {
@@ -295,11 +295,12 @@ fn world_list_and_new_npc() {
     let active = words(&mut shell);
     let inside = active.iter().all(|(_, at)| at.right() <= row.right());
     assert!(!active.is_empty() && inside, "{active:?}");
-    shell.press("down");
-    assert!(menu().is_none(), "the next result is active");
-    let below = shell.expect_unclipped(&next);
+    // The groups follow the types, so the lore stands above the best match.
+    shell.press("up");
+    assert!(menu().is_none(), "the other result is active");
+    let above = shell.expect_unclipped(&other);
     assert!(
-        below.contains(
+        above.contains(
             &shell
                 .expect_bounds("Keyboard row", "the active row")
                 .center()
