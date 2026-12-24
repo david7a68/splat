@@ -112,6 +112,7 @@ pub mod text;
 pub mod title;
 pub mod tooltip;
 pub(crate) mod undo_key;
+pub mod value;
 pub mod virtual_list;
 pub mod world_type;
 
@@ -122,7 +123,7 @@ pub use comparison::DraftComparison;
 pub use creature_filter::FilterBar;
 pub use dialog::Dialog;
 pub use edge::EdgeColumn;
-pub use empty::empty_state;
+pub use empty::{NoMatches, empty_state};
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
@@ -159,6 +160,7 @@ pub use text::{
 pub use title::{Header, page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use undo_key::undo_button;
+pub use value::Value;
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
 use gpui::{ParentElement, SharedString, Styled};

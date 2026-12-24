@@ -494,7 +494,18 @@ impl<V: 'static> RowCommand<V> {
         Self::new(None, words.into(), act)
     }
 
-    fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
+    /// The same name and key lead to the existing editor on each page.
+    pub fn rename(act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Self {
+        Self::keyed(Rename, "Rename…", act)
+    }
+
+    pub fn copy(id: SharedString, link: String, list: fn(&mut V) -> &mut KeyList) -> Self {
+        Self::keyed(CopyLink, "Copy link", move |view, window, cx| {
+            list(view).copy_link(id.clone(), link.clone(), window, cx);
+        })
+    }
+
+    pub(crate) fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
         let act = self.act;
         let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
             .blocked(self.blocked)
@@ -958,7 +969,13 @@ impl<V: 'static> Keys<V> {
         if items.is_empty() {
             return false;
         }
-        self.set_active(view, row);
+        // A list that opens each row it moves to marks the open one, and its keys act on that row.
+        // The menu of another row leaves the mark there.
+        if !matches!(self.follow, Follow::Each(..)) {
+            self.set_active(view, row);
+        } else if from_key {
+            (self.owner)(view).reveal(row);
+        }
         if let Some(list) = &(self.owner)(view).id {
             super::menu::open_row(menu_id(list, &id), items, window, cx);
         }
@@ -977,6 +994,9 @@ impl<V: 'static> Keys<V> {
                 list.field = window.focused(cx);
             } else if !list.focus_handle(cx).is_focused(window) {
                 return;
+            }
+            if event.is_held && event.keystroke.key == "enter" {
+                return cx.stop_propagation();
             }
             if keys.on_key(view, &event.keystroke, from_field, window, cx) {
                 cx.stop_propagation();
@@ -1120,7 +1140,39 @@ impl<V: 'static> Keys<V> {
     }
 
     pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
-        div().child(field.list_keys(self.handler(true, cx)))
+        let (keys, taken) = (self.clone(), field.escape_is_taken());
+        // Ctrl+C with no selected words copies the link of the active row.
+        let (rows, view) = (self.clone(), cx.entity().downgrade());
+        let copy = move |window: &mut Window, cx: &mut App| {
+            let copied = view.update(cx, |view, cx| {
+                rows.follow(view);
+                let copied = rows.command(view, CopyLink, None, window, cx);
+                if copied {
+                    cx.notify();
+                }
+                copied
+            });
+            copied.unwrap_or(false)
+        };
+        let field = field.list_copy(copy).list_keys(self.handler(true, cx));
+        let field = div().child(field);
+        if taken {
+            return field;
+        }
+        // The first Escape empties the search, and the next one goes to the list.
+        field.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "escape"
+                && !key.modifiers.modified()
+                && keys.count > 0
+                && !super::field::has_own_escape(window)
+            {
+                let focus = (keys.owner)(view).focus_handle(cx);
+                window.focus(&focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
     }
 
     /// Draws each row's ring, menu and mouse presses. `range` is what can be on screen: Tab stops
@@ -1158,11 +1210,14 @@ impl<V: 'static> Keys<V> {
             let gesture = |object: &SharedString, key: RowAction| {
                 let (keys, entity, object) = (keys.clone(), entity.clone(), object.clone());
                 move |window: &mut Window, cx: &mut App| {
-                    let _ = entity.update(cx, |view, cx| {
-                        if keys.command(view, key, Some(object.clone()), window, cx) {
+                    let done = entity.update(cx, |view, cx| {
+                        let done = keys.command(view, key, Some(object.clone()), window, cx);
+                        if done {
                             cx.notify();
                         }
+                        done
                     });
+                    done.unwrap_or_default()
                 }
             };
             let mut end = super::h_flex().absolute().top_0().right_0().h_full();
@@ -1202,7 +1257,16 @@ impl<V: 'static> Keys<V> {
                 .child(row)
                 .child(super::row_control(end));
             if ring {
-                frame = frame.child(super::target(super::focus::stroke(c.focus), "Keyboard row"));
+                // The frame shows where the keys go. While they go to the search field, the row
+                // that Enter opens has a fill and a bar.
+                let mark = if focus.is_focused(window) {
+                    super::focus::stroke(c.focus)
+                } else {
+                    frame = frame.rounded(RADIUS_CONTROL).bg(c.selected);
+                    let mark = div().absolute().inset_0();
+                    mark.child(super::list::selected_mark().bg(c.focus))
+                };
+                frame = frame.child(super::target(mark, "Keyboard row"));
             }
             let Some(object) = object else {
                 return frame.into_any_element();
@@ -1217,10 +1281,11 @@ impl<V: 'static> Keys<V> {
                 .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
                     beside(window, cx);
                 })
-                // Ctrl+click is the row's beside, before the row's own press hears it.
+                // Ctrl+click is the row's beside, before the row's own press hears it. A row that
+                // shows nothing beside takes it as a click.
                 .capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == gpui::MouseButton::Left && event.modifiers.secondary(cx) {
-                        held(window, cx);
+                    let left = event.button == gpui::MouseButton::Left;
+                    if left && event.modifiers.secondary(cx) && held(window, cx) {
                         cx.stop_propagation();
                     }
                 });

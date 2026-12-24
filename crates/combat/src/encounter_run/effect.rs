@@ -1,7 +1,8 @@
 //! A condition on one participant of a run, with the time, uses or recharge the DM gave.
-use crate::content::overrides::same_condition;
-use crate::content::spell_list;
 use serde::{Deserialize, Serialize};
+pub use splat_content::combat::CONDITIONS;
+use splat_content::content::overrides::same_condition;
+use splat_content::content::spell_list;
 use splat_content::dice::Random;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -463,24 +464,6 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     }
     found
 }
-
-pub const CONDITIONS: [(u64, &str); 15] = [
-    (1, "Blinded"),
-    (2, "Charmed"),
-    (3, "Deafened"),
-    (4, "Exhaustion"),
-    (5, "Frightened"),
-    (6, "Grappled"),
-    (7, "Incapacitated"),
-    (8, "Invisible"),
-    (9, "Paralyzed"),
-    (10, "Petrified"),
-    (11, "Poisoned"),
-    (12, "Prone"),
-    (13, "Restrained"),
-    (14, "Stunned"),
-    (15, "Unconscious"),
-];
 
 fn official_name(name: &str) -> Option<&'static str> {
     CONDITIONS

@@ -2,8 +2,8 @@
 use super::layer;
 use crate::gui::theme::{HAIRLINE_WIDTH, XS, colors};
 use gpui::{App, Bounds, EntityId, Pixels, Window, point};
-use splat_content_ui::note_editor::table::Cell;
 use splat_content_ui::spelling::{self, File};
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;

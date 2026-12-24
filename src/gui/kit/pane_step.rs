@@ -126,6 +126,42 @@ pub(crate) fn form(
         })
 }
 
+/// One return path for a new form the DM left with Escape.
+pub(crate) fn held_form(
+    id: impl Into<ElementId>,
+    kind: &str,
+    name: &str,
+    show: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let name = match name.trim() {
+        "" => "Untitled",
+        words => words,
+    };
+    let show = super::Link::new(id, "Show")
+        .name(format!("Show the {kind}"))
+        .on_click(show);
+    held_row(&format!("Unsaved {kind}"), name, show)
+}
+
+pub(crate) fn held_row(what: &str, name: &str, show: super::Link) -> AnyElement {
+    use crate::gui::{icons, kit, theme};
+    let c = theme::colors();
+    let status = kit::Status::new(icons::DRAFT, what.to_owned(), c.document.unsaved);
+    let row = kit::wrapping_row()
+        .gap(theme::S)
+        .pb(theme::S)
+        .child(kit::status(&status))
+        .child(kit::body_text(name.to_owned()).truncate())
+        .child(
+            kit::h_flex()
+                .items_center()
+                .gap(theme::S)
+                .child(kit::text(theme::Type::Body, c.muted, "·"))
+                .child(show),
+        );
+    kit::target(row, format!("{what}: {name}")).into_any_element()
+}
+
 /// A form that takes the keyboard for a while.
 #[derive(Default)]
 pub(crate) struct Detour<K> {

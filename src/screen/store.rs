@@ -220,7 +220,7 @@ impl Screen {
             New::Tab { tab, .. } => (Some(tab), quoted(tab.kind.title())),
             New::Tile { tile, .. } => (tile.tabs.first(), quoted(tile.title())),
         };
-        let pin = tab.is_some_and(|tab| matches!(tab.kind, Kind::Entry(_)));
+        let pin = tab.is_some_and(|tab| matches!(tab.kind, Kind::Entry(_) | Kind::Section(_)));
         match new {
             New::Tab { tile, tab } => {
                 let tile = self.tile_mut(&key(tile))?;
@@ -309,6 +309,8 @@ pub struct DmScreen {
     /// The screens of the campaigns that were open before, with their results.
     others: HashMap<PathBuf, DmScreen>,
     pub select: Option<(TileKey, Option<String>, bool)>,
+    /// The page goes to this tile. `Show` in the result of a pin asks for it.
+    pub show: Option<TileKey>,
 }
 
 impl Default for DmScreen {
@@ -325,6 +327,7 @@ impl Default for DmScreen {
             acts: Acts::default(),
             others: HashMap::new(),
             select: None,
+            show: None,
         }
     }
 }
@@ -501,6 +504,20 @@ impl DmScreen {
         }
         next.check(false)?;
         let (grid, was, place) = between(before, &next);
+        let place = place.map_or_else(String::new, |(tile, grid)| match verb {
+            "pin" => {
+                let mut tabs = tile.tabs.iter().rev().skip(1).rev();
+                let with = tabs.next().map(|tab| quoted(tab.kind.title()));
+                let with = with
+                    .map(|title| format!(" with {title}"))
+                    .unwrap_or_default();
+                format!(" to the DM screen,{with} in {grid}")
+            }
+            _ => {
+                let Place { col, row, .. } = tile.place;
+                format!(" in {grid}, column {}, row {}", col + 1, row + 1)
+            }
+        });
         let parts = match &was {
             Was::Name(_) => "\nname".to_owned(),
             Was::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
@@ -510,9 +527,16 @@ impl DmScreen {
             "change" => format!("Undo change to {object}"),
             verb => format!("Undo {verb} {object}"),
         };
+        let short = format!("{} {object}.", past(verb));
+        let words =
+            if verb == "remove tile" && !self.acts.newest_first().any(|act| act.words == short) {
+                short
+            } else {
+                format!("{} {object}{place}.", past(verb))
+            };
         Ok(Some(Made {
             object: format!("{grid}{parts}"),
-            words: format!("{} {object}{place}.", past(verb)),
+            words,
             next,
             grid,
             was,
@@ -655,10 +679,10 @@ impl DmScreen {
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
         self.act(None, |screen| {
-            let object = format!("tile {}", quoted(screen.tile_mut(key)?.title()));
+            let object = quoted(screen.tile_mut(key)?.title());
             let grid = screen.grid_mut(&key.grid)?;
             grid.tiles.retain(|tile| tile.id != key.tile);
-            Ok(("remove", object))
+            Ok(("remove tile", object))
         })
     }
 
@@ -753,7 +777,7 @@ fn past(verb: &str) -> &'static str {
         "add" => "Added",
         "move" => "Moved",
         "pin" => "Pinned",
-        "remove" => "Removed",
+        "remove" | "remove tile" => "Removed",
         "rename" => "Renamed",
         "replace" => "Replaced",
         "resize" => "Resized",
@@ -770,21 +794,21 @@ fn overlap(a: &str, b: &str) -> bool {
 }
 
 /// What an Undo of the change puts back, and where a tile's change was made.
-fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
+fn between<'a>(before: &'a Screen, after: &'a Screen) -> (String, Was, Option<(&'a Tile, String)>) {
     if after.grids.len() > before.grids.len() {
         let grid = &after.grids[before.grids.len()];
-        return (grid.id.clone(), Was::Added, String::new());
+        return (grid.id.clone(), Was::Added, None);
     }
     let pairs = before.grids.iter().enumerate();
     let mut changed = pairs.filter(|(at, grid)| after.grids.get(*at) != Some(*grid));
     let (at, old) = changed.next().expect("a change");
     if before.grids.len() > after.grids.len() {
-        return (old.id.clone(), Was::Removed(Arc::clone(old)), String::new());
+        return (old.id.clone(), Was::Removed(Arc::clone(old)), None);
     }
     let new = &after.grids[at];
     if old.name != new.name {
         let was = Was::Name(old.name.clone());
-        return (old.id.clone(), was, String::new());
+        return (old.id.clone(), was, None);
     }
     let mut tiles: Vec<_> = (old.tiles.iter().enumerate())
         .filter(|(_, tile)| new.tile(&tile.id) != Some(*tile))
@@ -796,8 +820,6 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
     let (shown, _) = added.unwrap_or(&tiles[0]);
     let tile = new.tile(shown).or(old.tile(shown));
     let tile = tile.expect("the changed tile");
-    let (col, row) = (tile.place.col + 1, tile.place.row + 1);
     let grid = after.label(&old.id).unwrap_or_default();
-    let words = format!(" in {grid}, column {col}, row {row}");
-    (old.id.clone(), Was::Tiles(tiles), words)
+    (old.id.clone(), Was::Tiles(tiles), Some((tile, grid)))
 }

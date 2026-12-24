@@ -4,11 +4,10 @@ use super::{
     OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
-#[cfg(test)]
-use crate::encounters::PlanFight;
 use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -20,9 +19,10 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::same_name;
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
+use splat_session_records::difficulty::{Difficulty, Summary};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -61,10 +61,11 @@ pub struct AddFile {
     pub path: Arc<str>,
 }
 
-/// The fights and the groups that the Add menus list.
+/// The fights and the groups that the Add menus list, and what the DM chooses each by.
 pub struct AddNames {
     pub revision: Revision,
     pub lists: [ChoiceList<AddFile>; 2],
+    about: [Vec<String>; 2],
 }
 
 impl AddNames {
@@ -78,11 +79,26 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
+        let fight = |fight: &PlanFight| about_fight("", &fight.difficulty, &fight.summary);
+        let about = [
+            plan.fights.iter().map(fight).collect(),
+            plan.groups.iter().map(|group| group.summary()).collect(),
+        ];
         Self {
             revision: plan.fights_revision,
             lists: [ChoiceList::new(fights), ChoiceList::new(groups)],
+            about,
         }
     }
+}
+
+/// What the DM chooses a fight by.
+fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
+    let rating = difficulty.rating.as_ref();
+    let rating = rating.map(|rating| rating.form());
+    let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
 }
 
 /// The link to the picked file, if a reader of the plan would find that file by it.
@@ -145,6 +161,8 @@ pub struct Row {
     pub moves: bool,
     pub item: Item,
     link: PlanLink,
+    /// The first line of its encounter.
+    first: bool,
 }
 
 pub enum What {
@@ -214,7 +232,7 @@ impl timeline::page::PlanNames {
 }
 
 /// The Logs that a task of the note can go to: one for each World entry that its `words` link.
-/// The words outside the links start the line.
+/// Its words start the line, without the names of a label (`[[Rowan]]: ...`).
 pub fn scene_logs(
     words: &str,
     links: &[(Range<usize>, Destination)],
@@ -222,8 +240,22 @@ pub fn scene_logs(
     index: &ContentIndex,
 ) -> Vec<SceneLog> {
     let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
-    for (range, to) in links {
-        line += &words[end..range.start];
+    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
+    let mut own = String::new();
+    // Links at the start with nothing but marks between them, up to a colon.
+    let (mut label, mut read) = (0, 0);
+    for (at, (range, _)) in links.iter().enumerate() {
+        if !words[read..range.start].trim_matches(ends).is_empty() {
+            break;
+        }
+        read = range.end;
+        if words[read..].trim_start().starts_with(':') {
+            label = at + 1;
+        }
+    }
+    for (at, (range, to)) in links.iter().enumerate() {
+        own += &words[end..range.start];
+        line += &words[end..if at < label { range.start } else { range.end }];
         end = range.end;
         if let Destination::Object { id, path, .. } = to
             && let Some(at) = index.at_file(*id, path)
@@ -233,9 +265,12 @@ pub fn scene_logs(
             found.push(at);
         }
     }
+    own += &words[end..];
     line += &words[end..];
+    if own.trim_matches(ends).is_empty() {
+        line.clear();
+    }
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
     let log = |at: &usize| {
         let entry = &index.items[*at].entry;
         let same = |other: &&usize| index.items[**other].entry.name == entry.name;
@@ -267,7 +302,9 @@ pub(super) fn played_in(
 ) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
     for event in events.iter().filter(|event| event.is_in(session)) {
-        let Some(run) = event.run else { continue };
+        let Some(run) = event.played_run() else {
+            continue;
+        };
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
@@ -349,7 +386,7 @@ impl Rows {
             Some(row)
         };
         let mut list = Vec::new();
-        let mut seen = HashMap::new();
+        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
         for entry in plan_entries_in(note.headings) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -368,6 +405,7 @@ impl Rows {
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
+                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
                 name: row.0,
                 what: row.1,
                 id: id.clone(),
@@ -379,7 +417,8 @@ impl Rows {
         }
 
         let last = timeline::last_play(events);
-        let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
+        let of_last =
+            |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
         Self {
             list,
             changes,
@@ -426,17 +465,14 @@ pub struct PlannedFight<'a> {
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
 /// one line: the first of its encounter, or none when the run has its event.
 pub fn planned_fight<'a>(
-    rows: &Rows,
     row: &Row,
     (at, day): (usize, Option<&str>),
     plan: &'a Plan<'_>,
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
-    let first = |line: &PlanLink| std::ptr::eq(line, &row.link);
-    let open = plan.open_fight.as_ref().filter(|open| {
-        open.planned == Some(at) && rows.fight_line(open.planned).is_some_and(first)
-    });
+    let open = plan.open_fight.as_ref();
+    let open = open.filter(|open| row.first && open.planned == Some(at));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
     let saved = fight.saved.as_ref();
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
@@ -502,6 +538,21 @@ struct Watched {
     snapshot: Option<Snapshot>,
 }
 
+fn named(path: &Path, root: Option<&Path>) -> String {
+    let short = root.and_then(|root| path.strip_prefix(root).ok());
+    short.unwrap_or(path).display().to_string()
+}
+
+/// Two files have the id of one session, so only the DM can say which is its note.
+pub(super) fn two_files(path: &Path, also: &[PathBuf], root: Option<&Path>) -> String {
+    let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
+    let files = files.map(|path| named(path, root)).collect::<Vec<_>>();
+    format!(
+        "Two files claim this session’s note: {}.",
+        files.join(" and ")
+    )
+}
+
 impl Watched {
     fn look(
         id: Uuid,
@@ -509,17 +560,12 @@ impl Watched {
         also: &[PathBuf],
         root: Option<&Path>,
     ) -> Result<String, PlayedFault> {
-        let name = |path: &Path| {
-            let short = root.and_then(|root| path.strip_prefix(root).ok());
-            short.unwrap_or(path).display().to_string()
-        };
+        let name = |path: &Path| named(path, root);
         let fault = |words, next| Err(PlayedFault { words, next });
         const CHECK: &str = "Check the file, then open it in Session.";
         if !also.is_empty() {
-            let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
-            let files = files.map(name).collect::<Vec<_>>().join(" and ");
             return fault(
-                format!("Two files claim this session’s note: {files}."),
+                two_files(path, also, root),
                 "Merge the notes and keep one copy in the campaign.",
             );
         }
@@ -617,8 +663,9 @@ impl SceneDrafts {
         self.select(Some(id));
     }
 
-    pub(super) fn has_parked(&self, id: Uuid) -> bool {
-        self.open != Some(id) && self.words.contains_key(&id)
+    /// The words that are not a scene yet, by session.
+    pub(super) fn texts(&self) -> impl Iterator<Item = (Uuid, &str)> {
+        self.words.iter().map(|(id, words)| (*id, &**words))
     }
 
     pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
@@ -790,7 +837,7 @@ impl Sessions {
         if book.unreadable().is_some() {
             rows.continues = None;
         }
-        let (xp, fights) = xp_in_note(body, &|id| super::rewards::is_played(book, id));
+        let (xp, fights) = xp_in_note(body, &|id| book.is_played_fight(id));
         if fights > 0 {
             let fights = crate::design::count(fights, "fight", "fights");
             let xp = crate::encounter_run::grouped_number(xp);
@@ -850,7 +897,8 @@ impl Sessions {
             return summary.clone();
         }
         let read = || {
-            use splat_campaign::{encounter_run as runs, file_batch::Print};
+            use splat_campaign::file_batch::Print;
+            use splat_combat::encounter_run as runs;
             let missing = || "The run folder is not available.".to_owned();
             let directory = plan.run_directory.as_deref().ok_or_else(missing)?;
             let campaign = self.campaign_id().ok_or_else(missing)?;
@@ -915,9 +963,11 @@ impl Sessions {
         self.scenes.reveal = Some(Reveal::Focus(id));
     }
 
-    pub fn remove_event(&mut self, id: &str, book: &mut Book) {
-        book.remove(id, self.mentioning(id));
-        self.scenes.open = None;
+    pub fn remove_event(&mut self, id: &str, book: &mut Book, slot: usize) {
+        if book.remove(id, self.mentioning(id)) {
+            self.scenes.open = None;
+            self.scenes.reveal = Some(Reveal::AfterRemoval(slot));
+        }
     }
 
     /// The Scene field of `session`, and its words.
@@ -926,6 +976,27 @@ impl Sessions {
         let words = self.scene_drafts.line().map_or("", |(_, words)| words);
         open.filter(|_| open == self.selected)
             .map(|open| (open, words))
+    }
+
+    /// The words that wait for `session`, whose note is not in the folder. Nothing when the page
+    /// can show them.
+    pub fn lost_scene(&self, session: Uuid) -> Option<&str> {
+        let lost = !self.folder_missing() && self.place_of(session).is_none();
+        let words = self.scene_drafts.words.get(&session).filter(|_| lost);
+        words.map(String::as_str)
+    }
+
+    pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {
+        let same = self.lost_scene(session) == Some(seen);
+        same.then(|| self.scene_drafts.words.remove_entry(&session))?
+    }
+
+    /// False when the session has newer words.
+    pub fn put_scene_back(&mut self, scene: (Uuid, String)) -> bool {
+        let words = scene.1.clone();
+        let session = scene.0;
+        self.scene_drafts.undo(scene);
+        self.scene_drafts.words.get(&session) == Some(&words)
     }
 
     pub fn open_scene_field(&mut self) {
@@ -978,8 +1049,8 @@ impl Sessions {
         true
     }
 
-    /// A rest of the party ticks its reminder in the plan.
-    pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
+    /// A rest of the party ticks its reminder in the plan. The error says why it did not.
+    pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<(), String> {
         self.words_revision(session);
         let words = self.words_of(session).unwrap_or_default();
         let mut lines = crate::sessions::plan_lines(words).into_iter();
@@ -987,17 +1058,18 @@ impl Sessions {
             PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
             _ => None,
         });
-        let Some(task) = task else { return };
+        let Some(task) = task else { return Ok(()) };
         let line = ticked(&task.line, true);
         let done = self.with_note(session, |draft| {
             draft.insert(session, |text| {
                 change_line(text, task.at, &task.line, &line).ok_or(ActFault::LineChanged)
             })
         });
-        if let Err(fault) = done {
-            let why = fault.words();
-            self.acts.refuse(format!("“{rest}” was not changed. {why}"));
-        }
+        let name = self.gv_name_of(session);
+        done.map(drop).map_err(|fault| {
+            let why = fault.words_of(name.as_deref());
+            format!("“{rest}” is not ticked in the plan. {why}")
+        })
     }
 
     pub fn remove_row(&mut self, row: &Row) {
@@ -1059,6 +1131,32 @@ impl Sessions {
     pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
         let names = self.add_names.as_ref()?;
         Some((names.revision, &names.lists[list]))
+    }
+
+    /// Row `at` of the list of an open Add menu, with its facts: whether the open plan has it, and
+    /// its creatures. A draft of the fight gives the facts, as it does in the plan.
+    pub fn name_to_add(
+        &self,
+        list: usize,
+        at: usize,
+        draft: impl Fn(Uuid) -> Option<DraftFight>,
+    ) -> Option<(ChoiceRow<AddFile>, String)> {
+        let names = self.add_names.as_ref()?;
+        let row = names.lists[list].get(names.lists[list].key_at(at)?)?;
+        let is_it = |row: &Row| match (&row.what, list) {
+            (What::Fight(fight, _), 0) => *fight == at,
+            (What::Group(group), 1) => *group == at,
+            _ => false,
+        };
+        let rows = self.selected.and_then(|open| self.reads.rows.get(&open));
+        let planned = rows.is_some_and(|(_, rows)| rows.list.iter().any(is_it));
+        let draft = (list == 0).then(|| draft(row.key.id)).flatten();
+        let draft = draft.map(|draft| about_fight("Draft", &draft.difficulty, &draft.summary));
+        let about = draft.as_ref().unwrap_or(&names.about[list][at]);
+        let parts = [planned.then_some("In the plan"), Some(about.as_str())];
+        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
+        let words = parts.collect::<Vec<_>>().join(" · ");
+        Some((row, words))
     }
 
     pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {

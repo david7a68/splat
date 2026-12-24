@@ -850,6 +850,13 @@ impl Texts {
         texts.any(|text| text.draft.unsaved() && text.id == id && text.place == place)
     }
 
+    /// The file did not take the words: it changed, went away or cannot be written.
+    pub fn stuck_at(&self, id: Uuid, place: Place) -> bool {
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.needs_attention() && text.id == id && text.place == place)
+    }
+
     pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {
         self.with(campaign.id, note, |open| {
             !open.draft.unsaved() && open.draft.file_text() == Some(text)

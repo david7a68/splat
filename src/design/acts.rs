@@ -291,6 +291,13 @@ impl<W: ?Sized> Acts<W> {
         self.here.push(Step::new(id, words, undo, line));
     }
 
+    /// Takes a done act away, because the next one says both. False when it is not there to take.
+    pub fn retract(&mut self, id: ResultOrder) -> bool {
+        let done = |act: &Act<W>| act.id == id && act.applied() && act.refused.is_none();
+        let at = self.here.iter().position(done);
+        at.map(|at| self.here.remove(at)).is_some()
+    }
+
     /// An act that did nothing, and why. It ends at the next act or when the page opens another
     /// object, and leaves every result and its Undo as they are.
     pub fn refuse(&mut self, why: impl Into<String>) {
@@ -302,6 +309,17 @@ impl<W: ?Sized> Acts<W> {
         if let Some(newest) = self.here.last_mut() {
             newest.owner = Some(owner.to_string());
         }
+    }
+
+    /// Move an owner's results with it, including the original order and the Undo payloads.
+    pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
+        let owner = owner.to_string();
+        let mine = self
+            .here
+            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        to.here.extend(mine);
+        to.here.sort_by_key(|act| act.id);
+        to.ended = to.ended.max(self.ended);
     }
 
     /// One more button on the newest result.
@@ -351,6 +369,15 @@ impl<W: ?Sized> Acts<W> {
             act.offers.retain(|(other, _)| *other != label);
             act.offers.push((label, Rc::new(run)));
         }
+    }
+
+    /// Redo may bring back a result replaced by a later step on the same object.
+    /// Set its buttons by ticket, even when a newer step still waits for Redo.
+    pub fn show_result(&mut self, id: ResultOrder) -> Option<&mut ResultLine<W>> {
+        let act = self.here.iter_mut().find(|a| a.id == id)?;
+        act.replaced = false;
+        act.dismissed = false;
+        Some(&mut act.change)
     }
 
     /// The object changed by other means: its result ends.

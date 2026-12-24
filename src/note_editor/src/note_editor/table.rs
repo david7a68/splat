@@ -1,11 +1,11 @@
 //! Editable pipe tables. A cell is a range in the note, never a copy of its words.
 use super::{
-    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, markdown_keys,
-    parse, replaced_text,
+    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, line_end,
+    line_start, markdown_keys, parse, replaced_text,
 };
 use std::ops::Range;
 
-const BLANKS: [char; 2] = [' ', '\t'];
+use splat_content_ui::note_editor::cells::{BLANKS, Slot, slots};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -115,12 +115,6 @@ pub enum Move {
 }
 
 #[derive(Clone, Debug)]
-struct Slot {
-    padded: Range<usize>,
-    words: Range<usize>,
-}
-
-#[derive(Clone, Debug)]
 struct Row {
     line: Range<usize>,
     slots: Vec<Slot>,
@@ -131,46 +125,6 @@ pub struct Table {
     pub range: Range<usize>,
     lines: Vec<Row>,
     prefix: String,
-}
-
-fn separators(line: &str) -> impl Iterator<Item = usize> {
-    line.match_indices('|')
-        .map(|(at, _)| at)
-        .filter(move |&at| !line[..at].ends_with('\\'))
-}
-
-/// As the parser cuts them: the first bar is optional, and nothing after the last is a cell.
-fn slots(row: &str, start: usize) -> Vec<Slot> {
-    let line = row.trim_end_matches(['\n', '\r']);
-    let lead = line.len() - line.trim_start_matches(BLANKS).len();
-    let mut from = lead + usize::from(line[lead..].starts_with('|'));
-    let mut ends: Vec<usize> = separators(line).filter(|&bar| bar >= from).collect();
-    let last = ends.last().map_or(from, |bar| bar + 1);
-    if !line[last..].trim_matches(BLANKS).is_empty() {
-        ends.push(line.len());
-    }
-    let slot = |to: usize| {
-        let raw = &line[from..to];
-        let words = raw.trim_matches(BLANKS);
-        let lead = if words.is_empty() {
-            raw.len() / 2
-        } else {
-            raw.len() - raw.trim_start_matches(BLANKS).len()
-        };
-        let at = start + from + lead;
-        let padded = start + from..start + to;
-        from = to + 1;
-        Slot {
-            padded,
-            words: at..at + words.len(),
-        }
-    };
-    ends.into_iter().map(slot).collect()
-}
-
-pub fn excess(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
-    let extra = slots(row, start).into_iter().skip(head);
-    extra.map(|slot| slot.words).collect()
 }
 
 impl Table {
@@ -491,22 +445,26 @@ impl NoteModel {
     }
 
     pub fn create_table(&mut self, range: Range<usize>, size: Size) -> Option<Edit> {
-        self.source.get(range.clone())?.strip_prefix('/')?;
-        let left = &self.source[..range.start];
-        let right = &self.source[range.end..];
-        if !(left.is_empty() || left.ends_with('\n'))
-            || !(right.is_empty() || right.starts_with('\n'))
-        {
-            return None;
-        }
-        let gap = |needed: bool| if needed { "\n" } else { "" };
-        let lead = gap(!left.is_empty() && !left.ends_with("\n\n"));
-        let trail = gap(right.len() > 1 && !right.starts_with("\n\n"));
         let row = empty_row(size.columns);
         let rule = " --- |".repeat(size.columns);
         let rows = format!("\n{row}").repeat(size.rows - 1);
-        let at = range.start + lead.len() + 2;
-        Some(self.table_edit(range, format!("{lead}{row}\n|{rule}{rows}{trail}"), at))
+        let (range, text, at) = self.in_place(range, &format!("{row}\n|{rule}{rows}"))?;
+        Some(self.table_edit(range, text, at + 2))
+    }
+
+    /// The Markdown of a block in place of the command that made it, with the caret at its end.
+    pub fn create_block(&mut self, range: Range<usize>, markdown: &str) -> Option<Edit> {
+        let (range, text, at) = self.in_place(range, markdown)?;
+        let after = Selection::caret(at + markdown.len());
+        Some(self.write(Edit::alone(range, text, self.selection()?, after)))
+    }
+
+    /// A block in place of a `/` command that is alone on its line, and where it starts.
+    fn in_place(&self, range: Range<usize>, text: &str) -> Option<(Range<usize>, String, usize)> {
+        self.source.get(range.clone())?.strip_prefix('/')?;
+        let line = line_start(&self.source, range.start)..line_end(&self.source, range.end);
+        let (range, text, at) = markdown_keys::plain_lines(&self.source, range, "", text);
+        (line == range).then_some((range, text, at.start))
     }
 
     pub fn insert_cell(&mut self, cell: Cell, how: Insert) -> Option<Edit> {
@@ -606,7 +564,7 @@ mod tests {
         let post = table.cell(1, 1);
         assert!(note.open_cell(post, original.find("AB").unwrap() + 1));
         assert!(!note.widen_by_mark() && !note.widen(Toward::Start) && !note.widen(Toward::End));
-        let mut draft = crate::note_draft::NoteBody::new(original);
+        let mut draft = splat_content_ui::note_draft::NoteBody::new(original);
         let old = draft.revision();
         draft.edit(old, type_in(&mut note, "A|B", 2));
         let piped = original.replace("AB", r"A\|B");

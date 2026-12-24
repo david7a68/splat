@@ -5,7 +5,7 @@ use super::{NoteHandle, NoteRead};
 use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{FreshLine, NoteModel, PartRule, Toward};
+use splat_note_editor::{FreshLine, NoteModel, PartRule, Toward};
 use std::ops::Range;
 
 impl NoteHandle {
@@ -59,7 +59,8 @@ impl NoteHandle {
         cx: &App,
     ) -> Option<(gpui::EntityId, Range<usize>, String)> {
         let model = &self.0.read(cx).model;
-        let range = model.selection()?.range();
+        // A selection over several blocks is no phrase to look for.
+        let range = model.selection().filter(|_| !model.holding())?.range();
         let display = model.display()?;
         let words = display.text.get(display.selection.range())?;
         (words.len() <= 512 && !words.contains(['\r', '\n']) && !words.trim().is_empty())
@@ -88,10 +89,15 @@ impl NoteHandle {
     pub(crate) fn insert_link(
         &self,
         key: &super::NoteKey,
+        at_rest: impl FnOnce(&mut String, &str) -> Result<Range<usize>, String>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
-        edit(&self.0, window, cx, |ed| ed.insert_link(key))
+        let added = edit(&self.0, window, cx, |ed| ed.insert_link(key, at_rest))?;
+        self.mark_passage(added, window, cx);
+        self.focus(window, cx);
+        self.show_caret(window, cx);
+        Ok(())
     }
 
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {
@@ -133,17 +139,27 @@ impl NoteHandle {
     }
 
     pub(crate) fn show_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
-        let to = Reveal::Keep(bytes.start, px(0.));
+        let to = Reveal::Passage(bytes.start);
         self.jump_to(bytes.start, window, cx);
         self.mark_passage(bytes, window, cx);
         self.0.update(cx, |state, _| state.reveal = Some(to));
+    }
+
+    /// A passage that a search found keeps its mark until the text changes or another search ends it.
+    pub(crate) fn show_match(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
+        self.show_passage(bytes.clone(), window, cx);
+        self.0.update(cx, |state, _| {
+            let reveal = state.reveal.take();
+            state.mark_passage(bytes, None);
+            state.reveal = reveal;
+        });
     }
 
     pub(crate) fn mark_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
         const MARK: std::time::Duration = std::time::Duration::from_secs(2);
         let until = cx.background_executor().now() + MARK;
         self.0.update(cx, |state, _| {
-            state.mark_passage(bytes, until);
+            state.mark_passage(bytes, Some(until));
         });
         window
             .spawn(cx, async move |cx| {
@@ -258,7 +274,9 @@ impl NoteHandle {
                 return;
             }
             note.focus(window, cx);
-            let took = edit(&note.0, window, cx, |ed| ed.paste(&mut item));
+            let took = edit(&note.0, window, cx, |ed| {
+                ed.shows_hidden() || ed.paste(&mut item)
+            });
             if !took && let Some(words) = item.and_then(|item| item.text()) {
                 let words = splat_content_ui::note_editor::normalise_line_endings(&words);
                 note.input_handler(cx)
@@ -270,6 +288,10 @@ impl NoteHandle {
 
 #[cfg(test)]
 impl NoteHandle {
+    pub(crate) fn marked(&self, cx: &App) -> Option<Range<usize>> {
+        self.0.read(cx).passage(cx)
+    }
+
     pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
         self.0.read(cx).folded.owner()
     }

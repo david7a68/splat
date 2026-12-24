@@ -2,7 +2,7 @@ use super::*;
 use proptest::prelude::*;
 use samples::{any_words, boundary};
 
-pub(crate) mod samples;
+pub(crate) use splat_content_ui::note_editor::samples;
 
 proptest! {
     #[test]
