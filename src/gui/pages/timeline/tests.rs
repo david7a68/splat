@@ -247,7 +247,8 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-z");
     assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
     shell.update(super::focus_list);
-    shell.press("shift-f10 enter");
+    shell.press("shift-f10");
+    shell.click(Query::menu("Copy link"));
     let link = shell.read(|root| super::event_reference(root, &rest.id));
     assert_eq!(shell.clipboard_text(), link);
     shell.update(super::focus_list);

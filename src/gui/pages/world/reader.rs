@@ -15,7 +15,7 @@ use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
 use crate::gui::pages::screen::placement;
-use crate::gui::{icons, kit, theme};
+use crate::gui::{icons, kit, kit::key_list::Place as Order, theme};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
@@ -1192,7 +1192,7 @@ pub(crate) fn lookup_header(
                 kit::pane_step::request((type_menu_id(host), 0u32).into(), window, cx);
             }
         });
-        first.push(kit::MenuItem::new("Edit fields").on_click(edit));
+        first.push((Order::Own, kit::MenuItem::new("Edit fields").on_click(edit)));
     }
     if pin_in_menu(root, host, index, at)
         && let Some((file, blocked)) = placement::pins(root, id)
@@ -1201,7 +1201,7 @@ pub(crate) fn lookup_header(
             placement::pin_file(root, &file, window, cx);
         });
         let item = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
-        first.push(item.on_click(pin));
+        first.push((Order::Pin, item.on_click(pin)));
     }
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let line = kit::flex_row()
@@ -1253,13 +1253,14 @@ fn fight_item(
     item: &Item,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::MenuItem> {
+) -> Option<(Order, kit::MenuItem)> {
     let fight = host.reader(root).title_facts(item, index).fight?;
     let start = host.reader(root).sides.is_none() && fight.creature.is_none();
     start.then(|| {
-        kit::MenuItem::new("Start fight")
+        let start = kit::MenuItem::new("Start fight")
             .blocked(root.app.encounters.unplanned_blocked(&fight))
-            .on_click(press_fight(host, item.entry.id, cx))
+            .on_click(press_fight(host, item.entry.id, cx));
+        (Order::Own, start)
     })
 }
 

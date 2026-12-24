@@ -598,6 +598,10 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   their end with the fill of the row. A row that is unsaved, or has columns, a count or a control at its end,
   keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands for the same object.
   The menu holds Remove and Delete.
+- Each row menu has one order: the acts of the page, `Pin to DM screen…`, `Open in Lookup`, `Copy link`, the
+  ways to the file, `Rename…`, then Delete. `RowCommand` knows its place (`key_list::Place`) and the menu
+  sorts by it. A page gives its commands in any order. The menu at the title of a World note and the one in
+  the details of an encounter sort by the same places (`key_list::in_order`).
 - `kit::KeyList` draws the button. A list with its own rows marks each with `menu::shows_on_hover` and uses
   `IconButton::on_row_hover`, which is no Tab stop.
 - The row paints one hover or selection fill behind its arrow, name and `⋯`. The arrow and the menu
@@ -1649,9 +1653,9 @@ narrowest widths these ways too. `Delete entry` is always last in that menu, in 
 entry close the menu. `Markdown` is read only for a book. The line of the file says `Built-in · Read only`, with
 `Copy to edit…` beside it.
 
-**The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
-reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Rename…` and
-`Delete entry`, and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both
+**The menu of a row** in Library has the same acts as the tools of that entry, with the same words and
+reasons to wait, so the DM can act on an entry that is not open. Its order is that of each row menu. It adds
+`Copy link` and the ways to the file, and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both
 places (`library/acts.rs`). `Rename…` (F2) is for an entry of the campaign whose file has its name. It uses
 the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. `Delete
 entry` is for the campaign and the packages of the DM. Its result names who used the entry, and its Undo puts
@@ -2361,7 +2365,7 @@ second line to each row with the place, the type and the summary, and leaves out
   no note open, the first live story opens. A row shows the next open task, else what the story is about.
   A search finds each note here too. The notes that are not in the list stand last, under `Other notes`.
 
-**Move a note.** Drag a row to a place, or choose **Move to…** in its menu. The drag writes the place in the
+**Move a note.** Drag a row to a place, or choose **Move to…** in its menu or in the menu of its title. The drag writes the place in the
 file of the note, and the pane keeps the note that is open. **Undo change to Place** takes it back. A place does
 not go into itself or into a place that it holds. When the file has another place than Splat showed, name the
 file and write nothing. The menu of a place has **New NPC here…** and **New location here…**.

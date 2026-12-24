@@ -2578,9 +2578,9 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             &[
                 "Start fight",
                 "Add to encounter…",
-                "Pin to DM screen…",
                 "Copy to…",
                 "Make NPC note",
+                "Pin to DM screen…",
                 "Open in Lookup",
             ],
         ),
@@ -2590,9 +2590,9 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
                 "Edit",
                 "Start fight",
                 "Add to encounter…",
-                "Pin to DM screen…",
                 "Copy to…",
                 "Make NPC note",
+                "Pin to DM screen…",
                 "Open in Lookup",
                 "Rename…",
                 "Delete entry",
@@ -2624,12 +2624,12 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             assert_eq!(items, acts, "{name}");
             shell.press("escape");
         }
-        // The button of the reader has the short words.
-        let short = |act: &&'static str| match *act {
-            "Pin to DM screen…" => "Pin…",
-            act => act,
-        };
-        let acts: Vec<_> = acts.iter().map(short).collect();
+        // The reader has the short words, and its `Pin…` stands with the tools that always show.
+        let at = |act| acts.iter().position(|it| *it == act).expect(act);
+        let (pin, copy) = (at("Pin to DM screen…"), at("Copy to…"));
+        let mut acts = acts.to_vec();
+        acts.remove(pin);
+        acts.insert(copy, "Pin…");
         assert_eq!(reader_acts(&mut shell, &acts), acts, "{name}");
     }
     // An encounter opens on its page, so its row has no editor.
@@ -2637,9 +2637,9 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     let row = shell.target_starting(&format!("{} · ", crate::fixtures::RUN));
     shell.right_click(&row);
     let acts = [
-        "Pin to DM screen…",
         "Open in Encounters",
         "Copy to…",
+        "Pin to DM screen…",
         "Open in Lookup",
         "Copy link",
         "Edit in Obsidian",

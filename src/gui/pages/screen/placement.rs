@@ -545,7 +545,15 @@ pub(crate) fn file_command(
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         pin_file(root, &file, window, cx);
     };
-    Some(kit::RowCommand::menu(label, press).blocked(blocked))
+    Some(pin_item(label, press).blocked(blocked))
+}
+
+/// The command to pin a row, in its place in the menu.
+pub(crate) fn pin_item(
+    label: &'static str,
+    press: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
+) -> kit::RowCommand<SplatRoot> {
+    kit::RowCommand::menu(label, press).at(kit::key_list::Place::Pin)
 }
 
 /// Pin a section of a note, from the menu of its heading.
@@ -556,7 +564,7 @@ pub(crate) fn section_command(
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         open(root, Kind::Section(section.clone()), window, cx);
     };
-    kit::RowCommand::menu(PIN_MENU, press).blocked(blocked)
+    pin_item(PIN_MENU, press).blocked(blocked)
 }
 
 /// The button and its source to drag. `waits` is the reason of the page.
