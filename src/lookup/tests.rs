@@ -1246,7 +1246,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     let zarel = new_world(
         "Zarel",
         zarel,
-        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n\nMember of [[Guild]].\n\nOwes [[Guild]] money.\n",
+        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n\nMember of [[Guild]].\n\nA member of the [[Guild]].\n\nOwes [[Guild]] money.\n",
     );
     let massacre = "  type: event\n  when: about 120 years ago\n  participants: ['[[Rook]]', '[[Rook|The guard]]']";
     let revolt = "  type: war\n  when: 90 years ago";
@@ -1284,7 +1284,11 @@ fn places_groups_and_events_connect_from_both_ends() {
         ),
         (
             "Places/The Arena.md",
-            &new_world("The Arena", arena, "- A list first.\n"),
+            &new_world(
+                "The Arena",
+                arena,
+                "- A list first.\n\nPart of the [[Ixdoash]].\n\nLocated in [[Ixdoash]].\n\nIt feeds [[Ixdoash]].\n",
+            ),
         ),
         ("Places/Ring.md", &loops[0]),
         ("Places/Rung.md", &loops[1]),
@@ -1366,6 +1370,14 @@ fn places_groups_and_events_connect_from_both_ends() {
             .map(|page| format!("{}: {}", page.name, page.detail))
             .collect::<Vec<_>>()
     };
+    let facts = world::related::related_facts(&index.items[at("Ixdoash")], &index);
+    let said = facts.from.iter().flat_map(|group| &group.pages);
+    let said = said.flat_map(|(_, _, lines)| lines.iter().map(|(words, _)| words.as_str()));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        ["It feeds Ixdoash."],
+        "the place stands under Here, and a line that says only so does not come again"
+    );
     assert_eq!(
         relations("Zarel"),
         ["Guild: Leads", "Rook: Rook · Mentor of Zarel"]

@@ -80,38 +80,21 @@ struct Jump {
     target: Option<Passage>,
 }
 
-/// What the page shows. The history keeps copies of it, and a restart the fields of `kept`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// What the page shows. The history keeps copies of it, and a restart keeps [`Left`].
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
     pub note: Option<Uuid>,
     pub view: View,
     pub layout: Layout,
-    #[serde(skip)]
     pub search: String,
-    #[serde(skip)]
     pub filter: Filter,
-    #[serde(skip)]
     pub resolved: bool,
-    #[serde(skip)]
     pub question_search: String,
-    #[serde(skip)]
     list_visit: u64,
-    #[serde(skip)]
     passage: PassageVisit,
 }
 
 impl Place {
-    /// The tab and the note, for the next time that the campaign opens.
-    pub fn kept(&self) -> Self {
-        Self {
-            note: self.note,
-            view: self.view,
-            layout: self.layout,
-            ..Self::default()
-        }
-    }
-
     /// The tab of the page, or the view that covers it.
     pub fn tab(&self) -> &'static str {
         match (self.view, self.layout) {
@@ -171,6 +154,7 @@ pub struct Left {
     note: Option<Uuid>,
     /// How far the note is scrolled, as its pane counts it.
     scroll: f32,
+    view: View,
     layout: Layout,
     folded: Arc<BTreeSet<GroupKey>>,
     closed_places: Arc<BTreeSet<Uuid>>,
@@ -210,6 +194,9 @@ pub struct NewForm {
     given: String,
     #[serde(skip)]
     focus_name: bool,
+    /// The DM asked for the note without a name.
+    #[serde(skip)]
+    pub tried: bool,
 }
 
 impl NewForm {
@@ -222,6 +209,7 @@ impl NewForm {
             place,
             given: name.to_owned(),
             focus_name: true,
+            tried: false,
         }
     }
 
@@ -311,6 +299,8 @@ pub struct ListRow {
     pub detail: String,
     /// The part of the detail that a search result keeps.
     pub kept: String,
+    /// The NPC is dead, missing or not there for another reason.
+    pub away: bool,
 }
 
 #[derive(Default)]
@@ -422,13 +412,15 @@ impl WorldPage {
         let scroll = self.scroll_of_note();
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
-            (view.left.note, view.left.layout) = (self.at.note, self.at.layout);
+            view.left.note = self.at.note;
+            (view.left.view, view.left.layout) = (self.at.view, self.at.layout);
             view.left.scroll = scroll;
             view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
         self.at = Place {
             note: view.left.note,
+            view: view.left.view,
             layout: view.left.layout,
             filter: view.filter.clone(),
             ..Place::default()
@@ -457,7 +449,8 @@ impl WorldPage {
         let mut left: BTreeMap<_, _> = lists.map(|(id, view)| (*id, view.left.clone())).collect();
         if let Some(campaign) = self.campaign {
             let now = left.entry(campaign).or_default();
-            (now.note, now.layout) = (self.at.note, self.at.layout);
+            now.note = self.at.note;
+            (now.view, now.layout) = (self.at.view, self.at.layout);
             now.scroll = self.scroll_of_note();
         }
         left.retain(|_, left| *left != Left::default());
@@ -875,13 +868,19 @@ impl WorldPage {
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
-        let Some(form) = self.new_form() else {
+        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
+        let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
         };
-        if self.campaign != Some(campaign.id) || form.name.trim().is_empty() {
+        if form.name.trim().is_empty() {
+            form.tried = true;
             return;
         }
         let (kind, place) = (form.world_type(), form.place.as_ref());
+        // The form says such a fault at its button.
+        if world::destination(index, &form.name, &kind).is_err() {
+            return;
+        }
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
                 self.form = None;
@@ -1355,24 +1354,28 @@ impl WorldPage {
         now.ok_or_else(|| "Nothing was written.".into())
     }
 
-    /// The rows above the notes: the questions and the suggestions, while there are any.
-    pub fn check_rows(&self) -> Vec<(View, &'static str, String)> {
+    /// The lists under the notes, the questions and the suggestions, while there are any: each
+    /// with its title, its short count and its words.
+    pub fn check_rows(&self) -> Vec<(View, &'static str, String, String)> {
         let Some(checks) = self.checks() else {
             return Vec::new();
         };
         let (open, resolved) = (checks.questions.len(), checks.resolved.len());
         let mut rows = Vec::new();
         if open + resolved > 0 || self.at.view == View::Questions || self.has_answers() {
+            let mut count = open.to_string();
             let mut detail = format!("{open} open · {resolved} resolved");
             if self.has_answers() {
-                detail.push_str(&format!(" · {} unfinished", self.answers.len()));
+                let unfinished = format!(" · {} unfinished", self.answers.len());
+                count.push_str(&unfinished);
+                detail.push_str(&unfinished);
             }
-            rows.push((View::Questions, "Questions", detail));
+            rows.push((View::Questions, "Questions", count, detail));
         }
         let problems = checks.problems();
         if problems > 0 || self.at.view == View::Problems {
             let detail = design::count(problems, "suggestion", "suggestions");
-            rows.push((View::Problems, PROBLEMS_TITLE, detail));
+            rows.push((View::Problems, PROBLEMS_TITLE, problems.to_string(), detail));
         }
         rows
     }
@@ -1489,7 +1492,10 @@ impl WorldPage {
         self.show_list(layout);
         if self.at.note.is_none() && matches!(self.pane(index), Pane::Empty) {
             let groups = self.groups(index);
-            if let Some(&(at, _)) = groups.values().flatten().next() {
+            // A story that is set aside or resolved waits for the DM to choose it.
+            let live = |(key, _): &(&GroupKey, _)| key.0 <= world::stories::LIVE;
+            let mut live = groups.iter().filter(live).flat_map(|(_, notes)| notes);
+            if let Some(&(at, _)) = live.next() {
                 self.press_note(index.items[at].entry.id);
             }
         }
@@ -1633,6 +1639,18 @@ impl WorldPage {
 
     pub fn list_row(&self, index: &ContentIndex, position: usize) -> ListRow {
         let mut row = list_row(index, position);
+        let item = &index.items[position];
+        // The heading says the stage, so the row says what comes next.
+        if self.at.layout == Layout::Storylines
+            && row.kept.is_empty()
+            && world::stories::is_story(item)
+        {
+            let next = index.world_checks.questions.on(position).first();
+            let next = next.map(|task| task.words.clone());
+            let target = index.stories.targets(position).next();
+            let target = || target.map(|at| index.shown_name(at));
+            row.detail = next.or_else(target).unwrap_or_default();
+        }
         if self.at.layout == Layout::Places
             && !self.tree_shown()
             && let Some(parent) = index.place_of(index.items[position].entry.id)
@@ -1657,13 +1675,22 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    let status = &*world::status_words(entry);
+    // Only what is unusual stands out: an NPC is alive.
+    let npc = world::world_type(entry) == WorldType::NPC;
+    let status = world::status_words(entry);
+    let status = if npc && status == "Alive" {
+        ""
+    } else {
+        &*status
+    };
+    let away = npc && !status.is_empty();
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
             name,
             detail: words.clone(),
             kept: words,
+            away,
         };
     }
     if index.shared_folder(position).is_some() {
@@ -1671,6 +1698,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             name,
             detail: joined([&*entry.path, status]),
             kept: entry.path.clone(),
+            away,
         };
     }
     let detail = if world::stories::is_story(item) {
@@ -1686,6 +1714,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
         name,
         detail,
         kept: String::new(),
+        away,
     }
 }
 

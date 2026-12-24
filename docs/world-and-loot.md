@@ -129,7 +129,7 @@ its facts or its text. For example, `in:Ixdoash type:npc reliquary`
 finds NPCs in the city or its districts whose notes have “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
-In World, open **Filter notes** to remove a typed condition under **Edit search**.
+In World, open **Filter notes** to remove a typed condition.
 In a Lookup tile, open the filter count to remove a filter. Clear all filters
 before using the search words to [create a note](#create-a-world-note).
 

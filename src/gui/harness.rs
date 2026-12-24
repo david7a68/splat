@@ -965,6 +965,11 @@ impl Shell {
         kit::probe::unique_text(matches)
     }
 
+    /// The labels of a new frame with the words that are drawn: cut words end with `…`.
+    pub(crate) fn drawn_words(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        kit::probe::layout::drawn_words(|| self.draw())
+    }
+
     /// Asks Find for words that a reader draws. The first match is the current one.
     pub(crate) fn finds(&mut self, find: &kit::find::FindHandle, words: &str) -> bool {
         self.in_window(|window, cx| find.excerpt(&typed(words), 0, window, cx));

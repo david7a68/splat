@@ -1059,7 +1059,7 @@ fn card(
             }))
             .into_any_element()
     });
-    let hint = crate::world::own_template_hint(&index, &WorldType::NPC);
+    let hint = crate::world::template_hint(&index, &WorldType::NPC);
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::rule())

@@ -39,6 +39,7 @@ pub(crate) enum CanvasTarget {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Item {
     Page(Page),
+    #[serde(skip)]
     World(Box<crate::world::page::Place>),
     Session(Uuid),
     Templates,
@@ -86,14 +87,14 @@ impl Item {
         }
     }
 
-    /// The page, tab and open item, without searches and scroll positions. Session and Party keep
-    /// their own open item, and an open fight comes back by itself.
+    /// The page, tab and open item, without searches and scroll positions. World, Session and Party
+    /// keep their own open item, and an open fight comes back by itself.
     fn kept(&self) -> Option<Self> {
         Some(match self {
             Self::Run(_) | Self::Page(Page::Run) => return None,
             Self::Session(_) => Self::Page(Page::Sessions),
             Self::Sheet(..) => Self::Page(Page::Party),
-            Self::World(at) => Self::World(Box::new(at.kept())),
+            Self::World(_) => Self::Page(Page::World),
             Self::Library(at) => Self::Library(Box::new(at.kept())),
             item => item.clone(),
         })

@@ -212,7 +212,7 @@ fn row(
         .unsaved(unsaved.is_some_and(|draft| draft.path == note.path))
         .child(kit::list::two_lines(title, detail).py(M / 2.0));
     let item = match locked {
-        Some(_) => item.listed(keys.listed(at)),
+        Some(_) => item.listed(keys.listed()),
         None => item.bind(keys, at, cx.weak_entity()),
     };
     div()

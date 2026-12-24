@@ -432,7 +432,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
-| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()`. Use `OpenFile::commands(path)` on a row | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
@@ -560,11 +560,12 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 **Row menus**
 
-- A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows on
-  the active or hovered row. A row of words that `…` can cut (`Row::only_words`)
-  keeps room for it only while it is open, active or unsaved. On another row the button covers the end of the words
-  while the pointer is there. A row with columns, a count or a control at its end always keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands
-  for the same object. The menu holds Remove and Delete.
+- A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows under the
+  pointer and on the keyboard's row, and not on a row that is only open. A row of words that `…` can cut
+  (`Row::only_words`) keeps no room for it, so the words keep their width when the row opens. The button covers
+  their end with the fill of the row. A row that is unsaved, or has columns, a count or a control at its end,
+  keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands for the same object.
+  The menu holds Remove and Delete.
 - `kit::KeyList` draws the button. A list with its own rows marks each with `menu::shows_on_hover` and uses
   `IconButton::on_row_hover`, which is no Tab stop.
 - The row paints one hover or selection fill behind its arrow, name and `⋯`. The arrow and the menu
@@ -828,6 +829,7 @@ End with `kit::button::create_actions`. Give it the file path or the reason to w
 `Will create …` or the reason above the actions, and blocks Create for the same reason. It cuts a long
 path at its start and shows the whole path on hover. When the DM can do something else about the reason (`Open
 it`, `Return to editor`), use `create_or`: the button follows the reason.
+Before the DM typed a name, use `create_untried`: it says the folder and no fault, and Create waits.
 Put quiet `Cancel` or `Discard` before `Create <thing>`. In a focused creation form,
 Ctrl+S follows the same checks as Create. A single-line name also takes Enter.
 Do not submit a form from a different pane or save an entry behind a form.
@@ -1823,8 +1825,8 @@ a kind (`filters::Kind`: `type:spells`, `type:sessions`). `in:` and `mentions:` 
 must match every filter and have every free word. Quote a value with spaces; the menu writes
 the first quote. While a value is unfinished, ask for it (`Choose a place.`) before an empty result. A chip
 takes out only its own filter. In the tile and the canvas's picker, the count is on the button and the menu
-takes filters out, so the first result has room. World puts the typed filters under `Edit search` in `Filter
-notes`.
+takes filters out, so the first result has room. World puts the typed filters at the end of `Filter notes`,
+with `In place` and `Mentions`. Its checkboxes choose the types.
 
 **Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
 the end lists every match in place, eight rows tall. New words return to five. Beside `Show all <N>` each kind
@@ -2185,12 +2187,20 @@ menu of notes with a fault. `N notes cannot be read` opens the one file, or a me
 - **Directory** shows each note's place, type and summary. **Only here** keeps the notes of the selected place,
   **Include nested locations** adds the places in it, and **Show all places** ends that filter.
 - **Storylines** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
-  reminders name.
+  reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. The
+  view opens the first live story. A row shows the next open task, else what the story is about.
 
-Above the notes, the rows **Questions** and **Things to check** open their lists. The notes that Splat cannot
-read stand under `Cannot be read`, each with its cause. An unfinished repair of a readable file stands under
-`Repair drafts`. Use `kit::FoldHeading` for each group heading that folds. World keeps the open note, the view
-of the list and its folds for each campaign, also after a restart. The list then shows the row of the open note.
+**Move a note.** Drag a row to a place, or choose **Move to…** in its menu. The drag writes the place in the
+file of the note, and the pane keeps the note that is open. **Undo change to Place** takes it back. A place does
+not go into itself or into a place that it holds. When the file has another place than Splat showed, name the
+file and write nothing. The menu of a place has **New NPC here…** and **New location here…**.
+
+Under the notes, one line that does not scroll has **Questions** and **Things to check** with their counts. Each
+opens its list. The notes that Splat cannot read stand under `Cannot be read`, each with its cause. An unfinished
+repair of a readable file stands under `Repair drafts`. Use `kit::FoldHeading` for each group heading that folds.
+World keeps the open note, the view of the list and its folds for each campaign, also after a restart. The list
+then shows the row of the open note. World is the one owner of this place: the page history opens only the page.
+A filter comes back with its campaign until Splat closes.
 
 **Search and filters.** `Find a note…` reads names, aliases, paths and lines of prose. Exact names come before
 prefixes, whole words, partial words and prose. Show the line that matched on the row's second line, with the
@@ -2203,8 +2213,9 @@ with `Filter widened to show <name>.` When a search leaves out the open note, sa
 list has no room for the row. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`
 
-**Rows.** The selected note has bold words and the selected fill only while its reader is open. A short detail
-follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
+**Rows.** The selected note has the selected fill only while its reader is open. Its words stay regular, so the
+name keeps its width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
+status. A short detail follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
 `File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
@@ -2566,9 +2577,12 @@ clears Forward.
 ### Questions and checks
 
 **Questions** lists the tasks of the World notes, `Open` or `Resolved`, with a filter for the words and the
-source. The checkbox `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the
-question. **Save answer** adds the decision and ticks the task. Each act has an Undo. Every write needs the line
-to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
+source. It also lists each item, and each paragraph that ends with `?`, under a heading `Open questions` or
+`Questions`. Such a line has no checkbox and no answer: a press opens it in its note. The name of each note
+heads its questions, with its summary beside it. **Answer…** stands in one column at the right. The checkbox
+`Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
+the decision and ticks the task. Each act has an Undo. Every write needs the line to be as it was read. If it is
+not, say `This question changed in <note>. Nothing was written.`
 
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
@@ -2582,12 +2596,13 @@ with a draft changed or went, show the answer above the list with **Move to anot
 
 ### New notes and NPCs
 
-The creation form asks for a name, a place and, for a plain note, an optional type. It shows the file and the
-template before the DM creates the note. Suggest the Directory's place first, then the place of the note that is
-open. A note without a type has no place. For a path that is taken, offer **Open existing note**. The button names
-the type (`Create NPC`). Escape hides the form, and a row above the pane, `Unsaved note <name> · Show`, brings
-it back. One form exists at a time: `Create or discard this note to start another.` The new note opens with the
-caret in its text.
+The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
+It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
+is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
+Suggest the Directory's place first, then the place of the note that is open. A note without a type has no place.
+For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the
+form, and a row above the pane, `Unsaved note <name> · Show`, brings it back. One form exists at a time: `Create or
+discard this note to start another.` The new note opens with the caret in its text.
 
 **Generate NPC** makes a card at once with a name, look, manner and want. World, Lookup and the note editor draw
 it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Reroll all** makes a new person.
