@@ -1832,7 +1832,7 @@ fn task_of(
     if let Some(unusable) = &names.unusable {
         // Without a task of its own, any of them can be the one of the package itself.
         let own = tasks.is_empty() && package.0 == Some(unusable.id);
-        let all = own.then(|| package_tasks(text)).unwrap_or_default();
+        let all = if own { package_tasks(text) } else { Vec::new() };
         if let Some(task) = tasks.iter().chain(&all).find(|&task| named(task)) {
             return Err(no_owner(&task.name, unusable));
         }
