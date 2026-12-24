@@ -385,9 +385,9 @@ impl<'a> Member<'a> {
             }
             _ => None,
         };
-        let missing = || super::sheet::missing_sheet(party.connected()).to_owned();
+        let not_read = || "Not read yet".to_owned();
         let (summary, class) = match class {
-            None => (missing(), "Not read yet".to_owned()),
+            None => (not_read(), not_read()),
             Some((class, level)) => {
                 let summary = splat_party_page::classes_and_level(&class, level.as_ref());
                 let short = level.filter(|_| !class.is_empty());

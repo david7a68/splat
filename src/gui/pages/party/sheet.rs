@@ -355,8 +355,16 @@ pub(super) fn view(
         } else {
             body = body.child(page_body(root, record, page, None, cx));
         }
-    } else if !root.app.party.reader.loading() {
-        body = body.child(kit::help(missing_sheet(connected)));
+    } else {
+        // The header of a narrow page can have this step in `⋯`. It stays during a read, when it
+        // says why it waits.
+        let step = super::read_sheets(root, connected, super::linked(root), cx);
+        body = body.child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text("Not read yet."))
+                .child(kit::button::inline_line([step])),
+        );
     }
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
@@ -469,14 +477,6 @@ fn identity(
             cx,
         ))
         .child(site)
-}
-
-pub(super) fn missing_sheet(connected: bool) -> &'static str {
-    if connected {
-        "Not read yet. Select Refresh party."
-    } else {
-        "Connect to read this sheet."
-    }
 }
 
 /// The run's row that shows a sheet's page: its numbers roll there.

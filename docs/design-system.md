@@ -4573,8 +4573,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The [header](#page-headers) has `Find member`, the `Combat sync` switch, the state, `Rest`, one button for the next
   step to the sheets and `New character`. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
-  last waits with the retry time after a failure. The state gives the connection, `Last read …` and the HP
-  source. It is the header's news, so a background read moves no control.
+  last waits with the retry time after a failure. A sheet that Splat has not read has the same button beside
+  `Not read yet.`, because the header of a narrow page can have it in `⋯`. The button stays during a read. The
+  state gives the connection, `Last read …` and the HP source. It is the header's news, so a background read
+  moves no control.
   The switch works without a connection: the state then says `Sync on · Not connected`. When the open fight has its
   own sync off, the state says `Party sync on. This fight: off`.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens

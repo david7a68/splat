@@ -213,6 +213,11 @@ fn sync_switch(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Switch>
     })))
 }
 
+fn linked(root: &SplatRoot) -> bool {
+    let campaign = root.app.campaigns.active_campaign();
+    campaign.is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some())
+}
+
 /// The step that brings the sheets: connect, then link, then read.
 fn read_sheets(root: &SplatRoot, connected: bool, linked: bool, cx: &Context<SplatRoot>) -> Button {
     if !connected {
@@ -421,9 +426,7 @@ pub(crate) fn render(
     let (_, session) = root.app.settings.campaign_session();
     let connected = session.is_some();
     let campaign = root.app.campaigns.active_campaign();
-    let linked = campaign
-        .as_ref()
-        .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
+    let linked = linked(root);
     root.pages.party.form_origin.show(
         root.app.campaigns.active_id(),
         root.app.party.by_hand.opened_new(),

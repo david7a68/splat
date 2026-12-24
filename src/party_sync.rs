@@ -895,6 +895,11 @@ impl Reader {
         }
     }
 
+    /// The time of the last read that Splat or the DM asked for.
+    pub fn last_check(&self) -> Option<Instant> {
+        self.last_check
+    }
+
     pub fn simulate_roster(&mut self, members: Vec<Member>) {
         self.hold_roster()(Ok(members));
     }
