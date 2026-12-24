@@ -362,10 +362,8 @@ impl NoteModel {
             Toward::Start => window.start.0,
             Toward::End => window.end.0,
         };
-        let first = toward == Toward::Start && !self.source_view;
-        let table = self
-            .table_at(edge)
-            .filter(|table| first && table.rectangular());
+        let table = self.cells_at(edge);
+        let table = table.filter(|table| toward == Toward::Start && table.rectangular());
         if table.is_some_and(|table| self.open_in(&table, table.cell(0, 0), edge)) {
             return;
         }

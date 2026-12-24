@@ -52,7 +52,7 @@ pub(super) fn menu_id(state: &Entity<NoteState>) -> ElementId {
 
 impl NoteState {
     fn format(&self) -> Format {
-        let style = |key| match self.model.markdown_proposal(key)?.declared {
+        let style = |key| match self.model.markdown_proposal(key).ok()?.declared {
             Declared::Style { on, .. } => Some(!on),
             _ => None,
         };

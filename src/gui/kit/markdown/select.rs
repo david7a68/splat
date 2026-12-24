@@ -325,6 +325,11 @@ fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut State {
     &mut layer::of(window, cx).selection
 }
 
+/// The DM holds the button after a press on words that can be selected.
+pub(in crate::gui::kit) fn held(window: &Window, cx: &mut App) -> bool {
+    state(window, cx).held()
+}
+
 /// The page checks this after controls have had their press. A button's
 /// label can itself be part of the selection.
 pub(crate) fn pressed_words(window: &Window, cx: &mut App) -> bool {

@@ -397,15 +397,15 @@ pub(super) fn handles(
     let hot = hovered(layout, cards, tab.view.point(window.mouse_position()));
     let target = theme::MIN_TARGET;
     let square = size(target, target);
+    let names = cards
+        .iter()
+        .filter_map(|card| group_name(card, layout, window));
+    let names: Vec<_> = names.collect();
     for (n, card) in cards.iter().enumerate() {
         if !card.editable() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
             continue;
         }
         let rect = layout.rect(card);
-        let names = cards
-            .iter()
-            .filter_map(|card| group_name(card, layout, window));
-        let names: Vec<_> = names.collect();
         for (side, label) in [
             (Side::Top, "top"),
             (Side::Right, "right"),

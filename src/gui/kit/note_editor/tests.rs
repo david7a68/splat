@@ -629,6 +629,19 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     bench.press("ctrl-0");
     bench.expect("«ash\n\nelm»");
     assert!(!bench.shows_text(super::keys::KEEPS_MARK));
+    // The reason names the number of the heading, or the lines around it.
+    let (number, mark) = (super::keys::KEEPS_NUMBER, super::keys::KEEPS_MARK);
+    for (note, why, other) in [
+        ("1. Gate\n\n## 3. Va‸ult", number, mark),
+        ("1. Gate\n\n## «3. Vault»", number, mark),
+        ("«## 1. Gate\n\n## 3. Vault»", number, mark),
+        ("- ‸ash\n| A |\n| --- |\n| a | b |", mark, number),
+    ] {
+        bench.set(note);
+        bench.press("ctrl-0");
+        bench.expect(note);
+        assert!(bench.shows_text(why) && !bench.shows_text(other), "{note}");
+    }
     // An item does not leave its level when a paragraph below would go into it.
     bench.set("- ash\n  - b‸irch\n\n  tail");
     bench.press("shift-tab");
@@ -1445,6 +1458,29 @@ fn the_pointer_places_selects_and_drags() {
     assert_eq!((bench.selection(), bench.at(oak)), (elm..grove, row));
     bench.release(to);
     assert_eq!(bench.selection(), elm..grove);
+    // The pointer on one line of a roll fills the other line too.
+    use crate::content::dice_text::{D20, RollLink};
+    let label = "the long climb over the wet wall behind the old mill at the end of the night";
+    let roll = RollLink::d20(D20::Check, 6, "Climb").markdown(label);
+    let mut bench = Bench::new("note-roll-lines");
+    bench.load(&format!("Roll {roll} now."));
+    let from = bench.of(label);
+    let first = bench.at(from);
+    let mut letters = from..from + label.len();
+    let second = letters.find(|at| bench.at(*at).y > first.y).unwrap();
+    // The fill starts a little before the first letter.
+    let lines = [first, bench.at(second)].map(|line| line - point(px(2.), px(0.)));
+    for on in lines {
+        bench.pointer_batch(vec![pointer::hover(on + point(px(20.), px(0.)))]);
+        let picture = bench.screenshot();
+        for line in lines {
+            let fill = crate::gui::theme::colors().raised_hover;
+            assert!(
+                bench.has_ink(&picture, line, fill),
+                "{line:?} with the pointer on {on:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1516,6 +1552,16 @@ fn the_caret_stays_in_view() {
     field.resize(1200., 800.);
     assert!(before > px(800.), "the lower page has to scroll");
     field.expect_unclipped("Note editor");
+    // Of a field that is higher than the page, the line of the caret stays in view.
+    field.rows.set(Some(30));
+    field.resize(1200., 1080.);
+    field.press("ctrl-end");
+    field.resize(1200., 640.);
+    let line = field.inspect(|cx| field.note.caret_bounds(cx)).unwrap();
+    assert!(
+        line.top() >= px(0.) && line.bottom() <= px(640.),
+        "{line:?}"
+    );
     let mut short = Bench::new("note-pages-short");
     short.set("Ash one.\n\nAsh‸ two.\n\nAsh three.");
     short.press("pagedown");
@@ -1600,6 +1646,13 @@ fn the_caret_stays_in_view() {
         let back = bench.at(end);
         bench.click("Next control");
         assert_eq!([find, back, bench.at(end)], [place; 3]);
+        // Find can also open and close with the keyboard in the other control.
+        let search = bench.inspect(|cx| bench.note.search(cx));
+        bench.update(move |_, window, cx| search.open(window, cx));
+        let find = bench.at(end);
+        bench.press("escape");
+        assert!(!bench.focused() && !bench.has_target("Find"));
+        assert_eq!([find, bench.at(end)], [place; 2]);
         bench.click_at(place);
         bench.press("ctrl-e");
     }

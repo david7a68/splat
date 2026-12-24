@@ -79,6 +79,10 @@ pub(super) struct Frame {
 pub(super) struct Below {
     view: Pixels,
     room: Pixels,
+    /// The bar of Find is below the view.
+    bar: bool,
+    /// The bar closed: the view gets its room.
+    grows: bool,
     /// The room when the DM last wrote.
     wrote: Pixels,
     /// The part that the text did not stand on before the frame. Only writing scrolls into it.
@@ -946,23 +950,27 @@ impl Ed<'_, '_> {
     }
 
     /// The empty room below the text. When the keyboard leaves, the room that the text stands on
-    /// stays, so the text keeps its place. A larger view starts without it, and so does a note that
-    /// fits the view.
-    pub(super) fn room_below(&mut self, scrolls: bool) -> Pixels {
+    /// stays, so the text keeps its place, also when the bar of Find closes below it. Another
+    /// larger view starts without it, and so does a note that fits the view.
+    pub(super) fn room_below(&mut self, scrolls: bool, bar: bool) -> Pixels {
         let (view, scroll) = (self.scroll.bounds().size.height, self.scroll.offset().y);
         let (line, most) = (self.size.line(Type::Prose), super::page::writing_room(view));
         let longest = self.scroll.max_offset().y;
         let (hidden, room) = ((longest + scroll).max(px(0.)), self.below.room);
         let fits = longest <= (room - line).max(px(0.));
         let used = match scrolls && scroll < px(0.) && !fits {
-            true => (room - hidden).clamp(px(0.), most),
+            true => (room - hidden).max(px(0.)),
             false => px(0.),
         };
         let writes = self.model.seat().is_some() && self.owns_keys(self.window, self.cx);
+        let closed = std::mem::replace(&mut self.below.bar, bar) && !bar;
+        let grown = std::mem::replace(&mut self.below.grows, closed);
         let room = match scrolls && writes {
             // The view of the last frame can be lower than this one: the bar of Find closes.
             true => std::mem::replace(&mut self.below.wrote, most).max(most),
-            false if view > self.below.view => px(0.),
+            // The next frame takes away what the text does not stand on.
+            false if closed && used > px(0.) => used + most,
+            false if view > self.below.view && !grown => px(0.),
             false => used,
         };
         let free = room.max(line) - used.max(line);
