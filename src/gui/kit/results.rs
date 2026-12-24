@@ -1,5 +1,5 @@
 //! Completed actions share the foot of the window. A page still owns its refusals and questions.
-use super::{Button, Message, NavItem, layer};
+use super::{Button, Message, NavItem, layer, motion};
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
 use crate::gui::theme::{Density, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS};
@@ -43,6 +43,8 @@ struct Shown {
     // How far the bar stands above its usual place. Set when it first shows.
     lift: Option<Pixels>,
     place: Bounds<Pixels>,
+    // How far below its place the bar is drawn while it comes.
+    below: Pixels,
     /// The caret that the line covers.
     caret: Option<Bounds<Pixels>>,
 }
@@ -205,6 +207,7 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
         expanded,
         lift: None,
         place: Bounds::default(),
+        below: px(0.),
         caret: None,
     }
 }
@@ -246,6 +249,24 @@ impl RenderOnce for Overlay {
             layer::of(window, cx).results.area = bounds;
         });
         let bar = self.bar(window, cx);
+        // A message in the place of another one stands at once, and each one goes at once.
+        let away = motion::follow(
+            "window-results-motion",
+            &bar.is_some(),
+            0.0,
+            motion::Length::Panel,
+            |was, _| f32::from(u8::from(!was)),
+            window,
+            cx,
+        );
+        if let Some(shown) = &mut layer::of(window, cx).results.shown {
+            shown.below = S * away;
+        }
+        let bar = bar.map(|bar| {
+            bar.when(away > 0.0, |bar| {
+                bar.mb(-S * away).opacity(1.0 - 0.75 * away)
+            })
+        });
         div().absolute().inset_0().child(area).children(bar)
     }
 }
@@ -363,7 +384,7 @@ impl Overlay {
             )
             .child(super::on_prepaint(|place, window, cx| {
                 if let Some(shown) = &mut layer::of(window, cx).results.shown {
-                    shown.place = place;
+                    shown.place = place - point(px(0.), shown.below);
                 }
             }));
         let bar = super::v_flex()
