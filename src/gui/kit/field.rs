@@ -27,7 +27,7 @@ struct Edits {
     undone: Vec<(Vec<(SharedString, ResultOrder)>, ResultOrder)>,
 }
 
-/// The newest letters that the last change of a field of one line left there, and the field.
+/// The newest letters that the DM typed in a field or a note, and where.
 pub(super) type Typed = Option<(ResultOrder, gpui::WeakFocusHandle)>;
 
 /// The place of these letters, while their field is on the screen. After a save the form is gone,
@@ -36,6 +36,10 @@ pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
     let (at, field) = super::layer::get(window, cx)?.typed.as_ref()?;
     let field = field.upgrade()?;
     field.is_rendered(window).then_some(*at)
+}
+
+pub(super) fn set_typed(at: ResultOrder, field: &gpui::FocusHandle, window: &Window, cx: &mut App) {
+    super::layer::of(window, cx).typed = Some((at, field.downgrade()));
 }
 
 impl Edits {
@@ -131,6 +135,9 @@ impl<M: InputModeKind> FieldState<M> {
                         if this.one_line {
                             this.changed(&now, this.replay, window, cx);
                             cx.notify();
+                        } else {
+                            let field = input.read(cx).focus_handle(cx);
+                            set_typed(ResultOrder::letter(), &field, window, cx);
                         }
                     }
                     _ => {}
@@ -1345,6 +1352,12 @@ pub(crate) fn composing(window: &Window) -> bool {
     in_context(COMPOSING, window)
 }
 
+/// A key that only moves the caret among the letters, so no act comes from it.
+pub(crate) fn moves_caret(key: &gpui::Keystroke, window: &Window) -> bool {
+    let moves = matches!(&*key.key, "left" | "right" | "home" | "end");
+    moves && !key.modifiers.alt && typing(window)
+}
+
 pub fn typing(window: &Window) -> bool {
     window
         .context_stack()
@@ -1462,8 +1475,11 @@ mod tests {
         shell.click("Source editor");
         let start = text.find(MARK).unwrap();
         shell.update(|_, _, cx| handle.select(start..start + MARK.len(), cx));
+        let act = crate::design::ResultOrder::issue();
         shell.press("backspace");
         assert_eq!(*model.borrow(), text.replace(MARK, ""));
+        let typed = shell.read_window(super::typed);
+        assert!(typed > Some(act), "the words are newer than the act");
         shell.press("secondary-z");
         assert_eq!(*model.borrow(), text);
         shell.update(|_, window, cx| {

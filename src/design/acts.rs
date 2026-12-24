@@ -30,11 +30,6 @@ pub fn tried(id: ResultOrder, redo: bool, refused: bool) {
     STUCK.set(stuck);
 }
 
-/// Whether the last try of the keys or a button ended at this step.
-pub fn stopped_at(id: ResultOrder, redo: bool) -> bool {
-    STUCK.get()[usize::from(redo)].is_some_and(|(stuck, _)| stuck == id)
-}
-
 /// The DM pressed for a step that refused, and the keys come to another one. They name it and ask.
 /// A new act ends this. When an old act refused its button, Ctrl+Z still takes the newest act at once.
 pub fn past_refused(id: ResultOrder, redo: bool) -> bool {
@@ -696,9 +691,9 @@ impl<W: ?Sized> Acts<W> {
     }
 
     /// The newest step that refused its Undo and still has the button. With nothing else left, the
-    /// key tries it again as the button does.
+    /// key tries it again as the button does. An edit after the step ends this, as it ends `next`.
     pub fn refused(&self) -> Option<Choice> {
-        let mut acts = self.newest_first();
+        let mut acts = self.newest_first().filter(|act| act.id > self.ended);
         let act =
             acts.find(|act| act.refused.is_some() && act.undo.is_some() && act.run.is_some())?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
@@ -975,6 +970,11 @@ mod tests {
             world.acts.of("Ash").unwrap().refused.as_deref(),
             Some("Ash is back already.")
         );
+        // The key can try it again until an edit. The button stays.
+        assert_eq!(world.acts.refused().map(|act| act.id), Some(ash));
+        world.acts.end_steps();
+        assert!(world.acts.refused().is_none());
+        assert!(world.acts.of("Ash").unwrap().undo.is_some());
         world.names.clear();
         world.acts.refuse("Bell needs a name.");
         assert!(Acts::is_refusal(world.acts.newest_first().next().unwrap()));

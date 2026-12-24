@@ -2974,6 +2974,23 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
     // World shows its search over notes only.
     let mut shell = Shell::new("undo-in-a-field-of-a-page", Seed::World);
     shell.expect_index();
+    // The words of a note are newer than the act before them.
+    super::pages::sessions::tests::new_session_on_page(&mut shell, "The gate");
+    shell.show_page(crate::Page::Library);
+    shell.click("Search the Library");
+    shell.type_text("77");
+    shell.press("f15");
+    let back = Rc::new(Cell::new(false));
+    shell.update_app(|app| swap(&mut app.library.acts, back.clone()));
+    shell.press("ctrl-j");
+    shell.click("Note text");
+    shell.type_text("The bell rings.");
+    shell.click("Search the Library");
+    shell.press("ctrl-z");
+    assert!(!back.get(), "the key asks after words in a note");
+    shell.press("ctrl-z");
+    assert!(back.get(), "then it takes the act");
+    shell.press("escape ctrl-j");
     for (page, field, act) in places {
         shell.show_page(page);
         shell.settle();
@@ -2984,7 +3001,8 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
             shell.click(field);
         }
         shell.type_text("77");
-        shell.press("end");
+        // A key that can act: what comes next is an act of the DM.
+        shell.press("f15");
         let back = Rc::new(Cell::new(false));
         shell.update_app(|app| act(app, back.clone()));
         let shown = |shell: &mut Shell| {
@@ -3050,9 +3068,13 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
             }
         }
         assert!(back.get(), "{page:?}: an act among the letters");
-        // Splat makes an act by itself while the DM types: the letter goes first.
+        // Splat makes an act by itself while the DM types: the letter goes first, also after the
+        // wheel and a move of the caret.
         shell.press("end");
         shell.type_text("8");
+        shell.press("left end");
+        let step = gpui::ScrollDelta::Pixels(point(px(0.), px(-20.)));
+        shell.scroll(point(px(600.), px(400.)), step, Default::default());
         let typed = back.clone();
         let back = Rc::new(Cell::new(false));
         shell.update_app(|app| act(app, back.clone()));
@@ -3065,7 +3087,7 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
         assert_eq!(shown(&mut shell) + "8", last, "{page:?}: the letter goes");
         // A held key stops after an act.
         shell.type_text("8");
-        shell.press("end");
+        shell.press("f15");
         shell.update_app(|app| act(app, back.clone()));
         shell.key_down("ctrl-z");
         for _ in 0..4 {
@@ -3158,7 +3180,7 @@ fn each_place_has_one_owner_of_ctrl_z() {
         let back = Rc::new(Cell::new(false));
         if place == Form || place == BesideFight {
             // An act that comes straight after a letter is one of Splat itself.
-            shell.press("end");
+            shell.press("f15");
         }
         shell.update_app(|app| act(app, "Made it.", back.clone()));
         for (press, taken) in [("first", first), ("second", second)] {

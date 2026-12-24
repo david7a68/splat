@@ -282,7 +282,8 @@ impl SplatRoot {
             kit::results::input(kit::results::Input::Key, window, cx);
             let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
-                let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
+                let can_act = !kit::field::moves_caret(key, window);
+                let _ = root.update(cx, |root, cx| root.cancel_undo(can_act, cx));
             }
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
@@ -1456,12 +1457,14 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         kit::results::input(kit::results::Input::Press(event.position), window, cx);
         root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
-        root.cancel_undo(cx);
+        root.cancel_undo(true, cx);
     });
+    // A file from another program: the DM pressed the pointer in that window.
+    let dropped = cx.listener(|root, _: &gpui::MouseUpEvent, _, cx| root.cancel_undo(true, cx));
     let released = cx.listener(|root, _: &gpui::MouseUpEvent, _, _| pages::trackers::release(root));
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, window, cx| {
         kit::results::input(kit::results::Input::Wheel, window, cx);
-        root.cancel_undo(cx);
+        root.cancel_undo(false, cx);
     });
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
@@ -1484,6 +1487,8 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
                 if ctx.take(PRESSED).is_some() {
                     released(event, window, cx);
                     window.refresh();
+                } else {
+                    dropped(event, window, cx);
                 }
             }
         });

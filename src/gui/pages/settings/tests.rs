@@ -346,6 +346,25 @@ fn remove_campaign_and_undo() {
     assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
     // A running fight locks the list of campaigns. That is no refusal, and it ends with the fight.
     let gone = next;
+    let taken = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    shell.update_app(|app| {
+        for name in ["first", "second", "third"] {
+            let taken = taken.clone();
+            let words = format!("Made the {name}.");
+            let label = format!("Undo the {name}");
+            // The settings that Splat cannot read close the campaign, and the Library with it.
+            match name {
+                "first" => app.campaigns.links.done(name, words, label, move |_| {
+                    taken.borrow_mut().push(name);
+                    Ok(())
+                }),
+                _ => app.library.acts.done(name, words, label, move |_| {
+                    taken.borrow_mut().push(name);
+                    Ok(())
+                }),
+            };
+        }
+    });
     shell.click(&format!("id:campaign-more-{}", gone.id));
     shell.click("Remove from Splat");
     crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
@@ -353,6 +372,13 @@ fn remove_campaign_and_undo() {
     let lock = "Pause the fight to change campaigns.";
     shell.press("ctrl-z ctrl-z");
     assert!(shell.has_text(|words| words == lock), "the key says why");
+    // The key remembers the lock: it names the next act once, and then each press takes one.
+    shell.press("ctrl-z");
+    assert!(taken.borrow().is_empty(), "the key names it first");
+    for count in 1..=2 {
+        shell.press("ctrl-z");
+        assert_eq!(*taken.borrow(), ["third", "second"][..count]);
+    }
     shell.show_page(Page::Run);
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Settings);
@@ -365,6 +391,17 @@ fn remove_campaign_and_undo() {
         !shell.has_text(|words| words.contains(lock)),
         "the lock is gone"
     );
+    // Each other reason to keep the list as it is lets the key go on too.
+    let answered = |shell: &mut Shell| shell.read_root_window(|root, _, _| root.undo.answered);
+    let removal = shell.read_app(|app| app.campaigns.acts.newest_first().next().unwrap().id);
+    shell.show_page(Page::Library);
+    shell.press("ctrl-z");
+    assert_eq!(answered(&mut shell), Some(removal), "the key is back at it");
+    shell.update_app(|app| app.campaigns.writable = false);
+    shell.press("ctrl-z");
+    shell.expect_contains("Reload valid campaign settings in Settings first.");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(*taken.borrow(), ["third", "second", "first"]);
 }
 #[test]
 fn add_the_first_campaign() {

@@ -291,6 +291,9 @@ stores! { |r, q|
 pub(crate) struct Keys {
     held: Held,
     armed: Option<(ResultOrder, bool)>,
+    /// A step met the lock of the list of campaigns. The keys go past the steps of that list until
+    /// it is open again.
+    locked: bool,
     pub notice: Option<String>,
     /// The act that the last press took or named.
     #[cfg(test)]
@@ -399,13 +402,17 @@ impl Keyboard {
 
 impl SplatRoot {
     /// The DM did something else, so the key names a hidden change again.
-    pub(crate) fn cancel_undo(&mut self, cx: &mut Context<Self>) {
+    /// `can_act`: see `ResultOrder::input`.
+    pub(crate) fn cancel_undo(&mut self, can_act: bool, cx: &mut Context<Self>) {
         if self.undo.notice.is_some() {
-            self.undo = Keys::default();
+            self.undo = Keys {
+                locked: self.undo.locked,
+                ..Default::default()
+            };
             cx.notify();
         }
         self.undo.held = Held::No;
-        ResultOrder::input();
+        ResultOrder::input(can_act);
     }
 
     pub(crate) fn undo_key_up(&mut self) {
@@ -490,16 +497,18 @@ impl SplatRoot {
 
     /// The newest act that the key can take.
     fn newest(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
-        self.newest_of(redo, fight, || Command::Find(redo, None))
+        self.newest_of(fight, || Command::Find(redo, None))
     }
 
     fn newest_of(
         &mut self,
-        redo: bool,
         fight: bool,
         ask: impl Fn() -> Command,
     ) -> Option<(Choice, Site, Visit)> {
-        let locked = self.app.blocked_switch().is_some();
+        if !fight && self.undo.locked {
+            self.undo.locked = self.leave_for_list().is_err();
+        }
+        let locked = self.undo.locked;
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;
@@ -511,10 +520,8 @@ impl SplatRoot {
             };
             Some((step?, *site, *visit))
         });
-        // The DM saw the lock at this step, so the keys go on to an older one while it holds.
-        let passed =
-            |site: &Site, id| locked && matches!(site, CampaignList) && acts::stopped_at(id, redo);
-        entries.max_by_key(|(step, site, _)| (!passed(site, step.id), step.order, step.id))
+        let passed = |site: &Site| locked && matches!(site, CampaignList);
+        entries.max_by_key(|(step, site, _)| (!passed(site), step.order, step.id))
     }
 
     fn step(
@@ -537,7 +544,7 @@ impl SplatRoot {
         let mut next = self.newest(redo, fight);
         if next.is_none() && !redo && !fight {
             // The newest step that refused and still has its button.
-            next = self.newest_of(false, false, || Command::Refused(None));
+            next = self.newest_of(false, || Command::Refused(None));
         }
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
@@ -567,6 +574,7 @@ impl SplatRoot {
                 // A lock ends by itself, so the step does not keep it as its refusal.
                 if let Err(reason) = self.leave_for_list() {
                     acts::tried(id, redo, true);
+                    self.undo.locked = true;
                     return Some(reason.into());
                 }
             }

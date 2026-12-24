@@ -192,7 +192,7 @@ thread_local! {
     /// The newest act with an Undo, and whether that Undo still has to come.
     static WITH_UNDO: std::cell::Cell<(ResultOrder, bool)> =
         const { std::cell::Cell::new((ResultOrder(0), false)) };
-    /// The place just before the last letter of the DM, while they did nothing else after it.
+    /// The place just before the last letter of the DM, while they made no act after it.
     static TYPING: std::cell::Cell<Option<ResultOrder>> = const { std::cell::Cell::new(None) };
     static INPUT: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
 }
@@ -226,15 +226,18 @@ impl ResultOrder {
         id
     }
 
-    /// A letter that the DM types in a field of one line.
+    /// The DM types letters in a field or a note.
     pub fn letter() -> Self {
         TYPING.set(Some(Self::issue()));
         Self::issue()
     }
 
-    /// The DM pressed a key, pressed the pointer or scrolled.
-    pub fn input() {
-        TYPING.set(None);
+    /// The DM pressed a key, pressed the pointer, scrolled or dropped a file. `can_act`: the next
+    /// act can be of this input. After the wheel or a move of the caret it is one of Splat.
+    pub fn input(can_act: bool) {
+        if can_act {
+            TYPING.set(None);
+        }
         INPUT.set(Self::issue());
     }
 
