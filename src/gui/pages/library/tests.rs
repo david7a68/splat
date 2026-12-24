@@ -4001,14 +4001,8 @@ fn package_delete_entry() {
         let rows = page.roster_lines(&root.ctx, None).into_iter();
         let rows = rows.filter(|row| row.name.contains("Cinder Wolf"));
         let rows: Vec<_> = rows.map(|row| row.gone.is_some()).collect();
-        let parts = page
-            .difficulty()
-            .unwrap()
-            .roster_parts()
-            .unwrap()
-            .into_iter();
-        let words: Vec<_> = parts.map(|(words, _)| words).collect();
-        (rows, words.join(" "))
+        let (_, words) = page.difficulty().unwrap().of_roster().unwrap();
+        (rows, words)
     });
     assert_eq!(rows, [true; 2]);
     assert_eq!(difficulty, "XP 200 · 2 creatures have unknown XP");

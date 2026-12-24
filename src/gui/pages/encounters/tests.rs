@@ -3161,6 +3161,33 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.capture("loot-field-keys__03-tables__1200x1400");
 }
 
+/// In a wide window a list of loot has the room of the stat block, which comes back with the
+/// results. The heading says the word of the difficulty once.
+#[test]
+fn a_list_of_loot_takes_the_place_of_the_stat_block() {
+    let mut shell = Shell::sized("loot-beside-creature", Seed::Loot, 1920.0, 1080.0);
+    ready(&mut shell);
+    reads_done(&mut shell);
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    shell.type_in("Find a creature or party member", "wolf");
+    let block = shell.target_starting("Stat block for ");
+    shell.capture("loot-beside-creature__01-creature__1920x1080");
+    for open in ["Roll on a table", "All items"] {
+        shell.click(&format!("{open} for the encounter"));
+        shell.expect_no_target(&block, "the creature has nothing to do with the loot");
+        shell.capture(&format!(
+            "loot-beside-creature__02-{}__1920x1080",
+            open.replace(' ', "-")
+        ));
+        shell.click("Back to participants");
+        shell.expect_unclipped(&block);
+    }
+    let heading = shell.expect_unclipped("Pinned difficulty");
+    let texts = shell.texts().into_iter();
+    let said = texts.filter(|(words, at)| words == "Low" && heading.contains(&at.center()));
+    assert_eq!(said.count(), 1, "the scale does not repeat the word");
+}
+
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.
 #[test]
 fn the_encounters_loot_list() {
@@ -4450,9 +4477,13 @@ fn editor_layout(name: &str, roster: Roster) {
                 "the heading already names the side: {facts}"
             );
             if shell.size().width >= px(1920.) {
-                let tops = [notes, "Enemies", "Add participants"]
-                    .map(|name| shell.expect_text(name.into()).top());
-                assert_eq!(tops, [tops[1]; 3], "column headings");
+                // The notes stand beside the rows when both have their width.
+                let beside = shell.has_target("Roster column");
+                assert_eq!(beside, shell.size().width >= px(3840.));
+                let names = [notes, "Enemies", "Add participants"];
+                let tops = names.map(|name| shell.expect_text(name.into()).top());
+                let tops = &tops[usize::from(!beside)..];
+                assert!(tops.iter().all(|top| *top == tops[0]), "column headings");
             }
         }
         shell.press("ctrl-k");
@@ -4552,10 +4583,13 @@ fn editor_layout(name: &str, roster: Roster) {
     let lookup = views.map(|view| view.1);
     for (stage, views) in [(name, &plain), (lookup_name.as_str(), &lookup)] {
         let height = |view: &View| view.notes.size.height;
-        let wider = views.desktop.notes.top() < views.narrow.notes.top()
-            && views.desktop.notes.top() < views.compact.notes.top()
+        let width = |view: &View| view.notes.size.width;
+        // Beside a stat block the rows and the notes share one column until both have their width.
+        let wider = width(&views.desktop) >= width(&views.compact)
+            && width(&views.compact) >= width(&views.narrow)
+            && width(&views.full_4k) >= width(&views.tall)
             && height(&views.desktop) >= height(&views.narrow)
-            && views.full_4k.notes.size.width > views.tall.notes.size.width;
+            && views.full_4k.notes.top() < views.compact.notes.top();
         let taller = views.desktop.adds > views.compact.adds
             && height(&views.compact) > height(&views.minimum)
             && height(&views.tall) > height(&views.desktop)
@@ -4563,7 +4597,7 @@ fn editor_layout(name: &str, roster: Roster) {
             && views.full_4k.adds >= views.tall.adds;
         assert!(
             wider && taller,
-            "{stage}: wider shows the notes beside the rows ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
+            "{stage}: a line of the notes is not shorter at 1200 than at 960 px, at 1920 than at 1200 or at 3840 than at 1920, where they stand beside the rows ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
         );
     }
     assert!(
@@ -4785,7 +4819,9 @@ fn creature_finder_layout() {
             };
             let before = place(shell);
             assert!(before.1 < px(0.));
-            for width in [Some(640.), None] {
+            // Beside the rows, then under them.
+            for (window, width) in [(2560., None), (1920., Some(640.)), (1920., None)] {
+                shell.resize(window, 1080.);
                 shell.update(|_, _, cx| {
                     crate::gui::kit::edge::set_column_width(
                         crate::gui::kit::edge::ADD.key(),
@@ -4794,7 +4830,7 @@ fn creature_finder_layout() {
                     );
                     cx.notify();
                 });
-                assert_eq!(shell.has_target("Roster column"), width.is_none());
+                assert_eq!(shell.has_target("Roster column"), window > 1920.);
                 assert_eq!(place(shell).0, before.0);
                 assert!(place(shell).1 < px(0.), "the editor stays scrolled");
                 if width.is_some() {
@@ -5086,12 +5122,9 @@ fn allied_creatures_keep_their_count_in_a_saved_fight() {
 /// The open roster's difficulty, as its heading says it.
 fn roster_difficulty(shell: &mut Shell) -> String {
     shell.read_app(|app| {
-        let parts = app
-            .encounters
-            .difficulty()
-            .and_then(|cost| cost.roster_parts());
-        let words = parts.into_iter().flatten().map(|(words, _)| words);
-        words.collect::<Vec<_>>().join(" ")
+        let cost = app.encounters.difficulty();
+        let (word, words) = cost.and_then(|cost| cost.of_roster()).unwrap_or_default();
+        format!("{} {words}", word.unwrap_or_default())
     })
 }
 
