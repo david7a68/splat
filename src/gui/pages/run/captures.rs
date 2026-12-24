@@ -1173,16 +1173,22 @@ fn fight_layouts() {
         // The note keeps its icon beside a long effect and beside what waits. A press opens its
         // field. A narrow row can have no room for the icon beside a count or two states that always
         // show, and the menu of the row has the note.
-        let width = shell.size().width;
+        let size = shell.size();
+        let low = |width| size.width <= px(width) && size.height <= px(800.0);
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTES));
         for (name, may_hide) in [
             ("Cinder Wolf 3", false),
-            ("Cinder Wolf 9", width <= px(960.0)),
-            (HERO, width <= px(1200.0)),
+            ("Cinder Wolf 9", low(960.0)),
+            (HERO, low(1200.0)),
         ] {
             let note = format!("Read the note on {name}");
+            if name == HERO {
+                // The first row: a scroll to its middle leaves its top out.
+                let start = ScrollDelta::Pixels(point(px(0.0), px(9000.0)));
+                shell.scroll(list.center(), start, Modifiers::default());
+            }
             shell.scroll_into_view(name);
             if may_hide && !shell.has_target(&note) {
                 continue;
@@ -1204,10 +1210,22 @@ fn fight_layouts() {
         });
         let words = "Holds the bridge until the dawn bell";
         play(shell, Command::Note(quiet, words.into()));
+        shell.scroll(list.center(), end, Modifiers::default());
         shell.scroll_into_view("Cinder Wolf 8");
         let note = shell.expect_unclipped("Read the note on Cinder Wolf 8");
         assert!(note.size.width >= icon + px(64.0), "no words: {note:?}");
         shell.capture_step("fight-phases__19-note-alone");
+        // Beside a condition only the note gives room.
+        give(shell, "Cinder Wolf 8", "Restrained");
+        let row = shell.expect_unclipped("Cinder Wolf 8");
+        let mut shown = shell.texts().into_iter();
+        let shown =
+            shown.find(|(words, at)| words.trim() == "Restrained" && row.contains(&at.center()));
+        let (_, at) = shown.expect("the condition beside the note");
+        let whole =
+            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, "Restrained"));
+        assert!(at.size.width >= whole - px(1.0), "the note cuts it: {at:?}");
+        shell.capture_step("fight-phases__20-condition-and-note");
         let note = format!("Read the note on {HERO}");
         if shell.has_target(&note) {
             shell.click(&note);
