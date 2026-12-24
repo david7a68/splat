@@ -215,9 +215,127 @@ fn body(words: &str) -> impl FnOnce(&mut NoteBody) -> Option<()> {
 }
 
 #[test]
-fn a_save_keeps_every_word_that_splat_does_not_own() {
+fn a_side_key_takes_precedence_over_another_sides_label() {
     let mut desk = Desk::arena();
-    let by_hand = desk.text(ARENA).replace("splat_schema:", TAGGED) + "\nKept by hand.\n";
+    let key = desk.keys()[0].clone();
+    desk.page.set_hostility(Table::Roster, "Watch", true);
+    desk.page.set_hostility(Table::Roster, "watch", false);
+    desk.page.set_side(&key, "watch");
+    desk.saves();
+    desk.read();
+    desk.open(ARENA);
+    let row = desk.page.row(&key).unwrap();
+    assert_eq!(
+        row.side, "watch",
+        "the exact key survives a save and a read"
+    );
+    assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
+}
+
+#[test]
+fn a_save_keeps_every_word_that_splat_does_not_own() {
+    let path = "Encounter Groups/Patrol.md";
+    let mut desk = Desk::patrol();
+    let original = desk.text(path);
+    let named = original.replace("Scout]]", "The spy]]");
+    desk.write(path, &named);
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    desk.page.add_creature(Roster::Group, desk.scout, true);
+    let new = desk.alone().rows[1].key.clone();
+    desk.page.move_row(&new, &RowMove::Up);
+    desk.saves();
+    let line = original
+        .lines()
+        .find(|line| line.contains("[[Scout"))
+        .unwrap();
+    assert_eq!(
+        desk.text(path),
+        original.replace(
+            line,
+            &format!("{line}\n{}", line.replace("Scout]]", "The spy]]"))
+        )
+    );
+
+    // A visible link wins over a stale backup even after a notes-only save.
+    desk.write(path, &original.replace(r"[[Scout\|Scout]]", "[[Guard]]"));
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    let guard = desk.guard;
+    assert_eq!(
+        desk.alone().rows[0].creature.as_ref().unwrap().id,
+        Some(guard)
+    );
+    desk.alone().notes.loaded("New notes.");
+    desk.saves();
+    assert_eq!(
+        desk.alone().rows[0].creature.as_ref().unwrap().id,
+        Some(guard)
+    );
+
+    // The second save must use the path written by the first save.
+    let mut desk = Desk::arena();
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.rename("Guard.md", "Keep.md");
+    for count in [2, 3] {
+        if count == 3 {
+            desk.write(
+                "Keep.md",
+                &desk
+                    .text("Keep.md")
+                    .replace("splat_name: Guard", "splat_name: Sentinel"),
+            );
+            creature(desk.dir.path(), "Guard");
+        }
+        desk.read();
+        desk.page.set_count(&scout, &Ok(count));
+        desk.saves();
+        let saved = desk.text(ARENA);
+        let guard = desk.page.rows(Table::Roster)[1].creature.as_ref().unwrap();
+        assert_eq!(guard.link.as_deref(), Some("[[Keep|Guard]]"));
+        assert!(
+            saved.contains(&format!(r"[[Keep\|Guard]] %% splat id={} %%", desk.guard)),
+            "{saved}"
+        );
+    }
+    desk.open(ARENA);
+    assert_eq!(
+        desk.page.rows(Table::Roster)[1]
+            .creature
+            .as_ref()
+            .unwrap()
+            .id,
+        Some(desk.guard)
+    );
+
+    // Replace keeps just the visible name of a missing package creature.
+    let mut desk = Desk::arena();
+    desk.write(
+        ARENA,
+        &desk.text(ARENA).replace(
+            &format!(r"[[Guard\|Guard]] %% splat id={} %%", desk.guard),
+            "[The doorman](splat:book:creatures/warden)",
+        ),
+    );
+    desk.read();
+    desk.open(ARENA);
+    desk.page
+        .replace_creature(&desk.keys()[1], desk.scout, false);
+    assert_eq!(desk.draft().rows[1].overrides["name"], "The doorman");
+
+    let mut desk = Desk::arena();
+    let by_hand = desk
+        .text(ARENA)
+        .replace("splat_schema:", TAGGED)
+        .replace("Guard]]", "The king's spy]]")
+        + "\nKept by hand.\n";
+    let guard = by_hand
+        .lines()
+        .find(|line| line.contains("The king's spy"))
+        .unwrap();
     desk.write(ARENA, &by_hand);
     let linked = desk.text(RIVALS);
     let at = linked.find("splat_encounter:").unwrap();
@@ -240,14 +358,22 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     let first = desk.keys()[0].clone();
     desk.draft().name = "Pit".into();
     desk.page.set_count(&first, &Ok(3));
+    desk.page.set_side(&first, "Watch");
+    desk.page.set_hostility(Table::Roster, "Watch", false);
     desk.saves();
     let saved = desk.text(ARENA);
     assert!(saved.contains(TAGGED) && saved.contains("Kept by hand."));
+    assert_eq!(
+        saved.lines().find(|line| line.contains("[[Guard")).unwrap(),
+        guard
+    );
     let form = (***desk.draft()).clone();
     desk.open(ARENA);
     assert_eq!((desk.draft().id, desk.draft().name.as_str()), (id, "Pit"));
     assert_eq!(***desk.draft(), form, "what was saved reads back the same");
     assert_eq!(desk.keys()[0], first);
+    assert_eq!(desk.page.row(&first).unwrap().side, "Watch");
+    assert_eq!(desk.page.hostility(Table::Roster, "Watch"), Some(false));
 
     // New notes replace the old ones and nothing else.
     let key = desk.draft().key;
@@ -294,7 +420,11 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.page.disk_choice(id, true);
     let draft = desk.draft();
     assert_eq!(
-        (draft.rows[0].number(), draft.loot.as_slice(), draft.dirty()),
+        (
+            draft.rows[0].number(),
+            draft.loot.as_slice(),
+            draft.dirty(None)
+        ),
         (4, ["A ruby".to_owned()].as_slice(), false),
         "the editor keeps the outside count and loot"
     );
@@ -303,6 +433,66 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
             && draft.more.limits["rounds"].as_u64() == Some(12)
             && desk.text(ARENA).contains("splat_rounds: 12"),
         "Keep in Ready keeps the outside round limit"
+    );
+
+    // A linked player's unfinished HP goes dormant when sync comes back on.
+    // Saving notes must leave even a handwritten label in the roster alone.
+    let mut desk = Desk::arena();
+    desk.active.dndbeyond_campaign_id = Some("42".into());
+    let link = map("{provider: dndbeyond, campaign_id: '42', character_id: '17'}");
+    let sheet = content::formats::patch_model(
+        &desk.text("Scout.md"),
+        &[("splat_external", Some(link.into()))],
+    )
+    .unwrap();
+    desk.write("Scout.md", &sheet);
+    desk.page.change_campaign(Some(desk.active.clone()));
+    desk.read();
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.page.set_side(&scout, "party");
+    desk.page.set_starting(&scout, "hp", Some(&Ok(9)));
+    desk.draft().notes.loaded("Old words.");
+    desk.saves();
+    let labeled = desk
+        .text(ARENA)
+        .replace("Guard]]", "The king's spy]]")
+        .replace(r"[[Scout\|Scout]]", "[[Scout]]");
+    assert!(labeled.contains("The king's spy") && labeled.contains("[[Scout]]"));
+    desk.write(ARENA, &labeled);
+    desk.read();
+    desk.open(ARENA);
+    assert!(desk.page.starting(&scout).is_none());
+    desk.page.type_in(&scout, ROLL, Some("coins".into()));
+    desk.page.keep_rolls(None);
+    desk.draft().more.combat_sync = false;
+    assert_eq!(desk.page.starting(&scout).unwrap()[0].value, Some(9));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("9-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.page.take_rolls();
+    desk.draft().notes.loaded("New words.");
+    desk.saves();
+    assert_eq!(
+        desk.text(ARENA),
+        labeled.replace("Old words.", "New words.")
+    );
+    assert_eq!(desk.page.typed(&scout, ROLL), Some("coins"));
+
+    // Changing the player's value rewrites the table, but the Guard's line is still the DM's.
+    desk.draft().more.combat_sync = false;
+    desk.page.set_starting(&scout, "hp", Some(&Ok(8)));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("8-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.saves();
+    let saved = desk.text(ARENA);
+    let scout = saved.lines().find(|line| line.contains("[[Scout")).unwrap();
+    assert!(scout.contains(r"[[Scout\|Scout]]") && scout.contains("Start HP 8"));
+    let guard = |line: &&str| line.contains("[[Guard");
+    assert_eq!(
+        saved.lines().find(guard).unwrap(),
+        labeled.lines().find(guard).unwrap()
     );
 }
 
@@ -433,6 +623,19 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     desk.draft().notes.loaded("## Loot\n\nIn the chest: a map");
     desk.refuses();
     assert!(desk.page.fault().unwrap().words.contains("Loot heading"));
+    desk.draft().loot.push("A silver key".into());
+    let outside = format!("{plain}\nOutside words.\n");
+    desk.write(ARENA, &outside);
+    desk.restart(&mut Drafts::new(Some(desk.active.id)));
+    let copy = desk.page.disk_views().remove(0).1;
+    assert!(
+        copy.draft.contains("A silver key")
+            && copy.draft.ends_with("## Loot\n\nIn the chest: a map"),
+        "the list and the typed Loot section must both survive: {:?}",
+        copy.draft
+    );
+    assert!(copy.differences.unwrap_err().contains("Loot heading"));
+    assert_eq!(desk.text(ARENA), outside);
 }
 
 /// The three editors, each with a file of its own.
@@ -537,7 +740,7 @@ fn the_file_and_draft_supply_the_parts_the_dm_chose() {
                     edit(&mut expected, here, true);
                 }
             } else {
-                if desk.draft().dirty() {
+                if desk.draft().dirty(None) {
                     expected = desk.draft().doc.clone();
                 }
                 desk.read();
@@ -597,6 +800,106 @@ fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
 
 #[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
+    // A reload can move the group out of this list. Only its file says what changed since.
+    for (owner, changed_again) in [(None, false), (Some("Gate"), false), (None, true)] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let gate = Uuid::new_v4();
+        let other = desk
+            .text(ARENA)
+            .replace(&arena.to_string(), &gate.to_string());
+        desk.write("Encounters/Gate.md", &other.replace("Arena", "Gate"));
+        let file = desk.text(RIVALS);
+        let at = file.find("splat_encounter:").unwrap();
+        let link = file[at..].lines().next().unwrap();
+        let new = owner.map_or_else(String::new, |name| format!("splat_encounter: '[[{name}]]'"));
+        let outside = file.replace(link, &new);
+        desk.group().notes.loaded("At the north gate.");
+        desk.write(RIVALS, &outside);
+        desk.refuses();
+        desk.page.disk_choice(group, false);
+        assert_eq!(desk.group().owner(), owner.map(|_| gate));
+        desk.page.back();
+        if changed_again {
+            desk.write(RIVALS, &(outside.clone() + "\nMore words.\n"));
+            assert_eq!(
+                desk.undo("Undo discard of Rivals"),
+                Some(format!(
+                    "{RIVALS} changed again. Check the file before undoing."
+                ))
+            );
+            assert!(desk.text(RIVALS).ends_with("More words.\n"));
+            desk.write(RIVALS, &outside);
+        }
+        assert_eq!(desk.undo("Undo discard of Rivals"), None);
+        assert_eq!(desk.draft().id, arena);
+        assert_eq!(desk.group().notes.as_str(), "At the north gate.");
+        assert_eq!(desk.text(RIVALS), outside);
+    }
+
+    for group_first in [true, false] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let scout = desk.group().rows[0].key.clone();
+        desk.draft().add_to = Some(group);
+        desk.page.add_creature(Roster::Encounter, desk.guard, true);
+        desk.page
+            .type_in(&scout, "effect", Some("Hidden by fog".into()));
+        desk.page.remove_row(&scout);
+        desk.group().notes.loaded("On the roof.");
+        desk.draft().notes.loaded("At dusk.");
+        let mut order = [(group, RIVALS, "Rivals"), (arena, ARENA, "Arena")];
+        if !group_first {
+            order.reverse();
+        }
+        for (id, path, _) in order {
+            desk.write(path, &desk.text(path).replace("splat_schema:", TAGGED));
+            desk.refuses();
+            assert_eq!(desk.page.disk_views()[0].0, id);
+            desk.page.disk_choice(id, false);
+            desk.page.end_discards();
+        }
+        desk.page.back();
+        assert!(desk.page.editor(arena).is_none());
+        for (_, _, name) in order.into_iter().rev() {
+            assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+            desk.page.end_discards();
+        }
+        assert_eq!(desk.draft().notes.as_str(), "At dusk.");
+        assert_eq!(desk.group().notes.as_str(), "On the roof.");
+        assert_eq!(desk.undo("Undo remove Scout"), None);
+        assert_eq!(desk.page.typed(&scout, "effect"), Some("Hidden by fog"));
+    }
+
+    // A clean reloaded editor can close. The old rows travel with the discarded draft.
+    for editor in [Editor::Encounter, Editor::Group] {
+        let (mut desk, path) = editor.open();
+        let id = editor.id(&mut desk);
+        if editor == Editor::Group {
+            desk.page.add_creature(Roster::Group, desk.guard, true);
+        }
+        let key = editor.rows(&mut desk).remove(0);
+        desk.page
+            .change(&key, |row| row.note = Some("In ambush".into()));
+        desk.page.remove_row(&key);
+        let outside = desk.text(path).replace("splat_schema:", TAGGED);
+        desk.write(path, &outside);
+        desk.refuses();
+        assert_eq!(desk.page.disk_views()[0].0, id);
+        desk.page.disk_choice(id, false);
+        let name = desk.page.open.title().unwrap().1;
+        desk.page.back();
+        assert!(desk.page.editor(id).is_none(), "the clean editor closed");
+        assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+        assert_eq!(desk.undo("Undo remove Scout"), None);
+        let row = desk.page.row(&key).unwrap();
+        assert_eq!(
+            Overrides::parse(&row.overrides).unwrap().note.as_deref(),
+            Some("In ambush")
+        );
+        assert_eq!(desk.text(path), outside);
+    }
+
     for editor in EDITORS {
         let (mut desk, path) = editor.open();
         let id = editor.id(&mut desk);
@@ -617,6 +920,30 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert_eq!(*owner, id);
         assert_eq!(view.disk, Some((path.to_owned(), outside.clone())));
         assert!(view.draft.contains("My words"));
+        let name = editor.doc(
+            &mut desk,
+            |doc| std::mem::take(&mut doc.name),
+            |doc| std::mem::take(&mut doc.name),
+        );
+        let incomplete = desk.page.disk_views().remove(0).1;
+        assert!(
+            incomplete.differences.is_err() && incomplete.draft.ends_with("My words"),
+            "{editor:?}: {incomplete:?}"
+        );
+        editor.doc(
+            &mut desk,
+            |doc| doc.name.clone_from(&name),
+            |doc| doc.name.clone_from(&name),
+        );
+        let key = editor.rows(&mut desk)[0].clone();
+        desk.page
+            .type_in(&key, "effect", Some("  Mist at dawn  ".into()));
+        let copy = desk.page.disk_views().remove(0).1.draft;
+        assert!(
+            copy.contains("  Mist at dawn  ") && copy.ends_with("My words"),
+            "{editor:?}: {copy}"
+        );
+        desk.page.type_in(&key, "effect", None);
 
         // The file changes again under the open comparison: that text is shown first too.
         let later = outside.replace("[DM]", "[DM, late]");
@@ -635,18 +962,28 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         editor.edit(&mut desk, "My later words");
         if editor == Editor::Owned {
             desk.draft().name = "Pit".into();
+        } else if editor == Editor::Encounter {
+            desk.group().notes.loaded("Guard the gate.");
         }
         assert!(!desk.page.save());
         let rows = editor.rows(&mut desk);
         desk.page.remove_row(&rows[0]);
+        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
+        let removed = desk.page.row_results().find(|act| old(act)).unwrap().id;
         desk.page.disk_choice(id, false);
         assert_eq!(editor.words(&mut desk), "Their words", "{editor:?}");
+        if editor == Editor::Encounter {
+            assert_eq!(desk.group_names(), ["Rivals"]);
+            assert_eq!(desk.group().notes.as_str(), "Guard the gate.");
+            desk.group().notes.loaded("Watch the road.");
+            desk.page.end_discards();
+        }
         // The Undo of a row belongs to the draft that it was removed from.
         assert_eq!(editor.rows(&mut desk).len(), rows.len());
-        let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
         assert!(!desk.page.row_results().any(old));
         if editor == Editor::Owned {
-            assert!(desk.undo("Undo remove Scout").is_some());
+            // A click sent before the reload cannot act on the new rows.
+            assert!(acts::undo(&mut desk.page, |page| &mut page.open.row_acts, removed).is_some());
             assert_eq!(editor.rows(&mut desk).len(), rows.len());
             assert_eq!(desk.draft().name, "Pit", "only the group is read again");
             desk.page.back();
@@ -656,6 +993,9 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
         assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
         assert_eq!(editor.words(&mut desk), "My later words", "{editor:?}");
+        if editor == Editor::Encounter {
+            assert_eq!(desk.group().notes.as_str(), "Watch the road.");
+        }
         assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
         assert_eq!(editor.rows(&mut desk), rows, "{editor:?}");
         assert_eq!(desk.text(path), theirs, "nothing was written");
@@ -730,7 +1070,11 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
     let original = desk.text(ARENA);
     desk.remove(ARENA);
     desk.draft().name = "Unwritten".into();
+    desk.group().notes.loaded("Guard the gate.");
     desk.page.save();
+    desk.page.disk_choice(id, false);
+    assert!(desk.page.save_error().unwrap().contains("Restore"));
+    assert_eq!(desk.group().notes.as_str(), "Guard the gate.");
     desk.write(ARENA, &original);
     desk.page.disk_choice(id, true);
     assert!(
@@ -747,6 +1091,7 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
             let (mut desk, path) = editor.open();
             let id = editor.id(&mut desk);
             let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
+            let original = desk.text(path);
             desk.remove(path);
             editor.edit(&mut desk, "My words");
             assert!(!desk.page.save(), "{editor:?}");
@@ -763,6 +1108,10 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 Editor::Owned => {
                     assert!(desk.draft().groups.is_empty());
                     desk.draft().name = "Pit".into();
+                    desk.write(path, &original);
+                    assert!(desk.undo(&format!("Undo remove {name}")).is_some());
+                    assert!(desk.draft().groups.is_empty());
+                    desk.remove(path);
                 }
                 _ => assert!(!desk.page.editor_open()),
             }
@@ -778,6 +1127,38 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
 
 #[test]
 fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
+    for undo_reload in [false, true] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let original = desk.text(RIVALS);
+        desk.page.delete_owned(group);
+        desk.page.rename("Pit");
+        desk.write(ARENA, &desk.text(ARENA).replace("splat_schema:", TAGGED));
+        desk.refuses();
+        desk.page.disk_choice(arena, false);
+        assert_eq!(desk.draft().name, "Arena");
+        if undo_reload {
+            assert_eq!(desk.undo("Undo discard of Pit"), None);
+            assert_eq!(desk.draft().name, "Pit");
+        }
+        assert!(
+            desk.page.row_results().any(|act| {
+                act.words == "Save to delete the group file."
+                    && act.undo.as_deref() == Some("Undo delete group")
+            }),
+            "the pending deletion must stay visible"
+        );
+        assert_eq!(desk.undo("Undo delete group"), None);
+        assert_eq!(desk.group().id, group);
+        if undo_reload {
+            desk.page.disk_choice(arena, true);
+        } else {
+            desk.saves();
+        }
+        assert!(!desk.page.encounter_dirty());
+        assert_eq!(desk.text(RIVALS), original);
+    }
+
     let mut desk = Desk::arena();
     let (id, original) = (desk.group().id, desk.text(RIVALS));
     desk.group().notes.loaded("Arrive at night.");
@@ -1200,6 +1581,23 @@ fn undo_puts_back_only_what_its_act_left() {
     assert!(desk.undo("Undo add Guard").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
 
+    // A slot can contain the separator between a row key and its field.
+    let mut desk = Desk::arena();
+    desk.draft().rows[0].key = "guard".into();
+    desk.draft().rows[1].key = "guard:captain".into();
+    desk.page
+        .type_in("guard:captain", "effect", Some("A silver mark".into()));
+    desk.page.remove_row("guard");
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
+    assert_eq!(desk.undo("Undo remove Scout"), None);
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
+
     // Undo of a discard brings back a removal. A roll made in between stays off the other row.
     let mut desk = Desk::arena();
     let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());
@@ -1215,6 +1613,22 @@ fn undo_puts_back_only_what_its_act_left() {
 
 #[test]
 fn undo_of_a_group_act_keeps_the_other_edits() {
+    let mut desk = Desk::arena();
+    let (arena, group) = (desk.draft().id, desk.group().id);
+    let moved = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo move Rivals");
+    desk.page.set_owner(group, None);
+    assert!(desk.page.row_results().any(moved));
+    desk.write(RIVALS, &desk.text(RIVALS).replace("splat_schema:", TAGGED));
+    desk.refuses();
+    desk.page.disk_choice(group, false);
+    assert!(desk.group().belongs_to(arena));
+    assert!(!desk.page.row_results().any(moved));
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert!(desk.group().for_any());
+    assert!(desk.page.row_results().any(moved));
+    assert_eq!(desk.undo("Undo move Rivals"), None);
+    assert!(desk.group().belongs_to(arena));
+
     let mut desk = Desk::arena();
     let id = desk.group().id;
     // The group brought a side; a later choice about that side is the DM’s.
@@ -1424,6 +1838,48 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
 
 #[test]
 fn drafts_come_back_after_a_restart_with_their_wrong_values() {
+    // Older drafts stored just an ID or key. The labelled row has moved up.
+    fn without_link<T: Serialize + serde::de::DeserializeOwned>(doc: &mut T) {
+        let mut data = serde_json::to_value(&*doc).unwrap();
+        for form in ["now", "saved"] {
+            data[form]["rows"][1]["creature"]
+                .as_object_mut()
+                .unwrap()
+                .remove("link")
+                .unwrap();
+        }
+        *doc = serde_json::from_value(data).unwrap();
+    }
+    let mut desk = Desk::arena();
+    let text = desk.text(ARENA).replace("Guard]]", "The spy]]");
+    let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();
+    desk.write(ARENA, &text);
+    desk.read();
+    desk.open(ARENA);
+    without_link(&mut desk.draft().doc);
+    desk.page.remove_row(&desk.keys()[0]);
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.restart(&mut drafts);
+    desk.saves();
+    assert_eq!(desk.text(ARENA), text.replace(&format!("{scout}\n"), ""));
+
+    let mut desk = Desk::patrol();
+    let path = "Encounter Groups/Patrol.md";
+    let text = desk.text(path);
+    let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();
+    let named = "| 1 | [The doorman](splat:dnd2024:creatures/goblin_warrior) |  |  |  |";
+    desk.write(path, &text.replace(scout, &format!("{scout}\n{named}")));
+    desk.read();
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    without_link(desk.alone());
+    let key = desk.alone().rows[0].key.clone();
+    desk.page.remove_row(&key);
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.restart(&mut drafts);
+    desk.saves();
+    assert_eq!(desk.text(path), text.replace(scout, named));
+
     let mut desk = Desk::arena();
     let saved = desk.text(ARENA);
     let mut drafts = Drafts::new(Some(desk.active.id));
@@ -1842,6 +2298,28 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     }
     desk.write("Scout.md", &saved);
     desk.read();
+    desk.page.make_it_yours(&key, CreatureField::Hp);
+    let fields = &mut desk.page.creature_mut().unwrap().fields;
+    fields.hp.clear();
+    fields.body = "**The scout** waits.  \n\nA second line.\n".into();
+    let mine = fields.clone();
+    let outside = format!("{saved}\nA warning.\n");
+    desk.write("Scout.md", &outside);
+    desk.page.save_creature();
+    let copy = desk.page.creature_disk().unwrap().draft;
+    assert!(
+        copy.contains("Hit points: \n") && copy.ends_with(&mine.body),
+        "copy the unfinished form: {copy:?}"
+    );
+    desk.page.edit_conflict(None);
+    desk.page.creature_mut().unwrap().fields.hp = "21".into();
+    desk.page.save_creature();
+    let view = desk.page.creature_disk().unwrap();
+    assert!(view.differences.is_err() && view.draft.ends_with(&mine.body));
+    assert_eq!(desk.text("Scout.md"), outside);
+    desk.page.close_creature();
+    desk.write("Scout.md", &saved);
+    desk.read();
     // Changed, moved and gone under the form.
     desk.page.make_it_yours(&key, CreatureField::Hp);
     // An act on another file of the campaign asks for the files with an open edit.
@@ -2163,7 +2641,15 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     desk.page.read_runs_again(&active);
     let runs = desk.runs();
     assert_eq!(runs.len(), 2, "{runs:?}");
-    assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
+    assert!(runs[1].contains("Two files have this fight:"), "{runs:?}");
+    for (row, file) in runs.iter().zip([&path, &copy]) {
+        let short = file.strip_prefix(&active.path).unwrap().display();
+        assert!(
+            row.contains(&format!("Two files have this fight: {short} · ")),
+            "{row}"
+        );
+        assert_eq!(row.matches(".json").count(), 1, "{row}");
+    }
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.
@@ -2340,10 +2826,10 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
     assert!(words(&mut desk).contains("Resolve duplicate run IDs"));
     desk.page.read_runs_again(&active);
-    assert!(desk.runs()[0].contains("Duplicate identity:"));
+    assert!(desk.runs()[0].contains("Two files have this fight:"));
     fs::remove_file(&twin).unwrap();
     desk.page.read_runs_again(&active);
-    assert!(!desk.runs()[0].contains("Duplicate identity:"));
+    assert!(!desk.runs()[0].contains("Two files have this fight:"));
     run.campaign = active.id;
     run.name = "Changed".into();
     let changed = serde_json::to_vec(&run).unwrap();

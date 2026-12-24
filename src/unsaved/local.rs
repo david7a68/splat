@@ -229,7 +229,7 @@ impl SplatRoot {
         let available = source.registered(&self.app.campaigns);
         let reason = match available {
             true => "Finish the open edit to resume this draft.",
-            false => "Register the original package in Library to resume this draft.",
+            false => "Add the package again in Library to resume this draft.",
         };
         let label = source.label(&self.app.campaigns);
         let (id, words) = (source.key(), saved.words.clone());

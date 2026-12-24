@@ -1391,8 +1391,8 @@ fn library_to_encounter_copy() {
     shell.type_text("Aboleth");
     assert!(keeps_name(&mut shell), "a copy that keeps its name says so");
     assert!(
-        shell.has_text(|words| words.contains("prefer the copy over the original")
-            && words.contains("ID links keep their target."))
+        shell.has_text(|words| words.contains("links by name then open the copy")
+            && words.contains("Links with an id do not change."))
     );
     assert_eq!(field, shell.expect_unclipped("Copy name"));
     shell.click("Copy");
@@ -1487,24 +1487,61 @@ fn library_to_encounter_copy() {
 #[test]
 fn remove_package_in_use() {
     let mut shell = Shell::new("remove-package-in-use", Seed::Campaign);
-    let remove = "Unregister Ashen Marches";
+    let remove = "Remove Ashen Marches from Splat";
+    // Another file with the name of an encounter names the creature with no id, and a new encounter
+    // is not saved.
+    let ambush = shell.campaign().path.join("Encounters/Bridge Ambush.md");
+    let twin = ambush.with_file_name("Night").join("Bridge Ambush.md");
+    let text = read(&ambush);
+    let id = crate::content_workspace::note_id(&text)
+        .unwrap()
+        .to_string();
+    let wolf = text.lines().find(|line| line.contains("actor_wolf_1"));
+    let (_, wolf) = wolf.unwrap().split_once("[[").unwrap();
+    let wolf = wolf.split_once("]]").unwrap().0;
+    let text = text
+        .replace(&id, &uuid::Uuid::from_u128(1).to_string())
+        .replace(wolf, "Cinder Wolf");
+    // No row of the copy has an id from the package.
+    let rows = text.split_inclusive('\n');
+    let text: String = rows.filter(|row| !row.contains("actor_cultist")).collect();
+    assert!(text.contains("[[Cinder Wolf]]"), "{text}");
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, text).unwrap();
+    shell.show_page(Page::Encounters);
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    assert!(shell.poll_until(100, |shell| shell.read_app(|app| !app.encounters.busy())));
+    shell.type_in("New encounter", "Deep Ford");
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
+    assert!(shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf")));
+    shell.click("Add Cinder Wolf");
     library(&mut shell);
     manage_packages(&mut shell);
     shell.click(remove);
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
     assert!(
-        shell.has_text(
-            |text| text.starts_with("Unregistered “Ashen Marches”. Its files stay in ")
-                && text.contains("The Emberfall Marches chose it")
-        ),
-        "the result names the package, its folder and who used it"
+        shell.has_text(|text| text
+            .starts_with("Removed “Ashen Marches” from Splat. Its files stay in ")
+            && text.contains("The Emberfall Marches chose it")
+            && text.contains("4 encounters lose creatures: ")
+            && ["Encounters · Bridge Ambush", "Night · Bridge Ambush"]
+                .iter()
+                .all(|name| text.contains(name))),
+        "the result names the package, its folder and who used it: {:?}",
+        shell.read_app(|app| app
+            .library
+            .acts
+            .newest_first()
+            .next()
+            .map(|act| act.words.clone()))
     );
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
-    shell.click("Undo unregister Ashen Marches");
+    shell.click("Undo remove Ashen Marches");
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
-    shell.expect_no_target("Undo unregister Ashen Marches", "the Undo ran once");
+    shell.expect_no_target("Undo remove Ashen Marches", "the Undo ran once");
 }
 
 /// While `Searching…` shows, Enter is for the words, and a row that the DM chose is for itself.
@@ -2462,6 +2499,31 @@ fn all_kinds_come_in_groups() {
     assert!(!package[0].1.is_empty());
     let other = |(words, _): &(&str, _)| ["Recent", MADE_HERE].contains(words);
     assert!(!package.iter().any(other), "{package:?}");
+
+    // The last row of a group takes its heading along. The entry that opens then is not recent.
+    scope(&mut shell, MADE_HERE);
+    let before = groups(&mut shell);
+    let alone = before.iter().position(|(_, rows)| rows.len() == 1);
+    let alone = alone.expect("a kind with one entry");
+    let (heading, name) = (before[alone].0, before[alone].1[0].clone());
+    let left = shell.update_app(move |app| {
+        let library = &mut app.library;
+        let rows = 0..library.found().expect("the rows").len();
+        let row = rows.clone().find_map(|row| {
+            let entry = library.entry_row(row, None, &[])?;
+            (entry.name == name).then_some(entry.at)
+        });
+        library.delete(row.expect("the row")).expect("the delete");
+        let found = library.found().expect("the rows");
+        let headings = rows.filter_map(|row| found.heading(row));
+        headings.collect::<Vec<_>>()
+    });
+    assert_eq!(left.len(), before.len() - 1);
+    assert!(!left.contains(&heading), "{left:?}");
+    loaded(&mut shell);
+    assert_eq!(headings(&mut shell), left);
+    shell.click_through(&["Items", "id:library-section-0-0"]);
+    assert_eq!(groups(&mut shell)[0], before[0]);
     scope(&mut shell, "This campaign can use");
     shell.click_through(&["id:active-campaign", "Hollow Keep"]);
     library(&mut shell);
@@ -3091,14 +3153,14 @@ fn package_about() {
     );
     shell.press("escape");
     shell.click("About Ashen Marches");
-    shell.expect_contains("includes future additions.");
+    shell.expect_contains("also the ones that you add later.");
     shell.click("Use whole package now");
     loaded(&mut shell);
     shell.expect_target(
         "Undo package choice",
         "Use whole package now offers its Undo",
     );
-    shell.expect_contains("Whole package, including future additions");
+    shell.expect_contains("Whole package");
     shell.expect_no_target(
         "Use whole package now",
         "the whole package is already chosen",
@@ -3881,7 +3943,7 @@ fn share_to_package() {
     let mut shell = Shell::new("share-to-package", Seed::Campaign);
     let varra_id = share_orders(&mut shell, false);
     shell.expect_target("Copy 2 entries", "the dependency is copied with it");
-    shell.expect_contains("name links ask you to choose.");
+    shell.expect_contains("a link by name asks which one to open.");
     shell.capture("share-to-package__01-private-dependency-shared-together__1200x800");
     // The copy goes on from the words that the original has now.
     shell.press("escape");
@@ -4626,35 +4688,37 @@ fn package_folder_copied() {
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
     assert!(
         shell.expect_unclipped("Add folder").bottom() + crate::gui::theme::S
-            <= shell.expect_unclipped("Register as a new package").top()
+            <= shell.expect_unclipped("Add as a new package").top()
     );
     shell.capture("package-folder-copied__01-copied-package-names-duplicate-identity__1200x800");
     let before = std::fs::read(copied.join("Package.md")).unwrap();
     let modules = |shell: &mut Shell| shell.read_app(|app| app.campaigns.modules().len());
-    shell.click_through(&["Register as a new package", "New package name"]);
+    shell.click_through(&["Add as a new package", "New package name"]);
     shell.press("ctrl-a backspace");
     assert!(shown(&mut shell, "Type a name first."));
     assert_eq!(modules(&mut shell), 1);
     shell.capture("package-folder-copied__02-copied-package-needs-a-name__1200x800");
     shell.type_text("Ashen Reaches");
-    let keeps = "This campaign keeps the original. The copy is registered but not chosen.";
+    let keeps = "This campaign keeps the original. Splat adds the copy, but does not choose it.";
     assert!(shown(&mut shell, keeps) && !shown(&mut shell, "Type a name first."));
-    assert!(shell.expect_unclipped("Cancel").right() < shell.expect_unclipped("Register").left());
+    assert!(
+        shell.expect_unclipped("Cancel").right() < shell.expect_unclipped("Add package").left()
+    );
     shell.capture("package-folder-copied__03-copied-package-new-name__1200x800");
     shell.click("Cancel");
-    assert!(shell.has_target("Register as a new package"));
+    assert!(shell.has_target("Add as a new package"));
     assert!(!shell.has_target("New package name"));
     assert_eq!(modules(&mut shell), 1);
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     assert!(shown(&mut shell, "This folder is a copy of Ashen Marches."));
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
-    shell.click("Register as a new package");
+    shell.click("Add as a new package");
     shell.replace_in("New package name", "Ashen Reaches");
-    shell.click("Register");
+    shell.click("Add package");
     loaded(&mut shell);
-    let registered = "Registered “Ashen Reaches”, with no entries chosen for this campaign.";
+    let registered = "Added “Ashen Reaches”, with no entries chosen for this campaign.";
     assert!(
-        shown(&mut shell, registered) && shell.has_target("Undo package registration"),
+        shown(&mut shell, registered) && shell.has_target("Undo add Ashen Reaches"),
         "the registered copy names its campaign choice: {:?}",
         names_starting("Undo")
     );
@@ -4679,7 +4743,7 @@ fn package_folder_copied() {
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     library(&mut shell);
-    shell.click_through(&["1 older result", "Undo package registration"]);
+    shell.click_through(&["1 older result", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
@@ -4711,11 +4775,20 @@ fn package_to_table() {
     assert!(file.ends_with("Creatures/Copper Drake.md"));
     let saved = std::fs::read_to_string(&file).expect("the authored creature");
     assert!(!saved.contains("Describe the"));
-    shell.expect_words("No actions yet. Add attacks under Actions.");
+    shell.expect_words("Not set yet: Armor Class, Hit Points, actions.");
     assert!(reader_shows(&mut shell, "Creatures/Copper Drake.md"));
     shell.capture("package-to-table__03-created-entry__1200x800");
     shell.click("Read");
-    shell.expect_words("No actions yet. Choose Edit Markdown and add attacks under Actions.");
+    shell.expect_words("Not set yet: Armor Class, Hit Points, actions.");
+    let empty = shell.texts().into_iter().filter(|(words, _)| words == "—");
+    assert_eq!(empty.count(), 2, "Armor Class and Hit Points");
+    shell.capture("package-to-table__03b-what-is-not-set__1200x800");
+    shell.click("Add in Markdown");
+    shell.type_text("15");
+    shell.press("ctrl-s");
+    loaded(&mut shell);
+    assert!(read(&file).contains("| Armor Class | 15 |"));
+    shell.expect_words("Not set yet: Hit Points, actions.");
     shell.click("id:nav-Encounters");
     shell.type_in("Find a creature or party member", "Copper Drake");
     assert!(shell.poll_until(100, |shell| shell.has_target("Add Copper Drake")));
@@ -4734,7 +4807,6 @@ fn package_to_table() {
     let text = shell.library_draft();
     let edited = text
         .replace("| Hit Points |  |", "| Hit Points | 22 |")
-        .replace("| Armor Class |  |", "| Armor Class | 15 |")
         .replace("| Str | 10 | +0 |", "| Str | 18 | +4 |")
         .replace("| Dex | 10 | +0 |", "| Dex | 14 | +2 |");
     shell.update_app(move |app| app.library.edit_draft(&edited));

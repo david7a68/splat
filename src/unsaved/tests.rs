@@ -206,7 +206,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         }
         Run => {
             open_saved(shell, RUN);
-            shell.click_through(&["Ember Cultist", "Correct"]);
+            shell.click_through(&["Ember Cultist", "Edit"]);
             shell.type_in("DM note", "Watch the door");
             shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
             Case {
@@ -435,7 +435,7 @@ fn each_row_opens_its_own_work() {
     });
     shell.type_in("id:session_folder", " more");
     open_saved(shell, RUN);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", "Watch the door");
     shell.click("Pause fight");
     shell.show_page(Page::Encounters);
@@ -598,7 +598,7 @@ fn each_row_opens_its_own_work() {
     });
     shell.open_draft(&fight.name);
     shell.click(&*resume);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.click("DM note");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Watch the door", "the words of the fight");

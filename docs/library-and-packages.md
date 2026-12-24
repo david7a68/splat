@@ -51,23 +51,23 @@ the open entry. In either place, **Start fight** starts a fight with the creatur
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 
-## Register or create a package
+## Add or create a package
 
 1. To start a new package, open **Library** and choose **Manage packages…** in the **⋯** menu at the end of
    its header. With no campaign open, it stands beside **New entry…**. To enter a folder, open
    **Campaign → Packages → Add package…**.
-2. To register a package, choose a folder with one manifest. Keep package and
+2. To add a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
    to choose its parent folder. **Discard** offers Undo and leaves Package folder alone.
 
-On a package’s About page, **Use whole package now** saves the choice immediately and
-includes future additions. **Undo package choice** puts the earlier choices back.
+On a package’s About page, **Use whole package now** saves the choice immediately and includes the entries
+that you add later. **Undo package choice** puts the earlier choices back.
 
-Splat writes a package manifest to `Package.md`. **Unregister** keeps the files
-and offers **Undo unregister**.
+Splat writes a package manifest to `Package.md`. **Remove from Splat** keeps the files,
+names the encounters that lose creatures, and has an Undo.
 If a package moves, use **Find the folder…** from Campaign to locate it. If
-you copied the folder, use **Register as a new package** to keep both packages.
+you copied the folder, use **Add as a new package** to keep both packages.
 
 ### Repair a manifest
 
@@ -86,7 +86,7 @@ Splat leaves the note in place until you move it.
 - Select **New entry…** and check the kind and path before saving. Use **Choose
   for this campaign** to make the entry available from encounter search.
 - In **Campaign → Packages**, choose the whole package or individual entries.
-  A whole package includes future additions. Required entries appear with the
+  A whole package includes the entries that you add later. Required entries appear with the
   entries that need them. Select **Save selections** to update `Campaign.md`.
   Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
   to change your choice. If you untick an entry in a whole package, new entries

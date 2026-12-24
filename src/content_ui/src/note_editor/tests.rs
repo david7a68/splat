@@ -60,7 +60,8 @@ impl Doc {
     pub fn follow(&mut self) {
         let snapshot = self.words.snapshot();
         let changes = path(&snapshot, self.at, Some(snapshot.revision)).unwrap();
-        self.model.follow(&snapshot.words, &changes);
+        self.model
+            .follow(&snapshot.words, snapshot.header, &changes);
         self.at = snapshot.revision;
     }
 
@@ -113,8 +114,17 @@ fn rest_stays(old: &str, new: &str, chosen: &Range<usize>) -> Result<[String; 2]
     let end = (after.len() + tail)
         .checked_sub(before.len())
         .filter(|end| *end >= head);
+    // A number that the DM chose stays in the file, so its item shows it where a new list begins.
+    let mut chose = before.clone();
+    for item in chose.iter_mut().filter(|shown| shown.number.is_some()) {
+        let digits = old[item.at..].split(['.', ')']).next();
+        item.number = digits.and_then(|digits| digits.parse().ok());
+    }
     let stays = end.is_some_and(|end| {
-        same(&before[..head], &after[..head], None) && same(&before[tail..], &after[end..], None)
+        [&before, &chose].into_iter().any(|before| {
+            same(&before[..head], &after[..head], None)
+                && same(&before[tail..], &after[end..], None)
+        })
     });
     prop_assert!(
         stays,
@@ -669,10 +679,6 @@ proptest! {
         let mut first = doc.words.to_string();
         for ((kind, a, b, flag), own) in steps.into_iter().zip('А'..) {
             let words = doc.words.to_string();
-            if words.contains("|]]") {
-                // The parser gives the words after an empty label two times.
-                break;
-            }
             let kept = doc.model.stamp(());
             let items: Vec<_> = segments(&words).into_iter().filter(|part| part.mark.is_some()).collect();
             let item = items.get(a % items.len().max(1));
@@ -962,6 +968,34 @@ fn the_seat_widens_and_settles() {
     assert!(model.widen(Toward::Start) && open(&model) == "Two.\n- [ ] Feed");
     model.settle();
     assert_eq!(open(&model), "Feed");
+}
+
+/// The title lines that the page shows in its own head are only in Source.
+#[test]
+fn the_caret_stays_below_a_hidden_title() {
+    let body = "# Session 8: Dusk\n\n2026-01-02\n\nThe bell.\n\nDawn.";
+    let (start, len) = (body.find("The").unwrap(), body.len());
+    let mut model = NoteModel::new(body);
+    model.follow(body, start, &[]);
+    let selected = |model: &NoteModel| model.selection().unwrap().range();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), start..start);
+    assert!(!model.widen(Toward::Start));
+    model.set_selection(model.select(0..len, false));
+    assert_eq!(selected(&model), start..len);
+    model.toggle_source();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), 3..3);
+    model.toggle_source();
+    assert_eq!(selected(&model), start..start);
+    // With no line below it, the title shows: a letter never goes into words that are out of view.
+    for (body, first) in [("# Dusk", 0), ("# Dusk\n", 7), ("# Dusk\n\n", 8)] {
+        let mut model = NoteModel::new(body);
+        model.follow(body, body.len(), &[]);
+        assert_eq!(model.window().start().get(), first, "{body:?}");
+        model.move_to_edge(Toward::End);
+        assert_eq!(selected(&model), body.len()..body.len());
+    }
 }
 
 #[test]

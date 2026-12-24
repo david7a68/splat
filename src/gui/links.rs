@@ -332,15 +332,6 @@ pub(crate) fn links_in(
 ) -> kit::NoteLinks {
     let mut links = campaign_links(root, cx);
     links.world_directory = world_directory;
-    links.from = match &host {
-        Host::Session(Some(id)) => root.app.sessions.gv_note_of(*id).and_then(|note| {
-            super::pages::sessions::note::document(&root.app.campaigns, &note.path)
-        }),
-        Host::World(id) => links
-            .index()
-            .and_then(|index| Some(NoteFile::of(&index.items[index.position(*id)?].entry))),
-        _ => None,
-    };
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         let drafts = root.pages.editor_drafts.0.entry(campaign).or_default();
         (host, drafts.clone())
@@ -357,7 +348,6 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let generation = index.as_ref().map_or(0, |index| index.generation());
     CampaignLinks {
         owner: None,
-        from: None,
         world_directory: false,
         revision: generation.rotate_left(32) ^ serial,
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
@@ -369,7 +359,6 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 /// What an editor's link picker reads. It holds the indexes weakly: an editor that no page draws
 /// keeps no old index.
 pub struct CampaignLinks {
-    from: Option<NoteFile>,
     owner: Option<(Host, Drafts)>,
     world_directory: bool,
     index: Weak<ContentIndex>,
@@ -809,9 +798,10 @@ impl CampaignLinks {
         }
     }
 
-    pub fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
+    /// The headings and blocks of the note that a link in `from` leads to.
+    pub fn sections(&self, name: &str, from: Option<&NoteFile>) -> Option<(NoteKey, Vec<String>)> {
         let index = self.index()?;
-        let Destination::Object { id, path, .. } = index.note_link(name, self.from.as_ref()) else {
+        let Destination::Object { id, path, .. } = index.note_link(name, from) else {
             return None;
         };
         let found = anchors(&index.items[index.at_file(id, &path)?].entry.body);
@@ -903,12 +893,10 @@ impl CampaignLinks {
         })
     }
 
-    /// The notes of tonight, for a link between these words of the text.
-    pub fn near(&self, around: (&str, &str), cx: &App) -> Vec<NoteKey> {
+    /// The notes of tonight, for a link between these words of the file `from`.
+    pub fn near(&self, from: Option<&NoteFile>, around: (&str, &str), cx: &App) -> Vec<NoteKey> {
         let root = self.root.upgrade();
-        root.map_or_else(Vec::new, |root| {
-            offers::near(root.read(cx), self.from.as_ref(), around)
-        })
+        root.map_or_else(Vec::new, |root| offers::near(root.read(cx), from, around))
     }
 
     /// Whether the note has `words` as another name.
@@ -1375,9 +1363,12 @@ mod tests {
         }
         drop(index);
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        let (key, _) = links.sections("Places/Bran").expect("a unique file");
+        let (key, _) = links.sections("Places/Bran", None).expect("a unique file");
         assert_eq!(links.link_text("Room #3|there").name, "Room #3");
-        assert!(links.sections("Bran").is_none(), "two files have the name");
+        assert!(
+            links.sections("Bran", None).is_none(),
+            "two files have the name"
+        );
         assert_eq!(
             links.section_link(&key, "^my-Block", Some("there"), LinkContext::Table),
             Ok("[[Places/Bran#^my-Block\\|there]]".to_owned()),

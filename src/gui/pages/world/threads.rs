@@ -19,6 +19,11 @@ fn object((campaign, note, session): Key) -> String {
     format!("{campaign}/{note}/{session}")
 }
 
+fn untouched(words: &str, link: &str) -> bool {
+    let words = words.trim();
+    words.is_empty() || words == link
+}
+
 #[derive(Default)]
 pub(crate) struct Fields {
     draft_editor: Editor,
@@ -65,8 +70,16 @@ impl Fields {
         drafts.filter(move |(key, _)| (key.0, key.1) == (campaign, note))
     }
 
-    pub(super) fn has_draft(&self, campaign: Uuid, note: Uuid) -> bool {
+    pub(super) fn has_field(&self, campaign: Uuid, note: Uuid) -> bool {
         self.of_note(campaign, note).next().is_some()
+    }
+
+    pub(super) fn has_draft(&self, campaign: Uuid, note: Uuid, index: &ContentIndex) -> bool {
+        self.of_note(campaign, note).any(|(_, words)| {
+            index
+                .position(note)
+                .is_none_or(|at| !untouched(words, &index.link_to(at)))
+        })
     }
 
     /// Whether a result is about a draft of the note.
@@ -260,7 +273,7 @@ pub(super) fn render(
         return Some(column.child(add).into_any_element());
     };
     let focus = std::mem::take(&mut fields.focus);
-    let untouched = words.trim().is_empty() || words.trim() == link;
+    let untouched = untouched(&words, &link);
     let discard = if untouched { "Cancel" } else { "Discard" };
     let discard = kit::Button::quiet("world-thread-discard", discard)
         .name(format!("{discard} {name}"))
