@@ -210,6 +210,16 @@ pub(crate) struct FoldMark {
     end: usize,
 }
 
+impl FoldMark {
+    /// A callout that hides its words, and where they end.
+    pub fn closed_callout(&self) -> Option<(FoldKey, usize)> {
+        match self.key {
+            FoldOf::Callout(key) if !self.open => Some((key, self.end)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FoldOf {
     Callout(FoldKey),
@@ -1422,13 +1432,8 @@ fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Input
                 if paragraph.lead.is_some() && segment.text.start == source.range.start {
                     paragraph.words_at = segment.mark.as_ref().map(|mark| mark.end);
                 }
-                if let Some(FoldMark {
-                    key: FoldOf::Callout(_),
-                    open: false,
-                    end,
-                    ..
-                }) = paragraph.fold
-                {
+                let closed = paragraph.fold.as_ref().and_then(FoldMark::closed_callout);
+                if let Some((_, end)) = closed {
                     covered = covered.max(lines.line(end.saturating_sub(1)) + 1);
                 }
             }

@@ -1803,6 +1803,37 @@ fn a_selection_opens_no_callout_and_no_code() {
     assert!(!bench.shows_text("1 of 1"));
 }
 
+/// The end of a selection can go into words that the page does not draw. They show before an act
+/// takes them.
+#[test]
+fn no_act_takes_the_words_of_a_closed_callout_unseen() {
+    let mut bench = Bench::new("note-selection-callout");
+    // The page keeps a callout open by its title.
+    for (act, title) in [("Q", "Clue"), ("ctrl-x", "Debt"), ("delete", "Gold")] {
+        let press = |bench: &mut Bench| match act {
+            "Q" => bench.type_text(act),
+            _ => bench.press(act),
+        };
+        let words = format!("> [!secret]- {title}\n> The duke pays 50 crowns.\n\nLast.");
+        bench.load(&words);
+        let [from, to] = [bench.of("ast."), bench.of(title) + 2].map(|at| bench.at(at));
+        bench.drag(from, to);
+        bench.press("shift-down");
+        let selected = bench.selection();
+        assert!(!bench.painted("50 crowns"));
+        press(&mut bench);
+        assert_eq!(
+            (bench.words(), bench.selection()),
+            (words.clone(), selected)
+        );
+        assert!(bench.painted("50 crowns"), "{act}");
+        press(&mut bench);
+        assert!(!bench.words().contains("50 crowns"), "{act}");
+        bench.press("ctrl-z");
+        bench.expect_words(&words);
+    }
+}
+
 /// A view of one section, and a block that Splat writes, leave the words around them.
 #[test]
 fn a_part_of_a_note_keeps_the_rest() {
