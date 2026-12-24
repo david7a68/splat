@@ -154,6 +154,7 @@ fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'
 /// The tools on one line: what does not fit goes into the menu at its end.
 fn toolbar(
     root: &mut SplatRoot,
+    initial_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -179,7 +180,8 @@ fn toolbar(
     let (mode, labels) = modes(&root.app.library, cx);
     let source = root.app.library.source;
     let reserved = if unread { px(0.) } else { mode.width(window) };
-    let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
+    // On the first draw Enter needs the same Tab stop as the measured toolbar.
+    let width = window.use_keyed_state("library-toolbar-width", cx, move |_, _| initial_width);
     let mut room = *width.read(cx) - reserved;
     let mut line = kit::h_flex()
         .relative()
@@ -449,7 +451,7 @@ fn head(
     } else {
         div()
             .min_h(theme::CONTROL_HEIGHT)
-            .child(toolbar(root, window, cx))
+            .child(toolbar(root, px(width), window, cx))
             .into_any_element()
     };
     let library = &root.app.library;
@@ -482,7 +484,7 @@ fn head(
         let line = kit::wrapping_row().gap_x(S);
         line.child(kit::help(words)).children(add)
     });
-    kit::v_flex()
+    kit::pane_step::reader(kit::v_flex())
         .w_full()
         .flex_none()
         .child(tools)
