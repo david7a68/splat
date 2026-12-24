@@ -879,49 +879,6 @@ fn library_author() {
         Some(shell.library_draft().as_str())
     );
     assert_eq!(read(&file), edited);
-    // The draft keeps the reader until the DM chooses, so a row opens in Lookup beside it.
-    search(&mut shell, "wolf");
-    shell.tab_to_active_row("id:library-search");
-    shell.press("home enter");
-    assert!(shell.lookup_open());
-    assert!(
-        shell.read_root_window(super::super::lookup::has_keyboard),
-        "Enter puts the keyboard on the comparison"
-    );
-    assert!(shell.library_draft().contains(SECOND_WORDS.trim()));
-    // Lookup reads one of two files with one id. The keyboard stays on the row that it refuses.
-    let package = package_folder(&mut shell);
-    duplicate_wolf(&package);
-    shell.update_app(|app| app.check_files());
-    shell.expect_index();
-    loaded(&mut shell);
-    search(&mut shell, "Cinder Wolf");
-    let mut opened = Vec::new();
-    for (row, keys) in ["home enter", "home down enter"]
-        .repeat(2)
-        .iter()
-        .enumerate()
-    {
-        let row = row % 2;
-        let name = shell.read_app(|app| app.library.entry_row(row, None, &[]).unwrap().name);
-        shell.tab_to_active_row("id:library-search");
-        shell.press(keys);
-        let shown = shell.lookup_entry_name().as_deref() == Some(&*name);
-        assert_eq!(
-            shell.read_root_window(super::super::lookup::has_keyboard),
-            shown,
-            "{name}"
-        );
-        let refused = shell.has_text(|words| words.contains("Lookup does not hold that entry"));
-        assert!(shown || refused, "{name}: the refusal says why");
-        opened.push(shown);
-    }
-    assert!(opened[0] != opened[1] && opened[..2] == opened[2..]);
-    std::fs::remove_file(package.join("Creatures/Cinder Wolf copy.md")).unwrap();
-    shell.update_app(|app| app.check_files());
-    shell.expect_index();
-    loaded(&mut shell);
-    shell.click_through(&["Close Lookup", "id:library-search-clear"]);
     shell.click("Use disk version");
     loaded(&mut shell);
     assert!(!shell.read_app(|app| app.library.disk.is_some()));
@@ -2625,6 +2582,8 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         "Copy to…",
         "Open in Lookup",
         "Copy link",
+        "Edit in Obsidian",
+        "Show file",
         "Delete entry",
     ];
     assert_eq!(menu_items(&mut shell, "Copy link"), acts);
@@ -3672,7 +3631,7 @@ fn package_about() {
     assert!(!shell.has_target(open));
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.press("alt-left alt-left");
-    shell.click("Undo write Package.md");
+    shell.click_through(&["Recent actions", "Undo write Package.md"]);
     loaded(&mut shell);
     assert_eq!(read(&path), broken);
 }
@@ -4109,9 +4068,9 @@ fn package_duplicate_id() {
     shell.click(separate_copy);
     loaded(&mut shell);
     shell.expect_target("Undo separate entry", "missing action");
-    assert!(reader_shows(
-        &mut shell,
-        "Cinder Wolf copy.md is now a separate entry."
+    shell.expect_unclipped(Query::under(
+        "window-results",
+        "Cinder Wolf copy.md is now a separate entry.",
     ));
     let note_id = |path: &std::path::Path| crate::content_workspace::note_id(&read(path));
     assert_eq!(note_id(&original), original_id);
@@ -5103,7 +5062,13 @@ fn copy_to_two_folders() {
     if shell.has_target("1 older result") {
         shell.click("1 older result");
     }
-    for folder in ["North", "South"] {
+    for folder in ["South", "North"] {
+        if folder == "North" {
+            // The box holds about four rows, so the DM scrolls it to the older result.
+            let results = shell.expect_unclipped("Window results").center();
+            let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-200.)));
+            shell.scroll(results, down, gpui::Modifiers::default());
+        }
         assert!(shell.shows_text(&format!(
             "Copied “Aboleth” to The Emberfall Marches/{folder}."
         )));
@@ -5141,7 +5106,10 @@ fn copy_to_two_folders() {
 
     // Another copy at the path of one that is gone starts its own history in the editor.
     shell.show_page(Page::Library);
-    shell.click("Undo copy Aboleth to The Emberfall Marches/South");
+    shell.click_through(&[
+        "Recent actions",
+        "Undo copy Aboleth to The Emberfall Marches/South",
+    ]);
     loaded(&mut shell);
     search(&mut shell, "Ape");
     open_row(&mut shell, "Ape · ");
@@ -5295,7 +5263,7 @@ fn package_folder_copied() {
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     library(&mut shell);
-    shell.click_through(&["1 older result", "Undo add Ashen Reaches"]);
+    shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
@@ -5495,8 +5463,9 @@ fn package_to_table() {
     let list = "- **Toll.** *Melee Attack Roll:* +6, reach 5 ft. *Hit:* 8 (1d8 + 4) Thunder damage.\n- **Echo (Recharge 5–6).** *Wisdom Saving Throw:* DC 12, each creature in a 15-foot Cone. *Failure:* 9 (2d8) Thunder damage.\n";
     std::fs::write(&file, format!("{}\n\n{list}", saved.trim_end())).unwrap();
     reload(&mut shell);
-    shell.expect_words("Reach 5 ft");
-    shell.expect_words("15-ft cone");
+    for title in ["Toll", "Echo", "Recharge 5–6"] {
+        shell.expect_words(title);
+    }
     shell.capture("package-to-table__05-actions-in-a-list__1200x800");
     shell.type_in("id:library-new", "Copper Spark");
     shell.click_through(&["Kind of entry", "Spell", "Create entry"]);

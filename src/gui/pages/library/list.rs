@@ -690,10 +690,6 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         },
     )
     .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
-    .comparison(|root| {
-        root.app.library.peek_id()?;
-        super::super::lookup::shown_focus(root)
-    })
     .start_at(
         ids.0
             .as_ref()

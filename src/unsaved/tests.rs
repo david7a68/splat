@@ -352,16 +352,21 @@ fn unfinished_work_follows_its_editor() {
 /// The words of a row, the field that shows its work, and the DM's words in it.
 type Row<'a> = (&'a str, &'a str, &'a str);
 
+/// The rows of the menu now.
+fn labels(shell: &mut Shell) -> Vec<String> {
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.update(|root, _, _| {
+        let mut works = root.unsaved_work();
+        works.retain(Work::waits);
+        works.iter().map(Work::label).collect()
+    })
+}
+
 /// Press each row, forwards and then backwards, so that each row comes after two different ones.
 /// The first time the work before it is still open. The second time Escape closed it.
 #[track_caller]
 pub(crate) fn rows_open_their_work(shell: &mut Shell, rows: &[Row]) {
-    shell.update_and_notify(|root| root.checkpoint());
-    let mut shown = shell.update(|root, _, _| {
-        let mut works = root.unsaved_work();
-        works.retain(Work::waits);
-        works.iter().map(Work::label).collect::<Vec<_>>()
-    });
+    let mut shown = labels(shell);
     let mut expected: Vec<_> = rows.iter().map(|(name, ..)| (*name).to_owned()).collect();
     shown.sort();
     expected.sort();
@@ -370,7 +375,13 @@ pub(crate) fn rows_open_their_work(shell: &mut Shell, rows: &[Row]) {
     let backwards = rows.iter().rev().map(|row| (row, true));
     for (&(row, field, words), close) in forwards.chain(backwards) {
         shell.update_app(|app| app.lookup.close());
-        shell.open_draft(row);
+        // An entry of the Library that the DM left also names its owner.
+        let left = row.strip_suffix(" · Library");
+        let left = left.map(|name| format!("{name} in "));
+        let is_left = |now: &str| left.as_ref().is_some_and(|left| now.starts_with(left));
+        let mut now = labels(shell).into_iter();
+        let now = now.find(|now| now == row || is_left(now));
+        shell.open_draft(&now.expect(row));
         shell.expect_unclipped(field);
         if !words.is_empty() {
             shell.click(field);

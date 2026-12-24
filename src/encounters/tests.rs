@@ -1565,6 +1565,8 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let text = desk.text(ARENA);
     let id = note_id(&text).unwrap();
     let other = text.replace(&id.to_string(), &Uuid::new_v4().to_string());
+    let other = other.replace("splat_name: Arena", "splat_name: Bridge");
+    assert!(other.contains("splat_name: Bridge"), "{other}");
     desk.write("Encounters/Bridge.md", &other);
     desk.read();
     let session = Uuid::new_v4();
@@ -1583,10 +1585,13 @@ fn a_draft_keeps_its_place_in_the_plan() {
         let places = places.map(|place| format!("{} · {}", place.name, place.detail));
         places.collect::<Vec<_>>()
     };
-    let plan = ["Arena · Session 4", "Bridge · Session 4"];
+    let plan = ["Arena", "Bridge"].map(|name| format!("{name} · Planned in Session 4"));
     assert_eq!(places(&mut desk), plan);
     desk.page.add_to_encounter(Some(id), scout, 1).unwrap();
-    assert_eq!(places(&mut desk), ["Arena · Session 4 · Draft", plan[1]]);
+    assert_eq!(
+        places(&mut desk),
+        [format!("{} · Draft", plan[0]), plan[1].clone()]
+    );
 
     assert_eq!(desk.page.new_from_plan(Some(session)), PlanOpen::Opened);
     desk.draft().name = "Ford".into();

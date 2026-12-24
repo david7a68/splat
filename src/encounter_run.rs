@@ -5740,8 +5740,8 @@ mod tests {
         };
         let all = ["Cinder Wolf", "Dire Wolf", "Wolf Spider", "Wolf", "Bat"].map(named);
         let creatures = ad_hoc::RunCreatures::new(all.into());
-        let found = creatures.find("wolf").into_iter();
-        let found: Vec<_> = found.map(|row| row.lower.clone()).collect();
+        let found = creatures.find("wolf").map(|row| row.lower.clone());
+        let found = Vec::from_iter(found);
         assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
     }
 

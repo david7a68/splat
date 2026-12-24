@@ -1184,6 +1184,7 @@ fn fight_layouts() {
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTES));
+        let start = ScrollDelta::Pixels(point(px(0.0), px(9000.0)));
         for (name, may_hide) in [
             ("Cinder Wolf 3", false),
             ("Cinder Wolf 9", low(960.0)),
@@ -1192,7 +1193,6 @@ fn fight_layouts() {
             let note = format!("Read the note on {name}");
             if name == HERO {
                 // The first row: a scroll to its middle leaves its top out.
-                let start = ScrollDelta::Pixels(point(px(0.0), px(9000.0)));
                 shell.scroll(list.center(), start, Modifiers::default());
             }
             shell.scroll_into_view(name);
@@ -1223,15 +1223,16 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__19-note-alone");
         // Beside a condition only the note gives room.
         give(shell, "Cinder Wolf 8", "Restrained");
-        let row = shell.expect_unclipped("Cinder Wolf 8");
+        let line = shell.expect_unclipped("Cinder Wolf 8");
         let mut shown = shell.texts().into_iter();
         let shown =
-            shown.find(|(words, at)| words.trim() == "Restrained" && row.contains(&at.center()));
+            shown.find(|(words, at)| words.trim() == "Restrained" && line.contains(&at.center()));
         let (_, at) = shown.expect("the condition beside the note");
-        let whole =
+        let full =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, "Restrained"));
-        assert!(at.size.width >= whole - px(1.0), "the note cuts it: {at:?}");
+        assert!(at.size.width >= full - px(1.0), "the note cuts it: {at:?}");
         shell.capture_step("fight-phases__20-condition-and-note");
+        shell.scroll(list.center(), start, Modifiers::default());
         let note = format!("Read the note on {HERO}");
         if shell.has_target(&note) {
             shell.click(&note);

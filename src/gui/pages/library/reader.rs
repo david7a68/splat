@@ -99,11 +99,13 @@ struct Tool {
     item: kit::MenuItem,
 }
 
-/// A tool for an act on the open entry. The pin is also a source to drag.
+/// A tool for an act on the open entry. The pin is also a source to drag. With `counts`, the number
+/// of creatures stands beside it.
 fn tool(
     root: &SplatRoot,
     target: &acts::Target,
     offer: Offer,
+    counts: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Tool {
@@ -141,9 +143,7 @@ fn tool(
         .open_note()
         .and_then(|note| note.entry.as_ref())
     {
-        Some(entry) if act == Act::Fight => {
-            add_to::counted(root, add_to::From::Library, entry.id, button, cx)
-        }
+        Some(entry) if counts => add_to::counted(root, add_to::From::Library, entry.id, button, cx),
         _ => (button, px(0.)),
     };
     Tool {
@@ -181,13 +181,16 @@ fn toolbar(
     let mut last = Vec::new();
     if let (Some(at), Some(note)) = (library.selected(), library.open_note()) {
         let target = acts::target(note);
+        // The first act that uses the number has it: a later one can go into the menu.
+        let mut number = true;
         for offer in acts::offers(root, at) {
             let act = offer.act;
             // The ways to show the entry stand before the tools.
             if act == Act::Edit {
                 continue;
             }
-            let tool = tool(root, &target, offer, window, cx);
+            let counts = matches!(act, Act::AddToDraft | Act::Fight) && std::mem::take(&mut number);
+            let tool = tool(root, &target, offer, counts, window, cx);
             match act {
                 Act::Rename => last.push(tool.item),
                 Act::Delete => last.push(tool.item.removal()),

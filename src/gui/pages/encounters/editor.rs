@@ -184,9 +184,9 @@ pub(super) fn render(
     } else {
         loot::picker(root, window, cx)
     };
-    // Keep the roster. Give up the notes column first, then the separate reader.
+    // Keep the roster, also when the search column shows the list of all items. Give up the notes
+    // column first, then the separate reader.
     let split = !form
-        && picker.is_none()
         && !beside_lookup(root)
         && root.pages.encounters.finder.creatures()
         && content >= NARROW + PANEL_MIN_WIDTH;
