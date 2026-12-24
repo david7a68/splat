@@ -3405,9 +3405,10 @@ their fields. A letter alone opens a part of the page, changes the number in Amo
 In Lookup, Trackers and Notes beside the fight, Ctrl+Enter goes to the next turn too, and the keyboard stays in
 the panel. With the caret in a link, or with a picker of the note open, the key is the note's. After the DM picks
 a link, the caret is behind it and the key goes to the next turn. A list keeps Ctrl+Enter for its alternate act
-only on a page with no fight. While the Notes panel has no note, letters do nothing: they are the DM's words.
-A letter with Alt is a key of the fight beside Notes too. In an open find bar, Ctrl+Enter is the key of the bar.
-Amount takes no letter.
+only on a page with no fight. While the Notes panel has a note, a letter in Amount, in the roster or on a button
+starts a word in the note. While it has no note, these letters do nothing: they are the DM's words. The list of
+conditions keeps its letters. A letter with Alt is a key of the fight beside Notes too. In an open find bar,
+Ctrl+Enter is the key of the bar. Amount takes no letter.
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the

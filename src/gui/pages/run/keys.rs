@@ -61,7 +61,20 @@ enum Place {
     },
     Amount,
     Roster,
-    Control,
+    /// `finds`: a letter goes to the condition that starts with it.
+    Control {
+        finds: bool,
+    },
+}
+
+impl Place {
+    /// With Notes open, a letter here starts a word for the note.
+    fn gives_words(self) -> bool {
+        matches!(
+            self,
+            Self::Amount | Self::Roster | Self::Control { finds: false }
+        )
+    }
 }
 
 pub(crate) fn listener(
@@ -129,7 +142,9 @@ fn take_key(
     {
         Place::Roster
     } else {
-        Place::Control
+        let grid = &root.pages.run.conditions_focus;
+        let finds = grid.iter().any(|handle| handle.is_focused(window));
+        Place::Control { finds }
     };
     let Some(run) = root.app.encounters.run_mut() else {
         return;
@@ -144,6 +159,11 @@ fn take_key(
         }
         _ => &keys.key,
     };
+    if place.gives_words() && gives_to_note(run, place, keys) {
+        cx.stop_propagation();
+        cx.notify();
+        return;
+    }
     // Amount holds a number: a letter that is no command does nothing there.
     let letter = |typed: &String| typed.chars().all(char::is_alphabetic);
     if place == Place::Amount && keys.key_char.as_ref().is_some_and(letter) {
@@ -205,6 +225,26 @@ fn take_key(
     cx.notify();
 }
 
+/// The first letter of a word for the note beside the fight takes the keyboard there. A number that
+/// the DM just typed in Amount is a part of the words.
+fn gives_to_note(run: &mut Run, place: Place, keys: &gpui::Keystroke) -> bool {
+    let command = keys.modifiers.control || keys.modifiers.alt;
+    let word = |typed: &&String| typed.chars().any(char::is_alphabetic) && !command;
+    let Some(typed) = keys.key_char.as_ref().filter(word) else {
+        return false;
+    };
+    if run.page.notes != NotesBeside::TakesWords || !super::is_running(run) {
+        return false;
+    }
+    let number = match place {
+        Place::Amount => run.take_note_prefix(),
+        _ => String::new(),
+    };
+    run.for_note = Some(format!("{number}{typed}"));
+    run.page.focus = Some(FocusTarget::Side);
+    true
+}
+
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bool, bool)) -> bool {
     let setup = run.state().phase == Phase::Setup;
     if setup && action == RunKey::RollNpcs {
@@ -225,7 +265,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
     // With Alt a letter is a key of the fight, not a word of the DM.
-    if letter && free && !alt && !run.page.letters_are_keys() {
+    if letter && place.gives_words() && !alt && !run.page.letters_are_keys() {
         // With no note to go to, the words of the DM are no commands either.
         return run.page.notes == NotesBeside::NoNote;
     }
