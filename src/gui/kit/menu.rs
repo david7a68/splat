@@ -534,11 +534,14 @@ pub(super) fn open_fitting<E: IntoElement>(
             .child(body.child(content(widest - edges, tallest - edges)))
             .child(asks.1)
             .when(bar, |frame| {
+                let handle = super::scroll::Bar::new(&scroll);
+                // The space under the last row.
+                handle.empty.set(XS);
                 let bar = div()
                     .absolute()
                     .inset_0()
                     .right(HAIRLINE_WIDTH)
-                    .vertical_scrollbar(&scroll);
+                    .vertical_scrollbar(&handle);
                 div().id("scroll-frame").relative().child(frame).child(bar)
             })
             .child(dismiss_outside(move |window, cx| {

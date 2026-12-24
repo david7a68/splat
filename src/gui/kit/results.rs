@@ -132,6 +132,8 @@ where
 {
     pub(super) id: ElementId,
     pub(super) scrolled: S,
+    /// Holds the room for the scroll bar.
+    pub(super) empty: Rc<Cell<Pixels>>,
     pub(super) list: L,
 }
 
@@ -141,7 +143,9 @@ where
     L: FnOnce(Pixels) -> AnyElement + 'static,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        (self.list)(room(&self.id, (self.scrolled)(), window, cx))
+        let room = room(&self.id, (self.scrolled)(), window, cx);
+        self.empty.set(room);
+        (self.list)(room)
     }
 }
 
@@ -501,7 +505,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         let bar = super::menu::floating_bar().occlude().id("window-notice");
         return notice.map(|notice| bar.p(S).child(notice));
     };
-    let body = super::v_flex().gap(S).py(S).pl(XS);
+    let body = super::v_flex().gap(S).pt(S).pl(XS);
     let body = body.children(notice).child(lines);
     let bar = keeps_keyboard(super::menu::floating_bar())
         // A press beside its controls closes it, and reaches nothing that it hides.
@@ -528,6 +532,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         })
         .child(
             super::scroll_column("window-results-scroll", body)
+                .foot(S)
                 .fit()
                 .results(),
         );

@@ -2,7 +2,7 @@
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
 use crate::gui::pages::reader::entry;
 use crate::gui::pages::world::reader::{Host, lookup_header, render_reader};
-use crate::gui::theme::{READER_MEASURE, S};
+use crate::gui::theme::{L, READER_MEASURE, S};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, NoteFile};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -44,6 +44,7 @@ fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&jump.scroll(id))
+        .foot(L)
         .find_in_header(&jump.find)
 }
 

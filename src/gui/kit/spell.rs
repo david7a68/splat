@@ -80,7 +80,7 @@ pub fn compact(
         .child(casting)
         .child(match fight {
             Some(linked) => linked(rules),
-            None => rules,
+            None => rules.ends_flush(),
         })
         .children(last)
 }

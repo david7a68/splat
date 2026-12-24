@@ -25,6 +25,7 @@ pub struct Pane {
     scroll: Option<ScrollHandle>,
     ruled: bool,
     fit: bool,
+    foot: Pixels,
     /// At the sides, and at the top and the foot.
     padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
@@ -45,6 +46,7 @@ impl Pane {
             scroll: None,
             ruled: false,
             fit: false,
+            foot: Pixels::ZERO,
             padding: (M, Pixels::ZERO),
             find: None,
             reads: false,
@@ -70,6 +72,8 @@ impl Pane {
     properties! {
         fit,
         fixed,
+        /// `ScrollColumn::foot` of the body.
+        foot(Pixels),
         review(super::Section),
         /// The reader can hold the keyboard while its find bar is closed: `FindHandle::focus_reader`.
         reads,
@@ -155,7 +159,9 @@ impl RenderOnce for Pane {
             body.size_full().into_any_element()
         } else {
             lane = crate::gui::theme::SCROLL_BAR_WIDTH;
-            let mut column = super::scroll_column(body_id, body).ruled(self.ruled);
+            let mut column = super::scroll_column(body_id, body)
+                .ruled(self.ruled)
+                .foot(self.foot);
             if let Some(handle) = &self.scroll {
                 column = column.tracked(handle).reading();
             }

@@ -1,5 +1,6 @@
 use super::scroll::EDGE_ROOM;
 use crate::gui::kit::results::{self, Roomy};
+use crate::gui::kit::scroll::Bar;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
@@ -29,12 +30,14 @@ pub fn uniform_column<R: IntoElement + 'static>(
 ) -> impl IntoElement {
     let id = id.into();
     let base = handle.0.borrow().base_handle.clone();
+    let bar = Bar::new(handle);
     let (scrolled, list) = (base.clone(), uniform_list(id.clone(), count, rows));
     let list = list.track_scroll(handle);
     let list = list.size_full().pl(EDGE_ROOM).pr(SCROLL_BAR_WIDTH);
     let list = Roomy {
         id: id.clone(),
         scrolled: move || results::scrolled(&scrolled),
+        empty: bar.empty.clone(),
         list: move |room| list.pb(room).into_any_element(),
     };
     div()
@@ -45,7 +48,7 @@ pub fn uniform_column<R: IntoElement + 'static>(
             super::scroll::grid_column(&base, window, cx);
         }))
         .child(ring_room(list))
-        .vertical_scrollbar(handle)
+        .vertical_scrollbar(&bar)
 }
 
 /// The list gives [`EDGE_ROOM`] back as padding.
@@ -76,7 +79,7 @@ pub fn measured_column(
             }))
             .into_any_element()
     });
-    let measured = state.clone();
+    let (measured, bar) = (state.clone(), Bar::new(state).apart());
     let (id, scrolled) = (id.into(), state.clone());
     let rows = rows.with_sizing_behavior(gpui::ListSizingBehavior::Auto);
     let rows = rows.size_full().pl(EDGE_ROOM).pr(SCROLL_BAR_WIDTH);
@@ -87,6 +90,7 @@ pub fn measured_column(
             let most = scrolled.max_offset_for_scrollbar().y;
             (scrolled.viewport_bounds(), from, most)
         },
+        empty: bar.empty.clone(),
         list: move |room| rows.pb(room).into_any_element(),
     };
     div()
@@ -113,7 +117,7 @@ pub fn measured_column(
                 super::refresh_next_frame(window);
             }
         }))
-        .vertical_scrollbar(state)
+        .vertical_scrollbar(&bar)
 }
 
 pub fn placed_rows(

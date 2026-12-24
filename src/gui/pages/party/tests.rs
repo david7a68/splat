@@ -510,7 +510,10 @@ fn linked_sheet_layout() {
             for (level, left) in [(1, "3/4"), (2, "0/3")] {
                 let name = format!("Level {level} spell slots · {left} remaining");
                 for pane in ["party-stats-9100002", "party-sheet-9100002-0"] {
-                    shell.scroll_into_view(Query::under(pane, &name));
+                    let at = shell.scroll_into_view(Query::under(pane, &name));
+                    // That ends when the middle shows: half of the slots can still be cut.
+                    let half = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-12.)));
+                    shell.scroll(at, half, gpui::Modifiers::default());
                     let slots = shell.expect_unclipped(Query::under(pane, &name));
                     let texts = shell.texts();
                     let mut texts = texts.iter().filter(|(words, _)| words == left);
