@@ -779,6 +779,8 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
             let (menu, page) = menu.split_last().unwrap();
             shell.click_through(page);
             let closed = asked(&mut shell);
+            // Session asks each sheet in other parts too.
+            costs.extend((page == ["Party"]).then_some(closed));
             shell.click(menu);
             assert_eq!(asked(&mut shell), closed + count, "{page:?}");
             shell.press("escape");
@@ -1228,7 +1230,13 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         "the embedded image"
     );
     // The form of a new member keeps its typed values through Ana's Delete and its Undo.
-    shell.click("New character…");
+    // Her name is taken: the refusal names the name, and her note stays as it is.
+    let ana_bytes = std::fs::read(ana).unwrap();
+    shell.new_member("Ana Brightwater", "15", "22");
+    shell.press("ctrl-s");
+    shell.capture("party__19-name-taken__960x640");
+    shell.expect_words("Another note in Characters has this name. Change the name to save.");
+    assert_eq!(std::fs::read(ana).ok().as_ref(), Some(&ana_bytes));
     shell.replace_in("Name", "Bram Oakes");
     let typed = |shell: &mut Shell| {
         shell.read(|root| {
@@ -1240,7 +1248,6 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
                 .map(|draft| draft.form.name.clone())
         })
     };
-    let ana_bytes = std::fs::read(ana).unwrap();
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
@@ -2352,6 +2359,10 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.expect_no_target("More actions for the selected row", "nothing to choose");
     let card = shell.target_starting("Iselle Marrowind · ");
     shell.right_click(&card);
+    shell.capture("party-bar-crowded__05-linked-menu__1200x800");
+    shell.expect_words(
+        "Remove this character from the D&D Beyond campaign, then refresh the party.",
+    );
     shell.click("Copy sheet details");
     let details = shell.clipboard_text().unwrap();
     assert!(details.contains("Character check:"), "{details}");
@@ -2682,6 +2693,8 @@ fn party_rest_from_the_header() {
     };
     let before = rests(&mut shell);
     let place = shell.expect_unclipped("Rest party");
+    let rule = |shell: &mut Shell| shell.bounds("Page header rule").unwrap().top();
+    let one_line = rule(&mut shell);
     let stopped = |shell: &mut Shell, item: &str, why: &str| {
         shell.click_through(&["Party", "Rest party"]);
         let items = shell.visible_words().filter(|words| words == why);
@@ -2714,6 +2727,7 @@ fn party_rest_from_the_header() {
     shell.click(LONG);
     assert_eq!(rests(&mut shell), before + 1);
     let full = hp(&mut shell);
+    assert_eq!(full.len(), hurt.len());
     assert!(full.iter().all(|(hp, max)| hp == max), "{full:?}");
     shell.expect_unclipped(UNDO);
     assert_eq!(shell.expect_unclipped("Rest party"), place);
@@ -2742,6 +2756,11 @@ fn party_rest_from_the_header() {
     // The sheets get the rest only after an answer. Ana has no sheet.
     let before = rests(&mut shell);
     shell.press("ctrl-s");
+    // Six members bring the search. Signed out, the header still has one line.
+    shell.expect_unclipped("Find a party member");
+    shell.expect_unclipped("Connect D&D Beyond");
+    shell.capture("party-rest__02b-signed-out-six__960x640");
+    assert_eq!(rule(&mut shell), one_line);
     shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
     shell.wait_until("the party's sheets", |root| {
         let reader = &root.app.party.reader;
