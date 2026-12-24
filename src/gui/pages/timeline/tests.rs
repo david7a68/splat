@@ -1694,12 +1694,12 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-k");
     shell.click("Open the log");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
@@ -1715,7 +1715,7 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let restored = of_run(&mut shell);
     assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
     shell.show_page(crate::Page::Run);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(crate::Page::Timeline);
     open(&mut shell, &fight);
     shell.click("Open the log");

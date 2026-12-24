@@ -679,7 +679,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
     // The folder went: nothing is written, and the fight stays open with the reason.
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     let lost = format!("loses everything since the last save: 1 damage to {HERO}.");
     shell.expect_contains(&lost);
     let directory = path.parent().unwrap();
@@ -698,7 +698,12 @@ fn a_changed_run_file_is_kept_at_every_close() {
     let copy = run_path(&mut shell);
     assert!(copy != path && copy.exists());
     let second = change(&mut shell, &copy);
-    shell.click_through(&["Pause fight", "id:run-close-save-new", "Pause now"]);
+    shell.click_through(&[
+        "Fight menu",
+        "Pause fight",
+        "id:run-close-save-new",
+        "Pause now",
+    ]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(fs::read_to_string(&path).unwrap(), first);
     assert_eq!(fs::read_to_string(&copy).unwrap(), second);
@@ -743,7 +748,7 @@ fn unsent_words_stay_with_their_row() {
     shell.click(HERO);
     assert_eq!(typed(&mut shell, HERO, Field::Effect), None);
     shell.type_in("Amount", "7");
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     // The rail keeps one line for the paused fight. It leads to the fight, also with another
     // encounter open for editing.
@@ -777,7 +782,7 @@ fn unsent_words_stay_with_their_row() {
     on_run(&mut shell, |run| {
         run.type_in(&key, Field::Note, "Hold here")
     });
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.expect_contains("could not save this fight’s draft");
     shell.expect_contains(&format!("DM note for {HERO}"));
     shell.expect_unclipped("Pause and lose changes");
@@ -792,7 +797,7 @@ fn unsent_words_stay_with_their_row() {
     shell.press("enter");
     assert!(row(&mut shell, HERO).notes.ends_with("Hold here please"));
     assert_eq!(typed(&mut shell, HERO, Field::Note), None);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
 
@@ -917,6 +922,35 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         })
     };
     assert!(begin_focused(&mut shell), "Enter goes on to Start round 1");
+
+    // A tie keeps both arrows, and after a move the next Enter starts the fight.
+    let order = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let order = run.state().order.iter();
+            Vec::from_iter(order.map(|row| run.rows()[*row].name.clone()))
+        })
+    };
+    let steps = shell.read_run(Run::step_count);
+    enter(&mut shell, &format!("Initiative for {SABLE}"), "11");
+    let was = order(&mut shell);
+    let at = |names: &[String], name: &str| names.iter().position(|one| one == name).unwrap();
+    let (first, last) = match at(&was, SABLE) < at(&was, "Oren Thistlewick") {
+        true => (SABLE, "Oren Thistlewick"),
+        false => ("Oren Thistlewick", SABLE),
+    };
+    shell.expect_unclipped(&format!("Move {first} before the tie"));
+    shell.expect_unclipped(&format!("Move {last} after the tie"));
+    shell.click(&format!("Move {last} before {first}"));
+    let now = order(&mut shell);
+    assert!(at(&now, last) < at(&now, first), "{now:?}");
+    shell.expect_unclipped(&format!("Move {last} before the tie"));
+    assert!(begin_focused(&mut shell), "a move goes on to Start round 1");
+    shell.capture("encounter-run__13c-tie-moved__1200x800");
+    on_run(&mut shell, |run| {
+        while run.step_count() > steps {
+            run.undo();
+        }
+    });
 
     // One row's menu: heal, tag, score, rolled HP. Each is a step with its own words.
     let max = row(&mut shell, PLAYER).max_hp.unwrap();
@@ -1058,13 +1092,13 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     sessions::new_session_on_page(&mut shell, "Riverside");
     open_saved(&mut shell, RUN);
-    shell.click("End fight…");
+    shell.click_through(&["Fight menu", "End fight…"]);
     shell.type_text("Fled");
     let back = shell.expect_unclipped("Back to fight");
     assert!(back.right() <= shell.expect_unclipped("id:run-end-confirm").left());
     shell.press("escape");
     assert!(shell.read_run(|run| !run.ending() && run.outcome == "Fled" && !run.ended()));
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.expect_words("Outcome: Fled");
     whole(&mut shell, &["Add rewards", "View encounters", "Copy log"]);
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
@@ -1073,13 +1107,18 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     assert_eq!(shell.clipboard_text(), Some(xp));
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
-    shell.click_through(&["End fight…", "id:run-end-confirm", "View encounters"]);
+    shell.click_through(&[
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "View encounters",
+    ]);
     shell.click_starting("History ");
     let row = unique_name(|name| name.starts_with("id:history-open:"));
     shell.click(&row.expect("the ended fight"));
     shell.click("Continue fight");
     assert_eq!(phase(&mut shell), Phase::Running);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_ne!(shell.page(), Page::Run);
 }
@@ -1155,14 +1194,39 @@ fn the_strip_runs_the_fight_from_other_pages() {
     );
     assert_eq!(selected(&mut shell), SABLE);
     // A fight goes back to the page it was opened from, also after a crash.
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Sessions);
     shell.click("Encounters");
     shell.click_starting("id:resume:");
     shell.show_page(Page::Timeline);
     let mut shell = shell.restart("run-long-names", Exit::Crash);
-    shell.click_through(&["View encounters", "id:run-strip-back"]);
+    shell.click_through(&["Fight menu", "View encounters", "id:run-strip-back"]);
     assert_eq!(turn(&mut shell).unwrap(), current);
+}
+
+/// The resumed fight has the id, the count of steps and the count of lines of the one before.
+#[test]
+fn the_log_of_a_resumed_fight_has_its_own_lines() {
+    let mut shell = Shell::new("run-log-resumed", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let shows = |shell: &mut Shell, name: &str| {
+        let line = format!("Add {name} on {HERO}.");
+        assert_eq!(last_log(shell), line);
+        shell.click("Log");
+        shell.expect_unclipped("Copy log");
+        shell.expect_words(&line);
+    };
+    give(&mut shell, HERO, "Deafened");
+    shows(&mut shell, "Deafened");
+    shell.click("Close Log");
+    shell.click("id:run-undo");
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    open_saved(&mut shell, RUN);
+    give(&mut shell, HERO, "Blinded");
+    shows(&mut shell, "Blinded");
+    let old = format!("Add Deafened on {HERO}.");
+    assert!(!shell.visible_words().any(|words| words == old));
 }
 
 #[test]
@@ -1176,7 +1240,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     on_run(&mut shell, |run| {
         run.setup_details.push_str("\n- Roll missing\n")
     });
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
     shell.expect_words("2 lines ready, 3 rolls · 1 line needs a table");
     shell.click("Roll all");
@@ -1246,7 +1310,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let second = shell.selected_session();
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     enter(&mut shell, "Vault Guard", "+1");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.update_app(|app| {
         let id = app.encounters.run().unwrap().id();
         let event = app.timeline.of_run(id).next().unwrap().1.id.clone();
@@ -1323,7 +1387,7 @@ fn a_sync_conflict_waits_for_the_dm() {
 
     // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Start combat sync");
+    shell.click_through(&["Fight menu", "Start combat sync"]);
     let before = hp(&mut shell, HERO);
     let place = shell.bounds(HERO);
     shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
@@ -1361,11 +1425,16 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_words(&loss);
     shell.expect_no_target("Close now", "the slot is not saved");
-    shell.click_through(&["id:close-editor-0", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&[
+        "id:close-editor-0",
+        "Fight menu",
+        "Stop sync",
+        "id:confirm-stop-sync",
+    ]);
     assert_eq!(sync_of(&mut shell, HERO), Some(SyncState::NotSent));
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.expect_words(&loss);
-    shell.click_through(&["Back to fight", "Start combat sync"]);
+    shell.click_through(&["Back to fight", "Fight menu", "Start combat sync"]);
     slots(&mut shell, false);
     let choice = conflict_choice(&mut shell, HERO, "slots", true);
     shell.click_through(&[&format!("Review conflict for {HERO}"), &choice]);
@@ -1381,7 +1450,7 @@ fn a_linked_player_plays_from_the_sheet() {
         !root.app.party.reader.sheets.is_empty()
     });
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Start combat sync");
+    shell.click_through(&["Fight menu", "Start combat sync"]);
     shell.update_app(|app| {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
@@ -1459,7 +1528,14 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
-    shell.expect_unclipped("Undo: HP set to… on Iselle Marrowind");
+    shell.expect_unclipped("id:run-undo");
+    let shown = shell.target_starting("label:Undo: ");
+    let act = shown.strip_suffix("… on Iselle Marrowind");
+    assert!(
+        act.is_some_and(|act| !act.ends_with(char::is_numeric)),
+        "{shown}"
+    );
+    shell.expect_unclipped(&*shown);
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
@@ -1487,7 +1563,12 @@ fn a_linked_player_plays_from_the_sheet() {
     .unwrap();
     assert!(!shell.close_window());
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["id:close-stay", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&[
+        "id:close-stay",
+        "Fight menu",
+        "Stop sync",
+        "id:confirm-stop-sync",
+    ]);
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
     shell.expect_words(dropped);
     shell.click(HERO);
@@ -1770,6 +1851,11 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click("id:run-dock-conditions");
     shell.click("Frightened");
     shell.capture("encounter-run__07-condition-added__1200x800");
+    let said = shell.read_run(|run| run.state().log.last().unwrap().clone());
+    assert!(
+        said.starts_with("Add Frightened on ") && !said.contains(':'),
+        "{said}"
+    );
     give(
         &mut shell,
         HERO,

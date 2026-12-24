@@ -181,6 +181,11 @@ impl Participant {
         !rule.dead_keep_turns && !self.of_party()
     }
 
+    /// Whether it has a turn in round 1, before the fight follows the rule.
+    pub fn starts(&self, rule: &Initiative) -> bool {
+        self.present && !(self.hp == Some(0) && self.leaves_at_zero(rule))
+    }
+
     pub fn follow_rule(&mut self, rule: &Initiative) {
         self.out_at_zero = self.leaves_at_zero(rule);
     }
@@ -549,6 +554,16 @@ pub struct State {
     pub loot: BTreeMap<String, Vec<Found>>,
 }
 
+/// The turn that a line of the Log starts: the words before it, its round, its creature, and the
+/// words after it.
+pub fn turn_in(line: &str) -> Option<(&str, &str, &str, &str)> {
+    let (head, after) = line.split_once(TURN)?;
+    let (before, turn) = head.rsplit_once("Round ")?;
+    let (round, who) = turn.split_once(": ")?;
+    round.parse::<u64>().ok()?;
+    Some((before.trim_end(), round, who, after.trim_start()))
+}
+
 impl State {
     pub fn keep_sides(&mut self) {
         for p in &self.participants {
@@ -660,7 +675,7 @@ impl State {
     /// The place in the order that has the first turn of round 1.
     pub fn first_turn(&self, rule: &Initiative) -> Option<usize> {
         let mut rows = self.order.iter().map(|row| &self.participants[*row]);
-        rows.position(|p| p.present && !(p.hp == Some(0) && p.leaves_at_zero(rule)))
+        rows.position(|p| p.starts(rule))
     }
 
     pub fn begin(&mut self, rule: &Initiative) -> Result<String, String> {
@@ -687,11 +702,11 @@ impl State {
         self.participants[row].initiative.unwrap_or(i64::MIN)
     }
 
-    fn turn_line(&self, rolls: Vec<String>) -> String {
+    fn turn_line(&self, started: Vec<String>) -> String {
         let name = self.participants[self.order[self.cursor]].shown_name();
         let turn = format!("Round {}: {name}{TURN}", self.round);
         let said = self.said.iter().map(|words| format!("{words}."));
-        Vec::from_iter([turn].into_iter().chain(said).chain(rolls)).join(" ")
+        Vec::from_iter([turn].into_iter().chain(said).chain(started)).join(" ")
     }
 
     pub fn next_turn(&mut self, roster_ties: bool) -> Result<String, String> {
@@ -727,12 +742,9 @@ impl State {
             true => effect::passed(self, &[(from, i64::MIN), (i64::MAX, to)]),
             false => effect::passed(self, &[(from, to)]),
         };
-        let mut rolls = Vec::new();
-        for (line, rolled) in effect::turn(self, Start, starting)? {
-            let lines = if rolled { &mut rolls } else { &mut self.log };
-            lines.push(line);
-        }
-        Ok(self.turn_line(rolls))
+        // What the new turn starts stands in its line, not in the turn before.
+        let started = effect::turn(self, Start, starting)?;
+        Ok(self.turn_line(started.into_iter().map(|(line, _)| line).collect()))
     }
 
     /// A creature that is not here never has the turn while another one can act.
