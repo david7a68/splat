@@ -43,7 +43,6 @@ pub struct State {
     all_links: std::collections::HashSet<(uuid::Uuid, String)>,
     preview_questions: bool,
     focus_rename: bool,
-    form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
     hide_connections: bool,
     separate_connections: bool,
     pub(crate) jump: reader::Jump,
@@ -154,22 +153,6 @@ pub(crate) fn render(
     };
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
-    let page = &root.app.world_page;
-    root.pages.world.form_origin.show(
-        (campaign.id, page.selected()),
-        page.new_form().is_some() || page.card().is_some() || page.files.rename.is_some(),
-        &root.focus,
-        window,
-        cx,
-    );
-    let thread = page
-        .selected()
-        .zip(root.app.sessions.gv_played())
-        .map(|(note, session)| (campaign.id, note, session));
-    root.pages
-        .world
-        .threads
-        .show(thread, &root.focus, window, cx);
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     // Beside an open Lookup the list gives its room to the note first.

@@ -394,7 +394,7 @@ impl FindHandle {
         let editable = self.editable(window, cx);
         let mut state = self.state();
         if !bar_has_keyboard(window) {
-            (state.back, state.from_note) = (window.focused(cx), false);
+            (state.back, state.from_note) = (super::pane_step::holder(window, cx), false);
         }
         state.editable = editable;
         if !state.open {

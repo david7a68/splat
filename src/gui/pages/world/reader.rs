@@ -107,9 +107,6 @@ pub(super) fn render(
         root.ctx.request_repaint_after(left);
     }
     let choices = link_choices(root, Host::World, index, cx);
-    let (owner, rest) = ((campaign.id, id), Host::World.rest(root));
-    let origin = &mut root.pages.world.jump.choice_origin;
-    origin.show(owner, choices.is_some(), &rest, window, cx);
     let mut footer = Vec::from_iter(choices);
     footer.extend(super::footer::page_acts(root, Some(id), cx));
     footer.extend(super::super::trackers::history::results(root, id, cx));
@@ -236,10 +233,6 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
-    log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
-    form_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
-    values_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
-    choice_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -385,12 +378,14 @@ pub(crate) fn escape_key(
         Keyboard::Text(..) | Keyboard::Own => return Some(false),
         Keyboard::Field(field) => {
             reader.leave_field(field);
-            window.focus(&host.rest(root), cx);
+            kit::pane_step::leave(&host.rest(root), window, cx);
         }
         // The choices of a link came last, so they close before the form.
         Keyboard::Form | Keyboard::Choice => {
             if reader.many.take().is_none() {
                 reader.escape();
+            } else {
+                kit::pane_step::leave(&host.rest(root), window, cx);
             }
         }
     }
@@ -630,18 +625,6 @@ pub(crate) fn render_reader(
     column = column.child(images::takes(top, host, item, index, cx));
 
     let log = host.reader(root).log_view(item, index);
-    let reader = host.reader(root);
-    let field_open = reader.types();
-    let form_open = reader.form || field_open || reader.relating.is_some();
-    let values_open = host == Host::Lookup && reader.edits_values();
-    let page = host.rest(root);
-    let owner = (campaign.id, id);
-    let jump = host.jump(root);
-    jump.log_origin
-        .show(owner, log.is_some(), &page, window, cx);
-    jump.form_origin.show(owner, form_open, &page, window, cx);
-    jump.values_origin
-        .show(owner, values_open, &page, window, cx);
     host.reader(root).form_focused = (log.is_some() && log_focused) || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
     column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
@@ -810,7 +793,6 @@ fn follow(
         return host.take_nav(root, nav, index);
     }
     if let (Host::World, Some(&first)) = (host, reader.link_choices().first()) {
-        root.pages.world.jump.choice_origin = Default::default();
         kit::pane_step::request(host.id(("world-many", first)), window, cx);
     }
 }
@@ -1028,7 +1010,7 @@ fn text_editor(
         move |root: &mut SplatRoot, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
             if !selected && key.key == "escape" && !key.modifiers.modified() {
-                window.focus(&host.rest(root), cx);
+                kit::pane_step::leave(&host.rest(root), window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -1186,9 +1168,6 @@ pub(crate) fn lookup_header(
     let changes = edit::editable_text(item, index);
     let title = root.app.lookup.reader.title_facts(item, index).title;
     let more = kit::focus::own_handle(&host.id("world-file-more"), window, cx);
-    if root.app.lookup.reader.edits_values() {
-        root.pages.lookup.jump.values_origin.stands_for(&more);
-    }
     let world = item.is_world_note() || item.entry.kind == "world";
     // Another object opens in Library at the same match, and its title is not the same there.
     let find = world || party::member_line(root, id).is_some();
@@ -1439,7 +1418,7 @@ fn log_field(
         if reader.showing() == Some(id) {
             reader.save_log();
             host.settle(root, index);
-            window.focus(&host.rest(root), cx);
+            kit::pane_step::leave(&host.rest(root), window, cx);
         }
     });
     // Escape closes an empty line only: the words stay.
@@ -1448,7 +1427,7 @@ fn log_field(
         if empty_line {
             host.reader(root).discard_log();
         }
-        window.focus(&host.rest(root), cx);
+        kit::pane_step::leave(&host.rest(root), window, cx);
     });
     let discard = on_note(cx, host, id, |reader, _| reader.discard_log());
     let cancel = if empty_line {

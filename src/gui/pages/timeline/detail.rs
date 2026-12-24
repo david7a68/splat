@@ -324,6 +324,7 @@ fn kind_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> g
     }
     let order = root.app.timeline.shape();
     let rest = kit::Button::quiet(part(&owner, "rest"), "Add long rest after this fight")
+        .no_return()
         .name("Add long rest after fight")
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {

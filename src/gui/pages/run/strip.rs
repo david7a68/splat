@@ -111,6 +111,7 @@ pub(crate) fn render_strip(
         .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| root.show_page(Page::Run, cx)));
     let next_turn = running.then(|| {
         kit::Button::secondary("run-strip-next-turn", "Next turn")
+            .no_return()
             .icon(icons::NEXT)
             .density(Density::Read)
             .blocked(run.state().no_turns())

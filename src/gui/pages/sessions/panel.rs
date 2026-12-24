@@ -35,9 +35,9 @@ pub(crate) fn render(
         )
         .child(
             kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close Notes")
-                .on_click(cx.listener(|root, _, window, cx| {
+                .on_click(cx.listener(|root, _, _, cx| {
                     root.app.sessions.notes_open = false;
-                    root.return_from_notes(window, cx);
+                    crate::gui::pages::screen::end_refusal(root);
                     cx.notify();
                 })),
         );

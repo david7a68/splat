@@ -591,6 +591,16 @@ fn library_browse() {
   or to check what a quiet frame does.
   An isolated note editor (`root.pages.reader.isolated`) leaves the rail empty. After a key it uses
   GPUI's own draw when the layout stayed still. Page tests and captures always use the full window.
+- After each input the harness checks the keyboard (`src/gui/harness/keyboard.rs`), so no test asks for it. A
+  key that moves the keyboard or the caret ends with it in view: not cut off by its column, and not under the
+  result bar. When a control goes away, the keyboard goes to the one that the act names or to the one before
+  it, and not to the first place of the page. It never comes back by itself to a `Button::no_return`. The test
+  fails with the key, the control and the place. The check leaves out Page Up, Page Down and Ctrl+S for the view.
+  For a control that goes away it leaves out two landings: on the canvas board, which chooses its object, and in
+  a text, because words beside a page go into the note. The run page (setup, fight and results) takes the
+  keyboard itself, also after a dialog that it draws, so there only the rules for the view and for `no_return`
+  can fail. Five parts store the control that had the keyboard and give it back themselves (the close prompt,
+  the find bar and three parts of the DM screen). The check does not judge those for `no_return`.
 - `update_unsettled` changes state with no settle, and `asked_frames()` then delivers only the frames
   that the change asked for: a check that a change asks for its own frame.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in

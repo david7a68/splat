@@ -486,7 +486,9 @@ pub(super) fn form(
     };
     let close = kit::on_act(cx, move |root| host.with(root, |sync| sync.form = None));
     let send = |part, label, all| {
-        let button = Button::destructive(host.id(part), label).blocked(blocker);
+        let button = Button::destructive(host.id(part), label)
+            .no_return()
+            .blocked(blocker);
         button.on_click(host.press(cx, move |sync| {
             if let Some(SheetAction::RestoreLife { full }) = &mut sync.form {
                 *full = all;

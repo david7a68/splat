@@ -153,7 +153,11 @@ fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> An
             kit::Button::secondary("run-keep-playing", crate::encounters::BACK_TO_FIGHT)
                 .on_click(on_run(cx, Run::dismiss_dialog)),
         )
-        .action(kit::Button::primary("run-end-confirm", "End fight").on_click(on_run(cx, end)))
+        .action(
+            kit::Button::primary("run-end-confirm", "End fight")
+                .no_return()
+                .on_click(on_run(cx, end)),
+        )
         .present(window, cx)
 }
 

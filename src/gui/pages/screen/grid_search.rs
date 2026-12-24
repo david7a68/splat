@@ -13,7 +13,7 @@ pub(super) struct GridSearch {
 }
 
 pub(super) fn open(root: &mut SplatRoot, dest: Destination, window: &Window, cx: &gpui::App) {
-    let (search, origin) = (Search::new(None), window.focused(cx));
+    let (search, origin) = (Search::new(None), kit::pane_step::holder(window, cx));
     root.pages.screen.grid_search = Some(GridSearch {
         dest,
         search,

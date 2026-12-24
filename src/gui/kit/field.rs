@@ -529,6 +529,7 @@ impl RenderOnce for TextField {
             .child(words)
             .children(clear)
             .children(set.trailing)
+            .child(caret_in_view(input.clone()))
             .child(caret_mark(input.clone()));
         if set.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
@@ -828,6 +829,7 @@ impl RenderOnce for TextEditor {
             .items_start()
             .w_full()
             .child(area)
+            .child(caret_in_view(input.clone()))
             .child(caret_mark(input.clone()))
             .child(super::on_prepaint(super::menu::passes))
             .when(fill, |frame| frame.h_full().min_h_0())
@@ -1090,7 +1092,32 @@ pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> 
             return;
         };
         paint_caret(at.cursor_bounds(), at.input_bounds(), window);
+        // A selection shows by its colour.
+        #[cfg(test)]
+        if field.selected_range().is_empty() {
+            let view = window.content_mask().bounds;
+            super::probe::note_caret((at.cursor_bounds(), at.input_bounds(), view));
+        }
         super::results::caret_at(at.cursor_bounds(), window, cx);
+    })
+}
+
+/// The DM sees the words that they write: a move of the caret brings its line into view, or the
+/// whole of a field with one line.
+fn caret_in_view<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl IntoElement {
+    super::on_prepaint(move |field, window, cx| {
+        let state = input.read(cx);
+        let at = state.prepaint_caret_geometry();
+        let at = at.filter(|_| state.focus_handle(cx).is_focused(window));
+        let Some(at) = at.filter(|_| super::pane_step::caret_moved(window, cx)) else {
+            return;
+        };
+        let line = at.cursor_bounds().intersect(&at.input_bounds());
+        if field.size.height < line.size.height * 3. {
+            window.request_autoscroll(field);
+        } else if !line.is_empty() {
+            window.request_autoscroll(line);
+        }
     })
 }
 

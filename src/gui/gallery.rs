@@ -60,7 +60,6 @@ pub(crate) struct Gallery {
     pub tab: usize,
     pub kind: Option<&'static str>,
     pub dialog: bool,
-    dialog_origin: kit::pane_step::Detour<()>,
     #[cfg(test)]
     pub pressed: Vec<&'static str>,
 
@@ -248,10 +247,6 @@ fn undo_pane<V: Host>(
 
 pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Context<V>) -> gpui::Div {
     let page = root.page_focus().clone();
-    let gallery = root.gallery_mut();
-    gallery
-        .dialog_origin
-        .show((), gallery.dialog, &page, window, cx);
     kit::pane_step::settle(&page, window, cx);
     let page = root.gallery().page;
     // For a long list shown in a picker, keep this scope and register tabs::menu_row

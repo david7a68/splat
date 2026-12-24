@@ -227,9 +227,6 @@ pub(super) fn values(
         let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
         let button = button.icon_after(icons::DOWN).compact().flush();
         let stop = kit::focus::own_handle(&host.id("world-add-field"), window, cx);
-        if form {
-            host.jump(root).form_origin.stands_for(&stop);
-        }
         let button = button.track(&stop);
         let mut menu = kit::MenuButton::new(host.id("world-fields"), button)
             .item(kit::MenuItem::new("Edit text fields").on_click(edit));
@@ -676,10 +673,6 @@ fn inline_field(
     let links = key == InlineField::Relationships;
     if select || focused || links && kit::menu::is_open(&relation_id(host, id), window, cx) {
         reader.types_in(key);
-        if !reader.form {
-            let value = kit::focus::own_handle(&change_id(host, key.key()), window, cx);
-            host.jump(root).form_origin.stands_for(&value);
-        }
     }
     let label = key.label(item);
     let finish = on_key(cx, move |root, _, index, _, _| {

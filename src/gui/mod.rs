@@ -166,7 +166,6 @@ pub struct SplatRoot {
     state_retry: Option<Instant>,
     pub(crate) places: crate::places::Places,
     keyboard: places::Keyboard,
-    dialog_origin: kit::pane_step::Detour<(Option<uuid::Uuid>, Page)>,
     window: Option<WindowPlace>,
     title: String,
     keys: keys::Panel,
@@ -204,7 +203,6 @@ impl SplatRoot {
             state_retry: None,
             places: crate::places::Places::from(saved.last_places),
             keyboard: Default::default(),
-            dialog_origin: Default::default(),
             window: saved.window,
             title: String::new(),
             keys: Default::default(),
@@ -242,10 +240,32 @@ impl SplatRoot {
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
             pages::sessions::note::leave_page_text(root);
-            let keeps = kit::pane_step::back(window, cx)
+            let part = window.focus_lost_restore_target(cx);
+            // The canvas chooses the object that takes the keyboard on the board.
+            let board = pages::canvas::board_focus(root);
+            let on_board = |at: &gpui::FocusHandle| {
+                let board = board.as_ref();
+                board.is_some_and(|board| board.contains(at, window))
+            };
+            // The keys of a fight are the page's: a button would take Enter from an armed attack.
+            let of_fight = root.app.page == Page::Run && part.as_ref() == Some(&root.focus);
+            let form = kit::pane_step::back(window, cx).or_else(|| {
+                let opener = kit::pane_step::before_form(part.is_none(), window, cx);
+                let own = of_fight || part.as_ref().is_some_and(on_board);
+                opener.filter(|opener| !own && !on_board(opener))
+            });
+            let keeps = form
                 .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
-                .or_else(|| pages::canvas::board_focus(root))
-                .or_else(|| window.focus_lost_restore_target(cx))
+                .or_else(|| board.clone())
+                .or_else(|| {
+                    let part = part?;
+                    let held = match part == root.focus {
+                        _ if of_fight => None,
+                        true => kit::pane_step::before_lost(&part, window, cx),
+                        false => kit::pane_step::before_act(&part, window, cx),
+                    };
+                    held.or(Some(part))
+                })
                 .or_else(|| pages::screen::last_tile(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
@@ -258,6 +278,7 @@ impl SplatRoot {
                 return;
             }
             let key = &event.keystroke;
+            kit::pane_step::before_key(key, window, cx);
             let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
@@ -645,12 +666,8 @@ impl SplatRoot {
             return;
         }
         self.app.toggle_notes();
-        if on_screen && was != self.app.sessions.notes_open {
-            if was {
-                self.return_from_notes(window, cx);
-            } else {
-                self.pages.sessions.planner.notes_origin = window.focused(cx);
-            }
+        if on_screen && was && !self.app.sessions.notes_open {
+            pages::screen::end_refusal(self);
         }
         cx.notify();
     }
@@ -663,21 +680,14 @@ impl SplatRoot {
         // The same order as `side_column`: close the panel that shows.
         if self.lookup_beside() {
             self.app.lookup.close();
-            window.focus(&self.focus, cx);
+            kit::pane_step::leave(&self.focus, window, cx);
         } else if self.notes_beside() {
             self.app.sessions.notes_open = false;
-            self.return_from_notes(window, cx);
+            pages::screen::end_refusal(self);
         } else {
             return cx.propagate();
         }
         cx.notify();
-    }
-
-    fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pages::screen::end_refusal(self);
-        if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
-            window.focus(&origin, cx);
-        }
     }
 
     fn trackers_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -769,7 +779,7 @@ impl SplatRoot {
         let edits = !app.lookup.on_trackers() && app.lookup.reader.takes_escape();
         if close_notes {
             app.sessions.notes_open = false;
-            self.return_from_notes(window, cx);
+            pages::screen::end_refusal(self);
         } else if app.lookup.place() == Place::Panel
             && !edits
             && (in_lookup
@@ -1182,6 +1192,7 @@ fn window_surface() -> gpui::Div {
     let normal = (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal);
     div()
         .capture_any_mouse_down(kit::pane_step::before_press)
+        .capture_any_mouse_up(kit::pane_step::before_release)
         .child(kit::pane_step::end_frame())
         .relative()
         .size_full()
@@ -1222,6 +1233,9 @@ impl Render for SplatRoot {
         let party_bar = pages::party::render_bar(self, window, cx);
         let room = self.work_width(window, cx);
         let column = self.side_column(window, room);
+        if previous != self.app.page {
+            kit::pane_step::forget(window, cx);
+        }
         if previous != self.app.page || !self.focus.is_focused(window) {
             pages::sessions::note::leave_page_text(self);
         }
@@ -1288,13 +1302,6 @@ impl Render for SplatRoot {
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
         links::saved_name(self, window, cx);
         let dialogs = self.dialogs(window, cx);
-        self.dialog_origin.show(
-            (self.app.campaigns.active_id(), self.app.page),
-            !dialogs.is_empty(),
-            &self.focus,
-            window,
-            cx,
-        );
         pages::world::reader::end_draw(self, window);
         self.listeners(window_surface().id("splat-root"), window, cx)
             .flex()

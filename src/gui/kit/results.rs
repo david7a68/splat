@@ -125,6 +125,13 @@ pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
     }
 }
 
+/// The bar, unless the keyboard is in it.
+#[cfg(test)]
+pub(crate) fn beside_keyboard(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    let shown = layer::get(window, cx)?.results.shown.as_ref()?;
+    (!shown.focus.contains_focused(window, cx)).then_some(shown.place)
+}
+
 /// A press of the pointer leaves the keyboard where the DM writes: the control can go away with
 /// its result, and the next words with it.
 fn keeps_keyboard<E: InteractiveElement>(element: E) -> E {

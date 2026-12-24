@@ -1154,15 +1154,18 @@ pub(crate) fn notes_key(
         let tile = root.pages.screen.tile(&key.tile, cx).focus.clone();
         // The control that has the keyboard goes with its tab.
         let goes = switch && tile.contains_focused(window, cx);
-        let focus = if goes { Some(tile) } else { window.focused(cx) };
+        let focus = match goes {
+            true => tile,
+            false => kit::pane_step::holder(window, cx).unwrap_or_else(|| root.focus.clone()),
+        };
         let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
         let tab = tab.map(|tab| (tab, kit::pane_step::Origin::here(window, cx)));
-        let back = focus.map(|focus| Back { focus, tab });
+        let back = Back { focus, tab };
         if switch && !tabs::choose(root, key, window, cx) {
             return false;
         }
         open(root, key, section, true, window, cx);
-        root.pages.screen.tab(key, cx).kind.section.back = back.filter(|_| !inside);
+        root.pages.screen.tab(key, cx).kind.section.back = (!inside).then_some(back);
         root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile.clone());
         return true;
     }

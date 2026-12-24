@@ -115,6 +115,8 @@ pub fn note_focus(window: &Window, cx: &mut App) {
 
 /// Returning to a control keeps the pane's place. A list still shows its active row.
 pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    #[cfg(test)]
+    super::probe::note_landed("back");
     super::layer::of(window, cx).focus.restored = Some(focus.downgrade());
 }
 

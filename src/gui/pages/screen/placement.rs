@@ -447,7 +447,7 @@ pub(crate) fn open(
         zones: Vec::new(),
         rows: Rows::default(),
         at: 0,
-        origin: window.focused(cx),
+        origin: kit::pane_step::holder(window, cx),
         focus: kit::KeyList::default().focus_handle(cx),
         error: None,
         scroll: Default::default(),

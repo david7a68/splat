@@ -60,7 +60,6 @@ pub(crate) struct State {
     read_error: Option<String>,
     error: Option<String>,
     mode: Mode,
-    rename: kit::pane_step::Detour<Uuid>,
     reconnect: actions::State,
     blank: viewport::State,
     board_focus: Option<gpui::FocusHandle>,
@@ -1454,11 +1453,6 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     visit(root);
-    if let Some(id) = root.app.campaigns.active_id() {
-        let state = &mut root.pages.canvas;
-        let renaming = state.renaming();
-        state.rename.show(id, renaming, &root.focus, window, cx);
-    }
     let scope = kit::PaneStop::new("campaign-canvas");
     let controls = controls::render(root, width, window, cx);
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);

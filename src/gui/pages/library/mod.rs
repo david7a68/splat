@@ -32,7 +32,6 @@ pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
-    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     keys: kit::KeyList,
     /// The keyboard goes to the row of the open entry, or to the search when no row has it.
     to_list: bool,
@@ -229,13 +228,6 @@ pub(crate) fn render(
     root.app
         .library
         .begin(&root.ctx, &mut root.app.campaigns, pending);
-    root.pages.library.form_origin.show(
-        root.app.campaigns.active_id(),
-        root.app.library.form != Form::Closed,
-        &root.focus,
-        window,
-        cx,
-    );
     if root.pages.library.to_reader && !root.app.library.waits_to_read() {
         root.pages.library.to_reader = false;
         if root.app.library.reading().is_some() && !root.modal_open(window, cx) {

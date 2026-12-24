@@ -26,6 +26,7 @@ use std::time::Duration;
 pub(crate) mod capture;
 mod exact;
 mod fixture;
+mod keyboard;
 mod pairs;
 mod profile;
 mod renderer;
@@ -201,6 +202,7 @@ pub(crate) struct Shell {
     _home: tempfile::TempDir,
     profile: profile::Profile,
     acts: undo::Acts,
+    keyboard: keyboard::Keyboard,
 }
 
 pub(crate) enum Exit {
@@ -366,6 +368,7 @@ impl Shell {
             _home: home,
             profile: profile::Profile::default(),
             acts: undo::Acts::default(),
+            keyboard: keyboard::Keyboard::default(),
         };
         shell.profile.window_us = profile::micros(started);
         shell.after_action();
@@ -551,6 +554,9 @@ impl Shell {
                             window.context_stack()
                         );
                     });
+                    let mut keyboard = std::mem::take(&mut self.keyboard);
+                    self.read_root_window(|root, window, cx| keyboard.check(root, window, cx));
+                    self.keyboard = keyboard;
                 }
                 self.new_act_is_in_reach(matches!(frames, Settle::Input { .. }));
                 return;
@@ -1412,6 +1418,7 @@ impl Shell {
         if matches!(input, PlatformInput::MouseDown(_)) {
             self.acts.gesture();
         }
+        self.keyboard.sends(&input);
         self.with_window(|window, cx| {
             window.dispatch_event(input, cx);
             FRAMES.get()
@@ -1581,6 +1588,7 @@ impl Shell {
 
     fn dispatch_key(&mut self, keystroke: Keystroke) -> u64 {
         self.acts.gesture();
+        self.keyboard.key(&keystroke);
         self.with_window(|window, cx| {
             window.dispatch_keystroke(keystroke, cx);
             FRAMES.get()
