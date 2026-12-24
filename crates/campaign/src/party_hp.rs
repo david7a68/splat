@@ -96,6 +96,8 @@ pub struct Story {
     /// The same for the session. Only these give HP: the others only end a number of the DM.
     rest_here: bool,
     fights_here: BTreeMap<Uuid, (Uuid, String, Hp)>,
+    /// Members who took a long rest on their sheets, each with the fight before it.
+    rested: BTreeMap<Uuid, Uuid>,
     missing: Vec<String>,
 }
 
@@ -228,6 +230,7 @@ impl Story {
     pub fn rested(&mut self, after: &BTreeMap<Uuid, Uuid>) {
         self.fights_here
             .retain(|member, (run, ..)| after.get(member) != Some(run));
+        self.rested.clone_from(after);
     }
 
     /// The fights of the session that Splat cannot read.
@@ -275,11 +278,17 @@ pub struct Given {
     pub rested: bool,
 }
 
-/// Where the DM saw a number: what gave the member HP last, and the DM's number on Party.
+/// Where the DM saw a number: all that can give the member HP, as it was then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Place {
+    /// The last fight or rest.
     after: Option<Stamp>,
+    /// The DM's number on Party.
     page: Option<Own>,
+    /// The number of the sheet. HP counts down from the maximum: a new maximum gives no HP.
+    sheet: Option<i64>,
+    /// The fight before the last long rest on the sheet.
+    rested: Option<Uuid>,
 }
 
 /// A value of a player in a setup. Party gives it until the DM sets it there.
@@ -353,9 +362,38 @@ impl Carry {
         self.story.rest_here && !self.party.values().any(|(_, start, _)| given(start))
     }
 
+    /// The place of HP and of temporary HP now.
+    fn places(&self, player: Uuid) -> [Place; 2] {
+        let known = self.party.get(&player);
+        let sheet = known.map_or([None; 2], |(sheet, ..)| {
+            let down = sheet.hp.map(|hp| hp - sheet.max.unwrap_or(0));
+            [down, Some(sheet.temp)]
+        });
+        let page = known.map_or([None; 2], |(.., own)| *own);
+        [0, 1].map(|at| Place {
+            after: self.story.last(player),
+            page: page[at],
+            sheet: sheet[at],
+            rested: self.story.rested.get(&player).copied(),
+        })
+    }
+
+    /// Nothing gave the player HP between these places: no fight, no rest, no number on Party. A
+    /// number of the sheet is one only while Party shows it.
+    fn same(&self, player: Uuid, seen: &Place, now: &Place) -> bool {
+        let number = |at: &Place| at.page.filter(|own| self.story.counts(player, own));
+        let page = number(now);
+        let on_sheet = page.map_or(!self.story.holds(player), |own| own.value.is_none());
+        self.story.nothing_since(player, seen.after)
+            && page == number(seen)
+            && (now.rested.is_none() || now.rested == seen.rested)
+            && (!on_sheet || seen.sheet.is_none() || now.sheet == seen.sheet)
+    }
+
     /// The only rule of a setup. A player who has `now` gets what Party gives. A number that the DM
     /// set in the setup stays until something newer gives the player HP: a fight, a rest or a
-    /// number on the Party page. None: Party does not know the player, so nothing changes.
+    /// number on the Party page. The number that Party gives is none of the DM's, also when an Undo
+    /// brings it back. None: Party does not know the player, so nothing changes.
     pub fn follow(
         &self,
         player: Uuid,
@@ -364,8 +402,7 @@ impl Carry {
         mark: &mut Mark,
     ) -> Option<Given> {
         let ((hp, temp), rested) = self.hp(player, max)?;
-        let own = self.party.get(&player).map_or([None; 2], |(.., own)| *own);
-        let after = self.story.last(player);
+        let places = self.places(player);
         let edited = std::mem::replace(&mut mark.max, max) != max;
         let (mut party, mut shown) = (now, now);
         for (at, gives) in [Some(hp), Some(temp)].into_iter().enumerate() {
@@ -373,17 +410,11 @@ impl Carry {
                 continue;
             };
             if now[at] != value.shown || edited {
-                value.own = Some((now[at], value.at));
+                value.own = (now[at] != gives).then_some((now[at], value.at));
             }
-            value.at = Place {
-                after,
-                page: own[at],
-            };
-            let page = own[at].filter(|own| self.story.counts(player, own));
-            let stays = value.own.filter(|(_, seen)| {
-                let same_page = page.is_none() || page == seen.page;
-                same_page && self.story.nothing_since(player, seen.after)
-            });
+            value.at = places[at];
+            let own = value.own;
+            let stays = own.filter(|(_, seen)| self.same(player, seen, &places[at]));
             value.shown = stays.map_or(gives, |(own, _)| own);
             (party[at], shown[at]) = (gives, value.shown);
         }
@@ -396,18 +427,17 @@ impl Carry {
 
     /// A setup of an older Splat knows only the order of the last rest. Its HP is a number that the
     /// DM set after that rest.
-    pub fn old_mark(&self, player: Uuid, now: Health, max: Option<i64>, rest: u64) -> Mark {
-        let own = self.party.get(&player).map_or([None; 2], |(.., own)| *own);
+    pub fn old_mark(&self, player: Uuid, max: Option<i64>, rest: u64) -> Mark {
         let after = Stamp {
             id: Uuid::nil(),
             order: rest + 1,
             played: None,
             hp: None,
         };
-        let mut mark = Mark::new(now, max, [true; 2]);
-        for (value, page) in mark.values.iter_mut().flatten().zip(own) {
+        let mut mark = Mark::new([None; 2], max, [true; 2]);
+        for (value, place) in mark.values.iter_mut().flatten().zip(self.places(player)) {
             let after = Some(after);
-            value.own = Some((value.shown, Place { after, page }));
+            value.at = Place { after, ..place };
         }
         mark
     }

@@ -4889,9 +4889,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - One rule gives this HP: `Story::start` in `crates/campaign/src/party_hp.rs`. The story has the fights and the rests
   in the order of play, and a number of the DM keeps its place in it. The page shows the answer. Each setup and a
   member who comes late read the same answer from a `Carry`, which only the story can make. A setup keeps for each
-  player a `Mark`: how far it read the story, and the number that the DM set in the setup. `Carry::follow` compares the
-  mark with the story while the setup is in the window (`Splat::update_setup`). Do not work out this HP in another
-  place.
+  player a `Mark`: how far it read the story, the sheet and the page, and the number that the DM set in the setup.
+  `Carry::follow` compares the mark with them while the setup is in the window (`Splat::update_setup`). Do not work
+  out this HP in another place.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.
