@@ -1,5 +1,5 @@
 //! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
-use crate::gui::pages::{screen::placement, world};
+use crate::gui::pages::{encounters::add_to, screen::placement, world};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{FileId, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
 use gpui::{Context, SharedString, Window};
@@ -16,6 +16,7 @@ pub(super) enum Act {
     Edit,
     AddToDraft,
     Fight,
+    AddToEncounter,
     Pin,
     World,
     Encounters,
@@ -44,6 +45,12 @@ enum Fight {
     Draft(Uuid),
 }
 
+/// The number beside `Start fight` needs a correction.
+fn miscounted(root: &SplatRoot, creature: Uuid) -> Option<String> {
+    let count = add_to::count(root, add_to::From::Library, creature);
+    count.err().map(str::to_owned)
+}
+
 /// What the creature can join, the words of the act, and why it waits.
 fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
     let app = &root.app;
@@ -62,9 +69,11 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     let place = index.position(entry.id)?;
     let unsaved = library.entry_locked(at).map(str::to_owned);
     if draft {
-        let builder = note.owner.editable() && app.encounters.builder_open();
+        let builder = app.encounters.builder_open();
         let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
-        let waits = unsaved.or_else(|| app.encounters.cannot_add_from_library(entry.id));
+        let waits = unsaved
+            .or_else(|| app.encounters.cannot_add_from_library(entry.id))
+            .or_else(|| miscounted(root, entry.id));
         return Some((Fight::Draft(key), format!("Add to {name}"), waits));
     }
     let fight = crate::world::start_fight(&index.items[place], &index)?;
@@ -77,7 +86,9 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
         None => (
             Fight::Start(fight),
             "Start fight".into(),
-            unsaved.or_else(|| app.encounters.plan_blocked().map(str::to_owned)),
+            unsaved
+                .or_else(|| app.encounters.plan_blocked().map(str::to_owned))
+                .or_else(|| miscounted(root, entry.id)),
         ),
     })
 }
@@ -141,6 +152,12 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         };
         offers.push(Offer::new(act, label, blocked).named(icon, name));
     }
+    if offers.iter().any(|offer| offer.act == Act::Fight) {
+        let waits = held.map(str::to_owned);
+        let waits = waits.or_else(|| add_to::blocked(root, entry.id));
+        let add = Offer::new(Act::AddToEncounter, add_to::LABEL, waits);
+        offers.push(add.named(icons::ADD, format!("Add {name} to an encounter…")));
+    }
     if let Some((_, blocked)) = placement::pins(root, entry.id) {
         let pin = Offer::new(Act::Pin, placement::PIN, one_file.or(blocked));
         offers.push(pin.named(icons::PIN, placement::PIN_NAME));
@@ -189,6 +206,27 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         offers.push(Offer::new(Act::Delete, "Delete entry", held));
     }
     offers
+}
+
+/// F2 on the page: the open entry, or why it waits.
+pub(crate) fn rename(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let library = &root.app.library;
+    let open = library.selected().zip(library.open_note());
+    let Some((at, note)) = open.filter(|_| library.form == Form::Closed) else {
+        return false;
+    };
+    let target = target(note);
+    let has = offers(root, at)
+        .iter()
+        .any(|offer| offer.act == Act::Rename);
+    if has {
+        run(root, &target, Act::Rename, window, cx);
+    }
+    has
 }
 
 /// The entry that a tool or a command acts on: its file, and its id unless Splat cannot read it.
@@ -244,6 +282,14 @@ pub(super) fn run(
                 join(root, at, fight);
             }
         }
+        Act::AddToEncounter => {
+            if let Some(why) = library.add_refused(at) {
+                return library.report_error(why);
+            }
+            if let Some(entry) = entry {
+                add_to::ask(root, entry.id, add_to::From::Library, cx);
+            }
+        }
         Act::Pin => {
             if let Some((file, _)) = entry.and_then(|entry| placement::pins(root, entry.id)) {
                 placement::pin_file(root, &file, window, cx);
@@ -283,7 +329,7 @@ pub(super) fn run(
                     crate::world::files::Note::of_entry(&index, entry.id, &path)
                 });
             match note {
-                Some(note) => world::files::rename(root, note),
+                Some(note) => world::files::ask_name(root, note),
                 None => {
                     let why = "Splat still reads this campaign. Try again in a moment.";
                     root.app.library.report_error(why.into());
@@ -307,16 +353,27 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
         Fight::Draft(key) => {
             let loaded = root.app.library.loaded.as_ref();
             let entry = loaded.and_then(|loaded| loaded.notes[at].entry.clone());
-            if let Some(entry) = entry {
-                super::add_to_draft(root, key, entry.id, &entry.name, &entry.path);
+            if let Some(entry) = entry
+                && let Ok(count) = add_to::count(root, add_to::From::Library, entry.id)
+            {
+                let creature = (entry.id, entry.name.as_str());
+                super::add_to_draft(root, key, creature, &entry.path, count);
             }
         }
-        Fight::Start(fight) => root.app.start_fight_with(&fight),
+        Fight::Start(mut fight) => {
+            if let Some(id) = fight.creature {
+                match add_to::count(root, add_to::From::Library, id) {
+                    Ok(n) => fight.count = n,
+                    Err(why) => return root.app.library.report_error(why.into()),
+                }
+            }
+            root.app.start_fight_with(&fight)
+        }
         Fight::Add(add) => {
             let Some(index) = root.app.lookup.index() else {
                 return;
             };
-            if let Some(why) = root.app.add_from_reader(&index, &add) {
+            if let Err(why) = root.app.add_from_reader(&index, &add) {
                 return root.app.library.report_error(why);
             }
             if let Some(run) = root.app.encounters.run_mut() {
@@ -333,10 +390,26 @@ pub(super) fn commands(
     link: kit::RowCommand<SplatRoot>,
 ) -> Vec<kit::RowCommand<SplatRoot>> {
     let loaded = root.app.library.loaded.as_ref();
-    let Some(target) = loaded.map(|loaded| target(&loaded.notes[at])) else {
+    let Some(note) = loaded.map(|loaded| &loaded.notes[at]) else {
         return Vec::new();
     };
     let offers = offers(root, at);
+    let target = target(note);
+    let mut common = vec![link];
+    if let Some(folder) = note.owner.root() {
+        let library = &root.app.library;
+        let shown = library.selected() == Some(at);
+        let obsidian = if shown {
+            library.obsidian && library.disk.is_none()
+        } else {
+            matches!(note.owner, Owner::Campaign(_))
+        };
+        let [edit, show] = kit::OpenFile::commands(folder.join(&note.path));
+        if obsidian && note.fault.is_none() {
+            common.push(edit);
+        }
+        common.push(show);
+    }
     let on_file = |offer: &Offer| matches!(offer.act, Act::Rename | Act::Delete);
     let link_at = offers.iter().position(on_file).unwrap_or(offers.len());
     let command = |offer: Offer| {
@@ -345,14 +418,15 @@ pub(super) fn commands(
             run(root, &target, act, window, cx);
         };
         let command = match act {
-            Act::Rename => kit::RowCommand::keyed(kit::RowAction::Rename, offer.label, press),
+            Act::Rename => kit::RowCommand::rename(press),
             Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
+            Act::Pin => kit::RowCommand::menu(placement::PIN_MENU, press),
             _ => kit::RowCommand::menu(offer.label, press),
         };
         command.blocked(offer.blocked)
     };
     let mut commands: Vec<_> = offers.into_iter().map(command).collect();
-    commands.insert(link_at, link);
+    commands.splice(link_at..link_at, common);
     commands
 }

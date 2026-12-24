@@ -169,11 +169,11 @@ impl Message {
         risk: DraftRisk,
         choose: impl Fn(&DraftChoice, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let help = match risk {
-            DraftRisk::Undo => "You can undo a reload.",
-            DraftRisk::Missing => "You can undo a discard.",
-            DraftRisk::Write => "You can undo a reload. Replacing the file cannot be undone.",
-        };
+        let label = discard.1.into();
+        let mut help = undo_choice(&label);
+        if risk == DraftRisk::Write {
+            help.push_str(" Replacing the file cannot be undone.");
+        }
         let keep_choose = Rc::new(choose);
         let discard_choose = keep_choose.clone();
         let button = |id: ElementId, label: SharedString| {
@@ -185,7 +185,7 @@ impl Message {
             keep_choose(&DraftChoice::Keep, window, cx);
         };
         let message = self.detail(super::secondary_text(help)).action(
-            button(discard.0.into(), discard.1.into()).on_click(move |_, window, cx| {
+            button(discard.0.into(), label).on_click(move |_, window, cx| {
                 discard_choose(&DraftChoice::Discard, window, cx);
             }),
         );
@@ -222,6 +222,25 @@ impl Message {
     /// The `×` at the right end of the first line.
     pub fn dismiss(mut self, control: impl IntoElement) -> Self {
         self.dismiss = Some(control.into_any_element());
+        self
+    }
+
+    /// The newest result can be put away even when it has no store of its own.
+    pub(super) fn current(mut self, earlier: Option<Button>) -> Self {
+        if let Some(earlier) = earlier {
+            self = self.action(earlier);
+        }
+        if self.dismiss.is_none() {
+            let close =
+                super::IconButton::new("hide-result", crate::gui::icons::CLOSE, "Hide result");
+            self = self.dismiss(close.on_click(|_, window, cx| super::results::hide(window, cx)));
+        }
+        self.small()
+    }
+
+    /// Earlier actions are already folded away. Only the newest needs a close button.
+    pub(super) fn earlier(mut self) -> Self {
+        self.dismiss = None;
         self
     }
 }
@@ -300,6 +319,10 @@ impl RenderOnce for Message {
                 .child(dismiss)
         }))
     }
+}
+
+pub fn undo_choice(label: &str) -> String {
+    format!("You can undo “{label}”.")
 }
 
 #[derive(Clone, Copy, PartialEq)]

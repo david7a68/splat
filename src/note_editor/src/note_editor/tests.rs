@@ -6,8 +6,9 @@ use super::markdown_keys::{
 };
 use super::reader::{EMPHASIS, STRONG, Shown, read, same};
 use super::*;
-use crate::note_draft::NoteBody;
 use proptest::prelude::*;
+use pulldown_cmark::TagEnd;
+use splat_content_ui::note_draft::NoteBody;
 
 /// The draft and one view of it, joined as the kit joins them.
 pub(super) struct Doc {
@@ -114,8 +115,17 @@ fn rest_stays(old: &str, new: &str, chosen: &Range<usize>) -> Result<[String; 2]
     let end = (after.len() + tail)
         .checked_sub(before.len())
         .filter(|end| *end >= head);
+    // A number that the DM chose stays in the file, so its item shows it where a new list begins.
+    let mut chose = before.clone();
+    for item in chose.iter_mut().filter(|shown| shown.number.is_some()) {
+        let digits = old[item.at..].split(['.', ')']).next();
+        item.number = digits.and_then(|digits| digits.parse().ok());
+    }
     let stays = end.is_some_and(|end| {
-        same(&before[..head], &after[..head], None) && same(&before[tail..], &after[end..], None)
+        [&before, &chose].into_iter().any(|before| {
+            same(&before[..head], &after[..head], None)
+                && same(&before[tail..], &after[end..], None)
+        })
     });
     prop_assert!(
         stays,
@@ -1059,6 +1069,12 @@ fn a_hold_keeps_the_seat_until_it_ends() {
     model.set_selection(Selection::caret(three + 1));
     model.hold(NoteByte(five + 1), NoteByte(1));
     assert_eq!(model.drawn_selection(), [1..three, three + 11..five + 1]);
+    // At rest with no block to open, the page draws all of them, and the next frame has no work.
+    let code = "```\nAsh\n```\n```\nElm\n```";
+    let mut resting = NoteModel::new(code);
+    resting.set_selection(resting.select(0..code.len(), false));
+    assert!(resting.rest() && resting.covered() && !resting.rest());
+    assert_eq!(resting.drawn_selection().first(), Some(&(0..code.len())));
     // From rest or another block a drag takes a link whole. In the open block or in Source it
     // keeps its exact bytes.
     let label = at("the ford") + 2;

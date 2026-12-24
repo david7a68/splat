@@ -1,5 +1,6 @@
 //! The results of acts on notes, with their Undo, for the World page and Lookup.
 use super::{SplatRoot, reader::Host, world};
+use crate::gui::pages::encounters::add_to;
 use crate::gui::{kit, kit::acts::Guard};
 use crate::world::texts::DraftUse;
 use gpui::{AnyElement, Context, IntoElement};
@@ -78,11 +79,12 @@ pub(crate) fn note_acts(
     open: Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let (id, files_id) = match host {
-        Host::World => ("world-result", "world-file-result"),
-        Host::Lookup => ("lookup-result", "lookup-file-result"),
+    let (id, files_id, from) = match host {
+        Host::World => ("world-result", "world-file-result", add_to::From::World),
+        Host::Lookup => ("lookup-result", "lookup-file-result", add_to::From::Lookup),
     };
-    let mut lines = file_acts(root, files_id, open, host == Host::World, cx);
+    let mut lines = add_to::results(root, from, cx);
+    lines.extend(file_acts(root, files_id, open, host == Host::World, cx));
     let (reader, store): (_, fn(&mut SplatRoot) -> &mut crate::world::Reader) = match host {
         Host::World => (&root.app.world_page.reader, |root| {
             &mut root.app.world_page.reader

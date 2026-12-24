@@ -13,6 +13,8 @@ use splat_party::party_sync::Reader;
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+const LIMITS: &str = "Coins, moves to a character and custom items on D&D Beyond";
+
 /// The key context of the pane.
 pub(super) const PANE: &str = "PartyInventory";
 
@@ -229,18 +231,27 @@ pub(super) fn pane(
     }
     if count == 0 {
         if inv.progress().is_none() && inv.error.is_none() {
-            pane = pane.child(kit::help(if !inv.query().is_empty() {
-                crate::design::no_matches("items")
-            } else if adding {
-                "D&D Beyond has no items available to add.".to_owned()
-            } else {
-                "The party inventory is empty.".to_owned()
-            }));
+            let words = match adding {
+                true => "D&D Beyond has no items available to add.",
+                false => "The party inventory is empty.",
+            };
+            let searched = !inv.query().is_empty();
+            let none = || kit::NoMatches::new(search_id(adding), "items", inv.query());
+            pane = pane
+                .children(searched.then(none))
+                .children((!searched).then(|| kit::help(words)));
         }
     } else {
         pane = pane.child(rows(root, keys, title, (adding, wide, lines), window, cx));
     }
     pane.into_any_element()
+}
+
+fn search_id(adding: bool) -> &'static str {
+    match adding {
+        true => "inventory-find",
+        false => "inventory-filter",
+    }
 }
 
 fn header(
@@ -265,10 +276,10 @@ fn header(
             .on_click(kit::clicked(cx, |root| add_item(root, None)))
     };
     let search = {
-        let (id, label) = if adding {
-            ("inventory-find", "Search D&D Beyond items")
-        } else {
-            ("inventory-filter", "Filter party inventory")
+        let id = search_id(adding);
+        let label = match adding {
+            true => "Search D&D Beyond items",
+            false => "Filter party inventory",
         };
         let words = inv.query().to_owned();
         let field =
@@ -293,7 +304,18 @@ fn header(
     let c = colors();
     let detail = detail.map(|words| kit::text::one_line(Type::Small, c.muted, words).min_w_0());
     let title = kit::text(Type::Title, c.text, title).flex_none();
-    let title = kit::h_flex().gap(S).child(title).children(detail);
+    let site = root.app.party.reader.remote_campaign();
+    let site = site.filter(|_| !adding).map(|id| {
+        let url = format!("https://www.dndbeyond.com/campaigns/{id}");
+        let link = kit::Link::new("inventory-ddb", "Coins, moves ↗").small();
+        let link = link.name(LIMITS).hint(LIMITS);
+        link.on_click(move |_, _, cx| cx.open_url(&url))
+    });
+    let title = kit::h_flex()
+        .gap(S)
+        .child(title)
+        .child(div().flex_1().min_w_0().children(detail))
+        .children(site.map(|link| div().flex_none().child(link)));
     let act = kit::h_flex().gap(S).child(search).child(action);
     kit::v_flex().gap(XS).child(title).child(act)
 }
@@ -499,7 +521,7 @@ fn catalog_row(
                 .flex_none()
                 .child(kit::secondary_text(holding)),
         )
-        .child(kit::text(Type::Small, c.accent, "Add…").flex_none());
+        .child(kit::text(Type::Small, c.muted, "Add…").flex_none());
     Some(row.into_any_element())
 }
 

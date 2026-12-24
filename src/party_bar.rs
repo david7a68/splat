@@ -1,13 +1,16 @@
 //! The party at a glance: each member's numbers, and which of them fit on one line.
 use crate::combat_sync::fraction;
 use crate::design::{self, Color};
-use splat_campaign::encounter_run::effect::Condition;
+use splat_combat::encounter_run::effect::Condition;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Glance {
     pub id: String,
+    /// The note of the member, which Lookup reads. A sheet that Splat never read has none.
+    pub note: Option<Uuid>,
     pub name: String,
     pub first_name: String,
     pub short_name: String,
@@ -33,6 +36,8 @@ pub enum HpFrom {
     Fight,
     Tonight(String),
     LongRest,
+    /// The DM set it on the Party page.
+    Page,
     #[default]
     Sheet,
 }
@@ -43,6 +48,7 @@ impl HpFrom {
             Self::Fight => Some("the open fight"),
             Self::Tonight(name) => Some(name),
             Self::LongRest => Some("the long rest"),
+            Self::Page => Some("the Party page"),
             Self::Sheet => None,
         }
     }
@@ -131,6 +137,22 @@ impl Glance {
         words.join(" · ")
     }
 
+    /// The conditions, from the fullest words down: with their times, the names alone, and the
+    /// first names with the number of the others (`Prone +1`). Empty without a condition.
+    pub fn condition_forms(&self) -> Vec<String> {
+        let names: Vec<_> = self.conditions.iter().map(Condition::name).collect();
+        let first = |shown: usize| {
+            let words = names[..shown].join(" · ");
+            match names.len() - shown {
+                0 => words,
+                more => format!("{words} +{more}"),
+            }
+        };
+        let with_times = (!names.is_empty()).then(|| self.condition_words());
+        let names = (1..=names.len()).rev().map(first);
+        with_times.into_iter().chain(names).collect()
+    }
+
     /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
     pub fn hp_source(&self) -> Option<String> {
         Some(match (&self.hp_from, self.hp_from.words()) {
@@ -182,7 +204,7 @@ pub enum Names {
     Initial,
 }
 
-/// One way to draw every member in the bar and in the DM screen's tile.
+/// One way to draw every member in the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
     pub shown: usize,
@@ -230,9 +252,8 @@ pub struct Measured {
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
-    pub conditions: f32,
-    /// The number of the conditions, where their names have no room.
-    pub count: f32,
+    /// The forms of the conditions, each with its width.
+    pub conditions: Vec<(String, f32)>,
     /// The name and the HP, for a member that the bar has no room for.
     pub words: String,
 }

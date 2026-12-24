@@ -1,4 +1,4 @@
-use crate::gui::theme::{Type, XS, colors};
+use crate::gui::theme::{M, Type, XS, colors};
 use gpui::{
     Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, SharedString, Styled, div, px,
 };
@@ -20,6 +20,7 @@ pub enum Chord {
     CtrlAlt(&'static str),
     Digit,
     CtrlDigit,
+    CtrlZeroToFour,
     AltDigit,
     Arrows,
     ShiftArrows,
@@ -55,6 +56,7 @@ impl Chord {
             Self::CtrlAlt(k) => ("Ctrl+Alt+", k),
             Self::Digit => ("", "0 to 9"),
             Self::CtrlDigit => ("Ctrl+", "1 to 9"),
+            Self::CtrlZeroToFour => ("Ctrl+", "0 to 4"),
             Self::AltDigit => ("Alt+", "1 to 9"),
             Self::Arrows => ("", "arrows"),
             Self::ShiftArrows => ("Shift+", "arrows"),
@@ -76,6 +78,7 @@ impl Chord {
     fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Digit => &DIGITS,
+            Self::CtrlZeroToFour => &DIGITS[..5],
             Self::OneToNine | Self::CtrlDigit | Self::AltDigit => &DIGITS[1..],
             Self::Arrows | Self::ShiftArrows | Self::CtrlAltArrows => &ARROWS,
             _ => &[],
@@ -230,6 +233,19 @@ impl Section {
         }
     }
 
+    /// The rows that have each of the words, in the key, the act or the heading.
+    pub fn having(&self, words: &str) -> Option<Self> {
+        let words = words.to_lowercase();
+        let heading = self.heading.to_lowercase();
+        let mut found = self.clone();
+        found.note = None;
+        found.lines.retain(|(chords, line)| {
+            let line = format!("{} {heading} {}", self::words(chords), line).to_lowercase();
+            words.split_whitespace().all(|word| line.contains(word))
+        });
+        (!found.lines.is_empty()).then_some(found)
+    }
+
     pub fn lines(&self) -> impl Iterator<Item = (String, SharedString)> {
         self.lines
             .iter()
@@ -271,23 +287,34 @@ pub fn clashes(sections: &[Section]) -> Vec<String> {
 }
 
 pub fn panel(sections: &[Section]) -> gpui::Div {
-    let c = colors();
     super::v_flex()
-        .gap(XS)
+        .gap(M)
         .children(sections.iter().map(|section| {
             super::v_flex()
                 .gap(px(2.0))
-                .child(super::text(Type::Heading, c.text, section.heading.clone()))
-                .children(section.lines().map(|(keys, words)| {
-                    let keys = super::text(Type::Body, c.muted, keys);
-                    super::flex_row()
-                        .items_start()
-                        .gap(XS)
-                        .child(keys.w(px(136.)).flex_none())
-                        .child(super::body_text(words).flex_1().min_w_0())
-                }))
-                .children(section.note.map(super::secondary_text))
+                .child(super::text(
+                    Type::Heading,
+                    colors().text,
+                    section.heading.clone(),
+                ))
+                .child(rows(section))
         }))
+}
+
+/// The rows of a section under a heading of the caller.
+pub fn rows(section: &Section) -> gpui::Div {
+    let c = colors();
+    super::v_flex()
+        .gap(px(2.0))
+        .children(section.lines().map(|(keys, words)| {
+            let keys = super::text(Type::Strong, c.text, keys);
+            super::flex_row()
+                .items_start()
+                .gap(XS)
+                .child(keys.w(px(136.)).flex_none())
+                .child(super::body_text(words).flex_1().min_w_0())
+        }))
+        .children(section.note.map(super::secondary_text))
 }
 
 #[cfg(test)]

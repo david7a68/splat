@@ -3,8 +3,8 @@ use super::command::roll_blocks;
 use super::{Grouping, Participant, State};
 use splat::content::overrides::Base;
 use splat::dice::Dice;
-use splat_campaign::encounter_run::Phase;
-pub use splat_campaign::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
+use splat_combat::encounter_run::Phase;
+pub use splat_combat::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
 
 pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
     let Some(row) = state.participants.get(index).filter(|p| p.npc) else {
@@ -117,7 +117,7 @@ pub fn hp_word(by: HpBy) -> &'static str {
 pub fn tag_words(typed: &str) -> Result<String, String> {
     let tag = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     if tag.chars().count() > TAG_LIMIT {
-        return Err(format!("A tag has at most {TAG_LIMIT} characters."));
+        return Err(format!("A short note has at most {TAG_LIMIT} characters."));
     }
     Ok(tag)
 }

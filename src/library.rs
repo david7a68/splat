@@ -106,6 +106,8 @@ enum Wanted {
         id: Uuid,
     },
     Repair(PathBuf),
+    /// Unsaved changes that `recover` takes back.
+    Draft(WaitingSource),
 }
 
 /// An entry to show beside the open draft.
@@ -403,13 +405,15 @@ impl Library {
     }
 
     /// The frame starts: take a finished load, start one that waits, and open what was asked for.
-    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
+    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns, pending: Option<&str>) {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
         self.follow_campaign(key.0);
+        // A draft of a package that is gone waits in the file of drafts until the package is back.
+        self.left_drafts.retain(|_, left| left.stays(&key));
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -442,7 +446,7 @@ impl Library {
         self.look_at_new_file(campaigns);
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
-        self.find_rows();
+        self.find_rows(pending);
     }
 
     fn set_loaded(&mut self, loaded: Option<Loaded>) {
@@ -480,9 +484,6 @@ impl Library {
         let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
         let edit_as = self.fields.edit_as;
-        // A draft of a package that is gone waits in the file of drafts until the package is back.
-        self.left_drafts
-            .retain(|_, left| left.stays(loaded.owners.iter().map(Owner::key)));
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
@@ -798,6 +799,11 @@ impl Library {
         });
     }
 
+    /// The entry that another page asked for is still to come.
+    pub fn waits_to_read(&self) -> bool {
+        matches!(self.wanted, Some(Wanted::Read { .. }))
+    }
+
     /// An act of the World page moved the file of a campaign note: the reader goes on with it.
     pub fn follow_moved(&mut self, from: Uuid, to: Uuid, path: &str) {
         let open = self.open_note().filter(|note| {
@@ -837,11 +843,13 @@ impl Library {
     fn open_wanted(&mut self, campaign: Option<Uuid>) {
         let Some(loaded) = &self.loaded else { return };
         let dirty = self.dirty();
-        if dirty && matches!(self.wanted, Some(Wanted::Repair(_))) {
-            return;
+        match self.wanted {
+            Some(Wanted::Repair(_)) if dirty => return,
+            Some(Wanted::Draft(_)) => return,
+            _ => {}
         }
         match self.wanted.take() {
-            None => {}
+            None | Some(Wanted::Draft(_)) => {}
             Some(Wanted::Read {
                 campaign: asked, ..
             }) if dirty || asked != campaign => {}
@@ -891,8 +899,10 @@ impl Library {
     }
 
     pub fn place(&self) -> Option<Place> {
+        let note = self.open_note()?;
         Some(Place {
-            file: self.open_note()?.file(),
+            file: note.file(),
+            id: note.entry.as_ref().map(|entry| entry.id),
             view: self.view.clone(),
             sort: self.kind_sort(),
             preview: self.opened_by == OpenedBy::Preview,
@@ -901,8 +911,17 @@ impl Library {
         })
     }
 
+    /// The file of a place, unless another entry stands in it now.
+    fn place_at(&self, place: &Place) -> Option<usize> {
+        let at = self.file_at(place.file.0, &place.file.1)?;
+        let now = self.note(at)?.entry.as_ref().map(|entry| entry.id);
+        now.zip(place.id)
+            .is_none_or(|(now, then)| now == then)
+            .then_some(at)
+    }
+
     fn placed(&self, place: &Place) -> Option<&Note> {
-        self.note(self.file_at(place.file.0, &place.file.1)?)
+        self.note(self.place_at(place)?)
     }
 
     pub fn place_name(&self, place: &Place) -> Option<&str> {
@@ -942,8 +961,26 @@ impl Library {
                 .is_some_and(|note| note.file() == place.file)
     }
 
+    /// A kept place, with the search and the order that the page has now. A search that stays shows
+    /// its first hit itself.
+    pub fn arriving(&self, kept: &Place) -> Option<Place> {
+        if kept.preview && self.view.searching() {
+            return None;
+        }
+        let mut place = kept.clone();
+        place.view = View {
+            scope: kept.view.scope,
+            section: kept.view.section,
+            ..self.view.clone()
+        };
+        let sort = self.sorts.get(&place.view.section);
+        place.sort = sort.copied().unwrap_or_default();
+        place.recent = self.recent.as_slice().into();
+        Some(place)
+    }
+
     pub fn open_place(&mut self, place: &Place) -> bool {
-        let Some(at) = self.file_at(place.file.0, &place.file.1) else {
+        let Some(at) = self.place_at(place) else {
             return false;
         };
         if self.open == Some(at) && self.dirty() {

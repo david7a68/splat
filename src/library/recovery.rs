@@ -84,8 +84,14 @@ pub(super) struct Left {
 }
 
 impl Left {
-    pub fn stays(&self, mut owners: impl Iterator<Item = OwnerKey>) -> bool {
-        !self.written || owners.any(|owner| owner == self.source.file.0)
+    /// The next load has the owner of the file, or only this copy has the words.
+    pub fn stays(&self, (campaign, packages): &LoadKey) -> bool {
+        let here = match self.source.file.0 {
+            OwnerKey::Package(id) => packages.contains(&id),
+            OwnerKey::Campaign(id) => *campaign == Some(id),
+            OwnerKey::Builtin => false,
+        };
+        here || !self.written
     }
 
     fn write(&mut self, drafts: &mut Drafts) {
@@ -385,10 +391,28 @@ impl Library {
         self.checkpoint = Some(stamp);
     }
 
-    /// Take the drafts that wait in the file. The one that was open at the end opens again, and each
-    /// other one waits for its entry.
+    /// The draft that the DM chose before the Library had read its notes.
+    fn chosen_draft(&mut self, drafts: &Drafts) -> Option<usize> {
+        let draft = |wanted: &mut Wanted| matches!(wanted, Wanted::Draft(_));
+        match self.wanted.take_if(draft)? {
+            Wanted::Draft(source) => source.read(drafts).map(|_| source.slot),
+            _ => None,
+        }
+    }
+
+    /// The Library opens this draft as soon as it has read its notes.
+    pub fn resume_source(&mut self, source: WaitingSource) {
+        self.wanted = Some(Wanted::Draft(source));
+    }
+
+    /// Take the drafts that wait in the file. The one that the DM chose opens, else the one that was
+    /// open at the end. Each other one waits for its entry.
     fn take_waiting(&mut self, drafts: &mut Drafts) {
-        for number in drafts.sources() {
+        let chosen = self.chosen_draft(drafts);
+        let form = self.form;
+        let mut numbers = drafts.sources();
+        numbers.sort_by_key(|&number| Some(number) != chosen);
+        for number in numbers {
             let slot = Slot {
                 number: Some(number),
                 ..Slot::default()
@@ -402,10 +426,16 @@ impl Library {
             }) else {
                 continue;
             };
-            if saved.open && !self.dirty() && self.draft_slot.kept(drafts).is_none() {
+            let opens = chosen.map_or(saved.open, |chosen| chosen == number);
+            if opens && !self.dirty() && self.draft_slot.kept(drafts).is_none() {
                 if self.restore_source(saved).is_some() {
                     waiting.unchanged(drafts);
                     self.use_slot(slot);
+                }
+                // A form that the DM opened meanwhile stays over a draft that nobody asked for.
+                match chosen {
+                    Some(_) => self.refocus_draft(),
+                    None => self.form = form,
                 }
                 continue;
             }

@@ -309,7 +309,7 @@ fn add_folder(
             let app = &mut root.app;
             app.library.register_copied_package(&mut app.campaigns);
         };
-        let blocked = library.register_blocked(campaigns);
+        let blocked = library.register_blocked();
         let name = kit::TextField::new("library-copy-name", package.copy_name.clone())
             .name("New package name")
             .on_enter(kit::on_act(cx, register))

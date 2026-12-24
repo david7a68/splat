@@ -1,7 +1,7 @@
 //! One tile: its title line, its body and its rows. Each kind gives a [`View`].
 use super::{acts_on, tabs, tiles};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey};
 use gpui::{
@@ -161,7 +161,6 @@ pub(super) struct Slot<'a> {
     pub tile: &'a Tile,
     pub number: usize,
     pub rect: Rect,
-    pub reading: Rect,
     pub headings: &'a HashMap<&'a str, usize>,
     pub titles: Option<&'a Rc<super::Titles>>,
 }
@@ -197,7 +196,6 @@ pub(super) fn render(
         tile,
         number,
         rect,
-        reading,
         ..
     } = slot;
     let c = colors();
@@ -246,23 +244,39 @@ pub(super) fn render(
         && kind == Some(&Kind::Party)
         && actions < theme::MIN_TARGET + S * 2.
         && {
-            let left = height - above - S - Type::Small.line_px();
-            let size = (px(reading.width), left);
+            let left = height - above - kit::IconButton::SIZE;
+            let size = (width, left);
             left >= body_least(false) && tiles::party::fits(root, size, window)
         };
+    // With no room for a second line, the party's rest takes the place of `Add tab`, which is in
+    // Arrange too.
+    let rest_only = !arranging
+        && !searching
+        && !has_strip
+        && !second_line
+        && kind == Some(&Kind::Party)
+        && actions < kit::IconButton::SIZE
+        && line >= title_width + S + kit::IconButton::SIZE * 2.;
+    let actions = if rest_only {
+        kit::IconButton::SIZE
+    } else {
+        actions
+    };
     let above = above
         + if second_line {
-            Type::Small.line_px()
+            kit::IconButton::SIZE
         } else {
             px(0.)
         };
-    let gap = (height - above - body_least(arranging)).clamp(px(0.0), S);
+    // The buttons of the second line have their own room under them.
+    let most = if second_line { px(0.) } else { S };
+    let gap = (height - above - body_least(arranging)).clamp(px(0.0), most);
     let mut view = match &active {
         Some((tab, kind)) => {
             let mut room = Room {
                 key: tab.clone(),
                 arranging,
-                width: px(reading.width),
+                width,
                 height: match arranging {
                     true => height.min(window.viewport_size().height),
                     false => height,
@@ -313,12 +327,13 @@ pub(super) fn render(
             &mut quiet
         }
         .push(menu);
-        quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        if !rest_only || view.actions.is_empty() {
+            quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
+        }
     } else {
         let removed = key.clone();
-        let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
-            let done = root.app.screen.remove_tile(&removed);
-            super::taken(root, done);
+        let remove = super::on_grid(cx, &key.grid, false, move |root, window, cx| {
+            super::arrange::remove(root, &removed, window, cx);
         });
         let id = ElementId::Name(format!("screen-remove-empty-{}", key.tile).into());
         let button = kit::IconButton::new(id, icons::REMOVE, "Remove empty tile");
@@ -427,15 +442,21 @@ pub(super) fn render(
     let scroll = scroll.filter(|_| !matches!(view.body, Body::Fills(_)));
     let mut content = body(view.body);
     if let Some(titles) = slot.titles {
-        let preview = div().h_full().ml(px(reading.x - rect.x));
-        let preview = preview
-            .w(px(reading.width) - theme::MIN_TARGET)
-            .child(content);
+        // The words are where they are in play.
+        if let Some((tab, Kind::CurrentScene | Kind::Section(_))) = &active {
+            let at = root.pages.screen.tab(tab, cx).body.offset().y;
+            content = div().relative().top(at).child(content).into_any_element();
+        }
+        // The width that the words have in play, beside their scroll bar.
+        let preview = div().h_full().w(line).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }
     let scope = scope_of(key);
     let mut pane = kit::Pane::new(scope.name().clone()).flush().header(header);
+    if let Some((tab, _)) = &active {
+        pane = pane.rolls_of(part(&format!("rolls-{}", tab.tab)));
+    }
     if let Some(handle) = &find {
         pane = pane.find(handle, "Find in tile");
     }
@@ -476,7 +497,7 @@ pub(super) fn render(
         .arrange
         .drag
         .as_ref()
-        .is_some_and(|drag| drag.key == *key);
+        .is_some_and(|drag| drag.moves(key));
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
         .aria_label(format!("{title}, tile {number}"))
@@ -691,6 +712,11 @@ impl RowFocus {
         self.handles.iter().position(|row| row.contains(&focused))
     }
 
+    /// The id of the row that has the keyboard.
+    pub(super) fn held_id(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        self.held(window, cx).map(|at| self.laid.ids[at].clone())
+    }
+
     fn ended(&mut self, window: &Window, cx: &gpui::App) -> bool {
         !self.drawn && self.held(window, cx).is_some() && {
             *self = Self::default();
@@ -715,16 +741,38 @@ pub(super) struct RowControls {
 }
 
 impl RowControls {
+    /// Words that say what the press does.
     pub fn link(
+        &self,
+        words: impl Into<SharedString>,
+        act: RowAct,
+        room: &Room,
+    ) -> Option<AnyElement> {
+        self.draw_link(words.into(), None, act, room, kit::Link::act)
+    }
+
+    /// The name of the object that the press opens.
+    pub fn name_link(
         &self,
         words: impl Into<SharedString>,
         to: Option<crate::lookup::card::Destination>,
         act: RowAct,
         room: &Room,
     ) -> Option<AnyElement> {
+        self.draw_link(words.into(), to, act, room, |link| link)
+    }
+
+    fn draw_link(
+        &self,
+        words: SharedString,
+        to: Option<crate::lookup::card::Destination>,
+        act: RowAct,
+        room: &Room,
+        look: fn(kit::Link) -> kit::Link,
+    ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         self.linked.set(true);
-        let link = kit::Link::object(row_id("link", &self.name), words, to).cut();
+        let link = look(kit::Link::object(row_id("link", &self.name), words, to)).cut();
         let link = link.keyboard(focus, None, None).on_click(press(act, room));
         Some(in_row(link).into_any_element())
     }
@@ -941,7 +989,7 @@ impl Room<'_, '_> {
         let row = if given.below {
             let button = button.map(|button| match given.under.is_some() {
                 true => in_row(button),
-                false => in_row(kit::button::inset_toolbar(button)).ml(-XS),
+                false => in_row(kit::button::flush_toolbar(button)),
             });
             let line = kit::h_flex().flex_none().gap(XS).children(given.under);
             let line = line.children(button).children(asides);
@@ -985,19 +1033,9 @@ impl Room<'_, '_> {
             }
             layer.on_row()
         });
-        let keyed = menu.clone();
-        line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu.clone(), window, cx);
-        })
-        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-            let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-            if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
-                cx.stop_propagation();
-                kit::menu::open_popup(keyed.clone(), window, cx);
-            }
-        })
-        .children(open)
-        .into_any_element()
+        kit::menu::row_shortcuts(line, menu)
+            .children(open)
+            .into_any_element()
     }
 }
 
@@ -1012,6 +1050,23 @@ fn numbered(items: Vec<(String, Pixels)>) -> Vec<String> {
         format!("{key}~{nth}of{of}")
     });
     ids.collect()
+}
+
+/// Give the row `id` the keyboard, in the tab that comes in front.
+pub(super) fn focus_row(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    id: &str,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let state = root.pages.screen.tab(key, cx);
+    let rows = &state.row_focus;
+    if let Some(at) = rows.laid.ids.iter().position(|row| row == id) {
+        rows.reveal(&state.body, at);
+        let focus = rows.handles[at][0].clone();
+        window.focus(&focus, cx);
+    }
 }
 
 pub(super) fn step_rows(

@@ -40,24 +40,37 @@ pub(crate) fn render(
         return kit::secondary_text("Select a campaign, or add one in Settings.")
             .into_any_element();
     };
-    let identity = if root.app.campaigns.editing_active() {
-        block("Details", None, true, campaign_list::details_form(root, cx))
-    } else {
-        let edited = campaign.clone();
-        let edit = Button::quiet(
-            "link-edit-details",
-            root.app.campaigns.details_action(campaign.id),
-        )
-        .opens_form()
-        .blocked(lock)
-        .on_click(kit::clicked(cx, move |r| {
-            r.app.campaigns.start_edit(&edited, true)
-        }));
+    let identity = {
+        let named = campaign.clone();
+        let rename = Button::quiet(campaign_list::id("campaign-rename", campaign.id), "Rename")
+            .density(Density::Read)
+            .blocked(campaign_list::rename_lock(root, &campaign))
+            .on_click(kit::clicked(cx, move |root| {
+                campaign_list::start_rename(root, &named)
+            }));
         let status = campaign_list::folder_status(&campaign.path);
-        let name = kit::text(Type::Heading, colors().text, campaign.name.clone());
-        let path = kit::body_text(campaign.path.display().to_string());
+        let back = "campaign-rename";
+        let name = campaign_list::name(root, &campaign, Type::Heading, &campaign.name, back, cx);
+        let words = campaign.path.display().to_string();
+        let path = kit::body_text(words.clone());
+        let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&words);
+        let copy = Button::quiet("link-copy-path", "Copy path")
+            .density(Density::Read)
+            .copied(copied)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                let words = words.clone();
+                root.copied = Some(kit::Copied::write(words.clone(), words, window, cx));
+            }));
+        let acts = kit::wrapping_row().gap_x(L);
+        let acts = if campaign.path.is_dir() {
+            acts.child(kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder"))
+        } else {
+            acts.child(campaign_list::folder_button(root, campaign.id, cx))
+        };
+        let refusal = campaign_list::folder_refusal(root, &campaign);
         let body = kit::v_flex().gap(XS).child(name).child(path);
-        block("Campaign folder", Some((status, edit)), true, body)
+        let body = body.child(acts.child(copy)).children(refusal);
+        block("Campaign folder", Some((status, rename)), true, body)
     };
     let details = kit::QuietSection::new("link-technical", "Technical details")
         .child(kit::body_text(format!("ID: {}", campaign.id)))

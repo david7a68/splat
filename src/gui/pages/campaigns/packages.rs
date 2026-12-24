@@ -1,11 +1,11 @@
-use super::super::settings::campaign_list::id;
-use crate::SettingsForm;
-use crate::campaign_content::{APPLY_HINT, CampaignContent, PackageRow};
+use super::super::settings::campaign_list::{self, id};
+use crate::campaign_content::{APPLY_HINT, CampaignContent, Found, PackageRow};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
     self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone, WithTooltip as _,
 };
 use crate::gui::theme::{Density, M, S, SPLITTER_WIDTH, Type, XS, colors};
+use crate::library::Section as Kind;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px, relative,
@@ -24,17 +24,8 @@ pub struct State {
     entries_index: kit::KeptIndex,
 }
 
-pub(super) fn save_key(root: &mut SplatRoot) {
-    if owns_save(root) {
-        root.app.campaign_content.save_now();
-    }
-}
-
-fn owns_save(root: &SplatRoot) -> bool {
-    let dirty = root.app.campaign_content.dirty();
-    let form = [(SettingsForm::Packages, dirty)];
-    root.pages.save.owner(form).is_some()
-}
+const MEANS: &str =
+    "Choose which packages this campaign can use. Search, fights and Lookup use this list.";
 
 fn content(root: &mut SplatRoot) -> &mut CampaignContent {
     &mut root.app.campaign_content
@@ -51,10 +42,10 @@ pub(crate) fn render(
     let Some(active) = packages.prepare(&root.ctx, &app.campaigns, drafts) else {
         return kit::body_text("Select a campaign first.").into_any_element();
     };
-    let (save, loading) = (packages.save_state(), packages.loading());
+    let (ready, loading) = (packages.ready(), packages.first_loading());
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
-        faults = faults.child(missing_folder(&active, cx));
+        faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(words) = root.app.campaign_content.error() {
         let mut message = Message::new(Tone::Error, words.to_owned());
         if words.contains("Campaign.md is missing") {
@@ -79,7 +70,7 @@ pub(crate) fn render(
                 let open = kit::clicked(cx, move |root| root.app.repair(file.clone()));
                 message = message.action(repair.on_click(open));
             }
-            if save.is_none() {
+            if !ready {
                 let again = Button::secondary("content-retry", "Try again");
                 message = message.action(again.on_click(kit::clicked(cx, |root| {
                     let app = &mut root.app;
@@ -99,24 +90,18 @@ pub(crate) fn render(
             .children(issues(root, cx)),
     };
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
-    let lists_show = save.is_some() && !loading;
-    let limit = if lists_show { 0.72 } else { 1.0 };
+    let limit = if ready { 0.72 } else { 1.0 };
     let faults = kit::scroll::scroll_column("content-checks", faults.w(room)).fit();
     let faults = kit::v_flex()
         .max_h(relative(limit))
         .flex_none()
         .child(faults);
     let mut pane = Pane::form("campaign-content").fixed();
-    if let Some(save) = &save {
-        let bar = kit::SaveBar::new("content", "Save selections", save)
-            .key(owns_save(root) && save.can_save())
-            .on_save(kit::clicked(cx, |root| content(root).save_now()))
-            .on_discard(kit::clicked(cx, |root| content(root).discard_choices()));
-        let keys = super::super::save::scope(SettingsForm::Packages);
-        pane = pane.header(div().key_context(keys).child(bar));
+    if ready {
+        pane = pane.header(kit::help(MEANS));
     }
     pane = pane.child(faults);
-    if lists_show {
+    if ready {
         pane = pane.child(kit::rule()).child(lists(root, room, window, cx));
     }
     div()
@@ -143,14 +128,16 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
 }
 
 fn missing_folder(
+    root: &SplatRoot,
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let (moved, folder) = (active.clone(), active.path.clone());
     let choose = kit::clicked(cx, move |root| {
-        root.app.campaigns.start_edit(&moved, true);
-        root.app.campaigns.browse_folder();
-        root.app.set_campaign_tab(crate::CampaignTab::Link);
+        campaign_list::find_folder(root, moved.id);
+        if campaign_list::folder_refusal(root, &moved).is_some() {
+            root.app.set_campaign_tab(crate::CampaignTab::Link);
+        }
     });
     let create = kit::clicked(cx, move |root| {
         let app = &mut root.app;
@@ -160,7 +147,9 @@ fn missing_folder(
     Message::new(Tone::Warning, "The campaign folder is missing.")
         .detail(kit::secondary_text(active.path.display().to_string()))
         .action(
-            Button::secondary("content-choose-folder", "Choose the new folder…").on_click(choose),
+            Button::secondary("content-choose-folder", "Choose the new folder…")
+                .blocked(campaign_list::list_lock(root))
+                .on_click(choose),
         )
         .action(Button::quiet("content-create-folder", "Create campaign folder").on_click(create))
 }
@@ -168,9 +157,18 @@ fn missing_folder(
 /// The results, then the chosen packages that Splat cannot find.
 fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let (packages, campaigns) = (&root.app.campaign_content, &root.app.campaigns);
-    let error = packages.save_error();
-    let error = error.map(|words| Message::new(Tone::Error, words.to_owned()).into_any_element());
-    let mut lines: Vec<_> = error.into_iter().collect();
+    let old = packages.old_draft().map(|(words, usable)| {
+        let take = kit::clicked(cx, |root| content(root).use_old_draft());
+        let drop = kit::clicked(cx, |root| content(root).discard_old_draft());
+        let line = Message::new(Tone::Warning, words);
+        let line = match usable {
+            true => line.action(Button::secondary("content-old-use", "Use them").on_click(take)),
+            false => line,
+        };
+        line.action(Button::quiet("content-old-discard", "Discard").on_click(drop))
+            .into_any_element()
+    });
+    let mut lines: Vec<_> = old.into_iter().collect();
     let acts = packages.acts.newest_first();
     lines.extend(kit::acts("packages", acts, cx, content, |page| {
         &mut page.acts
@@ -204,15 +202,11 @@ fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
             let app = &mut root.app;
             app.campaign_content.remove(&app.campaigns, at);
         });
-        let dirty = packages.dirty();
-        let wait = dirty.then_some("Save or discard package selections first.");
         let details = kit::QuietSection::new(("package-details", at), "Technical details");
         line = line
             .action(Button::secondary(("find", at), "Find the folder…").on_click(browse))
             .action(
-                Button::destructive(("remove", at), "Remove from this campaign")
-                    .blocked(wait)
-                    .on_click(remove),
+                Button::destructive(("remove", at), "Remove from this campaign").on_click(remove),
             )
             .detail(details.child(kit::secondary_text(missing.reference)));
         lines.push(line.into_any_element());
@@ -289,13 +283,9 @@ fn review(
             app.campaign_content
                 .apply_changes(&root.ctx, &app.campaigns);
         }));
-    let words = wait.unwrap_or("Saving selections leaves these changes for review.");
     let line = kit::button::toolbar(apply).flex_wrap();
-    Some(
-        section
-            .child(line.child(kit::help(words)))
-            .into_any_element(),
-    )
+    let line = line.children(wait.map(kit::help));
+    Some(section.child(line).into_any_element())
 }
 
 fn changes(
@@ -461,6 +451,7 @@ fn issues(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
 }
 
 const NEEDED_ROW: &str = "needed";
+const NEEDED: &str = "Included automatically";
 
 fn lists(
     root: &mut SplatRoot,
@@ -473,14 +464,19 @@ fn lists(
     let ids = rows
         .iter()
         .map(|row| SharedString::from(row.id.to_string()));
-    let index = Rc::new(kit::RowIndex::new(ids.chain([NEEDED_ROW.into()]).map(Some)));
+    let needed = root.app.campaign_content.needed_count();
+    let last = (needed > 0).then(|| NEEDED_ROW.into());
+    let index = Rc::new(kit::RowIndex::new(ids.chain(last).map(Some)));
+    let count = rows.len() + usize::from(needed > 0);
     let shown = Rc::clone(&rows);
     let keys = kit::Keys::new(
-        rows.len() + 1,
-        rows.len() + 1,
+        count,
+        count,
         |root: &mut SplatRoot| &mut root.pages.campaigns.packages,
         move |root: &mut SplatRoot, at, _, cx| {
-            content(root).module = shown.get(at).map(|row| row.id);
+            let packages = content(root);
+            packages.module = shown.get(at).map(|row| row.id);
+            packages.kind = Kind::All;
             root.pages.campaigns.entries.reset();
             cx.notify();
             true
@@ -548,22 +544,14 @@ fn lists(
                 .into_any_element(),
         );
     }
-    let needed = root.app.campaign_content.needed_count();
-    let needed = crate::design::count(needed, "entry", "entries");
-    let needed = kit::two_line_row(
-        "content-needed",
-        "Included automatically",
-        needed,
-        open.is_none(),
-    )
-    .bind(&keys, rows.len(), cx.weak_entity())
-    .height(height);
-    items.push(
-        kit::v_flex()
-            .child(kit::rule())
-            .child(needed)
-            .into_any_element(),
-    );
+    if needed > 0 {
+        let entries = crate::design::count(needed, "entry", "entries");
+        let row = kit::two_line_row("content-needed", NEEDED, entries, open.is_none())
+            .bind(&keys, rows.len(), cx.weak_entity())
+            .height(height);
+        let row = kit::v_flex().child(kit::rule()).child(row);
+        items.push(row.into_any_element());
+    }
     let packages = keys.column("content-packages", "Packages", root, items, window, cx);
     let left = kit::v_flex()
         .gap(XS)
@@ -577,7 +565,7 @@ fn lists(
     );
     let width = room - column.width(room, cx) - M;
     let selected = rows.iter().find(|row| open == Some(row.id));
-    let shown_entries = entries(root, selected, width, cx);
+    let shown_entries = entries(root, selected, width, window, cx);
     let left = div()
         .size_full()
         .pr(SPLITTER_WIDTH / 2.0)
@@ -585,7 +573,6 @@ fn lists(
     let right = div().flex_1().min_w_0().h_full();
     let right = right.child(kit::KeyList::menu_room(shown_entries));
     kit::flex_row()
-        .key_context(super::super::save::scope(SettingsForm::Packages))
         .w_full()
         .flex_1()
         .min_h_0()
@@ -597,26 +584,79 @@ fn lists(
 }
 
 /// The open package: what the campaign uses of it, and the choices for the whole.
-fn package_head(row: &PackageRow, found: Option<usize>, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn package_head(row: &PackageRow, found: Option<&Found>, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let package = row.id;
-    let choose = Button::secondary("content-choose-all", "Choose whole package")
+    let head = list_head(row.name.clone(), row.total);
+    let (choose, clear) = ("content-choose-all", "content-choose-none");
+    // With a search or a kind, the buttons act on what the list shows.
+    let Some(found) = found else {
+        let choose = Button::secondary(choose, "Choose whole package")
+            .density(Density::Read)
+            .hint("Every entry, also the ones that you add later")
+            .on_click(kit::clicked(cx, move |root| {
+                content(root).toggle_package(package, true)
+            }));
+        let clear = Button::quiet(clear, "Clear whole package")
+            .density(Density::Read)
+            .blocked((!row.chosen).then_some("Nothing here is chosen."))
+            .on_click(kit::clicked(cx, move |root| {
+                content(root).toggle_package(package, false)
+            }));
+        return head
+            .child(kit::secondary_text(row.uses()))
+            .children((!row.checked).then_some(choose))
+            .child(clear);
+    };
+    let (total, chosen) = (found.ids.len(), found.chosen);
+    let act = |on: bool| {
+        kit::clicked(cx, move |root: &mut SplatRoot| {
+            content(root).choose_found(package, on)
+        })
+    };
+    let choose = Button::secondary(choose, format!("Choose {}", total - chosen))
         .density(Density::Read)
-        .hint("Every entry, also the ones that you add later")
-        .on_click(kit::clicked(cx, move |root| {
-            content(root).toggle_package(package, true)
-        }));
-    let clear = Button::quiet("content-choose-none", "Clear whole package")
+        .hint("The entries on this list that are not chosen")
+        .on_click(act(true));
+    let clear = Button::quiet(clear, format!("Clear {chosen}"))
         .density(Density::Read)
-        .blocked((!row.chosen).then_some("Nothing here is chosen."))
-        .on_click(kit::clicked(cx, move |root| {
-            content(root).toggle_package(package, false)
+        .hint("The chosen entries on this list")
+        .on_click(act(false));
+    head.child(kit::secondary_text(format!(
+        "{total} of {} match",
+        row.total
+    )))
+    .children((chosen < total).then_some(choose))
+    .children((chosen > 0).then_some(clear))
+}
+
+/// The kinds of the entries that match the search, as in the Library.
+fn kinds(
+    found: &Found,
+    kind: Kind,
+    width: Pixels,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    if found.kinds.len() < 2 && kind == Kind::All {
+        return None;
+    }
+    let all = found.kinds.iter().map(|(_, count)| count).sum();
+    let all = [(Kind::All, all)].into_iter();
+    let kinds: Vec<_> = all.chain(found.kinds.iter().copied()).collect();
+    let at = kinds.iter().position(|(other, _)| *other == kind);
+    let options = kinds.iter().map(|(kind, count)| {
+        let count = crate::design::count(*count, "", "");
+        let label = kind.label();
+        (label, format!("{label} {}", count.trim()))
+    });
+    let tabs = kit::Segmented::keyed("content-kinds", options, at.unwrap_or(0))
+        .small()
+        .on_select(kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+            content(root).kind = kinds[*at].0;
+            root.pages.campaigns.entries.reset();
         }));
-    let found = found.map(|count| format!("{count} of {} match", row.total));
-    list_head(row.name.clone(), row.total)
-        .child(kit::secondary_text(row.uses()))
-        .children(found.map(kit::secondary_text))
-        .children((!row.checked).then_some(choose))
-        .child(clear)
+    let (tabs, _) = tabs.fit(width, window);
+    Some(kit::tabs::scope(div().flex().child(tabs), "content-kinds").into_any_element())
 }
 
 fn list_head(name: String, total: usize) -> gpui::Div {
@@ -630,9 +670,11 @@ fn entries(
     root: &mut SplatRoot,
     selected: Option<&PackageRow>,
     width: Pixels,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let ids = root.app.campaign_content.entry_ids();
+    let found = root.app.campaign_content.found();
+    let (ids, kind) = (found.ids.clone(), root.app.campaign_content.kind);
     let search = root.app.campaign_content.search.clone();
     let package = selected.map(|row| row.id);
     let height = match package {
@@ -641,7 +683,10 @@ fn entries(
     };
     let (head, total, find, list_name, empty) = match selected {
         Some(row) => (
-            package_head(row, (!search.is_empty()).then_some(ids.len()), cx),
+            {
+                let filtered = !search.is_empty() || kind != Kind::All;
+                package_head(row, filtered.then_some(&*found), cx)
+            },
             row.total,
             "Find an entry in this package",
             "Entries in this package",
@@ -650,7 +695,7 @@ fn entries(
         None => {
             let needed = root.app.campaign_content.needed_count();
             (
-                list_head("Included automatically".into(), needed),
+                list_head(NEEDED.into(), needed),
                 needed,
                 "Find a needed entry",
                 "Needed entries",
@@ -721,6 +766,7 @@ fn entries(
         content(root).search = words.to_owned();
         root.pages.campaigns.entries.reset();
     };
+    let none = (total > 0).then(|| kit::NoMatches::new(field.clone(), "entries", &search));
     let field = TextField::search_for(field, search, find, "Find entries…", cx, typed)
         .clearable(clear, "Clear package search");
     let column = kit::v_flex()
@@ -728,13 +774,11 @@ fn entries(
         .size_full()
         .min_h_0()
         .child(head)
-        .child(keys.field(field, cx));
+        .child(keys.field(field, cx))
+        .children(package.and_then(|_| kinds(&found, kind, width, window, cx)));
     if ids.is_empty() {
-        let words = match total {
-            0 => empty.to_owned(),
-            _ => crate::design::no_matches("entries"),
-        };
-        return column.child(kit::help(words)).into_any_element();
+        let empty = none.is_none().then(|| kit::help(empty.to_owned()));
+        return column.children(empty).children(none).into_any_element();
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;
@@ -743,7 +787,8 @@ fn entries(
         let entry = ids[at];
         let row = root.app.campaign_content.entry_row(entry)?;
         let required = row.needed.is_some();
-        let parts = [Some(row.subtitle), row.needed.clone()];
+        let (needed, names) = row.needed.clone().unzip();
+        let parts = [Some(row.subtitle), needed];
         let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
         let detail = parts.collect::<Vec<_>>().join(" · ");
         let active = row_keys.active(root) == Some(at);
@@ -755,19 +800,29 @@ fn entries(
                     .height(height),
             );
         };
-        let locked = row.needed;
-        let locked = locked.map(|why| format!("{} is {why}, so it stays selected.", row.name));
         let click = row_keys.clone();
-        let check = Checkbox::new(id("content-entry", entry), "", row.checked)
-            .name(format!("Use {}", row.name))
-            .blocked(locked)
-            .on_click(cx.listener(move |root, _, window, cx| {
-                cx.stop_propagation();
-                click.track_active(root, at);
-                content(root).toggle_entry(package, entry, !row.checked);
-                root.pages.campaigns.entries.focus(window, cx);
-                cx.notify();
-            }));
+        let press = cx.listener(move |root, _, window, cx| {
+            cx.stop_propagation();
+            click.track_active(root, at);
+            content(root).toggle_entry(package, entry, !row.checked);
+            root.pages.campaigns.entries.focus(window, cx);
+            cx.notify();
+        });
+        let check = id("content-entry", entry);
+        // The campaign uses it for another entry, so it has no box.
+        let check = match &names {
+            Some(names) => Button::quiet(check, "")
+                .icon(crate::gui::icons::READ_ONLY)
+                .name(format!("{} stays", row.name))
+                .hint(names.clone())
+                .compact()
+                .on_click(press)
+                .into_any_element(),
+            None => Checkbox::new(check, "", row.checked)
+                .name(format!("Use {}", row.name))
+                .on_click(press)
+                .into_any_element(),
+        };
         let c = colors();
         let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
             .min_w_0()
@@ -780,7 +835,7 @@ fn entries(
         let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone())
             .min_w_0()
             .id(id("content-entry-subtitle", entry))
-            .with_tooltip(detail);
+            .with_tooltip(names.unwrap_or(detail));
         let path = show_source.then(|| {
             let path = kit::text::path_line(Type::Small, c.muted, row.path.clone())
                 .ml_auto()

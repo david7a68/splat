@@ -136,10 +136,8 @@ fn review(
     let warning = kit::v_flex().min_h(Type::Small.line_px() * 2.);
     frame = frame.child(warning.children(dialog.same_name_warning().map(kit::help)));
     let planned = dialog.plan().zip(to);
-    let why = match planned {
-        Some((_, to)) => dialog.choice_block(to, &root.app.campaigns),
-        None => Some(dialog.error().or(waits).unwrap_or("Review the copy first.")),
-    };
+    let why = planned.is_none();
+    let why = why.then(|| dialog.error().or(waits).unwrap_or("Review the copy first."));
     let why = why.map(str::to_owned);
     // The last plan keeps its room under the words that say why the copy waits, and the button keeps
     // its label, so the buttons stay in place.
@@ -176,8 +174,7 @@ fn review(
     frame
         .child(kit::rule())
         .child(lines)
-        .child(texts(dialog, why.clone().filter(|_| planned.is_none()), cx))
-        .children(why.filter(|_| planned.is_some()).map(kit::help))
+        .child(texts(dialog, why, cx))
         .action(cancel)
         .action(commit)
 }

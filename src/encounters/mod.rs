@@ -20,9 +20,10 @@ use splat::content::{
     sides::{self, Role, Sides},
 };
 use splat_campaign::changes::{ANY, Seen};
+use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::{Template, Templates};
+use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_session_records::walks::rows_walked;
@@ -35,6 +36,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod add_to;
 mod changes;
 mod check;
 mod creature;
@@ -45,6 +47,7 @@ mod list;
 mod open;
 mod plan;
 mod reading;
+mod roster_words;
 mod runs;
 mod save;
 mod search;
@@ -62,6 +65,8 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
+pub use crate::difficulty::{Rating, Word};
+pub use add_to::AddPlace;
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
@@ -106,6 +111,7 @@ pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
     snapshot: Option<Snapshot>,
+    roster_words: roster_words::RosterWords,
     basis: Option<Basis>,
     reading: Reading,
     #[cfg(any(test, feature = "test-support"))]
@@ -138,6 +144,8 @@ pub struct Encounters {
     /// The read of the plan's fights, or why there is none.
     plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
+    /// The links in the session plans, for a new name.
+    plans: Revised<PlannedIn>,
 
     // Fights.
     run: Option<crate::encounter_run::Run>,
@@ -152,6 +160,9 @@ pub struct Encounters {
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
+    note_words: list::NoteWords,
+    /// The name, the creatures and the sessions of each row, by its id.
+    row_words: KeyedNames<String>,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -180,6 +191,13 @@ impl Encounters {
     }
 
     // Reading.
+
+    /// The session plans as last read.
+    pub fn plans_read(&mut self, plans: &Revised<PlannedIn>) {
+        if self.plans.revision() != plans.revision() {
+            self.plans = plans.clone();
+        }
+    }
 
     pub fn busy(&self) -> bool {
         self.reading.busy()
@@ -266,7 +284,8 @@ impl Encounters {
             self.modules = campaigns.modules().to_vec();
         }
         let first = self.snapshot.is_none();
-        let read = self.reading.poll(&active, &self.modules, first, ctx);
+        let since = (!first).then(|| self.note_words.seen());
+        let read = self.reading.poll(&active, &self.modules, since, ctx);
         let holds = |basis: &Basis| basis.holds(&active, &self.modules);
         if !self.reading.busy()
             && read.is_none()
@@ -322,6 +341,7 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
+        self.note_words.follow(new.notes_read.take(), &new);
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();
@@ -397,15 +417,18 @@ impl Encounters {
     }
 
     pub fn save_state(&self, fault: Option<&Fault>) -> design::Save<'static> {
-        let reading = self.snapshot.is_none().then(|| STILL_READING.into());
+        let (wrong, waits) = match fault {
+            Some(fault) if fault.tone == Tone::Info => (None, Some(fault.words.clone().into())),
+            Some(fault) => (Some(fault.words.clone().into()), None),
+            None => (None, self.snapshot.is_none().then(|| STILL_READING.into())),
+        };
         design::Save {
             changed: self.encounter_dirty(),
-            wrong: fault.map(|fault| fault.words.clone().into()),
-            waits: reading,
-            conflict: false,
+            wrong,
+            waits,
             failed: self.save_error().is_some(),
             saved: self.open.saved == Some(Ok(())),
-            repair: None,
+            ..Default::default()
         }
     }
 

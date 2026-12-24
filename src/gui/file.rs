@@ -36,7 +36,7 @@ impl SplatRoot {
                     OpenFile::Edit(path) => {
                         self.app.world_notes.texts().prepare_external_edit(path)
                     }
-                    OpenFile::Show(_) => None,
+                    OpenFile::Show(_) | OpenFile::Folder(_) => None,
                 };
                 #[cfg(not(test))]
                 cx.open_url(&url);

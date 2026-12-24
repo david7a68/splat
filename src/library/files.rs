@@ -171,9 +171,6 @@ impl Campaigns {
         }
         self.check_package(path, Some(namespace))?;
         let campaign = self.active_id().filter(|_| choose);
-        if campaign.is_some() {
-            self.check_choice()?;
-        }
         let parent = path.parent().ok_or("Choose a parent folder.")?;
         fs::create_dir_all(parent).map_err(file_fault::on_make_folder(parent))?;
         let module = create_module(path, name, namespace)?;
