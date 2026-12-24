@@ -2911,7 +2911,7 @@ fn each_place_has_one_owner_of_ctrl_z() {
     type Act = fn(&mut crate::Splat, &str, Rc<Cell<bool>>);
     let tracker: Act = |app, name, back| named(&mut app.trackers.acts, name, name, back);
     let entry: Act = |app, name, back| named(&mut app.library.acts, name, name, back);
-    let in_fight: [(Keyboard, Go); 5] = [
+    let in_fight: [(Keyboard, Go); 6] = [
         (Fight, |shell| shell.click(CASTER)),
         (Fight, |shell| shell.type_in("Amount", "9")),
         (Asked, |shell| {
@@ -2925,15 +2925,24 @@ fn each_place_has_one_owner_of_ctrl_z() {
             shell.click("Find a tracker");
         }),
         (EditedField, |shell| shell.type_text("bell")),
+        // A note with no edits keeps the key beside the fight.
+        (Editor, |shell| {
+            super::pages::sessions::tests::new_session_on_page(shell, "The gate");
+            shell.show_page(crate::Page::Run);
+            shell.press("ctrl-j");
+            shell.click("Note text");
+        }),
     ];
-    let elsewhere: [(Keyboard, Go); 5] = [
+    let elsewhere: [(Keyboard, Go); 6] = [
         (Page, |shell| shell.show_page(crate::Page::Library)),
         (Form, |shell| shell.press("ctrl-n")),
         (EditedField, |shell| shell.type_text("The gate")),
-        (Editor, |shell| {
+        // A note with no edits passes the key on, with a question first.
+        (Note, |shell| {
             super::pages::sessions::tests::new_session_on_page(shell, "The gate");
             shell.click("Note text");
         }),
+        (Editor, |shell| shell.type_text("The gate opens.")),
         (FindBar, |shell| shell.press("ctrl-f")),
     ];
     let mut shell = Shell::new("undo-places-fight", Seed::Campaign);
@@ -2952,7 +2961,7 @@ fn each_place_has_one_owner_of_ctrl_z() {
         };
         let (first, second) = match place {
             Asked | FindBar | Editor | EditedField | Fight => (false, false),
-            Form => (false, true),
+            Note | Form => (false, true),
             BesideFight | Page => (in_view, true),
         };
         let back = Rc::new(Cell::new(false));
@@ -3017,8 +3026,9 @@ fn each_place_has_one_owner_of_ctrl_z() {
     }
     let mut shell = Shell::new("undo-places", Seed::Campaign);
     shell.expect_index();
-    for (place, go) in elsewhere {
-        let library = place == Page || place == Form;
+    for (at, (place, go)) in elsewhere.into_iter().enumerate() {
+        // The first two are on the page of the act.
+        let library = at < 2;
         each(&mut shell, place, go, library, entry);
     }
 }

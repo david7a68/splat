@@ -161,6 +161,81 @@ fn small_size() -> gpui::Size<gpui::Pixels> {
     size(px(960.0), px(640.0))
 }
 
+/// F2 in the text of a note, a new name, Enter: the keyboard is in the text again. Ctrl+Z names the
+/// rename, and the next press takes it back.
+#[test]
+fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
+    let shell = &mut world("world-undo-from-note", default_size());
+    let id = shell.world_entry("NPCs/Aryn.md", "npc", "");
+    shell.open_note(id);
+    let campaign = shell.campaign();
+    let [old, new] = ["Aryn", "Arin"].map(|name| campaign.path.join(format!("NPCs/{name}.md")));
+    let named = |shell: &mut Shell, name: &str, why: &str| {
+        shell.settle();
+        assert_eq!(
+            (old.exists(), new.exists()),
+            (name == "Aryn", name == "Arin"),
+            "{why}"
+        );
+        let writes = shell.update(|root, window, cx| root.pages.world.jump.writing(window, cx));
+        assert_eq!(
+            writes,
+            Some((campaign.id, id)),
+            "{why}: the keyboard is in the text"
+        );
+    };
+    shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign.id, id, window, cx);
+        editor.focus(window, cx);
+    });
+    let rename = |shell: &mut Shell| {
+        shell.press("f2");
+        shell.replace_in("New name", "Arin");
+        shell.press("enter");
+    };
+    // The words before F2 are saved, and the rename is newer.
+    shell.type_text("The bell rings. ");
+    rename(shell);
+    named(shell, "Arin", "F2");
+    for (key, name) in [
+        ("ctrl-z", "Aryn"),
+        ("ctrl-shift-z", "Arin"),
+        ("ctrl-z", "Aryn"),
+    ] {
+        let before = if name == "Aryn" { "Arin" } else { "Aryn" };
+        shell.press(key);
+        named(shell, before, &format!("{key}: the first press asks"));
+        assert!(
+            shell.has_text(|text| text.contains("Press again to")),
+            "{key}: the question"
+        );
+        shell.press(key);
+        named(shell, name, key);
+        let saved = std::fs::read_to_string(if name == "Aryn" { &old } else { &new }).unwrap();
+        assert!(saved.contains("The bell rings."), "{key}: {saved}");
+    }
+    // From the first edit on the note has the key, also with no edit left.
+    rename(shell);
+    shell.type_text("Waits at the gate. ");
+    for press in 1..=4 {
+        shell.press("ctrl-z");
+        named(shell, "Arin", &format!("press {press} after an edit"));
+    }
+    let words = |shell: &mut Shell| {
+        let texts = shell.read_app(|app| app.world_notes.texts().clone());
+        texts.snapshot(campaign.id, id).unwrap().words
+    };
+    assert!(
+        !words(shell).contains("Waits at the gate."),
+        "Undo of the words"
+    );
+    shell.press("ctrl-shift-z");
+    assert!(
+        words(shell).contains("Waits at the gate."),
+        "Redo of the words"
+    );
+}
+
 #[test]
 fn tab_leaves_a_long_list() {
     let mut shell = world("world-long-list", default_size());

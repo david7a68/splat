@@ -1251,7 +1251,7 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
-const UNEDITED: &str = "SplatUneditedField";
+pub(super) const UNEDITED: &str = "SplatUneditedField";
 /// The place of the edit that Undo takes next, and of the one that Redo takes.
 const EDITED: [&str; 2] = ["SplatFieldUndo", "SplatFieldRedo"];
 const COMPOSING: &str = "Composing";
@@ -1265,8 +1265,8 @@ pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyCon
     context
 }
 
-/// The keyboard is in a field of one line that the DM has not edited, so it has no Undo or Redo of
-/// its own. A document (`TextEditor`) always keeps its keys.
+/// The keyboard is in a field of one line or a note that the DM has not edited, so it has no Undo or
+/// Redo of its own. A document (`TextEditor`) always keeps its keys.
 pub(super) fn unedited(window: &Window) -> bool {
     in_context(UNEDITED, window)
 }
@@ -1298,6 +1298,10 @@ pub fn typing(window: &Window) -> bool {
         .context_stack()
         .iter()
         .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
+}
+
+pub(super) fn in_note(window: &Window) -> bool {
+    in_context("NoteEditor", window)
 }
 
 /// `fill`: a document. It has no box and no ring, and its text cursor shows the keyboard.
