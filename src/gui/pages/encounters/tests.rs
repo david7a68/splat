@@ -3117,7 +3117,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert_ne!(outside, original);
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
     shell.click("Resume Rival Team");
-    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    shell.click("Edit my draft");
     assert_eq!(
         shell
             .read_app(|app| app.encounters.typed(&captain, "effect").map(str::to_owned))
@@ -3133,6 +3133,8 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.replace_in("Other effect", "Silver-mark");
     shell.press("enter");
     shell.click("Save group");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
     let saved = std::fs::read_to_string(&path).unwrap();
     let file =
         splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &saved).unwrap();
@@ -3196,7 +3198,138 @@ fn a_changed_file_shows_the_draft_beside_it() {
 }
 
 #[test]
+fn copy_unfinished_forms_after_an_outside_edit() {
+    unfinished_forms("encounter-unfinished", Seed::Campaign, false);
+    unfinished_forms("encounter-reload", Seed::OwnedGroups, true);
+}
+
+fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
+    let mut shell = Shell::new(name, seed);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.type_in("New creature", "Ash Wight");
+    shell.type_in("Hit points", "27");
+    shell.type_in("Armor class", "13");
+    shell.click("Save creature");
+    shell.click("Set the CR of Ash Wight");
+    shell.click("Hit points");
+    shell.press("ctrl-a backspace");
+    shell.click("Its text, as Markdown");
+    shell.click("Creature text");
+    shell.press("ctrl-end enter enter");
+    shell.type_text("**The watch** waits.");
+    let markdown = shell.creature_form().unwrap().0.body;
+    assert!(markdown.contains("Hit Points") && markdown.ends_with("**The watch** waits."));
+    shell.replace_in("Read-aloud and notes", "The bells ring.");
+    shell.type_in("Add loot to the encounter", "A folded map");
+    if take_file {
+        shell.replace_in("Group name: Shrine Reserve", "Night watch");
+    }
+    let paths = ["Encounters/Shrine of Cinders.md", "Creatures/Ash Wight.md"];
+    let outside = paths.map(|path| {
+        let file = shell.note(path);
+        let words = std::fs::read_to_string(&file).unwrap() + "\nOutside words.\n";
+        std::fs::write(&file, &words).unwrap();
+        (file, words)
+    });
+    let mut shell = shell.reopen(name);
+    ready(&mut shell);
+    let files_unchanged = || {
+        for (file, words) in &outside {
+            assert_eq!(&std::fs::read_to_string(file).unwrap(), words);
+        }
+    };
+    if take_file {
+        shell.click("Use disk version");
+        let kept = |shell: &mut Shell| {
+            assert_eq!(
+                shell.creature_form().map(|form| form.0.body),
+                Some(markdown.clone()),
+                "taking the encounter file keeps the creature"
+            );
+            assert_eq!(shell.own_groups(), [("Night watch".to_owned(), 1)]);
+            shell.expect_words("Cannot compare yet. Enter the hit points.");
+        };
+        kept(&mut shell);
+        shell = shell.reopen(name);
+        ready(&mut shell);
+        kept(&mut shell);
+        files_unchanged();
+        return;
+    }
+    for (form, field, body, reason) in [
+        (
+            "encounter",
+            "A folded map",
+            "The bells ring.",
+            "Finish or clear the pending loot first.",
+        ),
+        (
+            "creature",
+            "Hit points: \n",
+            markdown.as_str(),
+            "Enter the hit points.",
+        ),
+    ] {
+        for (w, h) in [(960, 640), (1200, 800)] {
+            shell.resize(w as f32, h as f32);
+            shell.expect_unclipped("Copy my draft");
+            shell.expect_unclipped("Edit my draft");
+            shell.expect_words(&format!("Cannot compare yet. {reason}"));
+            shell.capture(&format!("encounter-unfinished__{form}__{w}x{h}"));
+        }
+        shell.click("Copy my draft");
+        let copy = shell.clipboard_text().unwrap();
+        assert!(
+            copy.contains(field) && copy.ends_with(body),
+            "{form}: {copy:?}"
+        );
+        shell.expect_no_target("Compare source text", "the form is not a file");
+        shell.expect_no_target("Overwrite with my draft", "repair first");
+        shell.click("Edit my draft");
+    }
+    assert_eq!(shell.creature_form().unwrap().0.body, markdown);
+    shell.replace_in("Hit points", "23");
+    shell.click("Save creature");
+    shell.expect_unclipped("Compare source text");
+    shell.click_through(&["Use disk version", "Clear item", "Save encounter"]);
+    shell.expect_unclipped("Compare source text");
+    files_unchanged();
+}
+
+#[test]
 fn encounter_comparison_layout() {
+    let warnings =
+        crate::gui::harness::layouts("encounter-delete-conflict", Seed::OwnedGroups, |shell| {
+            ready(shell);
+            open_encounter(shell, "Shrine of Cinders");
+            let group = shell.note("Encounter Groups/Shrine Reserve.md");
+            let original = std::fs::read(&group).unwrap();
+            shell.scroll_into_view("More actions for Shrine Reserve");
+            shell.click_through(&["More actions for Shrine Reserve", "Delete group"]);
+            shell.replace_in("Encounter name", "Pit");
+            let file = shell.note("Encounters/Shrine of Cinders.md");
+            let outside = std::fs::read_to_string(&file).unwrap() + "\nOutside words.\n";
+            std::fs::write(file, outside).unwrap();
+            shell.click_through(&["Save encounter", "Use disk version", "Undo discard of Pit"]);
+            shell.expect_unclipped("Overwrite with my draft");
+            shell.expect_words("Save to delete the group file.");
+            let button = shell.expect_unclipped("Undo delete group");
+            shell.capture_layout("encounter-delete-conflict");
+            shell.click_through(&[
+                "Undo delete group",
+                "Overwrite with my draft",
+                "Replace file",
+            ]);
+            assert_eq!(std::fs::read(group).unwrap(), original);
+            button.top()
+        });
+    assert!(
+        warnings.minimum < warnings.narrow
+            && warnings.compact < warnings.desktop
+            && warnings.desktop < warnings.tall,
+        "the warning stays at the foot and leaves more height for the comparison"
+    );
     let sizes = crate::gui::harness::layouts("encounter-comparison", Seed::Campaign, |shell| {
         compare_outside_edit(shell);
         shell.click("Compare source text");
