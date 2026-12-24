@@ -51,6 +51,8 @@ pub(crate) struct Look {
     pub icon: bool,
     /// A link to a note that is not there.
     pub missing: bool,
+    /// Code among words. Its look can be that of the words around it, as in a table.
+    code: bool,
 }
 
 impl Look {
@@ -64,6 +66,7 @@ impl Look {
             slant: false,
             icon: false,
             missing: false,
+            code: false,
         }
     }
 }
@@ -122,7 +125,7 @@ impl Words {
         let c = colors();
         let code = |at| {
             let mut looks = self.looks.iter();
-            looks.any(|(range, look)| range.contains(&at) && look.role == Type::Mono)
+            looks.any(|(range, look)| range.contains(&at) && look.code)
         };
         for part in highlights(&self.text, |at| !code(at)) {
             let (first, last) = (part.start + 2, part.end - 2);
@@ -820,7 +823,8 @@ impl Reader<'_> {
             Event::Text(text) => self.text(&text, range),
             Event::Code(text) => {
                 self.strong_link = None;
-                let (look, line) = self.look(true);
+                let (mut look, line) = self.look(true);
+                look.code = true;
                 let words = self.sink().0;
                 words.style(&text, look, line);
                 Rc::make_mut(&mut words.source).code(&text, note, range);
@@ -1459,6 +1463,8 @@ impl Reader<'_> {
         let rule = self.note[range.clone()].find('\n').filter(|_| linked);
         let control = marker.is_some().then_some(range.start + rule.unwrap_or(0));
         texts.iter_mut().for_each(|row| row.truncate(head));
+        let cells = rows.iter_mut().flatten();
+        cells.for_each(|cell| cell.words.highlight());
         let table = Table {
             columns: rows.iter().map(Vec::len).max().unwrap_or(0),
             rows,
