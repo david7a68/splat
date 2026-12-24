@@ -374,16 +374,19 @@ impl Places {
 
     /// The row that the list of Encounters shows after a step to its visit. The nearest visit from
     /// an editor shows what was open there. Each other one shows the row that it had.
-    fn row_after(&self, nth: usize, to: &Place) -> Option<Listed> {
+    fn row_after(&self, nth: usize, to: &Place, app: &Splat) -> Option<Listed> {
         let open = self.here.as_ref().filter(|_| nth == 0);
         let open = open.and_then(|here| here.item.in_editor());
+        let open = open.filter(|id| app.encounters.has_row(*id));
         open.map(Listed::Note).or_else(|| to.row.clone())
     }
 
     /// What tells the `nth` visit of the menu from another one with its title.
     pub(crate) fn source(&self, nth: usize, place: &Place, app: &Splat) -> Option<String> {
         match place.item {
-            Item::Ledger(_) => app.encounters.listed_name(&self.row_after(nth, place)?),
+            Item::Ledger(_) => app
+                .encounters
+                .listed_name(&self.row_after(nth, place, app)?),
             _ => place.source(app),
         }
     }
@@ -405,9 +408,10 @@ impl Places {
         };
         drop(visits);
         let page = app.page;
+        let row = self.row_after(nth, target, app);
         let opened = app.open_place(target);
         if matches!(target.item, Item::Ledger(_)) {
-            app.encounters.reveal = self.row_after(nth, target).map(Reveal::Visit);
+            app.encounters.reveal = row.map(Reveal::Visit);
         }
         self.arrival = Arrival::History;
         if !opened {
@@ -544,7 +548,6 @@ impl Splat {
     pub(crate) fn reveal_encounter(&mut self) {
         if let Some(Reveal::Note(_, section) | Reveal::Run(_, section)) = self.encounters.reveal {
             self.encounter_section = section;
-            self.encounter_search_origin = None;
         }
     }
 

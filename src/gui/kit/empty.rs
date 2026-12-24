@@ -1,4 +1,4 @@
-use super::{Button, Link, h_flex, text, v_flex, wrapping_row};
+use super::{Button, Link, text, v_flex, wrapping_row};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use gpui::{
     App, Div, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
@@ -27,7 +27,7 @@ pub fn with_link(
     let body = wrapping_row()
         .gap_x(XS)
         .child(text(Type::Body, muted, before).min_w_0())
-        .child(h_flex().child(link).child(text(Type::Body, muted, after)));
+        .child(link.ends_with(after));
     content(icon, title, body, action)
 }
 

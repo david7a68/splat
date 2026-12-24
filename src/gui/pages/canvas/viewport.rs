@@ -1503,8 +1503,8 @@ fn imported(
                 .on_click(move |_, _, cx| cx.open_url(&url));
             if short {
                 frame
-                    // The ring of the link takes this room.
-                    .px(XS)
+                    // The ring of the link takes this room. It holds its own at the right.
+                    .pl(XS)
                     .justify_center()
                     .child(link.cut().small().hint(card.caption().to_owned()))
             } else {

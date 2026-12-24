@@ -884,7 +884,7 @@ fn world_places_change_and_undo() {
 
     // The file changes the order while a link has the keyboard. The link is its note, not its place.
     let bay = shell.world_entry("Locations/Bay.md", "location", "");
-    shell.world_entry("Locations/Cove.md", "location", "");
+    let cove = shell.world_entry("Locations/Cove.md", "location", "");
     for folder in ["North", "South"] {
         shell.world_entry(&format!("{folder}/Twin.md"), "location", "");
     }
@@ -912,6 +912,24 @@ fn world_places_change_and_undo() {
     shell.click("Twin");
     let choices = shell.read_app(|app| app.world_page.reader.link_choices().len());
     assert_eq!(choices, 2, "both notes with the name");
+    // The ring of a link holds the comma after it, and does not cross it.
+    let two = "  relationships: ['Watches [[Cove]]', 'Trades with [[Bay]]']\n";
+    shell.world_entry(isle, "location", two);
+    shell.reload_index(Some(id));
+    shell.show_note(id);
+    shell.click("Change Relationships");
+    shell.press("escape shift-tab shift-tab");
+    let cove = gpui::SharedString::from(format!("world-related-{cove}"));
+    shell.expect_focus(Query::under((cove, 0usize), "Cove"));
+    shell.capture("world-link-comma");
+    let ring = kit::probe::focused().unwrap().0;
+    let words = shell.drawn_words().into_iter();
+    let comma = words.filter(|(words, _)| words == ",");
+    let comma = comma.map(|(_, at)| at).next().expect("a comma");
+    assert!(
+        ring.right() - comma.right() >= crate::gui::theme::XS,
+        "{comma:?} in {ring:?}"
+    );
 }
 
 /// The notes of a vault keep the order of its folders on the first visit. The DM's choice stays.

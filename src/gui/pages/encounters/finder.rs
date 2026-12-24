@@ -495,7 +495,7 @@ fn result(
         },
     );
     let source = row.source.clone().map(|source| {
-        let words = kit::secondary_text(source.clone()).ml(XS);
+        let words = kit::secondary_text(source.clone());
         kit::target(words.min_w_0().truncate(), source)
     });
     let facts = kit::focus::cut_past_ring(kit::flex_row())

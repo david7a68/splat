@@ -1207,7 +1207,7 @@ fn find_table(
     let cancel = list.roll(root).is_some().then(|| {
         let cancel = list.set(cx, |state| state.find_table = None);
         let button = kit::Button::quiet(list.id("cancel-table"), "Cancel").on_click(cancel);
-        kit::button::line([button])
+        kit::button::flush_line([button])
     });
     let rows: Vec<_> = shown
         .clone()

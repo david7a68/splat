@@ -1141,11 +1141,24 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.settle();
     assert_eq!(shell.read_app(|app| app.page), Page::World);
     shell.right_click("Go back");
-    let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the menu of Back");
-    let mut items = shell.texts();
-    items.retain(|(words, at)| words.contains("Mill") && menu.contains(&at.center()));
-    let items: Vec<_> = items.iter().map(|(words, _)| words.as_str()).collect();
-    assert_eq!(items, ["Burned Mill"]);
+    let rows = |shell: &mut Shell| -> Vec<String> {
+        let texts = shell.texts();
+        let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the menu of Back");
+        let items = texts
+            .into_iter()
+            .filter(|(_, at)| menu.contains(&at.center()));
+        // The page behind the menu has words too.
+        let known = [
+            "Mill Raid",
+            "Burned Mill",
+            "Shrine of Cinders",
+            "New encounter",
+        ];
+        let rows = items.map(|(words, _)| words);
+        rows.filter(|words| known.contains(&words.as_str()))
+            .collect()
+    };
+    assert_eq!(rows(&mut shell), ["Shrine of Cinders", "Burned Mill"]);
     shell.press("escape");
     std::fs::write(&mill_file, &mill).unwrap();
     shell.update_app(|app| app.encounters.reload());
@@ -1165,6 +1178,14 @@ fn a_row_is_deleted_renamed_and_planned() {
     let (_, item) = shell.unique_text(|text, _| text == "Mill Raid").unwrap();
     shell.click_at(item.center());
     assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
+    // An untouched form leaves no row. The menu and the step show the row from before it.
+    shell.click_through(&["World", "Encounters", "Select Shrine of Cinders"]);
+    shell.press("ctrl-n");
+    shell.right_click("Go back");
+    let nearest = rows(&mut shell).into_iter().next();
+    assert_eq!(nearest.as_deref(), Some("Shrine of Cinders"));
+    shell.press("escape alt-left");
+    assert_eq!(active(&mut shell).as_deref(), Some("Shrine of Cinders"));
     // The list and the Add menu of the plan refuse the same link, with the same reason.
     for (path, kind) in [
         (
@@ -2288,6 +2309,9 @@ fn a_new_group_needs_a_creature() {
             .listed(&shown.expect(name))
             .map(|row| row.name.as_str());
         assert_eq!(row, Some(name));
+        let keys = shell
+            .read_root_window(|root, window, _| root.pages.encounters.list.keys.focused(window));
+        assert!(keys, "{name}: the list has the keyboard");
     };
     shell.click("Show Ash Pack");
     shell.press("alt-left");
@@ -3773,6 +3797,18 @@ fn the_encounters_loot_list() {
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
     assert_eq!(results(&mut shell), preview);
+    // The ring of Cancel is whole, also in a narrow editor.
+    shell.resize(960., 640.);
+    shell.press("ctrl-k");
+    shell.click("Choose a different roll table");
+    shell.click("Find a roll table");
+    shell.press("shift-tab");
+    shell.expect_focus("Cancel");
+    shell.capture("run-loot__08-cancel__960x640");
+    shell.expect_unclipped("Cancel");
+    shell.press("enter");
+    shell.click("Close Lookup");
+    shell.resize(1200., 1400.);
     shell.click("Add to loot");
     let found = loot(&mut shell);
     assert_eq!(found.len(), before.len() + 2,);
@@ -5861,17 +5897,25 @@ fn use_it_offers_a_creature_from_an_unused_package() {
     crate::hermetic::closed::repeatable_uuids(1);
     let (home, world) = crate::gui::harness::open_fixture("use-it", Seed::Campaign);
     let root = home.path().join("use-it");
-    let relative = "Creatures/Gloam Stalker.md";
+    const NAME: &str =
+        "Gloam Stalker of the Long Road Through the Drowned Valleys and Its Toll Houses";
+    const PACKAGE: &str = "The Long Road Through the Ashen Marches and Beyond";
+    let relative = format!("Creatures/{NAME}.md");
+    let relative = relative.as_str();
     let text = splat_content::content::formats::fixture(
         relative,
         &format!(
-            "splat_id: {}\nsplat_kind: creature\nsplat_name: Gloam Stalker\nsplat_creature: {{size: large, type: fiend, cr_text: '2'}}\nsplat_stats:\n  max_hp: {{value: 40}}\n  armor_class: {{value: 13}}\n  initiative: {{value: 2}}\n",
+            "splat_id: {}\nsplat_kind: creature\nsplat_name: {NAME}\nsplat_creature: {{size: large, type: fiend, cr_text: '2'}}\nsplat_stats:\n  max_hp: {{value: 40}}\n  armor_class: {{value: 13}}\n  initiative: {{value: 2}}\n",
             uuid::Uuid::from_u128(0x9100_0000_0000_0000_0000_0000_0000_0001)
         ),
-        "\n# Gloam Stalker\n",
+        &format!("\n# {NAME}\n"),
     )
     .unwrap();
-    std::fs::write(root.join("modules/ashen-marches").join(relative), text).unwrap();
+    let package = root.join("modules/ashen-marches");
+    std::fs::write(package.join(relative), text).unwrap();
+    let about = package.join("Package.md");
+    let words = std::fs::read_to_string(&about).unwrap();
+    std::fs::write(&about, words.replace(crate::fixtures::MODULE, PACKAGE)).unwrap();
     let mut shell = Shell::over(world.app(), home, size(px(1200.0), px(800.0)));
     ready(&mut shell);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
@@ -5880,17 +5924,51 @@ fn use_it_offers_a_creature_from_an_unused_package() {
     shell.capture("encounter-build__17-use-it__1200x800");
     let manifest = shell.note("Campaign.md");
     let before = std::fs::read_to_string(&manifest).unwrap();
-    shell.click("Choose for this campaign: Gloam Stalker");
+    shell.click(&format!("Choose for this campaign: {NAME}"));
     reads_done(&mut shell);
     assert!(
-        shell.read_app(|app| app.encounters.searchable_creature("Gloam Stalker")),
+        shell.read_app(|app| app.encounters.searchable_creature(NAME)),
         "Choose puts the creature in the campaign's search"
     );
+    // The ring of a long name is whole.
+    shell.click("Find a creature or party member");
+    let reached = (0..12).any(|_| {
+        shell.press("tab");
+        let at = shell.bounds(NAME);
+        crate::gui::kit::probe::focused().is_some_and(|(focused, _)| at == Some(focused))
+    });
+    assert!(reached, "Tab goes to the name");
+    shell.capture("encounter-build__19-long-name__1200x800");
+    shell.expect_unclipped(NAME);
+    // A dot stands only between two facts of one line. The long name of the package has its own line.
+    shell.click(&format!("Add {NAME}"));
+    shell.capture("encounter-build__18-long-package__1200x800");
+    let facts = shell.texts();
+    let at = |words: &str| {
+        let mut found = facts
+            .iter()
+            .filter(|(text, _)| text.replace('\u{a0}', " ") == words);
+        found.next().expect(words).1
+    };
+    let (cr, ac, package) = (at("CR 2"), at("AC 13"), at(PACKAGE));
+    assert!(package.top() >= ac.bottom() && package.left() == cr.left());
+    let dots = facts
+        .iter()
+        .filter(|(words, at)| words == "·" && (cr.top()..cr.bottom()).contains(&at.center().y));
+    let dots: Vec<_> = dots
+        .map(|(_, at)| at.left())
+        .filter(|dot| *dot > cr.left())
+        .collect();
+    assert!(
+        dots.len() == 3 && dots.iter().all(|dot| *dot < ac.left()),
+        "{dots:?}"
+    );
+    shell.press("ctrl-z");
     shell.replace_in("Encounter name", "Still preparing");
     let outside = "\nAn outside edit.\n";
     let chosen = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, chosen + outside).unwrap();
-    shell.click("Undo choose Gloam Stalker");
+    undo_recent(&mut shell, &format!("Undo choose {NAME}"));
     reads_done(&mut shell);
     assert_eq!(
         std::fs::read_to_string(&manifest).unwrap(),

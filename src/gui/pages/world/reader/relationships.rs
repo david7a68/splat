@@ -169,9 +169,11 @@ pub(super) fn links(
         let id = ids(link_key(&mut seen, format!("world-related-{id}")));
         let link = kit::Link::object(id, one.name, Some(to.clone()));
         let link = link.wrap().on_click(open(to));
-        let link = kit::h_flex().min_w_0().child(link);
-        let link = link.children(several.then(|| words(c.result.warning, SEVERAL.into())));
-        row.child(link.children((!end.is_empty()).then(|| words(c.text, end.into()))))
+        if !several {
+            return row.child(link.ends_with(end));
+        }
+        let many = words(c.result.warning, format!("{SEVERAL}{end}"));
+        row.child(kit::h_flex().min_w_0().child(link).child(many))
     });
     let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
     row.children(links.collect::<Vec<_>>())
