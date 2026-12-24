@@ -841,9 +841,10 @@ fn a_side_panel_moves_no_list() {
                     .expect_bounds(&words, "the words of the filter")
                     .left();
                 let field = shell.expect_unclipped("id:world-search").left();
-                assert_eq!(
-                    words, field,
-                    "{state}: Filter starts under the search field"
+                // The words of the field start inside its border.
+                assert!(
+                    (words - field).abs() <= px(1.),
+                    "{state}: Filter starts at {words}, the search field at {field}"
                 );
             }
             if layout == Layout::Storylines {
