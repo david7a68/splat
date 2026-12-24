@@ -44,6 +44,8 @@ pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
 #[derive(Clone, Default)]
 pub(super) struct Conflict {
     pub change: Option<Change>,
+    /// The last check could not read the file as the note of the draft.
+    unread: bool,
     copies_accepted: Vec<String>,
 }
 
@@ -62,6 +64,11 @@ impl Conflict {
             .is_some_and(|change| change.text.is_none())
     }
 
+    /// Whether the file was not as the draft read it, at the last check.
+    pub fn differs(&self) -> bool {
+        self.change.is_some() || self.unread
+    }
+
     /// Whether the file still holds the bytes of the draft. Follows a file that moved.
     pub fn check(
         &mut self,
@@ -74,7 +81,9 @@ impl Conflict {
             return Ok(());
         };
         self.change = None;
-        let change = Self::read_change(files, path, note_id(baseline), what)?;
+        let read = Self::read_change(files, path, note_id(baseline), what);
+        self.unread = read.is_err();
+        let change = read?;
         path.clone_from(&change.path);
         let copied = !change.copies.is_empty() && change.copies != self.copies_accepted;
         if change.text.as_deref() == Some(baseline) && !copied {

@@ -264,7 +264,7 @@ fn read_changes(
                 "set"
             };
             out.insert((*key).into(), map([(op, number.into())]));
-        } else if term.chars().all(|c| c.is_alphabetic() || c == '-') {
+        } else if is_condition(term) {
             conditions.push(Value::from(term));
         } else {
             return Err(unread_change(term));
@@ -275,6 +275,10 @@ fn read_changes(
     }
     super::overrides::Overrides::parse(&out)?;
     Ok(out)
+}
+/// A condition stands in `Changes` by its bare name, so it is one word.
+pub fn is_condition(term: &str) -> bool {
+    !term.eq_ignore_ascii_case("loot") && term.chars().all(|c| c.is_alphabetic() || c == '-')
 }
 pub fn show_changes(overrides: &Value) -> String {
     change_text(overrides, None)

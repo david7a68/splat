@@ -199,7 +199,7 @@ pub struct Participant {
     pub name: String,
     pub side: String,
     pub cr: Option<String>,
-    pub hp: Option<String>,
+    pub hp: StartHp,
     pub ac: Option<i64>,
     pub loot: Option<String>,
     pub note: Option<String>,
@@ -228,7 +228,7 @@ impl Participant {
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
                 .map(str::to_owned),
-            hp: max.map(|max| starting_hp(max, initial, party_member(entry))),
+            hp: StartHp::of(entry, max, changes.max_hp.is_some(), initial),
             ac: stats.and_then(|stats| stats.armor_class),
             loot: changes.loot.clone(),
             note: changes.note.clone(),
@@ -276,7 +276,7 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
         Source::ByHand { guest: false } => "Party",
         Source::ByHand { guest: true } => "Guest",
     });
-    let stats = stat_facts(entry, member.is_some(), None, &Mapping::new());
+    let stats = stat_facts(entry, None, StartHp::most(entry).words(&Carry::default()));
     let party = party.map(str::to_owned).into_iter();
     party.chain(stats).collect::<Vec<_>>().join(" · ")
 }

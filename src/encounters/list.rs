@@ -986,8 +986,10 @@ impl Open {
         let detail = if self.missing_parent().is_some() || changes().any(disk::Conflict::file_gone)
         {
             "Draft · File missing"
-        } else if changes().any(|d| d.change.is_some()) || matches!(self.saved, Some(Err(_))) {
+        } else if self.conflict() {
             "Draft · File changed"
+        } else if self.not_saved() {
+            "Draft · Not saved"
         } else {
             "Draft"
         };

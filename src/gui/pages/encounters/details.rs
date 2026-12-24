@@ -2,7 +2,7 @@
 
 use super::list::act;
 use super::*;
-use crate::encounter_run::loot::Rewards;
+use crate::encounter_run::{Carry, loot::Rewards};
 use crate::encounters::{BACK_TO_FIGHT, RESUME_FIGHT, START_ANOTHER_FIGHT};
 use crate::gui::theme::{
     self, Density, HAIRLINE_WIDTH, L, M, MIN_TARGET, PANEL_MIN_WIDTH, READER_MEASURE, TypeExt, XXL,
@@ -187,7 +187,8 @@ pub(super) fn pane(
         RowKind::Past { .. } => body = past_fight(root, row, body, window, cx),
     }
     let preview = preview.and_then(|path| root.app.encounters.preview(path));
-    let preview = preview.map(|preview| preparation(preview, joins, &scroll, cx).pr(XS));
+    let preview = preview
+        .map(|preview| preparation(preview, &root.app.encounters.carry, joins, &scroll, cx).pr(XS));
     let preview = preview.map(|preview| {
         if !fold {
             return preview.into_any_element();
@@ -509,6 +510,7 @@ fn rewards(run: Uuid, rewards: &Rewards, copied: bool, cx: &mut Context<SplatRoo
 /// What the encounter or the group holds.
 fn preparation(
     preview: &Preview,
+    carry: &Carry,
     joins: &[Wave],
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -527,17 +529,19 @@ fn preparation(
     let mut sides = kit::flex_row().flex_wrap().gap_x(L).ml(-L);
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
         const MAX: &str = " max";
-        let hp = || side.iter().filter_map(|(_, member)| member.hp.as_ref());
+        let hp = || side.iter().filter_map(|(_, member)| member.hp.words(carry));
         // The heading says it once where every row has a maximum only.
         let maximum = hp().next().is_some() && hp().all(|hp| hp.ends_with(MAX));
-        let long = |hp: &String| hp.contains(['/', '+']) || hp.ends_with(MAX);
+        let long = |hp: String| hp.contains('/') || hp.ends_with(MAX);
         let hp_width = match hp().any(long) {
             _ if maximum => XXL * 1.5,
+            // `102/110 +12 temp` stays on one line.
+            _ if hp().any(|hp| hp.contains('+')) => XXL * 4.0,
             true => XXL * 2.5,
             false => XXL,
         };
         let numbers = |member: &Participant| {
-            let [cr, hp, ac] = numbers(member);
+            let [cr, hp, ac] = numbers(member, carry);
             let hp = hp
                 .strip_suffix(MAX)
                 .filter(|_| maximum)
@@ -634,7 +638,7 @@ fn preparation(
     body
 }
 
-fn numbers(member: &Participant) -> [String; 3] {
+fn numbers(member: &Participant, carry: &Carry) -> [String; 3] {
     let ac = member.ac.map(|ac| ac.to_string());
-    [member.cr.clone(), member.hp.clone(), ac].map(|stat| stat.unwrap_or_else(|| "—".into()))
+    [member.cr.clone(), member.hp.words(carry), ac].map(|stat| stat.unwrap_or_else(|| "—".into()))
 }
