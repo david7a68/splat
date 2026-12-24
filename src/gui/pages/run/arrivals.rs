@@ -3,7 +3,7 @@ use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::design::memo::Revision;
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
 use crate::encounter_run::arrivals::{Arrival, FoundArrivals};
-use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
+use crate::encounter_run::{Field, FocusTarget, Phase, Run, RunGroup};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -189,11 +189,16 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             let name = format!("Add {name} to the initiative list");
             ("Not in this fight", kit::Button::row_add(id).name(name))
         };
+        let blank = match run.state().phase {
+            Phase::Setup => "",
+            _ if absent => "Last",
+            _ => "Roll",
+        };
         let total = missing.then(|| {
             let key = id.to_string();
             let field = named(format!("run-member-total-{id}"));
             let field = total_field(run, field, key, cx)
-                .placeholder(if absent { "Last" } else { "Roll" })
+                .placeholder(blank)
                 .name(format!("Initiative total for {name}"))
                 .on_enter(kit::on_act(cx, add));
             kit::h_flex()

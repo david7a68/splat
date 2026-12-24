@@ -61,6 +61,10 @@ pub(super) fn render(
     let list = arrivals::drop_zone(list, "run-setup-drop", cx)
         .child(kit::scroll_column("run-setup-rows", rows));
     let notes = super::footer::notes("run-messages", run.notes(), cx);
+    let notes = not_here(run, cx)
+        .into_iter()
+        .chain(notes)
+        .collect::<Vec<_>>();
     let main = kit::v_flex()
         .relative()
         .h_full()
@@ -74,6 +78,35 @@ pub(super) fn render(
         .children(kit::panes::message_footer("run-setup-rows", notes))
         .child(kit::layer::room_end());
     super::with_panel(root, Side::Setup, main, (room, reading), window, cx)
+}
+
+/// The party members that have no row. One that the DM marked absent has a row.
+fn not_here(run: &Run, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+    let joins = run.members_to_join();
+    let missing: Vec<_> = joins.iter().filter(|join| join.absent.is_none()).collect();
+    let names: Vec<_> = missing
+        .iter()
+        .map(|join| &*join.member.entry.name)
+        .collect();
+    let (who, are) = match names.as_slice() {
+        [] => return None,
+        [one] => ((*one).to_owned(), "is"),
+        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
+    };
+    let ids: Vec<_> = missing.iter().map(|join| join.member.entry.id).collect();
+    let add = kit::Button::secondary("run-setup-add-party", "Add")
+        .name(format!("Add {who} to this fight"))
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            let carry = root.app.encounters.carry.clone();
+            if let Some(run) = root.app.encounters.run_mut() {
+                ids.iter()
+                    .for_each(|id| run.member_joins(*id, carry.as_ref()));
+            }
+        }));
+    let message = format!("{who} {are} not in this fight.");
+    let message = kit::Message::new(crate::design::Tone::Info, message).action(add);
+    Some(message.into_any_element())
 }
 
 fn top(

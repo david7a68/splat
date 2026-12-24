@@ -971,6 +971,12 @@ impl Book {
         party_state(own.iter().map(|&at| (&self.events[at], shape.days[at])))
     }
 
+    /// The same for all the sessions together.
+    pub fn party_history(&self) -> PartyState {
+        let days = &self.made_shape().days;
+        party_state(self.events.iter().zip(days.iter().copied()))
+    }
+
     pub fn event_names_made(&self) -> Option<Arc<EventNames>> {
         self.names.get(self.shape_revision()).cloned()
     }
@@ -2345,7 +2351,10 @@ mod tests {
         book.record_run(&run, sessions[2], true);
         assert_eq!(order(&book), [shrine.id, run.id], "the last played is last");
         let rest = book.add_long_rest(session);
-        assert!(book.party_state(sessions[2]).rested && order(&book).is_empty());
+        assert_eq!(book.party_state(sessions[2]).rest.as_ref(), Some(&rest));
+        assert_eq!(book.party_history(), book.party_state(sessions[2]));
+        assert_eq!(book.party_state(sessions[0]), PartyState::default());
+        assert!(order(&book).is_empty());
         book.set_restores(&rest, false);
         assert_eq!(order(&book), [shrine.id, run.id]);
         assert_eq!(undo(&mut book, &rest), None);

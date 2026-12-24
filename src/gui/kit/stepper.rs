@@ -34,6 +34,8 @@ struct Entry {
     value: i64,
     of: Option<SharedString>,
     typed: Option<String>,
+    /// The caller takes amounts such as `−9` too.
+    amounts: bool,
 }
 
 impl Entry {
@@ -41,6 +43,10 @@ impl Entry {
         let Some(words) = &self.typed else {
             return Some(self.value);
         };
+        if self.amounts && words.trim_start().starts_with(['+', '-', '\u{2212}']) {
+            let now = self.value.saturating_add(parse(words)?);
+            return Some(now.clamp(*range.start(), *range.end()));
+        }
         parse(words).filter(|n| range.contains(n) && (*n != 0 || shown != Shown::Change))
     }
 }
@@ -67,6 +73,7 @@ pub struct Stepper {
     beside: bool,
     on_escape: Option<super::OnAct>,
     focus_selected: bool,
+    amounts: bool,
     step: i64,
     report: Option<Report>,
     /// The page hears each key, and keeps the words that are no number: these, or none.
@@ -92,6 +99,7 @@ impl Stepper {
             beside: false,
             on_escape: None,
             focus_selected: false,
+            amounts: false,
             step: 1,
             report: None,
             kept: None,
@@ -110,6 +118,8 @@ impl Stepper {
         on_escape(fn()),
         /// The number takes the keyboard in this frame, with its text selected.
         focus_selected(bool),
+        /// `−9` and `+5` change the number by that much, up to its limits.
+        amounts(bool),
     }
 
     pub fn on_enter_or_leave(
@@ -202,7 +212,7 @@ impl RenderOnce for Stepper {
             if !same && e.current(shown, &range).is_some() {
                 e.typed = None;
             }
-            e.of = field.of;
+            (e.of, e.amounts) = (field.of, field.amounts);
             if let Some(kept) = &kept
                 && (kept.is_some() || e.current(shown, &range).is_none())
             {
@@ -343,6 +353,19 @@ mod tests {
 
     #[test]
     fn digits_and_typed_numbers() {
+        let typed = |words: &str, amounts| {
+            let entry = Entry {
+                value: 41,
+                typed: Some(words.to_owned()),
+                amounts,
+                ..Entry::default()
+            };
+            entry.current(Shown::Plain, &(0..=50))
+        };
+        assert_eq!(typed("-9", true), Some(32));
+        assert_eq!(typed("\u{2212}60", true), Some(0));
+        assert_eq!(typed("+20", true), Some(50));
+        assert_eq!((typed("-", true), typed("-9", false)), (None, None));
         assert_eq!(digits(0), 1);
         assert_eq!(digits(145), 3);
         assert_eq!(digits(-12), 3);

@@ -138,6 +138,7 @@ type CarryKey = (
     bool,
     design::memo::Revision,
     bool,
+    Option<Uuid>,
 );
 
 impl library::Desk for Splat {
@@ -401,6 +402,7 @@ impl Splat {
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
+        self.party.own.clone_from(&saved.party_hp);
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.world_page.restore(saved.world_places.clone());
@@ -443,6 +445,7 @@ impl Splat {
             text_size: self.text_size,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
+            party_hp: self.party.own.clone(),
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             world_places: self.world_page.left(),
@@ -514,6 +517,7 @@ impl Splat {
             self.timeline.open_fight.is_some(),
             self.encounters.saved_runs_revision(),
             directory.is_some(),
+            self.campaigns.active_id(),
         );
         if self.carry_key.as_ref() == Some(&key) {
             return;
@@ -521,17 +525,26 @@ impl Splat {
         let last = self.carry_key.replace(key);
         let switched = last.is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
-        let state = self.timeline.party_state(session);
-        let tonight = (active.is_some() && (state.rested || !state.fights.is_empty())).then(|| {
-            let mut tonight = party::Tonight::new(state.rest_order, state.rested);
-            for (run, name) in state.fights {
-                match self.encounters.saved_party(run) {
-                    Some(values) => tonight.after_fight(run, &name, values.clone()),
-                    None => tonight.missing.push(name),
+        let read = |state: timeline::PartyState| {
+            let any = active.is_some() && (state.rest.is_some() || !state.fights.is_empty());
+            any.then(|| {
+                let rest = state.rest.map(|id| splat::character::stable_id(&id));
+                let mut party = party::Tonight::new(state.rest_order, rest);
+                for (run, name, order) in state.fights {
+                    match self.encounters.saved_party(run) {
+                        Some(saved) => {
+                            let played = saved.played;
+                            party.after_fight(run, order, &name, played, &saved.hp);
+                        }
+                        None => party.missing.push(name),
+                    }
                 }
-            }
-            tonight
-        });
+                party
+            })
+        };
+        let history = read(self.timeline.party_history());
+        let tonight = read(self.timeline.party_state(session));
+        self.party.set_history(history);
         let carry = self.party.set_tonight(tonight);
         if let Some(run) = self.encounters.run_mut() {
             if switched {

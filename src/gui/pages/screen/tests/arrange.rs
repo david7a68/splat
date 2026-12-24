@@ -599,7 +599,8 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     shell.click(Query::menu("Quick actions"));
     shell.click("Cancel");
     point(&mut shell);
-    shell.click_through(&["Add tile here", "Party"]);
+    shell.click("Add tile here");
+    shell.click(Query::menu("Party"));
     let new = focused_tile(&mut shell).expect("the new tile");
     let new = place_of(&mut shell, &new).unwrap();
     assert_eq!((new.col, new.span.cols), (6, 2), "in the gap");
@@ -665,6 +666,8 @@ fn a_section_looks_the_same_in_arrange() {
     let lines: String = lines.collect();
     let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
     load_session(&mut shell, &note);
+    let name = "The north wall";
+    super::current::take(&mut shell, "fight", name);
     let scroll = shell.update(|root, _, cx| {
         let key = super::super::shown(root)
             .unwrap()
@@ -684,7 +687,6 @@ fn a_section_looks_the_same_in_arrange() {
     };
     let tiles = ["what-happened", "fight"];
     let play = tiles.map(|tile| seen(&mut shell, tile));
-    let name = "The north wall";
     assert!(words_in(&mut shell, "fight").contains(name), "in play");
     shell.capture("screen-arrange-same__01-play__1920x1080");
     shell.click("Arrange");

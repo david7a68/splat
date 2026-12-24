@@ -266,7 +266,8 @@ join now does not drag; its hover says why, and so does Enter in its total.
 
 A party member who is not in the fight shows under **Party not in the
 fight**. Enter their total, or leave it blank to roll their own initiative,
-and choose **Add**. They join with the HP they had after the session's last fight or rest.
+and choose **Add**. Before the fight begins, a blank total stays blank, and the page also
+offers **Add** beside the names. They join with the HP they had after the session's last fight or rest.
 For a member marked absent, choose **Mark present** to use their previous total.
 If they have no total, enter one first or leave the field blank to put them last.
 

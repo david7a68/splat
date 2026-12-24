@@ -363,11 +363,11 @@ impl Snapshot {
         }
         let none = Mapping::new();
         let initial = self.starting(row, sync).unwrap_or(&none);
-        let sheet = live
-            .zip(creature)
-            .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
-        if let Some(sheet) = sheet {
-            let line = crate::party::sheet_line(sheet);
+        let line = live.zip(creature).and_then(|(party, creature)| {
+            let sheet = party.sheet(creature.character.as_deref()?)?;
+            Some(party.sheet_line(sheet))
+        });
+        if let Some(line) = line {
             facts.extend(line.split(" · ").map(fact));
         } else if let Some((entry, creature)) = entry.zip(creature) {
             let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());

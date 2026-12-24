@@ -946,11 +946,14 @@ fn join_group(
         p.follow_rule(rule);
     }
     state.participants.extend(added);
-    let grouping = match how {
-        Joins::Member(_) => Grouping::Individual,
-        _ => rule.grouping,
+    let initiative = match how {
+        // Before round 1 the players say their totals.
+        Joins::Member(_) if total.is_none() && state.phase == Phase::Setup => {
+            "No initiative yet".to_owned()
+        }
+        Joins::Member(_) => group_initiative(state, first, total, Grouping::Individual)?,
+        _ => group_initiative(state, first, total, rule.grouping)?,
     };
-    let initiative = group_initiative(state, first, total, grouping)?;
     for index in first..state.participants.len() {
         state.enter(index, rule.roster_ties, waiting);
     }

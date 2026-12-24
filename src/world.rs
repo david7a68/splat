@@ -1671,11 +1671,34 @@ pub fn create_placed(
         let why = || format!("Cannot verify “{name}”. Choose a location again or clear the place.");
         Ok::<_, String>(("in", link.ok_or_else(why)?))
     });
-    create_at(campaign, relative, field.transpose()?, name, kind, details)
+    let id = crate::hermetic::new_uuid();
+    create_at(
+        campaign,
+        id,
+        relative,
+        field.transpose()?,
+        name,
+        kind,
+        details,
+    )
+}
+
+/// A typed note whose maker finds it again by this id, whatever its name is then.
+pub fn create_known(
+    campaign: &Campaign,
+    index: Option<&ContentIndex>,
+    id: Uuid,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    let relative = planned_entry(campaign, index, name, kind)?;
+    create_at(campaign, id, relative, None, name, kind, details)
 }
 
 fn create_at(
     campaign: &Campaign,
+    id: Uuid,
     relative: String,
     field: Option<(&str, Value)>,
     name: &str,
@@ -1684,7 +1707,6 @@ fn create_at(
 ) -> Result<MadeNote, String> {
     let name = entry_title(name);
     let path = note_path(&campaign.path, &relative)?;
-    let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
         plain_body(name, details)
     } else {
@@ -1964,7 +1986,16 @@ pub fn make_npc_note(
     let (name, kind) = (&entry.name, &WorldType::NPC);
     let relative = planned_entry(campaign, index, name, kind)?;
     let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
-    create_at(campaign, relative, Some(("creature", link)), name, kind, "")
+    let id = crate::hermetic::new_uuid();
+    create_at(
+        campaign,
+        id,
+        relative,
+        Some(("creature", link)),
+        name,
+        kind,
+        "",
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

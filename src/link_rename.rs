@@ -1,5 +1,6 @@
 //! The one rename of `[[links]]` across a campaign's notes. Each file is its own guarded write;
 //! a file that changed or cannot be written is kept and named.
+use crate::design::Acts;
 use crate::file_act::{self, WriteUndo};
 use splat::content::{
     links::{Edit, Inside, LinkText, NOTE_LINK, RelativePath, same_name, with_edits},
@@ -53,7 +54,7 @@ pub struct LinkReport {
 
 /// Keep the warning beside the note independently of the completed action and its Undo.
 /// Each rename (and its Undo) replaces the warning for that note.
-pub fn kept_links<W: ?Sized>(acts: &mut crate::design::Acts<W>, owner: String, why: String) {
+pub fn kept_links<W: ?Sized>(acts: &mut Acts<W>, owner: String, why: String) {
     let key = format!("{owner}/kept links");
     if why.is_empty() {
         acts.changed(key);

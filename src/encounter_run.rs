@@ -4684,7 +4684,7 @@ mod tests {
                         .party_state(Some(played))
                         .fights
                         .into_iter()
-                        .map(|(id, _)| id)
+                        .map(|fight| fight.0)
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(played_fights(&saved), [earlier]);

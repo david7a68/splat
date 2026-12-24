@@ -2,7 +2,8 @@
 use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
 use crate::file_batch::Print;
 use splat_combat::encounter_run::party_hp;
-use splat_session_records::{saved_runs::Observation, stamp::Stamp};
+use splat_session_records::saved_runs::{Observation, SavedParty};
+use splat_session_records::stamp::Stamp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -113,7 +114,11 @@ impl Files {
         };
         if let Ok(run) = read {
             seen.id = Some(run.id);
-            seen.party = party_hp(run.state());
+            let state = run.state();
+            seen.party = SavedParty {
+                hp: party_hp(state),
+                played: (!run.ended()).then_some(state.log.len()),
+            };
             let bytes = run.storage.as_ref().and_then(|file| file.bytes());
             seen.print = bytes.map(|bytes| Print::of(bytes));
             let row = Row {

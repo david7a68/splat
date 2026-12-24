@@ -150,7 +150,11 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.type_text("Verori");
     let to = tile(&mut shell, "Due").center();
     let selected = || !crate::gui::kit::probe::find_all("Selected words").is_empty();
-    let line = shell.text_bounds(|text| text == "No ruler, only a law code.");
+    // The row of the result has the same words above the note.
+    let texts = shell.texts().into_iter();
+    let lines = texts.filter(|(words, _)| words == "No ruler, only a law code.");
+    let lines = lines.map(|(_, at)| at);
+    let line = lines.max_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
     let line = line.expect("the words of the note");
     let middle = |x| gpui::point(x, line.center().y);
     shell.drag(middle(line.left() + px(2.)), middle(line.center().x));
