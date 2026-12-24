@@ -318,10 +318,14 @@ pub struct Recorder {
 /// Ask the child to finish its file if this process dies. It must not go on listening.
 fn stop_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: prctl is async-signal-safe, and nothing else runs between fork and exec.
+    // SAFETY: signal and prctl are async-signal-safe, and nothing else runs between fork and exec.
     unsafe {
         command.pre_exec(|| {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGINT) == 0 {
+            // Splat can start with this signal ignored, as from `splat &` in a script. A child
+            // inherits that, and a shell cannot change it.
+            if libc::signal(libc::SIGINT, libc::SIG_DFL) != libc::SIG_ERR
+                && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGINT) == 0
+            {
                 Ok(())
             } else {
                 Err(io::Error::last_os_error())
@@ -985,7 +989,11 @@ mod tests {
             ready.display()
         );
         for stop in [true, false] {
+            // SAFETY: this changes only what the program does at an interrupt, until the next line.
+            let before = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
             let recorder = script(dir.path(), &body);
+            // SAFETY: `before` is what the first call gave.
+            unsafe { libc::signal(libc::SIGINT, before) };
             let path = recorder.destination().to_owned();
             while !ready.exists() {
                 std::thread::yield_now();
