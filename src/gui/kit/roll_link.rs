@@ -315,6 +315,7 @@ pub struct RollNumber {
     link: RollLink,
     entry: crate::rolls::RollSource,
     roller: Option<usize>,
+    in_column: bool,
 }
 
 impl RollNumber {
@@ -333,6 +334,7 @@ impl RollNumber {
             row: None,
             entry,
             roller: None,
+            in_column: false,
         }
     }
 
@@ -346,7 +348,11 @@ impl RollNumber {
         self
     }
 
-    properties! { roller(Option<usize>), }
+    properties! {
+        roller(Option<usize>),
+        /// Each number of its column rolls, so it has no dots.
+        in_column,
+    }
 
     /// The number in a document that has its own stops. `ring`: the keyboard is on it.
     pub(crate) fn tracked(
@@ -374,13 +380,14 @@ impl RollNumber {
             roller: self.roller,
             ..rolls::Ask::action(ctx, &self.entry, self.link, None)
         };
-        let shown = div().child(super::markdown::select::label(self.words.clone()));
+        let words = super::markdown::select::label(self.words.clone());
+        let words = if self.in_column { words } else { words.rolls() };
+        let shown = div().child(words);
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
-        let number = roll_label(shown);
         let row = self.row.is_some();
         let body = match self.row {
-            None => number,
+            None => shown,
             Some((label, detail, column)) => {
                 if !detail.is_empty() {
                     hint = format!("{detail}. {hint}");
@@ -389,7 +396,7 @@ impl RollNumber {
                 super::h_flex()
                     .w_full()
                     .child(div().flex_1().min_w_0().whitespace_normal().child(label))
-                    .child(slot.child(number))
+                    .child(slot.child(shown))
             }
         };
         let (id, known) = (self.id.clone(), super::button::element_name(&self.id));
@@ -405,6 +412,7 @@ impl RollNumber {
             .text_color(c.text)
             .when(row, |el| el.w_full())
             .hover(|s| s.bg(c.hover))
+            .when(ring, |el| el.bg(c.hover))
             .whitespace_nowrap()
             .child(body)
             .relative()
@@ -418,17 +426,6 @@ impl RollNumber {
         let element = bind(element, id, ask, Some(keyboard.clone()), inspired);
         target(target(element, name), known)
     }
-}
-
-/// The look of each number that rolls: text on a small fill, as `Look::roll` in a note.
-pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
-    let edge = XS / 2.0;
-    div()
-        .px(edge)
-        .mx(-edge)
-        .rounded(RADIUS_CONTROL)
-        .bg(colors().raised_hover)
-        .child(shown)
 }
 
 impl RenderOnce for RollNumber {

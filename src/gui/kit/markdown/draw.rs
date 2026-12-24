@@ -19,9 +19,10 @@ use crate::gui::theme::{
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
-    FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
-    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextLayout, TextRun,
-    UnderlineStyle, Window, div, fill, img, point, prelude::*, px, size,
+    FontStyle, FontWeight, Hitbox, HitboxBehavior, Hsla, IntoElement, ObjectFit, PaintQuad,
+    ParentElement, Pixels, Point, SharedString, StrikethroughStyle, Styled, StyledImage,
+    StyledText, TextLayout, TextRun, UnderlineStyle, Window, div, fill, img, point, prelude::*, px,
+    size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -51,12 +52,28 @@ pub(super) struct Draw {
 #[derive(Clone, Default)]
 pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
 
-type Ground = (ContentMask<Pixels>, PaintQuad);
+/// With a `Hitbox`, it shows only under the pointer.
+type Ground = (ContentMask<Pixels>, PaintQuad, Option<Hitbox>);
 
 impl Grounds {
     pub fn add(&self, bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, window: &Window) {
         let quad = fill(bounds, color).corner_radii(radius);
-        self.0.borrow_mut().push((window.content_mask(), quad));
+        self.0
+            .borrow_mut()
+            .push((window.content_mask(), quad, None));
+    }
+
+    /// The ground of a roll under the pointer, or with the keyboard on it (`ring`).
+    fn roll(&self, ring: bool) -> impl IntoElement + use<> {
+        let grounds = self.clone();
+        kit::on_prepaint(move |bounds, window, _| {
+            let quad = fill(bounds, colors().raised_hover).corner_radii(RADIUS_CONTROL);
+            let under = (!ring).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            grounds
+                .0
+                .borrow_mut()
+                .push((window.content_mask(), quad, under));
+        })
     }
 
     /// The ground of the box that has this child.
@@ -70,7 +87,10 @@ impl Grounds {
     }
 
     pub fn paint(&self, window: &mut Window) {
-        for (mask, quad) in self.0.take() {
+        for (mask, quad, under) in self.0.take() {
+            if under.is_some_and(|under| !under.is_hovered(window)) {
+                continue;
+            }
             window.with_content_mask(Some(mask), |window| window.paint_quad(quad));
         }
     }
@@ -98,23 +118,28 @@ pub(super) fn pressed(
     }
 }
 
-/// The dots under the words of a link to a note that is not there. They take no room.
-pub(in crate::gui::kit) fn missing_mark(words: Bounds<Pixels>, window: &mut Window) {
-    let (dot, y) = (px(2.), words.bottom() - XS);
+/// The dots under a roll, or under a link to a note that is not there. They take no room.
+pub(in crate::gui::kit) fn dots(words: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    // The line of a table is low: the dots would touch the feet of its digits.
+    let foot = match words.size.height < MIN_TARGET {
+        true => XS / 2.,
+        false => XS,
+    };
+    let (dot, y) = (px(2.), words.bottom() - foot);
     let mut x = words.left();
     while x < words.right() {
         let bounds = Bounds::new(point(x, y), size(dot, px(1.5)));
-        window.paint_quad(fill(bounds, colors().result.warning));
+        window.paint_quad(fill(bounds, color));
         x += dot * 2.;
     }
 }
 
-/// The same under each of these `links` in a drawn text.
-pub(super) fn missing_marks(text: &TextLayout, links: &[Range<usize>], window: &mut Window) {
-    for link in links {
+/// The same under each of these `parts` of a drawn text.
+pub(super) fn dotted(text: &TextLayout, parts: &select::Dots, window: &mut Window) {
+    for (range, color) in parts {
         for line in words::Line::of(text) {
-            if let Some(part) = line.part(link) {
-                missing_mark(part, window);
+            if let Some(part) = line.part(range) {
+                dots(part, *color, window);
             }
         }
     }
@@ -777,7 +802,7 @@ impl Draw {
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
         part.fills = self.fills(looks);
-        part.missing = paragraph.words.missing();
+        part.dots = paragraph.words.dots();
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -927,6 +952,15 @@ impl Draw {
                             .group_hover(id.to_string(), |line| line.visible())
                     });
                     element = element.group(id.to_string()).child(line);
+                }
+                if matches!(target, LinkTarget::Roll(_)) {
+                    let foot = (height - bounds.size.height) / 2.0;
+                    let ground = div().absolute().left_0().right_0().mx(-XS / 2.0);
+                    let ground = ground.top(foot).bottom(foot);
+                    // The hover style draws the reader again when the pointer comes or goes.
+                    element = element
+                        .hover(|style| style)
+                        .child(ground.child(draw.grounds.roll(ring)));
                 }
                 if ring {
                     // Outside the words, so the ring covers no letter.

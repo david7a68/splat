@@ -594,7 +594,7 @@ fn action_status(
         }
         return slot.children(feedback).child(line);
     }
-    let help = "Choose an action, then click its target. Click a shaded number to roll only that.";
+    let help = "Choose an action, then click its target. Click a number to roll only that.";
     slot.gap(theme::XS)
         .when(actions && !run.page.acted, |slot| {
             slot.child(kit::secondary_text(help).min_h(Type::Small.line_px() * 2.0))

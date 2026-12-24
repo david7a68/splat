@@ -486,6 +486,7 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         link.clone(),
         out.text.rolls.clone(),
     )
+    .in_column()
     .tracked(&keyboard.focus, keyboard.ring, out.ctx.as_ref())
     .justify_end()
     .w(px(width))

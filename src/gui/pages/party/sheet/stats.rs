@@ -105,7 +105,7 @@ impl Stats<'_> {
             RollSource::text(&self.record.definition.splat_name),
         );
         let number = kit::RollNumber::new(self.id(part), words, Type::Numeral, link, source);
-        Some(number.roller(self.roller))
+        Some(number.roller(self.roller).in_column())
     }
 
     fn row(

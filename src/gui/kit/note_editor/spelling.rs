@@ -2,12 +2,12 @@
 use super::field;
 use super::links::{self, LINK_SELECTION};
 use super::state::{Ed, NoteState, Target, edit, target};
-use crate::gui::kit::markdown::{LinkTarget, missing_mark, table};
+use crate::gui::kit::markdown::{LinkTarget, dots, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::menu::{self, LayerMenu, MenuItem};
 use crate::gui::kit::spelling::{self, Mark};
 use crate::gui::kit::{self, Message, Tone};
-use crate::gui::theme::{Density, XS};
+use crate::gui::theme::{Density, XS, colors};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
 use splat_note_editor::markdown_keys::{Declared, MarkdownKey};
@@ -77,10 +77,11 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
+        let missing = colors().result.warning;
         for range in &self.missing {
             let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
             if !shown.is_empty() {
-                lines.each(input, &shown, |part| missing_mark(part, window));
+                lines.each(input, &shown, |part| dots(part, missing, window));
             }
         }
         // The word at the caret is not finished while the DM types it.

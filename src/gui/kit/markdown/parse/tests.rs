@@ -597,10 +597,13 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     ));
     assert_eq!(shown(&blocks), ["Roll <+6> or <Gone>."]);
     let gone = look(&blocks, "Gone");
-    assert!(gone.missing && gone.underline.is_none() && !look(&blocks, "+6").missing);
+    assert_eq!(
+        (gone.dots, gone.underline),
+        (Some(colors().result.warning), None)
+    );
     let number = look(&blocks, "+6");
     assert_eq!((number.color, number.underline), (colors().text, None));
-    assert!(number.fill.is_some(), "a roll has its own look");
+    assert_eq!((number.dots, number.fill), (Some(colors().rule), None));
     assert_eq!(
         links(&blocks),
         [LinkTarget::Roll(roll), Missing("Gone".into())]
@@ -643,7 +646,10 @@ fn dice_roll_in_rules_and_not_in_notes() {
     let dice = look(&blocks, "8d6");
     let plain = look(&blocks, " Fire damage, or ");
     assert_eq!((dice.color, dice.underline), (plain.color, None));
-    assert_eq!((dice.fill, plain.fill), (Some(c.raised_hover), None));
+    assert_eq!(
+        (dice.dots, dice.fill, plain.dots),
+        (Some(c.rule), None, None)
+    );
     assert_ne!(dice.color, c.accent, "blue is for a link");
     let note = reader(words);
     assert!(links(&note).is_empty(), "a note keeps its words");

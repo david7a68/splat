@@ -428,7 +428,11 @@ pub(crate) struct Label {
     /// The words of links to notes that are not there.
     pub(super) missing: Vec<Range<usize>>,
     still: bool,
+    pub(super) dots: Dots,
 }
+
+/// The words with dots below them.
+pub(super) type Dots = Vec<(Range<usize>, gpui::Hsla)>;
 
 pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
 
@@ -467,6 +471,13 @@ pub(super) fn ground(layout: &gpui::TextLayout, (fills, grounds): &Fills, window
 }
 
 impl Label {
+    /// Dots below all its words: they roll.
+    pub(crate) fn rolls(mut self) -> Self {
+        let color = crate::gui::theme::colors().rule;
+        self.dots = vec![(0..self.words.len(), color)];
+        self
+    }
+
     pub(super) fn new(
         words: SharedString,
         text: StyledText,
@@ -482,6 +493,7 @@ impl Label {
             fills: Default::default(),
             missing: Vec::new(),
             still: false,
+            dots: Vec::new(),
         }
     }
 
@@ -700,7 +712,7 @@ impl Element for Label {
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
-        draw::missing_marks(self.text.layout(), &self.missing, window);
+        draw::dotted(self.text.layout(), &self.dots, window);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }

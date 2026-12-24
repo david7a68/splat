@@ -235,8 +235,7 @@ pub fn spell<'a>(
             Some((bonus, damage)) => (bonus, Some(damage.replace('\u{a0}', " "))),
             None => (roll.view.detail.as_str(), None),
         };
-        let words = |words: String| kit::text(Type::Small, c.text, words);
-        let part = |text: String| kit::roll_link::roll_label(words(text)).max_w_full();
+        let part = |words: String| kit::text(Type::Small, c.text, words).max_w_full();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
