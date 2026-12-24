@@ -653,8 +653,9 @@ impl Campaigns {
         let folder = content::read_folder(&module.path)?;
         // A name in the file can be the name of any registered package.
         let others = self.modules().iter().filter(|other| other.id != package);
-        let others = manifests(others.flat_map(|other| content::read_folder(&other.path)));
+        let (others, away) = manifests(read_modules(others));
         let entries = content::formats::Readable::new(folder.entries.iter().chain(&others));
+        let entries = entries.with_away(away);
         let take = entry.map_or(Take::All, Take::Also);
         document.take((Some(module.id), &module.name), take, &entries)
     }
@@ -671,15 +672,26 @@ pub fn builtin_manifest() -> Entry {
         .clone()
 }
 
-/// The manifests of these folders, and of the built-in package.
-fn manifests(folders: impl Iterator<Item = Arc<content::Folder>>) -> Vec<Entry> {
-    let manifests = folders.filter_map(|folder| {
-        let mut entries = folder.entries.iter();
-        entries.find(|entry| entry.kind == "package").cloned()
-    });
-    std::iter::once(builtin_manifest())
-        .chain(manifests)
-        .collect()
+type ReadModule<'a> = (&'a Module, Option<Arc<content::Folder>>);
+
+fn read_modules<'a>(
+    modules: impl Iterator<Item = &'a Module>,
+) -> impl Iterator<Item = ReadModule<'a>> {
+    modules.map(|module| (module, content::read_folder(&module.path).ok()))
+}
+
+/// The manifests of these packages and of the built-in package, and the registered names of the
+/// packages whose manifest Splat cannot read.
+fn manifests<'a>(packages: impl Iterator<Item = ReadModule<'a>>) -> (Vec<Entry>, Vec<&'a str>) {
+    let (mut manifests, mut away) = (vec![builtin_manifest()], Vec::new());
+    for (module, folder) in packages {
+        let mut entries = folder.iter().flat_map(|folder| &folder.entries);
+        match entries.find(|entry| entry.kind == "package" && entry.id == module.id) {
+            Some(manifest) => manifests.push(manifest.clone()),
+            None => away.push(module.name.as_str()),
+        }
+    }
+    (manifests, away)
 }
 
 pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destinations {
@@ -958,7 +970,7 @@ fn flag_packages(entry: &mut Entry, links: &content::formats::Readable, source: 
     for line in package_section_lines(source) {
         if let PackageLine::Item(item) = package_line(&line.value)
             && let Ok((_, name, "")) = package_task(item)
-            && links.resolve(name, |e| e.kind == "package").is_err()
+            && links.package(name).is_none()
         {
             let words = "Package name not found or ambiguous".into();
             entry
@@ -1214,7 +1226,8 @@ impl Catalogue {
         let mut document = CampaignDocument::from_folder(campaign, &own)?;
         let packages = modules.iter().map(|m| content::read_folder(&m.path));
         let mut folders: Vec<_> = packages.collect();
-        document.resolve_packages(folders.iter().flatten().cloned());
+        let read = folders.iter().map(|folder| folder.as_ref().ok().cloned());
+        document.resolve_packages(modules.iter().zip(read));
         folders.push(Ok(own));
         let catalogue = Self::from_folders(modules, Some(campaign), folders)?;
         Ok((document, catalogue))
@@ -1294,6 +1307,10 @@ impl Catalogue {
             result.campaign_files = Some(folder);
         }
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
+        let away = modules
+            .iter()
+            .filter(|m| !result.entries.contains_key(&m.id));
+        let readable = readable.with_away(away.map(|module| module.name.as_str()));
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
             let source = result.files.get(&entry.id);
             let source = source.map_or("", |(_, source)| source.as_ref());
@@ -2032,7 +2049,7 @@ impl CampaignDocument {
         let entry = Entry::parse(&self.path, text)?;
         let campaign = self.campaign.clone();
         let mut new = Self::from_entry(campaign, &entry, text.into(), Some(text.into()))?;
-        new.name_packages(|raw| links.resolve(raw, |entry| entry.kind == "package").ok());
+        new.name_packages(|raw| links.package(raw));
         Ok(new)
     }
 
@@ -2066,7 +2083,8 @@ impl CampaignDocument {
             (None, _) | (_, Some(Selection::All)) => false,
             (Some(Selection::All), _) => true,
             (Some(Selection::Selected { entries }), Some(Selection::Selected { entries: now })) => {
-                entries.iter().any(|entry| !now.contains(entry))
+                let now: BTreeSet<_> = now.iter().map(EntryRef::identity).collect();
+                entries.iter().any(|entry| !now.contains(&entry.identity()))
             }
             (Some(Selection::Selected { entries }), None) => !entries.is_empty(),
         };
@@ -2136,17 +2154,17 @@ impl CampaignDocument {
 
     pub fn load_with_modules(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let mut document = Self::load(campaign)?;
-        let folders = modules.iter().map(|m| content::read_folder(&m.path));
-        document.resolve_packages(folders.flatten());
+        document.resolve_packages(read_modules(modules.iter()));
         Ok(document)
     }
-    fn resolve_packages(&mut self, mut packages: impl Iterator<Item = Arc<content::Folder>>) {
+    fn resolve_packages<'a>(&mut self, mut packages: impl Iterator<Item = ReadModule<'a>>) {
         let mut known = None;
         self.name_packages(|raw| {
             let known = known.get_or_insert_with(|| {
-                content::formats::Readable::new(&manifests(packages.by_ref()))
+                let (manifests, away) = manifests(packages.by_ref());
+                content::formats::Readable::new(&manifests).with_away(away)
             });
-            known.resolve(raw, |_| true).ok()
+            known.package(raw)
         });
     }
 
@@ -3775,13 +3793,34 @@ mod tests {
             campaigns.register_module(module.clone()).unwrap();
         }
         campaigns.open_for_test(&campaign);
-        let act = campaigns
-            .choose_in_campaign(campaign.id, modules[1].id, None)
-            .unwrap();
         let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
-        assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        act.undo().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        for first in ["here", "broken", "away"] {
+            // The other package keeps its name while Splat cannot read it.
+            match first {
+                "broken" => fs::write(
+                    modules[0].path.join("Package.md"),
+                    "---\nsplat_id: [\n---\n",
+                ),
+                "away" => fs::rename(&modules[0].path, folders.path().join("away")),
+                _ => Ok(()),
+            }
+            .unwrap();
+            let act = campaigns
+                .choose_in_campaign(campaign.id, modules[1].id, None)
+                .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{first}");
+            act.undo().unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
+            // The Packages page.
+            let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
+            assert!(document.selections.is_empty(), "{first}");
+            let package = (Some(modules[1].id), "Guide");
+            let act = document
+                .take(package, Take::All, catalogue.links())
+                .unwrap();
+            assert_eq!(act.text, after, "{first}");
+            act.undo().unwrap();
+        }
     }
 
     #[test]

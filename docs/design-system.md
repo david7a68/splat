@@ -1907,17 +1907,18 @@ separately (`5 of 6 chosen · 1 required`).
 
 Each act writes `Campaign.md` at once, says what it did (`Using “Ash Wraith”.`) and has one Undo and Redo. It
 changes the task of its own package and no other word: every label, link and line that the DM wrote stays. When
-that task changed in the file since the page read it, the act or its Undo stops and says
-`The choice for “X” changed in Campaign.md.` When Splat reads other words in the task of a package than it last
-read or wrote, the history of that package ends. Two tasks for one package stop every act on it, with
-`Campaign.md has two tasks for “X”. Keep one.` A task without an ID counts for a package only when no other
-package has that name. Else the task stays, and the act adds a task with the ID. While a campaign note cannot be
-read, no act and no Undo takes an entry away, because the note can need it. Splat reads the folder again for this
-check.
+that task changed in the file since the page read it, the act or its Undo stops and says `The choice for “X”
+changed in Campaign.md.` When Splat reads other words in the task of a package than it last read or wrote, the
+history of that package ends. Two tasks for one package stop every act on it, with `Campaign.md has two tasks for
+“X”. Keep one.` A task without an ID counts for a package only when no other registered package has that name,
+also one that Splat cannot read now. Else the task stays, and the act adds a task with the ID. While a campaign
+note cannot be read, no act and no Undo takes an entry away, because the note can need it. Splat reads the folder
+again for this check.
 
 **Choices from an old draft.** An earlier version kept choices as a draft until a save. A message names their
 packages, with `Use them` and `Discard`. It says when the choice in the file changed since then, before
-`Use them` replaces it. The choice of a package that Splat cannot find now waits in the draft, and says so.
+`Use them` replaces it. When one of their tasks changed in the file since the page read it, `Use them` writes
+nothing and says so. The choice of a package that Splat cannot find now waits in the draft, and says so.
 
 The kinds above the entry list are the Library's, with their counts. The heading holds `Choose whole package` and
 `Clear whole package`. With a search or a kind, they act on the entries of the list and say how many

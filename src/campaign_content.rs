@@ -938,6 +938,27 @@ impl CampaignContent {
         }
     }
 
+    /// The tasks of all these packages have the words that the page shows. Each write reads the
+    /// file again, so this comes before the first one.
+    fn as_shown(&mut self, left: &[OldChoice]) -> Result<(), String> {
+        let now = self.read_again()?;
+        let shown = self.current()?;
+        let links = shown.catalogue.links();
+        let mut faults = Vec::new();
+        for old in left {
+            let package = (Some(old.id), old.name.as_str());
+            match (now.task(package, links), shown.file.task(package, links)) {
+                (Err(why), _) => faults.push(why),
+                (now, shown) if now != shown => faults.push(choice_changed(&old.name)),
+                _ => {}
+            }
+        }
+        match faults.is_empty() {
+            true => Ok(()),
+            false => Err(format!("{} Nothing was changed.", faults.join(" "))),
+        }
+    }
+
     /// Write the choices that Splat can write now. The others wait in the draft.
     pub fn use_old_draft(&mut self) {
         if let Some(why) = self.current().err() {
@@ -945,6 +966,11 @@ impl CampaignContent {
         }
         let Some(old) = self.old.take() else { return };
         let mut work = old.work;
+        if let Err(why) = self.as_shown(&old.left) {
+            self.acts.refuse(why);
+            self.refresh_pending = true;
+            return self.keep_old(work);
+        }
         for old in old.left {
             match self.write((Some(old.id), &old.name), &old.choose, None) {
                 Ok(write) => {

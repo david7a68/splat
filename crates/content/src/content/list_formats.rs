@@ -1811,7 +1811,7 @@ fn task_of(
     entries: &formats::Readable,
 ) -> Result<Option<PackageTask>, String> {
     let named = |label: &str| match id {
-        Some(_) => entries.resolve(label, |entry| entry.kind == "package").ok() == id,
+        Some(_) => entries.package(label) == id,
         None => label == name,
     };
     let mut tasks = package_tasks(text);

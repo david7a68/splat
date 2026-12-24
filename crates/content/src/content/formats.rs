@@ -608,6 +608,8 @@ pub struct Readable {
     by_key: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
+    /// The names of the registered packages that Splat cannot read now.
+    away: Vec<String>,
 }
 
 impl Readable {
@@ -663,7 +665,29 @@ impl Readable {
 
     /// The packages alone, to keep for later.
     pub fn packages(&self) -> Self {
-        Self::new(self.entries.iter().filter(|entry| entry.kind == "package"))
+        let packages = self.entries.iter().filter(|entry| entry.kind == "package");
+        Self {
+            away: self.away.clone(),
+            ..Self::new(packages)
+        }
+    }
+
+    pub fn with_away<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        self.away = names.into_iter().map(fold).collect();
+        self
+    }
+
+    /// The one package that a task without an ID can mean. A package that Splat cannot read now
+    /// still has its name.
+    pub fn package(&self, raw: &str) -> Option<Uuid> {
+        let mut name = raw;
+        while let Some(target) = Self::link_target(name) {
+            name = target;
+        }
+        if self.away.contains(&fold(name)) {
+            return None;
+        }
+        self.resolve(raw, |entry| entry.kind == "package").ok()
     }
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {

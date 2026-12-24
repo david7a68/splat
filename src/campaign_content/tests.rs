@@ -332,6 +332,45 @@ fn choices_from_an_old_draft_wait_for_the_dm() {
     read_files(&mut content, &active, &[]);
     let (words, _) = content.old_draft().unwrap();
     assert!(!words.contains("since then"), "{words}");
+
+    // A sync adds a link to the second package before the press. No package changes.
+    let first = before.lines().find(|line| line.starts_with("- [x] "));
+    let first = format!("{}\n", first.unwrap());
+    let both = format!(
+        "{first}- [x] Marches ^{}\n  - Only: [[Goblin]]\n",
+        marches.id
+    );
+    fs::write(&file, before.replace(&first, &both)).unwrap();
+    let mut content = loaded_page(&active, &modules);
+    let was = content.current().unwrap().file.selections.clone();
+    assert_eq!(
+        [was[0].package.id, was[1].package.id],
+        [Some(package), Some(marches.id)]
+    );
+    let whole = PackageSelection::all(Some("Marches".into()), marches.id);
+    let (mut drafts, _) = draft((was, vec![whole], BTreeMap::new()));
+    drafts.restart();
+    content.recover(&mut drafts);
+    assert!(content.old_draft().unwrap().1);
+    let mine = read().replace("[[Goblin]]", "[[Goblin]], [[My link]]");
+    fs::write(&file, &mine).unwrap();
+    content.use_old_draft();
+    content.recover(&mut drafts);
+    assert_eq!(read(), mine);
+    let why = format!("{} Nothing was changed.", choice_changed("Marches"));
+    assert_eq!(content.acts.refusal(), Some(why.as_str()));
+    read_files(&mut content, &active, &modules);
+    let (words, usable) = content.old_draft().unwrap();
+    assert!(
+        usable && words.contains("The choice for Marches changed"),
+        "{words}"
+    );
+    assert!(!drafts.is_empty());
+    // The DM knows now, and can still use both choices.
+    content.use_old_draft();
+    content.recover(&mut drafts);
+    assert!(!read().contains("My link") && !read().contains("[x] System"));
+    assert!(drafts.is_empty() && content.old_draft().is_none());
 }
 
 #[cfg(feature = "test-support")]
