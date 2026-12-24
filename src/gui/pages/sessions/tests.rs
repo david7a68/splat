@@ -1037,6 +1037,9 @@ fn notebook_navigation() {
         let picker = crate::gui::kit::probe::layout::menu_bounds().expect("session choices");
         let split = shell.expect_unclipped("Resize sessions column");
         assert!(picker.right() <= split.center().x - S - SCROLL_BAR_WIDTH);
+        // The search and the ends of the rows stay inside the frame.
+        let search = shell.expect_unclipped("Find a session to compare");
+        assert!(search.right() < picker.right(), "{search:?} in {picker:?}");
     }
     for width in [960., 1440., 1920., 2560.] {
         let mut shell = Shell::sized("notebook-navigation", Seed::Campaign, width, 1080.);

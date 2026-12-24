@@ -2059,6 +2059,9 @@ fn a_value_changes_where_it_stands() {
             party.reader.member_name(id).to_owned()
         });
         let removed = |shell: &mut Shell| values(shell, "hp", "removedHitPoints");
+        let mut left = |words: &str| shell.text_bounds(|shown| shown == words).unwrap();
+        let (spent, skill) = (left("1 spent, limit unknown"), left("Acrobatics"));
+        assert!(spent.right() < skill.left() || spent.left() > skill.right());
         shell.capture(&step("01-sheet"));
         shell.click("Change HP");
         shell.capture(&step("02-hp"));

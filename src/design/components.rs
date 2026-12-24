@@ -106,6 +106,14 @@ pub fn signed(value: i64) -> String {
     }
 }
 
+/// A value, with a true minus sign: `3`, `−1`.
+pub fn whole(value: i64) -> String {
+    match value < 0 {
+        true => signed(value),
+        false => value.to_string(),
+    }
+}
+
 /// `2,310`
 pub fn grouped_number(n: usize) -> String {
     let digits = n.to_string();

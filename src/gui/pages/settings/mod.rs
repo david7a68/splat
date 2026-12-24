@@ -143,7 +143,6 @@ pub(crate) fn render_account(
         Reveal::CampaignResults,
         kit::v_flex()
             .w_full()
-            .pl(S)
             .when(!results.is_empty(), |line| line.pt(S))
             .children(results)
             .into_any_element(),
@@ -239,7 +238,6 @@ fn this_computer(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> 
     let words = reload_words(root);
     let status = kit::help(words.clone()).id("settings-reload-status");
     kit::v_flex()
-        .pl(S)
         .pt(L)
         .gap(S)
         .child(kit::group_heading("Text and display", 0, true))
@@ -253,7 +251,6 @@ fn this_computer(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> 
 
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::v_flex()
-        .pl(S)
         .pt(L)
         .gap(XS)
         .child(kit::group_heading("About Splat", 0, true))

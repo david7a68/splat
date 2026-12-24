@@ -3,9 +3,7 @@ use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{
-    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors,
-};
+use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -728,9 +726,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             let reason = super::menu::blocked_reason(reason);
             return open_from(column, &id, true, reason, window, cx);
         }
-        let width = self.choices_width.map_or(MIN_WIDTH, |width| {
-            width.min(window.viewport_size().width - S * 4.)
-        });
+        let width = self.choices_width.unwrap_or(MIN_WIDTH);
         choices.popup = true;
         let choices = Rc::new(choices);
         let hosted = Hosted { choices, state };
@@ -749,12 +745,11 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let line = unusable.or_else(|| empty.then(|| crate::design::no_matches("choices").into()));
         let line = line.map(super::menu::blocked_reason);
         let content = v_flex()
-            .min_w(width)
             .child(div().flex_none().py(XS).child(field))
             .children(line)
             .children(list);
-        // The list gives way inside the frame, so that the search stays in view.
-        let fit = move |tallest: Pixels| content.max_h(tallest - XS * 2. - HAIRLINE_WIDTH * 2.);
+        // The list gives way inside the frame, so that the search and the ends of the rows stay in view.
+        let fit = move |widest: Pixels, tallest| content.min_w(width.min(widest)).max_h(tallest);
         super::menu::open_fitting(column, &id, true, fit, window, cx)
     }
 }

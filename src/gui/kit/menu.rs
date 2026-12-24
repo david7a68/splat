@@ -434,15 +434,15 @@ pub(super) fn open_from(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    open_fitting(container, id, match_width, |_| content, window, cx)
+    open_fitting(container, id, match_width, |_, _| content, window, cx)
 }
 
-/// `content` gets the height that the layer can use.
+/// `content` gets the widest and the tallest that it can be inside the frame.
 pub(super) fn open_fitting<E: IntoElement>(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    content: impl FnOnce(gpui::Pixels) -> E + 'static,
+    content: impl FnOnce(gpui::Pixels, gpui::Pixels) -> E + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -471,6 +471,7 @@ pub(super) fn open_fitting<E: IntoElement>(
         let body = div().p(XS).when(menu, |body| {
             body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
         });
+        let edges = (XS + HAIRLINE_WIDTH) * 2.;
         let frame = raised()
             .id((layer.clone(), "layer"))
             .relative()
@@ -481,7 +482,7 @@ pub(super) fn open_fitting<E: IntoElement>(
             .occlude()
             .role(gpui::Role::Menu)
             .child(asks.0)
-            .child(body.child(content(tallest)))
+            .child(body.child(content(widest - edges, tallest - edges)))
             .child(asks.1)
             .when(bar, |frame| {
                 let bar = div()
@@ -989,7 +990,13 @@ impl RenderOnce for MenuButton {
             .heading
             .map(|words| super::secondary_text(words).px(S).py(XS));
         let menu = match self.field {
-            Some(field) => v_flex().w_full().child(field.trailing(trigger)),
+            Some(field) => {
+                // The glyph stands where a dropdown has it.
+                let glyph = super::measure::icon_width(window, Type::Heading, icons::DOWN);
+                let side = (super::IconButton::SIZE - glyph) / 2.;
+                let trigger = gpui::div().flex_none().mr(-side).child(trigger);
+                v_flex().w_full().child(field.trailing(trigger))
+            }
             None => v_flex().child(trigger),
         };
         if !open {

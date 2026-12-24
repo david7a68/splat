@@ -1246,6 +1246,18 @@ impl Shell {
         bounds
     }
 
+    /// The icon of a button at the text edge starts where the button starts.
+    #[track_caller]
+    pub(crate) fn expect_flush(&mut self, button: &str, words: &str) {
+        let button = self.expect_unclipped(button).left();
+        let words = self.expect_unclipped(&format!("label:{words}")).left();
+        let icon = crate::gui::theme::ICON_SLOT;
+        assert!(
+            (words - button - icon).abs() <= px(1.),
+            "{button:?} {words:?}"
+        );
+    }
+
     /// Tab from a field until a list has the keyboard: the ring of its active row, whole in view.
     #[track_caller]
     pub(crate) fn tab_to_active_row(&mut self, from: &str) -> Bounds<Pixels> {

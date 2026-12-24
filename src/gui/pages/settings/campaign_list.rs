@@ -60,7 +60,6 @@ pub(super) fn list(
     let lock = campaigns.lock(blocked);
     let mut column = kit::v_flex()
         .w_full()
-        .pl(S)
         .child(kit::group_heading("Campaigns", all.len(), true))
         .children(blocked.map(kit::secondary_text));
     for (campaign, label) in &all {

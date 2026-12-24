@@ -4,7 +4,7 @@ use super::{
     ChangeLookup, Definition, Rules, Start, State, Trackers, checked_op, depends_on, ids, label,
     ledger, place_name, removal, touched_later, with_dependents,
 };
-use crate::design::{Acts, count, signed};
+use crate::design::{Acts, count, signed, whole};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef, Op};
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
@@ -123,6 +123,7 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
             let value = state.value(rules, &tracker.key, line);
             if let Some(min) = def.min.filter(|min| value < *min) {
                 let name = place_name(rules, &tracker.key, line);
+                let (value, min) = (whole(value), whole(min));
                 let words = format!("{name} is {value}, below its min of {min}.");
                 out.push((Some(tracker.note), words));
             }
@@ -139,9 +140,10 @@ pub fn in_play(rules: &Rules, note: Uuid) -> bool {
 
 pub fn start_words(def: &Definition) -> String {
     if let Start::Value(value) = &def.start {
-        return format!("Start: {value}");
+        return format!("Start: {}", whole(*value));
     }
-    let start = |line: Option<&str>| format!("{} {}", line.unwrap_or_default(), def.start(line));
+    let start =
+        |line: Option<&str>| format!("{} {}", line.unwrap_or_default(), whole(def.start(line)));
     let each: Vec<_> = def.instances().into_iter().map(start).collect();
     format!("Start: {}", each.join(", "))
 }

@@ -246,11 +246,15 @@ pub(super) fn list(
                 opens
             });
         });
-        let button = kit::Button::quiet(list.id(part), format!("{act}…"))
+        let mut button = kit::Button::quiet(list.id(part), format!("{act}…"))
             .icon(icon)
             .density(Density::Read)
             .selected(mode == opens)
             .name(format!("{act} for {name}"));
+        // While its form is open it has a fill, which needs its padding.
+        if mode != opens {
+            button = button.flush();
+        }
         actions = actions.child(button.on_click(press));
     }
     let title = kit::text::group_label("Loot", lines.len());

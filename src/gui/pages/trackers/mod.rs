@@ -1022,7 +1022,7 @@ impl View<'_> {
                 XS + kit::measure::width(window, Type::Small, goal)
             });
             kit::measure::digit_width(window, Type::Numeral) * digits as f32
-                + kit::measure::width(window, Type::Numeral, "-")
+                + kit::measure::width(window, Type::Numeral, "\u{2212}")
                 + suffix
                 + kit::measure::icon_width(window, Type::Body, icons::EDIT)
                 + XS
@@ -1041,9 +1041,10 @@ impl View<'_> {
             return number_slot(window, field, width, self.focus_field).into_any_element();
         }
         let c = colors();
+        let shown = crate::design::whole(number);
         let description = goal
             .as_ref()
-            .map_or_else(|| number.to_string(), |goal| format!("{number} {goal}"));
+            .map_or_else(|| shown.clone(), |goal| format!("{shown} {goal}"));
         let button = kit::h_flex()
             .id(id.clone())
             .flex_none()
@@ -1058,7 +1059,7 @@ impl View<'_> {
             .hover(|button| button.bg(c.hover))
             .aria_description(description.clone())
             .tooltip(kit::tooltip::tip(format!("{name} · {description}").into()))
-            .child(kit::text(Type::Numeral, c.text, number.to_string()))
+            .child(kit::text(Type::Numeral, c.text, shown))
             .children(goal.map(|goal| kit::secondary_text(goal).pl(XS)))
             .child(kit::icon(icons::EDIT, Type::Body, c.muted).ml(XS))
             .on_click(kit::clicked(cx, move |root| {

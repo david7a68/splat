@@ -1,4 +1,4 @@
-use super::{Button, MenuButton, MenuItem, Picker, TextField, menu, picker};
+use super::{Button, IconButton, MenuButton, MenuItem, Picker, TextField, menu, picker};
 use crate::gui::{SplatRoot, icons, theme::Density};
 use crate::lookup::ContentIndex;
 use crate::world::{self, WorldType};
@@ -125,7 +125,7 @@ pub fn menu_for(
             .into_any_element();
     }
     let trigger = match &action {
-        Action::Field(_) => Button::quiet((id, 0u32), "").icon(icons::DOWN),
+        Action::Field(_) => IconButton::new((id, 0u32), icons::DOWN, label),
         Action::Change(words, _) => {
             Button::value((id, 0u32), words.clone()).icon_after(icons::DOWN)
         }

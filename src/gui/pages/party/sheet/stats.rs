@@ -335,8 +335,10 @@ impl Stats<'_> {
             true => casts_from_slots(record).then(|| line(SLOTS, "not read from the sheet")),
             false => Some(values(SLOTS, slots)),
         };
-        let left =
-            |name: &str, left: AnyElement| kit::h_flex().gap(XS).child(label(name)).child(left);
+        // A long value goes below its name: the skills stand beside this column.
+        let left = |name: &str, left: AnyElement| {
+            kit::wrapping_row().gap_x(XS).child(label(name)).child(left)
+        };
         let dice = hit_dice(record).map(|(now, level)| {
             left(
                 "Hit Dice",

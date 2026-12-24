@@ -653,8 +653,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   Use `picker::Detail::Suffix` for a folder or number that belongs to the name. Keep it after the name even
   when the name is cut. When the row also has facts, `Detail::PathThen` puts the folder before them and keeps the end
   of a long folder in view. Use `PickerRow::title` for the full words in search and the accessible name.
-- `choices_width(width)` gives a wider list with the detail below the name. `wide_rows(width)` gives each object
-  one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
+- `choices_width(width)` gives a wider list with the detail below the name. The list is never wider than its pane.
+  `wide_rows(width)` gives each object one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
   would move them while the search changes.
 - **World type** lists the built-in types. `Another type` searches the campaign's own types and takes a
@@ -4847,7 +4847,7 @@ apply](#how-settings-apply) for saving.
   closes; offer `Try again` and warn before closing.
 - **Saved keys** lists the keys of other services with `Remove key`. Never show a key.
 - **Transcript and summary instructions** holds one text for each pass. `Use Splat’s own instructions` puts back
-  the default, with Undo.
+  the default, with Undo. It is open at first where it has its own column, and closed under the services.
 - When the settings file changed outside Splat, a clean form follows it. Under unsaved changes offer
   `Compare changes`, `Keep mine` and `Use the file’s words`. For a file that cannot be read offer
   `Read it again` and `Replace it with these settings`, and for a file that is gone `Make it again`. Keep the

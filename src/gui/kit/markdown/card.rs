@@ -101,6 +101,8 @@ pub(crate) fn card(
         #[cfg(test)]
         let line = kit::shown_text(line, &text);
         let label = StyledText::new(text);
+        #[cfg(test)]
+        let line = kit::drawn_text(line, &label);
         hits.0.push((label.layout().clone(), map));
         column = column.child(line.child(label));
         if last {
