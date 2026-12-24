@@ -170,6 +170,45 @@ impl Snapshot {
     }
 }
 
+/// The links that say the old name of an encounter after it got a new one: `None` when they still
+/// lead to it. The list and the editor both ask here.
+pub(super) fn old_links(
+    campaign: Uuid,
+    snapshot: &Snapshot,
+    (id, path): (Uuid, &str),
+    old: &str,
+    new: &str,
+) -> Option<Result<String, String>> {
+    let stem = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.trim_end_matches(".md").to_owned()
+    };
+    let old = old.trim();
+    if old.is_empty() || links::same_name(old, new.trim()) || links::same_name(old, &stem(path)) {
+        return None;
+    }
+    let mut others = snapshot.catalogue.entries.values().filter(|other| {
+        let entry = &other.entry;
+        other.private && other.owner == campaign && entry.id != id
+    });
+    let taken = others.any(|other| {
+        let entry = &other.entry;
+        links::same_name(entry.name.trim(), old) || links::same_name(&stem(&entry.path), old)
+    });
+    let kept = |why: &str| {
+        Err(format!(
+            "A session plan links “{old}” by its name. {why} Write the path of the file in that link."
+        ))
+    };
+    Some(if taken {
+        kept("More than one note has this name.")
+    } else if path.contains(['#', '|', '[', ']']) {
+        kept("A link cannot lead to a file with # | [ ] in its path.")
+    } else {
+        Ok(path.trim_end_matches(".md").to_owned())
+    })
+}
+
 impl Encounters {
     /// Read the campaign again before a write. Nothing changes when the files are as shown.
     pub(super) fn read_now(&mut self) -> Result<(Campaign, Arc<Catalogue>), String> {
@@ -231,7 +270,20 @@ impl Encounters {
         if draft.fault(snapshot).is_some() {
             return Err(None);
         }
+        let was = draft.baseline.is_some().then(|| draft.saved_form());
+        let was = was.map(|form| form.name.clone());
         draft.save(&campaign, snapshot)?;
+        if let Some(was) = was
+            && let Some(links) = old_links(
+                campaign.id,
+                snapshot,
+                (draft.id, &draft.path),
+                &was,
+                draft.title(),
+            )
+        {
+            self.asks.push(Ask::EncounterRenamed(was, links));
+        }
         // Save fixed the file print. Move rolls with a group leaving this editor.
         let own = draft.id;
         draft.groups.retain_mut(|group| {

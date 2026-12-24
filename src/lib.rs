@@ -43,7 +43,9 @@ use splat_encounters_ui::{
 };
 use splat_library_page::library;
 use splat_party::party;
-use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
+use splat_sessions_ui::{
+    credentials, processing, sessions, sessions::NewName, sessions::page::PlanAct, timeline,
+};
 use unsaved::SettingsForm;
 #[cfg(test)]
 use {
@@ -1074,6 +1076,16 @@ impl Splat {
                 }
             }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
+            Ask::EncounterRenamed(old, file) => {
+                let moved = match file {
+                    Ok(path) => self.sessions.move_links(&old, NewName::File(&path)),
+                    Err(why) if self.sessions.plans_name(&old) => Err(why),
+                    Err(_) => Ok(()),
+                };
+                if let Err(why) = moved {
+                    self.encounters.acts.refuse(why);
+                }
+            }
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);
                 if self.campaigns.active_id() == Some(campaign.id) {

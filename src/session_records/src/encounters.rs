@@ -289,6 +289,11 @@ impl PlannedIn {
         true
     }
 
+    /// Whether a plan has a link that says this name.
+    pub fn says(&self, name: &str) -> bool {
+        self.by_name.contains_key(&bare_path(name))
+    }
+
     pub fn keep_only(&mut self, keep: impl Fn(&Uuid) -> bool) -> bool {
         let gone: Vec<Uuid> = self.notes.keys().filter(|id| !keep(id)).copied().collect();
         gone.iter().for_each(|note| self.take_out(*note));

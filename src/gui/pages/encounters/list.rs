@@ -5,7 +5,9 @@ use super::*;
 use crate::EncounterSection as Section;
 use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::{RowIds as _, WithTooltip as _};
+use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};
+use crate::sessions::page::AddFile;
 use gpui::px;
 use splat_content_ui::content_actions::content_issue_count;
 use splat_encounters_ui::encounters::{
@@ -315,14 +317,14 @@ fn run(root: &mut SplatRoot, action: ListAction) {
             return;
         }
         ListAction::Plan(plan) => {
-            let sessions = &mut root.app.sessions;
-            let done = sessions.plan_encounter(
-                plan.session,
-                plan.encounter,
-                &plan.name,
-                plan.link.clone(),
-            );
-            if let Err(why) = done {
+            let done = with_plan(root, |sessions, _, _, known| {
+                let file = AddFile {
+                    id: plan.encounter,
+                    path: plan.path.as_str().into(),
+                };
+                sessions.plan_encounter(plan.session, &file, &plan.name, known)
+            });
+            if let Some(Err(why)) = done {
                 root.app.encounters.acts.refuse(why);
             }
             return;
@@ -360,7 +362,9 @@ fn answer(root: &mut SplatRoot) {
             let Some(active) = root.app.campaigns.active_campaign() else {
                 return;
             };
-            if let Err(why) = root.app.encounters.rename_note(&note, &words, &active) {
+            let planned = root.app.sessions.plans_name(&note.name);
+            let named = (root.app.encounters).rename_note(&note, &words, planned, &active);
+            if let Err(why) = named {
                 root.pages.encounters.list.asked = Some(Asked::Rename {
                     note,
                     words,
@@ -412,7 +416,7 @@ fn question(
             kit::Dialog::new("encounter-rename", format!("Rename “{}”", note.name))
                 .child(kit::field("New name", None, None, field))
                 .child(kit::secondary_text(
-                    "The file keeps its name, so links still work.",
+                    "The file keeps its path. Links in session notes still lead to it.",
                 ))
                 .children(wrong)
                 .action(cancel)
@@ -468,6 +472,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    let next = root.app.sessions.next_sessions(&root.app.timeline);
     let sessions = &root.app.sessions;
     let (links, planned) = (|| sessions.links(), sessions.planned());
     let timeline = &root.app.timeline;
@@ -475,7 +480,7 @@ pub(super) fn render(
         events: timeline,
         sessions: &links,
         planned,
-        next: &sessions.next_sessions(timeline),
+        next: &next,
         revision: Some((
             timeline.revision(),
             sessions.notes_revision(),
@@ -894,7 +899,11 @@ pub(super) fn menu(
         .iter()
         .filter(|item| !shown.contains(&&*item.words));
     let items = items.enumerate().map(|(at, item)| {
-        let menu = kit::MenuItem::new(item.words.clone())
+        let id = match &item.action {
+            ListAction::Plan(plan) => format!("plan-in-{}", plan.session).into(),
+            _ => item.words.clone(),
+        };
+        let menu = kit::MenuItem::keyed(id, item.words.clone())
             .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()));
         let menu = match item.key {

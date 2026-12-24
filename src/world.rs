@@ -28,7 +28,7 @@ pub use passage::Passage;
 pub mod properties;
 #[path = "world/reader.rs"]
 pub mod reader;
-pub use crate::link_rename::rename_links_with;
+pub use crate::link_rename::{relink, rename_links_with};
 pub use reader::*;
 #[path = "world/related.rs"]
 pub mod related;
