@@ -504,8 +504,11 @@ impl Entry {
         self.fields.field("splat_reference").as_mapping()
     }
     pub fn category(&self) -> &str {
+        // A feat, a species, a background and a class feature are rules with a category.
+        let rule = || self.fields.get("splat_rule")?.get("category");
         self.reference_metadata()
             .and_then(|m| m.get("category"))
+            .or_else(rule)
             .and_then(Value::as_str)
             .unwrap_or(&self.kind)
     }

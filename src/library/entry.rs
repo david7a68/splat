@@ -114,7 +114,7 @@ fn gap_place(text: &str, gap: &str) -> Option<usize> {
         }
         let (label, value) = line.strip_prefix('|')?.split_once('|')?;
         let mut names = [gap, short].into_iter();
-        let named = names.any(|name| label.trim().eq_ignore_ascii_case(name));
+        let named = names.any(|name| content::layout::same_label(label, name));
         named.then_some(label.len() + 2 + usize::from(value.starts_with(' ')))
     };
     let mut start = 0;
@@ -1135,7 +1135,7 @@ impl Library {
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
-        let usual = kind.map_or("", |entry| kind_folder(&entry.kind));
+        let usual = kind.map_or("", copy_folder);
         let path = Path::new(first.path());
         let file = path.strip_prefix(usual).unwrap_or(path).display();
         let (object, words) = match repair.copies.len() {
@@ -1338,7 +1338,8 @@ impl Library {
         let (name, id) = (note.name().to_owned(), campaign.id);
         let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
-        match self.found().and_then(|found| found.beside(at)) {
+        let reads = |at| self.note(at).is_some_and(|note| !note.has_own_page());
+        match self.found().and_then(|found| found.beside(at, reads)) {
             Some(next) => {
                 self.form = Form::Closed;
                 self.wanted = None;

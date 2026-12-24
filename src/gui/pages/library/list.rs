@@ -480,7 +480,8 @@ pub(super) fn entries_column(
     }
     let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
     let columns = Columns::new(&root.app.library, gutters, width, window);
-    let count = root.app.library.found().map_or(0, |found| found.len());
+    let found = root.app.library.found();
+    let (count, entries) = found.map_or((0, 0), |found| (found.len(), found.entries()));
     let reveal = root.app.library.take_reveal();
     let keys = entry_keys(root, count, reveal.as_ref());
     let to_list = std::mem::take(&mut root.pages.library.to_list);
@@ -506,7 +507,7 @@ pub(super) fn entries_column(
     let mut heading = kit::flex_row().flex_1().min_w_0().items_center().gap(S);
     let mut foot = None;
     if compact {
-        heading = heading.children(section_menu(root, counted.map(|_| count), cx));
+        heading = heading.children(section_menu(root, counted.map(|_| entries), cx));
         foot = match searching {
             true => Some(kit::searching().into_any_element()),
             false => more.map(IntoElement::into_any_element),
@@ -514,10 +515,10 @@ pub(super) fn entries_column(
     } else if searching {
         heading = heading.child(kit::searching());
     } else {
-        let title = title.map(|title| kit::text::group_label(title, count).flex_none());
+        let title = title.map(|title| kit::text::group_label(title, entries).flex_none());
         heading = heading.children(title).children(more);
     }
-    let heading = if let Some((facts, entries)) = facts {
+    let heading = if let Some((facts, what)) = facts {
         let help = "Counts include all entries in the selected sources.";
         let bar = kit::FilterBar::new(
             "library-filter",
@@ -529,7 +530,7 @@ pub(super) fn entries_column(
         let bar = bar
             .counts_help(help)
             .facts(facts)
-            .entries(entries)
+            .entries(what)
             .on_change(kit::on_edit(cx, |root, filter: &Filter| {
                 root.app.library.set_filter(filter.clone());
             }));
@@ -675,14 +676,14 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
         move |root: &mut SplatRoot, row, window, cx| {
-            let library = &mut root.app.library;
+            let library = &root.app.library;
             // The row that the DM saw, also when another answer came after it.
             let pressed = shown.0.as_ref().and_then(|rows| rows.id(row));
             let note = pressed.and_then(|id| library.rows()?.note_of(&id));
             let Some(at) = note else {
                 return false;
             };
-            let taken = library.press(at);
+            let taken = root.app.press_library_entry(at);
             find_after_open(root, window);
             cx.notify();
             taken

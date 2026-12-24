@@ -41,19 +41,6 @@ enum Fight {
     Draft(Uuid),
 }
 
-/// Another file has the id of the entry: in the list, or in Lookup, which reads the files at other
-/// times.
-fn shares_id(root: &SplatRoot, at: usize) -> bool {
-    let library = &root.app.library;
-    let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
-    let in_lookup = library.note_file(at).zip(root.app.lookup.index());
-    twins.is_some_and(|twins| !twins.is_empty())
-        || in_lookup.is_some_and(|(own, index)| {
-            let mut files = index.files_with_id(own.id).iter();
-            files.any(|&file| index.entry_file(file).as_ref() != Some(&own))
-        })
-}
-
 /// What the creature can join, the words of the act, and why it waits.
 fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
     let app = &root.app;
@@ -62,7 +49,10 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     let loaded = library.loaded.as_ref()?;
     let note = &loaded.notes[at];
     let entry = note.entry.as_ref()?;
-    if entry.kind != "creature" || !loaded.in_scope(at, Scope::Uses) || shares_id(root, at) {
+    if entry.kind != "creature"
+        || !loaded.in_scope(at, Scope::Uses)
+        || root.app.shares_library_id(at)
+    {
         return None;
     }
     let index = app.lookup.index()?;
@@ -123,9 +113,13 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         return Vec::new();
     };
     let held = library.page_locked();
-    let one_file = shares_id(root, at).then_some(OPEN_NEEDS_ONE_FILE);
+    let one_file = root
+        .app
+        .shares_library_id(at)
+        .then_some(OPEN_NEEDS_ONE_FILE);
     let mut offers = Vec::new();
-    if note.owner.editable() && note.fault.is_none() {
+    let paged = note.has_own_page() && one_file.is_none();
+    if note.owner.editable() && note.fault.is_none() && !(paged && library.selected() != Some(at)) {
         let held = held.filter(|_| library.selected() != Some(at));
         offers.push(Offer::new(Act::Edit, "Edit Markdown", held));
     }
@@ -151,7 +145,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     let campaign = matches!(note.owner, Owner::Campaign(_));
     if campaign && kind == "world" {
         offers.push(Offer::new(Act::World, "Open in World", one_file.or(held)));
-    } else if campaign && kind == "encounter" {
+    } else if note.has_own_page() {
         let open = Offer::new(Act::Encounters, "Open in Encounters", one_file.or(held));
         offers.push(open);
     }

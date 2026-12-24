@@ -232,6 +232,7 @@ pub(super) fn draw(
                 out.push(kit::v_flex().pb(S).children(rows));
             }
             Part::Heading(title) => {
+                out.break_here(true);
                 super::combat::section(out, title);
                 out.section_heading(title.clone(), at_top && out.items.len() == start);
             }

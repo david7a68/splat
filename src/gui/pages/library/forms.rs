@@ -4,7 +4,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{
     self, Form, Library, NewEntry, Owner, OwnerKey, PackageFocus,
-    presentation::{NEW_KINDS, PACKAGE_MEANS, kind_help},
+    presentation::{NEW_KINDS, PACKAGE_MEANS, RARE_KINDS, kind_help},
 };
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -135,6 +135,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .on_enter(kit::on_act(cx, create));
     let help = kind_help(&form.kind).map(SharedString::new_static);
     let kind = kit::Dropdown::keyed("library-new-kind", "Kind of entry", kinds, Some(form.kind))
+        .group_at(RARE_KINDS)
         .on_select(kit::on_edit(cx, move |root, kind: &String| {
             edit(root, &|form| form.set_kind(kind))
         }));

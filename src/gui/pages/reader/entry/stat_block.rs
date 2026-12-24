@@ -110,6 +110,9 @@ pub(super) fn draw_prose(out: &mut Out<'_>, prose: &Prose, spells: &mut Spells) 
     let resolved = Arc::clone(&spells.resolved);
     let combat = out.view.combat.is_some();
     for step in &prose.0 {
+        if matches!(step, Step::Action(..) | Step::Paragraph(_)) {
+            out.break_here(false);
+        }
         match step {
             Step::Action(paragraph, step) => action(out, paragraph, step),
             Step::Paragraph(prose) => {

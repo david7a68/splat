@@ -931,10 +931,41 @@ impl Splat {
         self.library.keep_enter(self.around_library())
     }
 
+    /// Another file has the id of the entry: in the Library, or in Lookup, which reads the files at
+    /// other times.
+    pub(crate) fn shares_library_id(&self, at: usize) -> bool {
+        let library = &self.library;
+        let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
+        let in_lookup = library.note_file(at).zip(self.lookup.index());
+        twins.is_some_and(|twins| !twins.is_empty())
+            || in_lookup.is_some_and(|(own, index)| {
+                let mut files = index.files_with_id(own.id).iter();
+                files.any(|&file| index.entry_file(file).as_ref() != Some(&own))
+            })
+    }
+
+    /// A press on a row of the Library. A note with a page of its own opens there. It opens in the
+    /// Library beside a draft, while another file has its id, and when its page does not have it.
+    pub(crate) fn press_library_entry(&mut self, at: usize) -> bool {
+        let library = &self.library;
+        let note = library.loaded.as_ref().map(|loaded| &loaded.notes[at]);
+        let paged = note
+            .filter(|note| note.has_own_page() && !library.dirty() && !self.shares_library_id(at));
+        let entry = paged.and_then(|note| note.entry.as_ref());
+        match entry.map(|entry| (entry.id, entry.kind == "world")) {
+            Some((id, true)) => self.show_in_world(id),
+            Some((id, false)) if self.edit_encounter(id, None).is_ok() => {}
+            _ => return self.library.press(at),
+        }
+        true
+    }
+
     /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
-        self.library.follow_enter(self.around_library());
+        if let Some(at) = self.library.follow_enter(self.around_library()) {
+            self.library.entered = self.press_library_entry(at);
+        }
         if let Some(link) = ctx.take(requests::PRESSED_LINK) {
             let _ = self.answer(link, ctx);
         }

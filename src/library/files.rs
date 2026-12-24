@@ -39,12 +39,19 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
     let id = crate::hermetic::new_uuid().to_string();
     fields.insert("splat_schema".into(), 2.into());
     fields.insert("splat_id".into(), id.into());
-    fields.insert("splat_kind".into(), kind.into());
+    let option = Section::for_kind(kind) == Section::Characters;
+    let saved = if option { "rule" } else { kind };
+    fields.insert("splat_kind".into(), saved.into());
     fields.insert("splat_name".into(), name.into());
     match (namespace, kind) {
         (Some(namespace), _) => drop(fields.insert("splat_namespace".into(), namespace.into())),
         (None, "world") => drop(fields.insert("splat_type".into(), "other".into())),
         (None, "campaign") => {}
+        (None, _) if option => {
+            let category = [("category".into(), kind.into())];
+            let rule = serde_yaml_ng::Mapping::from_iter(category);
+            fields.insert("splat_rule".into(), rule.into());
+        }
         (None, _) => {
             let empty = serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new());
             fields.insert(format!("splat_{kind}").into(), empty);
@@ -77,6 +84,14 @@ splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {v
         "campaign" => "## Packages\n\n## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n",
         "effect" => "Describe what changes and when it ends.\n",
         "rule" => "Describe when and how this rule applies.\n",
+        "feat" => "Prerequisite: none\n\nDescribe what the character gets.\n",
+        "species" => {
+            "Creature Type: Humanoid\\\nSize: Medium\\\nSpeed: 30 feet\n\nDescribe the traits.\n"
+        }
+        "background" => {
+            "Ability Scores: \\\nFeat: \\\nSkill Proficiencies: \\\nTool Proficiency: \\\nEquipment: \n"
+        }
+        "class_feature" => "Class and level: \n\nDescribe what the character gets.\n",
         "rule_group" => "## Rules\n\nDescribe the rules this group enables.\n",
         _ => "",
     };
@@ -92,6 +107,13 @@ pub fn kind_folder(kind: &str) -> &'static str {
         Section::Items => "Items",
         Section::Rules if kind == "effect" => "Effects",
         Section::Rules | Section::Glossary => "Rules",
+        Section::Characters => match kind {
+            "feat" => "Feats",
+            "species" => "Species",
+            "background" => "Backgrounds",
+            "class_feature" => "Class features",
+            _ => "",
+        },
         _ => "",
     }
 }

@@ -442,6 +442,42 @@ fn library_browse_layout() {
     );
 }
 
+/// A long creature fills the columns of its pane before it asks for a scroll.
+#[test]
+fn library_creature_layout() {
+    const PARTS: [&str; 10] = [
+        "Amphibious",
+        "Eldritch Restoration",
+        "Legendary Resistance",
+        "Mucus Cloud",
+        "Probing Telepathy",
+        "Multiattack",
+        "Consume Memories",
+        "Dominate Mind",
+        "Lash",
+        "Psychic Drain",
+    ];
+    let views = crate::gui::harness::layouts("library-creature-layout", Seed::Campaign, |shell| {
+        library(shell);
+        search(shell, "Aboleth");
+        shell.expect_library_entry("Aboleth");
+        shell.capture_step("library-creature-layout");
+        let foot = shell.size().height;
+        let texts = shell.texts();
+        let whole = |part: &&&str| {
+            let mut texts = texts.iter();
+            texts.any(|(words, at)| words.starts_with(**part) && at.bottom() < foot)
+        };
+        PARTS.iter().filter(whole).count()
+    });
+    assert!(
+        views.minimum <= views.compact
+            && views.compact * 2 < views.desktop
+            && [views.tall, views.full_4k] == [PARTS.len(); 2],
+        "a larger window shows more parts of the creature: {views:?}"
+    );
+}
+
 #[test]
 fn library_spell_layout() {
     use crate::gui::theme::{READER_MEASURE, XL};
@@ -1231,24 +1267,41 @@ fn library_scope() {
     shell.click("id:library-show-hidden");
     assert!(shown_as(&mut shell).0 > 0);
     scope(&mut shell, "Everything on this computer");
-    search(&mut shell, crate::fixtures::RUN);
-    open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
-    let encounter = shell
-        .read_app(|app| app.library.open_file())
-        .expect("the encounter's file");
+    // World and Encounters show these notes. A search lists them, and they open on their page.
+    let run = crate::fixtures::RUN;
+    let encounter = shell.campaign().path.join(format!("Encounters/{run}.md"));
+    let open_file = |shell: &mut Shell| shell.read_app(|app| app.library.open_file());
+    search(&mut shell, run);
+    shell.target_starting(&format!("{run} · Encounter · In Encounters"));
+    assert_eq!(open_file(&mut shell), None, "it opens on Enter only");
+    shell.expect_words(&format!("Press Enter to open “{run}”."));
+    shell.capture("library-scope__07-encounter-in-a-search__1200x800");
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Encounters);
+    let name = shell.read_app(|app| app.encounters.draft_name());
+    assert_eq!(name.as_deref(), Some(run));
+    let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    library(&mut shell);
+    reload(&mut shell);
+    search(&mut shell, "Rook Ambry");
+    open_row(&mut shell, "Rook Ambry · NPC · In World");
+    assert_eq!(shell.page(), Page::World);
+    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
+    library(&mut shell);
     let conflict = encounter.with_file_name("Sync conflict copy.md");
     std::fs::copy(&encounter, &conflict).unwrap();
     reload(&mut shell);
-    assert_eq!(
-        shell.read_app(|app| app.library.open_file()).as_ref(),
-        Some(&encounter)
-    );
+    search(&mut shell, run);
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Library);
+    let open = open_file(&mut shell).expect("one of the two files");
+    let other = [encounter, conflict].into_iter().find(|file| *file != open);
     shell.screen_reader();
-    let open = shell.accessible("Button", "Open in Encounters");
-    assert_eq!(open["description"], crate::library::OPEN_NEEDS_ONE_FILE);
+    let blocked = shell.accessible("Button", "Open in Encounters");
+    assert_eq!(blocked["description"], crate::library::OPEN_NEEDS_ONE_FILE);
     reader_action(&mut shell, "Open in Encounters");
     assert_eq!(shell.page(), Page::Library);
-    std::fs::remove_file(&conflict).unwrap();
+    std::fs::remove_file(other.unwrap()).unwrap();
     reload(&mut shell);
     shell.click("Open in Encounters");
     assert_eq!(shell.page(), Page::Encounters);
@@ -1557,6 +1610,24 @@ fn remove_package_in_use() {
     assert!(text.contains("[[Cinder Wolf]]"), "{text}");
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
     std::fs::write(&twin, text).unwrap();
+    // An encounter that shares a name and loses nothing, and a group whose creature cannot join a
+    // fight yet.
+    let note = |id: u128, kind: &str, name: &str, body: &str| {
+        let id = uuid::Uuid::from_u128(id);
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: {name}\n---\n\n{body}"
+        )
+    };
+    let wisp = package_folder(&mut shell).join("Creatures/Ash Wisp.md");
+    std::fs::write(wisp, note(2, "creature", "Ash Wisp", "A wisp.\n")).unwrap();
+    let quiet = note(3, "encounter", "Shrine of Cinders", "Nobody is here.\n");
+    std::fs::write(twin.with_file_name("Shrine of Cinders.md"), quiet).unwrap();
+    let wisps = format!(
+        "## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [[{}]] | | | |\n",
+        uuid::Uuid::from_u128(2)
+    );
+    let wisps = note(4, "encounter_group", "Wisps", &wisps);
+    std::fs::write(twin.with_file_name("Wisps.md"), wisps).unwrap();
     shell.show_page(Page::Encounters);
     shell.update_app(|app| app.check_files());
     shell.settle();
@@ -1574,10 +1645,10 @@ fn remove_package_in_use() {
         shell.has_text(|text| text
             .starts_with("Removed “Ashen Marches” from Splat. Its files stay in ")
             && text.contains("The Emberfall Marches chose it")
-            && text.contains("4 encounters lose creatures: ")
-            && ["Encounters · Bridge Ambush", "Night · Bridge Ambush"]
-                .iter()
-                .all(|name| text.contains(name))),
+            && text.contains(
+                "4 encounters lose creatures: Deep Ford, Encounters · Bridge Ambush, Encounters · Shrine of Cinders and 1 more."
+            )
+            && text.contains("1 group loses creatures: Wisps.")),
         "the result names the package, its folder and who used it: {:?}",
         shell.read_app(|app| app
             .library
@@ -2130,8 +2201,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
     let built_in = "Start fight · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup";
     let not_chosen = "Edit Markdown · Pin… · Copy to… · Make NPC note (copy) · \
                       Choose for this campaign · Open in Lookup";
-    let encounter =
-        "Edit Markdown · Pin… · Open in Encounters · Copy to… · Open in Lookup · Delete entry";
+    let encounter = "Pin… · Open in Encounters · Copy to… · Open in Lookup · Delete entry";
     expect(
         &mut shell,
         "saved",
@@ -2161,7 +2231,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
              Choose for this campaign (save) · Open in Lookup",
             "Edit Markdown · Start fight (save it) · Pin… · Copy to… (save) · Make NPC note (save) · \
              Open in Lookup · Delete entry (save)",
-            "Edit Markdown (save) · Pin… · Open in Encounters (save) · Copy to… (save) · \
+            "Pin… · Open in Encounters (save) · Copy to… (save) · \
              Open in Lookup · Delete entry (save)",
         ],
     );
@@ -2359,7 +2429,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     const LONG: &str = "The long crossing at the ford of the Ashen Marches";
     let mut shell = Shell::new("library-acts", Seed::Campaign);
     library(&mut shell);
-    let cases: [(&str, &[&str]); 3] = [
+    let cases: [(&str, &[&str]); 2] = [
         (
             "Aboleth",
             &[
@@ -2378,17 +2448,6 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
                 "Pin to DM screen…",
                 "Copy to…",
                 "Make NPC note",
-                "Open in Lookup",
-                "Delete entry",
-            ],
-        ),
-        (
-            crate::fixtures::RUN,
-            &[
-                "Edit Markdown",
-                "Pin to DM screen…",
-                "Open in Encounters",
-                "Copy to…",
                 "Open in Lookup",
                 "Delete entry",
             ],
@@ -2427,6 +2486,20 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         let acts: Vec<_> = acts.iter().map(short).collect();
         assert_eq!(reader_acts(&mut shell, &acts), acts, "{name}");
     }
+    // An encounter opens on its page, so its row has no editor.
+    search(&mut shell, crate::fixtures::RUN);
+    let row = shell.target_starting(&format!("{} · ", crate::fixtures::RUN));
+    shell.right_click(&row);
+    let acts = [
+        "Pin to DM screen…",
+        "Open in Encounters",
+        "Copy to…",
+        "Open in Lookup",
+        "Copy link",
+        "Delete entry",
+    ];
+    assert_eq!(menu_items(&mut shell, "Copy link"), acts);
+    shell.press("escape");
 
     // An act on a row that is not open.
     scope(&mut shell, "Made for this campaign");
@@ -2767,6 +2840,19 @@ fn a_new_entry_starts_from_its_section() {
     shell.click_through(&["Spells", "id:library-new"]);
     assert_eq!(form(&mut shell), ("spell".to_owned(), "Spells".to_owned()));
     shell.press("escape");
+    shell.click_through(&["Character options", "id:library-new"]);
+    assert_eq!(form(&mut shell), ("feat".to_owned(), "Feats".to_owned()));
+    shell.type_text("Lamp bearer");
+    shell.click("Kind of entry");
+    shell.capture("library-new__00-kinds__1200x800");
+    shell.press("escape");
+    shell.press("ctrl-s");
+    loaded(&mut shell);
+    shell.expect_library_entry("Lamp bearer");
+    let feat = read(shell.campaign().path.join("Feats/Lamp bearer.md"));
+    let feat = splat::content::Entry::parse("Feats/Lamp bearer.md", &feat).unwrap();
+    assert_eq!((&*feat.kind, feat.category()), ("rule", "feat"));
+    shell.target_starting("Lamp bearer · Feat");
     shell.click_through(&["Items", "id:library-new"]);
     assert_eq!(form(&mut shell), ("item".to_owned(), "Items".to_owned()));
     shell.type_text("Grey/cloak");
