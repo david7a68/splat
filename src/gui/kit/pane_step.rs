@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 const STOP_ID: &str = "pane-stop";
 const READER: &str = "ListReader";
+/// A link in running words. An editor around it takes no words while the link has the keyboard.
+pub(super) const TEXT_LINK: &str = "TextLink";
 
 /// Enter in the list goes to the first Tab stop inside the new reader.
 pub fn reader<E: InteractiveElement>(element: E) -> E {
@@ -82,7 +84,9 @@ impl Origin {
                     .find_map(|(id, field)| (field.focus == focus).then(|| id.clone()))
             }),
             // A restored form can open before the first frame has a key context.
-            writing: focus.is_rendered(window) && super::field::typing(window),
+            writing: focus.is_rendered(window)
+                && super::field::typing(window)
+                && !super::field::in_context(TEXT_LINK, window),
             focus,
         })
     }

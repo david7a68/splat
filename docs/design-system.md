@@ -994,7 +994,8 @@ A link to an object, and a row of a search result, shows a card with the object'
   and never replaces what is open. When several notes match the link, Lookup shows the choices.
   In a pin on the DM screen, Ctrl+click makes a new tab.
 - After a plain click in World, the choices among several notes come in the fixed area under the note, where
-  its results are. The keyboard goes to the first choice. Escape or Cancel closes them and returns to the link.
+  its results are. The keyboard goes to the first choice. Escape or Cancel closes them and returns to
+  the link, or to the words when the DM was writing.
 
 ### Columns and side panels
 

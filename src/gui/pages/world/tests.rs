@@ -5673,7 +5673,7 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.capture("world-note-place__02-link-choices__1200x800");
     shell.press("escape");
     assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
-    shell.target_starting("Focus: Twin");
+    shell.expect_target("Focus: Vault", "Escape goes back to the link that asked");
     assert_eq!(shell.world_offset(long), offset);
     let press = twin(&mut shell);
     shell.click_at(press);

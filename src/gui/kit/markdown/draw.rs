@@ -914,7 +914,8 @@ impl Draw {
                 }
                 // Tab reaches a link only where it can come into view.
                 if draw.link_stops() {
-                    element = focus::tab_stop_due(element, &focus, Ring::None, due);
+                    element = focus::tab_stop_due(element, &focus, Ring::None, due)
+                        .key_context(kit::pane_step::TEXT_LINK);
                 }
                 element = element
                     .role(gpui::Role::Link)
