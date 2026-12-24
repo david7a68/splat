@@ -16,6 +16,17 @@ pub fn character_level(entry: &Entry) -> Option<Option<u64>> {
     Some(sheet.get("level").and_then(Value::as_u64))
 }
 
+/// The highest challenge rating with at most this XP.
+pub fn rating_within(xp: u64) -> Option<f64> {
+    let whole = (1..=30).map(|rating| rating.to_string());
+    let names = ["0", "1/8", "1/4", "1/2"].map(str::to_owned);
+    let names = names.into_iter().chain(whole);
+    let within = names.take_while(|name| {
+        splat::content::challenge::Rating::new(name).is_some_and(|rating| rating.xp <= xp)
+    });
+    splat::content::creature_filter::challenge_value(&within.last()?)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Budgets(BTreeMap<u64, [u64; 3]>);
 
@@ -261,6 +272,12 @@ impl Scale {
         }
     }
 
+    /// The top of the High budget of this party.
+    pub fn most_xp(&self, roster: &[Option<u64>]) -> Option<u64> {
+        let (party, weighed) = self.weighed_party(roster);
+        Some(self.rate(&party, 0, weighed)?.budgets[2])
+    }
+
     fn rate(&self, party: &[Option<u64>], xp: u64, weighed: Weighed) -> Option<Rating> {
         if party.is_empty() {
             return None;
@@ -437,6 +454,9 @@ mod tests {
             (Word::Low, [750, 1125, 2000])
         );
         assert_eq!(low.form().as_deref(), Some("XP 750 · Low"));
+        assert_eq!(scale.most_xp(&five), Some(2000));
+        let ratings = [0, 25, 2000, u64::MAX].map(rating_within);
+        assert_eq!(ratings, [None, Some(0.125), Some(5.), Some(30.)]);
         assert_eq!(rating.room().as_deref(), Some("0 to Moderate"));
         let wave = rating.after(100);
         assert_eq!(wave.form(), "XP 850 · Moderate");

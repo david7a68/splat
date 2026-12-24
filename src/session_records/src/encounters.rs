@@ -252,6 +252,15 @@ impl PlanNames {
     }
 }
 
+/// Each way that a plan can write a link to this fight and to no other file.
+fn link_words(fight: Uuid, name: &str, path: &str, names: &PlanNames) -> Vec<String> {
+    let stem = path.rsplit('/').next().unwrap_or(path);
+    let id = fight.to_string();
+    let words = [name, path, stem.trim_end_matches(".md"), &id].into_iter();
+    let own = words.filter(|words| names.one(words, false) == Some(fight));
+    own.map(bare_path).collect()
+}
+
 #[derive(Clone, Debug)]
 struct PlanSource {
     number: u32,
@@ -319,6 +328,20 @@ impl PlannedIn {
         }
     }
 
+    /// The place of the first line of this fight in the plan of `session`.
+    pub fn place_in(
+        &self,
+        session: Uuid,
+        fight: Uuid,
+        name: &str,
+        path: &str,
+        names: &PlanNames,
+    ) -> Option<usize> {
+        let targets = link_words(fight, name, path, names);
+        let mut forms = self.notes.get(&session)?.forms.iter();
+        forms.position(|form| targets.iter().any(|target| form.plans(target, names)))
+    }
+
     pub fn links_of(
         &self,
         fight: Uuid,
@@ -326,12 +349,8 @@ impl PlannedIn {
         path: &str,
         names: &PlanNames,
     ) -> (Option<String>, Vec<(String, Uuid)>) {
-        let stem = path.rsplit('/').next().unwrap_or(path);
-        let id = fight.to_string();
-        let targets = [name, path, stem.trim_end_matches(".md"), &id].into_iter();
         let mut links = BTreeSet::new();
-        for target in targets.filter(|target| names.one(target, false) == Some(fight)) {
-            let target = bare_path(target);
+        for target in link_words(fight, name, path, names) {
             for note in self.by_name.get(&target).into_iter().flatten() {
                 let source = &self.notes[note];
                 if source.forms.iter().any(|form| form.plans(&target, names)) {

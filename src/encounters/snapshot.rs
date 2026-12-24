@@ -625,7 +625,25 @@ impl Snapshot {
         })
     }
 
-    pub fn difficulty(&self, rows: &[Row], plan: &Mapping, extra: Option<&Entry>) -> Difficulty {
+    /// The level of each character of the party in these rows.
+    pub(super) fn party_levels(&self, rows: &[Row], plan: &Mapping) -> Vec<Option<u64>> {
+        let mut seen = BTreeSet::new();
+        let party = rows
+            .iter()
+            .filter(|row| sides::encounter(plan, row.side_now("")) == Role::Party);
+        let levels = party.filter_map(|row| match row.entry(&self.catalogue) {
+            Some(entry) => character_level(entry).filter(|_| seen.insert(entry.id)),
+            None => Some(None),
+        });
+        levels.collect()
+    }
+
+    pub fn difficulty(
+        &self,
+        rows: &[Row],
+        plan: &Mapping,
+        extra: Option<(&Entry, u64)>,
+    ) -> Difficulty {
         let catalogue = &self.catalogue;
         let file_name = |note: &crate::content_workspace::UnreadableNote| {
             Some(note.path.file_stem()?.to_string_lossy().into_owned())
@@ -659,9 +677,10 @@ impl Snapshot {
                 _ => {}
             }
         }
-        if let Some(entry) = extra {
-            foes.push(creature_xp(entry));
-            foe_names.push(entry.name.clone());
+        if let Some((entry, count)) = extra {
+            let count = usize::try_from(count).unwrap_or(1);
+            foes.extend(std::iter::repeat_n(creature_xp(entry), count));
+            foe_names.extend(std::iter::repeat_n(entry.name.clone(), count));
         }
         let roster_party = !party.is_empty();
         self.scale.weigh(&party, foes).named(|what, at| match what {

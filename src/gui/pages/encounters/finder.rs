@@ -11,7 +11,7 @@ use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
 use std::sync::Arc;
 
-const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
+pub(super) const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
 const PAGE: usize = 8;
 const SEARCH: &str = "encounter-search";
 const HP_NOT_SET: &str = "HP not set";
@@ -229,7 +229,8 @@ fn search(
         window,
         cx,
     );
-    let filter = filter.facts(Filtered::Creature.facets());
+    let fits = root.app.encounters.rating_that_fits();
+    let filter = filter.facts(Filtered::Creature.facets()).fits(fits);
     let filter = filter.on_change(kit::on_edit(cx, |root: &mut SplatRoot, filter: &Filter| {
         root.ctx.set(FILTER, filter.clone());
         root.pages.encounters.finder.restart();
@@ -308,7 +309,9 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             let found = found(root, roster);
             let row = found.rows.get(at);
             if let Some(row) = row.filter(|row| !row.in_roster && row.unavailable.is_none()) {
-                root.app.encounters.add_creature(roster, row.id, false);
+                let count = found.adds(row);
+                let page = &mut root.app.encounters;
+                page.add_creatures(roster, row.id, count, false);
                 cx.notify();
             }
             true
@@ -347,10 +350,11 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     let Some(row) = at.and_then(|at| found.rows.get(at)) else {
         return Vec::new();
     };
-    let id = row.id;
+    let (id, count) = (row.id, found.adds(row));
     let add = move |separate: bool| {
         move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-            root.app.encounters.add_creature(roster, id, separate);
+            let page = &mut root.app.encounters;
+            page.add_creatures(roster, id, count, separate);
             cx.notify();
         }
     };
@@ -417,7 +421,7 @@ fn results(
             root,
             roster,
             row,
-            (active, rows.unavailable),
+            (active, rows.unavailable, rows.adds(row)),
             window,
             cx,
         ))
@@ -429,7 +433,7 @@ fn result(
     root: &SplatRoot,
     roster: Roster,
     row: &ResultRow,
-    (active, tall): (bool, bool),
+    (active, tall, adds): (bool, bool, u64),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -494,20 +498,24 @@ fn result(
         .gap(S)
         .justify_between()
         .child(kit::secondary_text(row.kind()).truncate());
-    let after = projection(page, roster, row);
+    let after = projection(page, roster, row, adds);
     if active && let Some(after) = &after {
         more = more.child(kit::secondary_text(format!("After add · {after}")).flex_none());
     }
+    let named = match adds {
+        1 => row.name.clone(),
+        adds => format!("{adds} {}", row.name),
+    };
     let action = if row.in_roster {
         kit::h_flex().child(in_roster())
     } else {
         let hint = after
             .filter(|_| !active)
-            .map(|after| format!("After adding {} · {after}", row.name));
+            .map(|after| format!("After adding {named} · {after}"));
         let button = name_id(format!("add:{id}"));
         let focus = kit::focus::own_handle(&button, window, cx);
         let add = kit::Button::row_add(button)
-            .name(format!("Add {}", row.name))
+            .name(format!("Add {named}"))
             .key_when("Enter", active && row.unavailable.is_none())
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
@@ -528,7 +536,12 @@ fn result(
                 .density(Density::Read)
                 .on_click(app_act(cx, move |app| app.show_in_world(id)))
         });
-        kit::h_flex().gap(S).child(add).children(world)
+        let many = (adds > 1).then(|| kit::secondary_text(format!("{adds} ×")));
+        kit::h_flex()
+            .gap(S)
+            .children(many)
+            .child(add)
+            .children(world)
     };
     let lines = if tall { 3.0 } else { 2.0 };
     let line = kit::h_flex().gap(S).child(facts).child(action.flex_none());
@@ -549,11 +562,11 @@ fn result(
     .into_any_element()
 }
 
-fn projection(page: &Encounters, roster: Roster, row: &ResultRow) -> Option<String> {
+fn projection(page: &Encounters, roster: Roster, row: &ResultRow, adds: u64) -> Option<String> {
     if roster != Roster::Encounter || row.party || row.in_roster || row.unavailable.is_some() {
         return None;
     }
-    page.fight_after(row.id)
+    page.fight_after(row.id, adds)
 }
 
 fn in_roster() -> AnyElement {
@@ -759,7 +772,7 @@ pub(super) fn reader(
         kit::pane_step::home(back.clone(), window, cx);
         let context = gpui::KeyContext::parse(READER).unwrap();
         let mut pane = kit::pane_step::form(context, kit::on_act(cx, back_to_results)).child(head);
-        if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row)) {
+        if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row, 1)) {
             pane = pane.child(kit::secondary_text(format!("After add · {after}")).pb(XS));
         }
         pane

@@ -251,16 +251,27 @@ fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<A
         let rows = page.row_results();
         let rows = kit::acts("row-acts", rows, cx, world, |page| &mut page.open.row_acts);
         lines.splice(0..0, rows);
-    } else {
-        lines.extend(kit::acts(
-            "encounter-plans",
-            root.app.sessions.planned_act(),
-            cx,
-            |root: &mut SplatRoot| &mut root.app.sessions,
-            |sessions| &mut sessions.acts,
-        ));
     }
+    lines.extend(kit::acts(
+        "encounter-plans",
+        plan_act(&root.app),
+        cx,
+        |root: &mut SplatRoot| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    ));
     lines
+}
+
+/// The result of a plan act that the page shows. The editor shows only that of its encounter.
+pub(crate) fn plan_act(
+    app: &crate::Splat,
+) -> Option<&crate::design::acts::Act<crate::sessions::page::Sessions>> {
+    let page = &app.encounters;
+    match &page.open.draft {
+        Some(draft) => app.sessions.planned_act_of(draft.id),
+        None if page.open.group.is_some() => None,
+        None => app.sessions.planned_act(),
+    }
 }
 
 fn row_menu_button(id: ElementId) -> ElementId {

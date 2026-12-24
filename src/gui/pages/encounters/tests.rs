@@ -938,6 +938,14 @@ fn a_row_is_deleted_renamed_and_planned() {
         planned.contains("- [[Encounters/Mill Raid|Mill Raid]]\n"),
         "{planned}"
     );
+    let near = ledger(&mut shell);
+    let near = near.rows.iter().filter(|row| row.under == "Next session");
+    let near: Vec<_> = near.map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        near,
+        ["Shrine of Cinders", "Mill Raid"],
+        "in the order of the plan"
+    );
     shell.capture("encounter-row-acts__05-planned__1200x800");
     undo_recent(&mut shell, "Undo add Mill Raid to the plan");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
@@ -973,6 +981,18 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert!(!shell.encounter_editor_open());
     shell.click_at_count(at, 2);
     assert_eq!(shell.draft_name().as_deref(), Some("Mill Raid"));
+    // The editor offers the plan too, while the encounter is in none.
+    shell.capture("encounter-row-acts__06-editor__1200x800");
+    shell.click("Plan in Session 8");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), planned);
+    shell.expect_contains("Added “Mill Raid” to the plan of Session 8");
+    shell.expect_no_target("Plan in Session 8", "it is in the plan");
+    shell.press("ctrl-z");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
+    shell.resize(960., 640.);
+    shell.expect_unclipped("Plan in Session 8");
+    shell.expect_unclipped("Start fight");
+    shell.capture("encounter-row-acts__07-editor__960x640");
 }
 
 fn ledger_menu_fits(shell: &mut Shell) {
@@ -4561,7 +4581,13 @@ fn creature_finder_layout() {
         if shell.size() == size(px(960.), px(640.)) {
             shell.click("Filter by CR");
             shell.expect_unclipped("Filter CR 1");
+            shell.expect_unclipped("Fits the party");
             shell.capture_layout("creature-finder-cr");
+            shell.click("Fits the party");
+            let most = shell.read_app(|app| app.encounters.rating_that_fits());
+            assert!(most.is_some());
+            let filter = shell.read(|root| root.ctx.get(super::finder::FILTER).unwrap());
+            assert_eq!(filter.challenge, (None, most));
             shell.click("Filter CR 1");
             shell.press("escape");
             shell.expect_unclipped("Remove filter CR 1");
@@ -4618,6 +4644,19 @@ fn creature_finder_layout() {
             assert_eq!(shell.roster_lines().last().unwrap().count, 5);
             shell.press("ctrl-a ctrl-c");
             shell.expect_clipboard("goblin", "Add returns to the search");
+            // A book creature with no rating comes after the others of its match.
+            shell.replace_in(SEARCH, "undead");
+            shell.expect_unclipped("Add Ghast");
+            shell.expect_no_target("Add Avatar of Death", "it has no rating");
+            // A number before the name is the count.
+            shell.replace_in(SEARCH, "6 goblin boss");
+            shell.expect_unclipped("Add 6 Goblin Boss");
+            shell.expect_text("6 ×".into());
+            shell.capture_layout("creature-finder-count");
+            shell.press("enter");
+            assert_eq!(shell.roster_lines().last().unwrap().count, 11);
+            shell.click("Undo add Goblin Boss");
+            assert_eq!(shell.roster_lines().last().unwrap().count, 5);
         }
         if shell.size() == size(px(1920.), px(1080.)) {
             shell.replace_in(SEARCH, "goblin");

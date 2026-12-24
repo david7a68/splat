@@ -170,6 +170,15 @@ impl Sessions {
         self.acts.of(self.planned_encounter.as_ref()?)
     }
 
+    /// The same result, when it is of this encounter.
+    pub fn planned_act_of(
+        &self,
+        encounter: Uuid,
+    ) -> Option<&splat_design::design::acts::Act<Self>> {
+        self.planned_act()
+            .filter(|act| act.object == planned_key(encounter))
+    }
+
     pub fn travel(&mut self) -> &mut Travel {
         &mut self.travel
     }

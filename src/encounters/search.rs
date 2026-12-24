@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::content_workspace::DuplicateCopy;
-use crate::lookup::{ContentIndex, EntryFile, Folder};
+use crate::lookup::{ContentIndex, EntryFile, Folder, Origin};
 use crate::matching::shelf::Shelf;
 use crate::matching::{Rank, SearchIndex, asked};
 use crate::world::IdentityNoun;
@@ -64,6 +64,26 @@ pub struct Found {
     pub unavailable: bool,
     /// No name holds the words as typed: these are close to them.
     pub close_names: bool,
+    /// How many the DM asked for: `6 ghoul`.
+    count: Option<u64>,
+    /// The words that found the rows, with no count.
+    words: String,
+}
+
+impl Found {
+    /// How many of this creature one Add gives.
+    pub fn adds(&self, row: &ResultRow) -> u64 {
+        self.count.filter(|_| row.can_repeat()).unwrap_or(1)
+    }
+}
+
+/// `6 ghoul` or `6x ghoul`: the count and the rest.
+fn counted(typed: &str) -> Option<(u64, &str)> {
+    let (count, rest) = typed.split_once(char::is_whitespace)?;
+    let count = count.strip_suffix(['x', '×']).unwrap_or(count);
+    let count = count.parse().ok()?;
+    let fits = (1..=content::encounter_group::MAX_COUNT).contains(&count);
+    (fits && !rest.trim().is_empty()).then(|| (count, rest.trim()))
 }
 
 type Creatures = Arc<Vec<Arc<Creature>>>;
@@ -134,6 +154,13 @@ impl Snapshot {
 
     fn search(&self, asked: &Asked, rows: &[Row]) -> Found {
         let mut ranked = self.ranked(&asked.words, &asked.filter);
+        // A name that starts with the number has first say.
+        let named = |(_, c): &(Rank, &Arc<Creature>)| c.lower.contains(&asked.words);
+        let counted = counted(&asked.words).filter(|_| !ranked.iter().any(named));
+        let words = counted.map_or(asked.words.as_str(), |(_, rest)| rest);
+        if counted.is_some() {
+            ranked = self.ranked(words, &asked.filter);
+        }
         ranked.retain(|(_, creature)| {
             !(asked.unlinked && creature.linked)
                 && (!asked.words.is_empty() || !creature.party || !creature.in_rows(rows, self))
@@ -143,9 +170,12 @@ impl Snapshot {
             let place = asked.recent.iter().position(|id| *id == creature.id);
             place.unwrap_or(asked.recent.len())
         };
+        // A book entry with no rating, such as an avatar, joins no usual fight.
+        let unrated =
+            |creature: &Creature| creature.cr.is_none() && creature.origin == Origin::Book;
         ranked.sort_by(|(rank, a), (other, b)| {
             rank.typo.cmp(&other.typo).then_with(|| match asked.sort {
-                ResultSort::Name => std::cmp::Ordering::Equal,
+                ResultSort::Name => rank.cmp(other).then(unrated(a).cmp(&unrated(b))),
                 ResultSort::Cr => cr(a).total_cmp(&cr(b)),
                 ResultSort::Recent => seen(a).cmp(&seen(b)),
             })
@@ -160,6 +190,8 @@ impl Snapshot {
             unavailable: rows.iter().any(|row| row.unavailable.is_some()),
             rows,
             close_names,
+            count: counted.map(|(count, _)| count),
+            words: words.to_owned(),
         }
     }
 
@@ -275,8 +307,17 @@ impl Encounters {
         self.focus_search = true;
     }
 
-    /// The difficulty of the fight when one more of `id` joins the roster.
-    pub fn fight_after(&self, id: Uuid) -> Option<String> {
+    /// The highest rating of a creature that is not above High when it fights the party alone.
+    pub fn rating_that_fits(&self) -> Option<f64> {
+        let snapshot = self.snapshot.as_ref()?;
+        let draft = self.open.draft.as_ref();
+        let levels = draft.map(|draft| snapshot.party_levels(&draft.rows, &draft.more.sides));
+        let most = snapshot.scale.most_xp(&levels.unwrap_or_default());
+        most.and_then(crate::difficulty::rating_within)
+    }
+
+    /// The difficulty of the fight when `count` more of `id` join the roster.
+    pub fn fight_after(&self, id: Uuid, count: u64) -> Option<String> {
         let (draft, snapshot) = (self.open.draft.as_ref()?, self.snapshot.as_ref()?);
         if draft.target().is_some() {
             return None;
@@ -286,7 +327,7 @@ impl Encounters {
             || "XP not known".into(),
             |extra| {
                 let sides = &draft.more.sides;
-                starting_words(snapshot.difficulty(&draft.rows, sides, Some(&extra.entry)))
+                starting_words(snapshot.difficulty(&draft.rows, sides, Some((&extra.entry, count))))
             },
         ))
     }
@@ -484,8 +525,8 @@ impl Encounters {
 
     /// Creatures with this name in packages that the campaign does not use.
     pub fn unused_creatures(&mut self, ctx: &StateContext) -> Vec<UnusedCreature> {
-        let words = self.search.trim().to_lowercase();
         let found = &self.finder.found;
+        let words = found.words.clone();
         let typed = !found.rows.is_empty() && !found.close_names;
         let Some(index) = ctx.get(crate::requests::LINK_INDEX) else {
             return Vec::new();

@@ -606,6 +606,16 @@ impl Encounters {
     }
 
     pub fn add_creature(&mut self, roster: Roster, id: Uuid, separate: bool) -> Option<String> {
+        self.add_creatures(roster, id, 1, separate)
+    }
+
+    pub fn add_creatures(
+        &mut self,
+        roster: Roster,
+        id: Uuid,
+        count: u64,
+        separate: bool,
+    ) -> Option<String> {
         let creature = self.snapshot.as_ref()?.creature(id)?;
         let table = self.add_table(roster)?;
         if let Some(why) = self.cannot_add(table, creature) {
@@ -613,7 +623,10 @@ impl Encounters {
         }
         let (name, party) = (creature.name.clone(), creature.party);
         let more = creature.can_repeat() && !separate;
-        let row = creature.new_row(table);
+        let mut row = creature.new_row(table);
+        if creature.can_repeat() {
+            row.count = RowCount::new(count);
+        }
         self.put(table, row, &name, more);
         if !party {
             self.recent.retain(|other| *other != id);
@@ -659,7 +672,11 @@ impl Encounters {
         });
         let label = format!("Undo add {name}");
         let Some(last) = last else {
-            let words = format!("Added “{name}”{place}.");
+            let many = match new.number() {
+                1 => String::new(),
+                many => format!("{many} × "),
+            };
+            let words = format!("Added {many}“{name}”{place}.");
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;
         };
