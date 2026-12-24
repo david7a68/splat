@@ -812,6 +812,22 @@ fn a_vault_starts_with_its_folders() {
     let layout = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout);
     let mut shell = Shell::new(NAME, Seed::Campaign);
     let campaign = shell.campaign().path;
+    // With no World note, Splat looks once for each state of the index, not on each frame.
+    shell.show_page(Page::World);
+    shell.settle();
+    let looks = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let generation = app.lookup.index().unwrap().generation();
+            (generation, app.world_page.first_looks)
+        })
+    };
+    let first = looks(&mut shell);
+    assert!(first.1 > 0, "a campaign with no World note");
+    for _ in 0..5 {
+        shell.update_and_notify(|_| {});
+        shell.settle();
+    }
+    assert_eq!(looks(&mut shell), first);
     for (path, words) in [
         ("NPCs/Ash.md", "A ferryman.\n"),
         ("NPCs/Bryn.md", "A smith.\n"),

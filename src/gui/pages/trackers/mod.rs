@@ -470,7 +470,10 @@ fn setup(
     let app = &root.app;
     if app.campaigns.active_id().is_none() {
         let button = root.campaign_first("trackers-campaign", cx);
-        let words = "Open a campaign to use its trackers.";
+        let words = match app.campaigns.all().is_empty() {
+            true => "Create a campaign to use its trackers.",
+            false => "Open a campaign to use its trackers.",
+        };
         return Some(("No campaign open", words, button));
     }
     if app.trackers.in_play() {
