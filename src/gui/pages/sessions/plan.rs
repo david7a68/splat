@@ -216,8 +216,7 @@ fn add_strip(
             cx.notify();
         }));
 
-    let unreadable = root.app.timeline.unreadable();
-    let blocked = unreadable.map(|_| "The timeline file must be repaired first.");
+    let blocked = root.app.timeline.add_blocked();
     let add = |kind| {
         cx.listener(move |root, _, window, cx| {
             super::session::open_events(root, window, cx);

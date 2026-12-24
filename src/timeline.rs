@@ -164,6 +164,8 @@ pub fn fixture_event() -> Event {
 }
 
 const CHECK_DISK_EVERY: f64 = 1.0;
+const CHOOSE_VERSION: &str = "Choose a version of Timeline.md first.";
+const REPAIR_FILE: &str = "The timeline file must be repaired first.";
 const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as it is.";
 const EVENT_GONE: &str = "The event is no longer in the Timeline.";
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
@@ -618,6 +620,7 @@ impl Book {
         self.flags = read.flags;
         self.days_written = read.days;
         self.read = FileRead::Read;
+        self.end_add_blocked();
         let acted = self.acts.newest_first().map(|act| act.object.clone());
         for id in acted.collect::<Vec<_>>() {
             if old.words(&id) != self.story.words(&id) {
@@ -741,6 +744,7 @@ impl Book {
         self.edits = Edits::Saved;
         self.run = None;
         self.error = None;
+        self.end_add_blocked();
         self.advance();
         Ok(())
     }
@@ -805,12 +809,20 @@ impl Book {
     }
 
     pub fn use_disk(&mut self) {
-        let Some(Ok(bytes)) = self.path.as_deref().map(fs::read) else {
-            return;
+        let Some(path) = &self.path else { return };
+        let read = fs::read(path).map_err(|error| FileFault::read(FILE, &error).message());
+        let read = read.and_then(|bytes| {
+            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+            formats::read_file(text, None)?;
+            Ok(bytes)
+        });
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                let why = format!("{FILE} on disk cannot be read. Your version stays. {why}");
+                return self.acts.refuse(why);
+            }
         };
-        if !std::str::from_utf8(&bytes).is_ok_and(|text| parse(text).is_ok()) {
-            return;
-        }
         let mine = (self.story.clone(), self.events.clone());
         self.load(Ok(bytes), None);
         let words = format!(
@@ -836,9 +848,7 @@ impl Book {
                 book.save();
                 if !book.follow(None) || book.unsaved() {
                     let why = book.error.as_deref().or(book.unreadable());
-                    return Err(why
-                        .unwrap_or("Choose a version of Timeline.md first.")
-                        .into());
+                    return Err(why.unwrap_or(CHOOSE_VERSION).into());
                 }
                 book.hold(mine.0.clone(), mine.1.clone());
                 back = Some(book.text());
@@ -897,6 +907,28 @@ impl Book {
         }
     }
 
+    /// Why the DM cannot add or move an event now.
+    pub fn add_blocked(&self) -> Option<&'static str> {
+        match self.conflict() {
+            true => Some(CHOOSE_VERSION),
+            false => self.unreadable().map(|_| REPAIR_FILE),
+        }
+    }
+
+    /// The file is good again, so its reason does not stay on the page.
+    fn end_add_blocked(&mut self) {
+        let of_file = |why: &str| [CHOOSE_VERSION, REPAIR_FILE].contains(&why);
+        if self.add_blocked().is_none() && self.acts.refusal().is_some_and(of_file) {
+            self.acts.take_refusal();
+        }
+    }
+
+    /// The DM's words wait, and the file is not there to take them.
+    fn misses_unsaved(&self) -> bool {
+        let missed = matches!(self.read, FileRead::Unchecked(_) | FileRead::Gone(_));
+        missed && self.unsaved()
+    }
+
     pub fn gone(&self) -> bool {
         matches!(self.read, FileRead::Gone(_))
     }
@@ -924,8 +956,7 @@ impl Book {
     pub fn read_if_changed(&mut self) -> bool {
         self.check_copies();
         self.follow(None);
-        let missed = matches!(self.read, FileRead::Unchecked(_) | FileRead::Gone(_));
-        !self.conflict() && !(missed && self.unsaved())
+        !self.conflict() && !self.misses_unsaved()
     }
 
     pub fn file_unchanged(&self) -> Result<bool, String> {
@@ -2211,6 +2242,8 @@ mod tests {
         assert_eq!(*book.compared().unwrap().0, *draft);
         book.use_disk();
         assert!(book.conflict(), "the draft is not lost for a broken file");
+        let why = book.acts.refusal().expect("the reason");
+        assert!(why.contains("Timeline.md on disk cannot be read"), "{why}");
         let (draft, shown) = book.compared().unwrap();
         book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), *draft);

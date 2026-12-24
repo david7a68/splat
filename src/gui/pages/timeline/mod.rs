@@ -516,8 +516,11 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
 }
 
 pub(super) fn new_item(root: &mut SplatRoot) {
-    let book = &root.app.timeline;
-    root.pages.timeline.focus_add = !book.conflict() && book.unreadable().is_none();
+    let book = &mut root.app.timeline;
+    match book.add_blocked() {
+        Some(why) => book.acts.refuse(why),
+        None => root.pages.timeline.focus_add = true,
+    }
 }
 
 /// Show an event that the DM just added, with its result.
@@ -548,9 +551,9 @@ fn destination_id(root: &mut SplatRoot, after: Option<&str>) -> Option<uuid::Uui
 
 fn ready(root: &mut SplatRoot, gap: Option<(&Shape, Option<&str>)>) -> bool {
     let book = &mut root.app.timeline;
-    if !book.read_if_changed() || book.unreadable().is_some() {
-        book.acts
-            .refuse("Check the timeline file first. Nothing changed.");
+    book.read_if_changed();
+    if let Some(why) = book.add_blocked() {
+        book.acts.refuse(why);
     } else if let Some((drawn, after)) = gap
         && let Err(why) = book.check_gap(drawn, after)
     {
@@ -872,8 +875,7 @@ fn add_controls(
     } else {
         None
     };
-    let unread = root.app.timeline.unreadable().is_some();
-    let blocked = unread.then_some("The timeline file must be repaired first.");
+    let blocked = root.app.timeline.add_blocked();
     let session = destination_id(root, None);
     let destination_room = destination_width(root, window) + M;
     let button = |kind: Kind| {
@@ -883,9 +885,7 @@ fn add_controls(
                 if empty {
                     kit::Button::primary(id(kind), label)
                 } else {
-                    kit::Button::quiet(id(kind), label)
-                        .flush()
-                        .reserve_label("Start Day 88888")
+                    kit::Button::quiet(id(kind), label).icon(icons::ADD)
                 }
             }
             Kind::Encounter => kit::Button::quiet(id(kind), "Record fight"),
@@ -908,10 +908,18 @@ fn add_controls(
     };
     // Day 1 is the first step, so the other events of an empty timeline wait in a menu. They also
     // wait there when their buttons do not fit on one line.
-    let line: Pixels = Kind::ALL
-        .map(|kind| button(kind).width(window))
-        .iter()
-        .sum();
+    // The buttons after `Start Day N` stand still when the day gets one more digit.
+    let day = kit::Button::quiet(id(Kind::Day), "Start Day 999").icon(icons::ADD);
+    let day = day.density(Density::Read).width(window);
+    let room = |kind| {
+        if kind == Kind::Day && !empty {
+            day
+        } else {
+            px(0.)
+        }
+    };
+    let widths = Kind::ALL.map(|kind| button(kind).width(window).max(room(kind)));
+    let line: Pixels = widths.iter().sum();
     let one_menu = empty || line + destination_room > width;
     let (shown, rest) = Kind::ALL.split_at(if one_menu { 1 } else { Kind::ALL.len() });
     let more = one_menu.then(|| {
@@ -929,7 +937,9 @@ fn add_controls(
     });
     let buttons = kit::wrapping_row()
         .relative()
-        .children(shown.iter().copied().map(button))
+        .children(
+            (shown.iter()).map(|&kind| div().flex_none().min_w(room(kind)).child(button(kind))),
+        )
         .children(more)
         .children(popup.map(|menu| div().absolute().bottom_0().child(menu)));
     let destination = destination(root, cx);
@@ -959,6 +969,7 @@ fn filters(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     const SESSION_WIDTH: Pixels = px(150.0);
+    const SEARCH_LEAST: Pixels = px(160.0);
     let keys = list::keys(root);
     let page = &root.app.timeline_page;
     let filters = &page.filters;
@@ -973,15 +984,13 @@ fn filters(
     } else {
         S + SESSION_WIDTH
     };
-    let beside = width - tabs.width(window) - L - reserved;
-    let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
-    let search_width = if inline { beside } else { width - reserved };
+    // The tabs give way to one button before the search is too short for its words.
+    let (tabs, _) = tabs.fit(width - L - SEARCH_LEAST - reserved, window);
     let search = kit::TextField::new(SEARCH, filters.search.clone())
         .search()
         .clearable("timeline-clear", "Clear timeline search")
         .placeholder("Find an event…")
         .name("Search the timeline")
-        .width(search_width)
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.timeline_page.filters.search = words.to_owned();
         }));
@@ -1004,13 +1013,8 @@ fn filters(
         .width(SESSION_WIDTH)
         .chosen(words, key)
     });
-    let controls = kit::h_flex()
-        .gap(S)
-        .child(keys.field(search, cx))
-        .children(session);
-    let line = match inline {
-        true => kit::h_flex().gap(L),
-        false => kit::v_flex().gap(S),
-    };
-    line.child(tabs).child(controls)
+    let search = div().flex_1().min_w_0().child(keys.field(search, cx));
+    let controls = kit::h_flex().flex_1().gap(S).child(search);
+    let controls = controls.children(session);
+    kit::h_flex().w(width).gap(L).child(tabs).child(controls)
 }

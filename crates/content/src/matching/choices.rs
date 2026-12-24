@@ -249,6 +249,12 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         Found { shown, skip }
     }
 
+    /// The first row that starts with these words, which are in lower case.
+    pub fn starting(&self, found: &Found, words: &str) -> Option<usize> {
+        let starts = |place| self.names.starts(self.display[place], words);
+        (0..found.len()).find(|&row| found.place(row).is_some_and(starts))
+    }
+
     pub fn rows(&self, found: &Found, range: std::ops::Range<usize>) -> Vec<ChoiceRow<K>> {
         range
             .filter_map(|row| found.place(row))

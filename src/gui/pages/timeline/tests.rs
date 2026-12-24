@@ -513,7 +513,10 @@ fn session_notes_link_to_events() {
     assert_eq!(rows(&mut shell), [0]);
     shell.click_through(&["Show one session", "No session"]);
     assert_eq!(rows(&mut shell), [1]);
-    shell.click_through(&["Show one session", "All sessions"]);
+    shell.type_in("Show one session", "all s");
+    assert!(!shell.shows_text(&crate::design::no_matches("choices")));
+    shell.press("enter");
+    assert_eq!(rows(&mut shell), [0, 1], "the fixed choice has these words");
 
     let note = session_file(&mut shell);
     let before = fs::read_to_string(&note).unwrap();
@@ -705,6 +708,13 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     };
     conflict(&mut shell);
     shell.expect_unclipped("Use disk version");
+    let why = "Choose a version of Timeline.md first.";
+    shell.press("f1");
+    shell.expect_words(why);
+    shell.press("escape");
+    assert!(!shell.shows_text(why));
+    shell.press("ctrl-n");
+    shell.expect_words(why);
     shell.capture("timeline__02-disk-conflict__1200x800");
     shell.click("Overwrite with my draft");
     assert_eq!(fs::read_to_string(&path).unwrap(), river, "it asks first");
@@ -712,6 +722,7 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     shell.click("Replace file");
     let written = fs::read_to_string(&path).unwrap();
     assert!(written.contains("Rest at the old mill") && !written.contains("river"));
+    assert!(!shell.shows_text(why), "the DM chose");
 
     conflict(&mut shell);
     shell.click("Use disk version");
@@ -911,9 +922,14 @@ fn event_notes_link_to_events_and_make_notes() {
     shell.click(&row(&day));
     shell.click(&row(&rest));
     let start = shell.target_starting("label:Start Day ");
-    let words = shell.expect_unclipped(&start).left();
-    let button = shell.expect_unclipped(start.trim_start_matches("label:"));
-    assert_eq!(words, button.left(), "the words start at the edge");
+    let [start, add] = [&start, "label:Add event"].map(|label| {
+        let words = shell.expect_unclipped(label).left();
+        words
+            - shell
+                .expect_unclipped(label.trim_start_matches("label:"))
+                .left()
+    });
+    assert_eq!(start, add, "the form of the button beside it");
     shell.capture("timeline__embed__960x640");
     assert!(shell.shows_text("The Barge by the river."), "the embed");
     shell.click(&row(&day));
@@ -1387,7 +1403,13 @@ fn moving_and_adding_follow_the_event_on_disk() {
         assert!(events(&mut shell) == outside, "{way}");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
+    clear(&mut shell);
     shell.click(&row(&original[52]));
+    let (from, _) = endpoints(&mut shell);
+    let same = shell.expect_unclipped(&row(&original[56]));
+    shell.hold_and_move(from, gpui::point(from.x, same.top() + px(1.)));
+    shell.release(gpui::point(from.x, same.top() + px(1.)));
+    assert!(list_focused(&mut shell), "a drop that moves nothing");
     let (from, to) = endpoints(&mut shell);
     edit(&mut shell, &original[5], |e| e.notes = "Saved.".into());
     shell.hold_and_move(from, to);
@@ -1880,7 +1902,7 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         shell.update_and_notify(|root| {
             let book = &mut root.app.timeline;
             for day in 0..40 {
-                let kind = if day % 4 == 0 {
+                let kind = if day % 5 == 0 {
                     Kind::Day
                 } else {
                     Kind::Travel
@@ -1890,6 +1912,16 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
             book.save();
         });
         shell.show_page(crate::Page::Timeline);
+        // The buttons after `Start Day 9` stand still when it is `Start Day 10`.
+        let next = |shell: &mut Shell| match shell.bounds("Add Major event") {
+            Some(next) => next,
+            None => shell.expect_unclipped("Add event"),
+        };
+        let before = next(shell);
+        shell.click("Start Day 9");
+        shell.expect_unclipped("Start Day 10");
+        shell.update(super::close_details);
+        assert_eq!(next(shell), before);
         // The list has the lane of its scroll bar.
         let one_edge = |shell: &mut Shell| {
             let parts = ["Events", "Show one session"];
@@ -1903,14 +1935,17 @@ fn the_head_of_the_timeline_leaves_room_for_the_story() {
         shell.press("ctrl-k");
         assert!(shell.lookup_open());
         shell.capture_step("timeline-head__lookup");
+        let search = shell.expect_unclipped("Search the timeline");
+        // The tabs are a menu only where they do not fit.
+        let menu = shell.bounds("id:timeline-filter-list-button");
+        assert_eq!(menu.is_some(), shell.size().width < px(1920.));
+        let tabs = menu.unwrap_or_else(|| shell.expect_unclipped("Major events"));
+        assert!(search.left() > tabs.right(), "one line");
+        assert_eq!(search.center().y, tabs.center().y, "one line");
         one_edge(shell);
         let day = format!("id:timeline-add-{}", Kind::Day.word());
         let day = shell.expect_unclipped(&day);
-        let last = match shell.bounds("Add Major event") {
-            Some(last) => last,
-            None => shell.expect_unclipped("Add event"),
-        };
-        assert_eq!(last.top(), day.top(), "one line");
+        assert_eq!(next(shell).top(), day.top(), "one line");
         let to = shell.expect_unclipped(ADD_TO);
         assert!(to.right() <= day.left(), "beside {ADD_TO}");
         if shell.size().width == px(1200.) {
@@ -2178,14 +2213,28 @@ fn the_timeline_at_each_window_size() {
         shell.click("Add long rest to Timeline");
         let rest = selected(shell).unwrap();
         edit(shell, &rest, |event| {
+            event.title = "The long night by the well of gravel below the old watchtower".into();
+            event.duration = "8 hours".into();
+            event.restores = true;
             event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
         });
         shell.capture_layout("timeline-layout");
+        let facts = [
+            "8 hours".to_owned(),
+            format!("{} Full starting HP", crate::design::icons::OK),
+        ];
+        let long = shell.expect_bounds(&row(&rest), "the row of the rest");
+        let mut drawn = shell.drawn_words();
+        drawn.retain(|(words, at)| long.contains(&at.center()) && !words.starts_with("The long"));
+        let whole = drawn.iter().filter(|(words, _)| facts.contains(words));
+        let whole = whole.count();
+        drawn.retain(|(words, _)| words.ends_with('…') && !words.starts_with("A watch"));
+        assert!(drawn.is_empty(), "a fact is whole or not there: {drawn:?}");
         let width = shell.expect_unclipped("Title").size.width;
         for part in ["Add long rest to Timeline", "Close details", &row(&rest)] {
             shell.expect_unclipped(part);
         }
-        shell.type_in("How long", "three hours and");
+        shell.replace_in("How long", "three hours and");
         shell.expect_contains("Try 3h or 2 days.");
         shell.capture_step("timeline-length__warning");
         shell.type_text(" 20 min");
@@ -2202,10 +2251,13 @@ fn the_timeline_at_each_window_size() {
             shell.expect_unclipped("Search the timeline").size.width,
             reading,
             search,
+            whole,
         )
     });
+    assert_eq!(views.full_4k.6, 2, "each fact has room");
+    assert!(views.minimum.6 < 2, "the last fact gives way to the title");
     assert!(views.compact.4 < views.desktop.4 && views.desktop.4 < views.tall.4);
-    // The search ends with the list. A narrow page gives it a line of its own.
+    // The search ends with the list.
     assert!(views.tall.5 < views.full_4k.5);
     assert!(views.narrow.2 < views.desktop.2, "more room for the title");
     assert!(

@@ -448,7 +448,7 @@ fn repair_timeline(
 ) -> Option<kit::Link> {
     let book = &root.app.timeline;
     let waits = |found: &Arc<Suggestion>| book.suggested_event(&found.source).is_none();
-    (book.unreadable().is_some() && shown.iter().any(waits)).then(|| {
+    (book.add_blocked().is_some() && shown.iter().any(waits)).then(|| {
         let link = id(format!("recording-timeline-{}", path.display()));
         kit::Link::new(link, "Check the Timeline file before adding events")
             .small()
@@ -469,7 +469,7 @@ fn marked_event(
 ) -> gpui::Div {
     let c = colors();
     let book = &root.app.timeline;
-    let blocked = book.unreadable().is_some();
+    let blocked = book.add_blocked();
     let (key, index) = (path.display(), suggestion.index);
     let marker = &suggestion.source.marker;
     let title = suggestion.title().to_owned();
@@ -509,7 +509,7 @@ fn marked_event(
             let found = suggestion.clone();
             kit::Button::row_add(id(format!("marker-add-{key}-{index}")))
                 .name(format!("Add to Timeline: {title} ({index})"))
-                .blocked(blocked.then_some("The Timeline file must be repaired first."))
+                .blocked(blocked)
                 .on_click(on(cx, path, move |root, path| {
                     let app = &mut root.app;
                     app.sessions.add_marked(path, &found, &mut app.timeline)

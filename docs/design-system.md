@@ -228,7 +228,7 @@ outside the view back into view.
 Ctrl+N presses the main act of the page. In a page header, that is the framed button: `Add package…`
 on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit::new_key`). Its hint shows
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
-shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
+shows the reason. On Timeline the page and F1 say the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
 Encounters, and on the DM screen before play, the key opens the New form. In Templates it starts a template. In Groups it starts a group.
 In an open encounter or group it starts the next one, and unsaved words wait as a draft.
 In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
@@ -4211,8 +4211,10 @@ Show due day marks under their day or the journey or rest that crossed it. Show 
 A press opens Trackers at the notice or the upcoming mark.
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
-filter by kind, a search that fills the space and a filter that shows the short session name. With no event open they end where
+filter by kind, a search that fills the space and a filter that shows the short session name, always on one line.
+Where the search has less than 160 px, the kinds become one menu button. With no event open the line ends where
 the list ends.
+Beside its title, a row shows each fact whole or not at all.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
@@ -4221,6 +4223,7 @@ The count of events outside the filters stands in the header, so the fields stay
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 A double click on one adds one event.
 Where they do not fit on one line with **Add to**, the day keeps its button and **Add event** has the others in a menu.
+While the file waits for a choice or a repair, each way to add an event says so and adds nothing.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
 the DM leaves Timeline. Play stays in its own session.

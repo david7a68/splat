@@ -52,6 +52,13 @@ pub trait PickerSource<V>: 'static {
         Some(0)
     }
 
+    /// The first match that starts with the typed words.
+    fn starting(&self, view: &V, matches: &Self::Matches, words: &str) -> Option<usize> {
+        let rows = self.rows(view, matches, 0..self.count(matches));
+        let mut rows = rows.iter();
+        rows.position(|row| row.words.to_lowercase().starts_with(words))
+    }
+
     /// The rows are suggestions before any word is typed, so one of them is active.
     fn suggests(&self, _: &V) -> bool {
         false
@@ -218,6 +225,11 @@ where
 
     fn count(&self, found: &Self::Matches) -> usize {
         found.as_ref().map_or(0, ChoiceMatches::len)
+    }
+
+    fn starting(&self, view: &V, found: &Self::Matches, words: &str) -> Option<usize> {
+        let (_, list) = (self.read)(view)?;
+        list.starting(found.as_ref()?, words)
     }
 
     fn create_detail(&self, _: &V, words: &str) -> Option<Detail> {
@@ -513,7 +525,7 @@ impl<K> Active<K> {
 
 type Slot = Active<usize>;
 
-/// The rows: Clear while no words are typed, the matches, the ways to make a new choice, then the
+/// The rows: Clear while the typed words start it, the matches, the ways to make a new choice, then the
 /// removal of the value.
 #[derive(Clone, Copy, Debug, Default)]
 struct Layout {
@@ -654,8 +666,10 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             named && choices.create.is_some() && source.allow_create(view, &matches, &words);
         let unusable = named.then(|| source.unusable(view, &matches, typed, creates));
         let unusable = unusable.flatten();
+        let clear = choices.clear.as_ref();
+        let clear = clear.is_some_and(|clear| clear.to_lowercase().starts_with(&words));
         let layout = Layout::new(
-            choices.clear.is_some() && !named,
+            clear,
             creates && unusable.is_none(),
             if creates { choices.alternates.len() } else { 0 },
             source.count(&matches),
@@ -669,6 +683,10 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             kept.and_then(|kept| kept.row(|key| source.position(view, &matches, key)))
         } else if !suggests {
             None
+        } else if clear && named {
+            // The words can start a row too, and Clear can be a new object.
+            let row = source.starting(view, &matches, &words);
+            Some(row.map_or(Slot::Clear, Slot::Row))
         } else {
             let best = source.preselect(view, &matches, &words);
             best.map(|at| match at == layout.matches {
@@ -750,7 +768,9 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let field = hosted.field(&self.search_name, first, cx);
         let list = hosted.list(cx);
         let state = hosted.state.read(cx);
-        let empty = state.layout.matches == 0 && !state.words.trim().is_empty();
+        // The fixed choice is a match too.
+        let shown = state.layout.matches + state.layout.lead;
+        let empty = shown == 0 && !state.words.trim().is_empty();
         let unusable = state
             .found
             .as_ref()
