@@ -124,12 +124,15 @@ impl RenderOnce for ScrollColumn {
             .when(self.ruled, |frame| frame.child(foot_rule(bar.clone())))
             .when_some(self.area, |frame, area| {
                 let bar = bar.clone();
+                // The results have no result over them, and a dialog lies over it. A dialog draws its
+                // parts after itself, and the page behind it before.
+                let under = area == Area::Reading && !super::dialog::any_open(window, cx);
                 keys(
                     frame,
                     &self.id,
                     &handle,
                     area,
-                    move |window, cx| bar.hides_words(area, window, cx),
+                    move |window, cx| bar.hides_words(under, window, cx),
                     window,
                     cx,
                 )
@@ -229,12 +232,10 @@ impl<H: ScrollbarHandle> Bar<H> {
         hides > self.state.empty.get() + UNSEEN
     }
 
-    /// Words are out of sight: below the column, above it, or under a result. The results have no
-    /// result over them, and a dialog lies over it.
-    fn hides_words(&self, area: Area, window: &Window, cx: &App) -> bool {
+    /// Words are out of sight: below the column, above it, or under a result (`under`).
+    fn hides_words(&self, under: bool, window: &Window, cx: &App) -> bool {
         let view = self.viewport_bounds();
         let hides = self.whole_size().height - view.size.height;
-        let under = area == Area::Reading && !super::dialog::any_open(window, cx);
         let covered = under.then(|| super::results::over(view, window, cx));
         let covered = covered.unwrap_or_default();
         -self.offset().y > UNSEEN
@@ -663,6 +664,10 @@ mod tests {
         Fit,
         Uniform,
         Measured,
+        /// The list of results, a column in a dialog and a column on the page behind it.
+        Results,
+        InDialog,
+        Behind,
     }
 
     #[test]
@@ -688,9 +693,10 @@ mod tests {
             let count = (f32::from(words) / ROW) as usize;
             let row = || div().h(px(ROW)).into_any_element();
             let list = match kind {
-                Kind::Column | Kind::Fit => {
+                Kind::Column | Kind::Fit | Kind::Results | Kind::InDialog | Kind::Behind => {
                     let column = scroll_column("foot", div().h(words)).foot(FOOT);
                     let column = column.tracked(&handle).reading().ruled(true);
+                    let column = column.when(kind == Kind::Results, ScrollColumn::results);
                     let column = column.when(kind == Kind::Fit, ScrollColumn::fit);
                     column.into_any_element()
                 }
@@ -711,7 +717,14 @@ mod tests {
             };
             let frame = div().w(px(300.)).max_h(view).flex().flex_col();
             let frame = frame.when(kind != Kind::Fit, |frame| frame.h(view));
-            super::super::target(frame.child(list), PLACE).into_any_element()
+            let list = super::super::target(frame.child(list), PLACE);
+            // What a dialog holds is drawn after it.
+            let mut dialog = |of| {
+                let dialog = super::super::Dialog::new("dialog", "Dialog");
+                (kind == of).then(|| dialog.present(window, cx))
+            };
+            let page = div().children(dialog(Kind::InDialog)).child(list);
+            page.children(dialog(Kind::Behind)).into_any_element()
         }));
         // Whether the bar shows, and the line at the foot.
         let look = |shell: &mut Shell, kind, words, view, result: bool| {
@@ -771,6 +784,20 @@ mod tests {
         );
         look(&mut shell, Kind::Column, 400., 760., true);
         assert!(!shell.has_target("Reading area"), "the DM sees all words");
+        // The list of results has no result over it, and a dialog lies over the result. The page
+        // behind a dialog asks for no frame after frame.
+        for (kind, name, covered) in [
+            (Kind::Results, "Pane results", false),
+            (Kind::InDialog, "Reading area", false),
+            (Kind::Behind, "Reading area", true),
+        ] {
+            for (words, stops) in [(750., covered), (780., true)] {
+                look(&mut shell, kind, words, 760., true);
+                assert_eq!(shell.has_target(name), stops, "{kind:?}: {words} px");
+                let rests = !super::super::probe::layout_changed();
+                assert!(rests, "{kind:?}: {words} px");
+            }
+        }
         // The DM scrolls into the room. The result goes, and the first rows stay out of view.
         for kind in [Kind::Column, Kind::Uniform, Kind::Measured] {
             look(&mut shell, kind, 740., 760., true);
