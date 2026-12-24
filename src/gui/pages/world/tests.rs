@@ -1001,8 +1001,17 @@ fn world_facts_questions_tick_and_undo() {
     );
     shell.reload_index(None);
     shell.expect_focus(Query::link("Who chooses the ring?"));
+    let ticked = read_note(&path);
+    shell.press("ctrl-n");
+    shell.expect_focus("Name");
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&path), ticked, "the form covers the question");
+    shell.expect_contains("Press again to undo.");
+    shell.press("escape");
+    shell.click_starting("Questions ·");
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
+    shell.click("Recent actions");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
 }

@@ -2559,3 +2559,97 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
         shell.expect_unclipped("Keyboard row");
     }
 }
+
+/// A form can hide what the page showed. Its first Ctrl+Z names the change, also when the act is one
+/// that the page would show.
+#[test]
+fn undo_from_a_page_form_asks_first() {
+    type Open = fn(&mut Shell);
+    type Act = fn(&mut crate::Splat, Rc<Cell<bool>>);
+    const NAMED: &str = "Made the change. Press again to undo.";
+    let new_form: Open = |shell| shell.press("ctrl-n");
+    let mut shell = Shell::new("undo-from-a-page-form", Seed::Campaign);
+    shell.expect_index();
+    let forms: [(&str, Page, Open, Act); 7] = [
+        ("new session", Page::Sessions, new_form, |app, back| {
+            let every_page = uuid::Uuid::nil();
+            change(&mut app.sessions.acts, every_page, back);
+        }),
+        ("new note", Page::World, new_form, |app, back| {
+            let page = format!("{}/test", app.campaigns.active_id().unwrap());
+            change(&mut app.world_page.acts, page, back);
+        }),
+        ("new entry", Page::Library, new_form, |app, back| {
+            change(&mut app.library.acts, "test", back);
+        }),
+        ("new character", Page::Party, new_form, |app, back| {
+            change(&mut app.party.acts, "test", back);
+        }),
+        (
+            "creature of an encounter",
+            Page::Encounters,
+            |shell| {
+                super::pages::encounters::tests::ready(shell);
+                super::pages::encounters::tests::open_encounter(shell, "Shrine of Cinders");
+                shell.type_in("New creature", "Ash Wight");
+            },
+            |app, back| change(&mut app.encounters.acts, "test", back),
+        ),
+        // Beside Lookup, open from here on, the form stands alone, with no card of a member.
+        (
+            "new character beside Lookup",
+            Page::Party,
+            |shell| {
+                shell.press("ctrl-n ctrl-k");
+                shell.click(Query::under("party-hand-scroll:new", "Name"));
+                shell.expect_target("Back to the party", "the form stands alone");
+                let form = shell.read_app(|app| app.party.by_hand.form.clone());
+                assert!(form.is_some_and(|form| form.of.is_none()), "not saved");
+            },
+            |app, back| change(&mut app.party.acts, "test", back),
+        ),
+        (
+            "saved character",
+            Page::Party,
+            |shell| {
+                shell.press("ctrl-n");
+                for (field, words) in [
+                    ("Name", "Ana Brightwater"),
+                    ("Armor class", "15"),
+                    ("Maximum HP", "22"),
+                ] {
+                    shell.replace_in(Query::under("party-hand-scroll:new", field), words);
+                }
+                shell.press("ctrl-s");
+                assert_eq!(shell.read_app(|app| app.party.by_hand.members().len()), 1);
+                shell.click(Query::under("party-hand-scroll:new", "Name"));
+            },
+            |app, back| change(&mut app.party.acts, "test", back),
+        ),
+    ];
+    for (form, page, open, act) in forms {
+        shell.show_page(page);
+        shell.settle();
+        open(&mut shell);
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        shell.type_text("The gate");
+        shell.press("tab ctrl-z");
+        assert!(!back.get(), "{form}: the form hides the change");
+        shell.expect_contains(NAMED);
+        shell.press("ctrl-z");
+        assert!(back.get(), "{form}: the second press");
+        shell.press("escape");
+    }
+}
+
+fn change<W: ?Sized>(
+    acts: &mut crate::design::acts::Acts<W>,
+    owner: impl ToString,
+    back: Rc<Cell<bool>>,
+) {
+    acts.done(owner, "Made the change.", "Undo the change", move |_| {
+        back.set(true);
+        Ok(())
+    });
+}

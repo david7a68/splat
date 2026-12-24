@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 const STOP_ID: &str = "pane-stop";
 const READER: &str = "ListReader";
+const PAGE_FORM: &str = "PageForm";
 /// A link in running words. An editor around it takes no words while the link has the keyboard.
 pub(super) const TEXT_LINK: &str = "TextLink";
 
@@ -128,6 +129,25 @@ pub(crate) fn form(
                 cx.stop_propagation();
             }
         })
+}
+
+/// A form that takes the place of what the page showed. From its fields Ctrl+Z names a change first
+/// and asks, because the DM cannot see what it takes back.
+pub(crate) fn page_form(
+    mut context: KeyContext,
+    leave: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    context.add(PAGE_FORM);
+    form(context, leave)
+}
+
+/// The same rule for the form of a saved object, which has no Escape of its own.
+pub(crate) fn saved_page_form() -> gpui::Div {
+    super::v_flex().key_context(PAGE_FORM)
+}
+
+pub(super) fn in_page_form(window: &Window) -> bool {
+    super::field::in_context(PAGE_FORM, window)
 }
 
 /// One return path for a new form the DM left with Escape.

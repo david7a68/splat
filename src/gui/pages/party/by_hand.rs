@@ -88,10 +88,11 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .max_w(theme::READER_MEASURE);
     if new {
         let leave = kit::on_act(cx, |root| root.app.party.by_hand.cancel());
-        let form = kit::pane_step::form(Default::default(), leave);
+        let form = kit::pane_step::page_form(Default::default(), leave);
         return Some(form.size_full().child(column).into_any_element());
     }
-    Some(column.into_any_element())
+    let form = kit::pane_step::saved_page_form();
+    Some(form.size_full().child(column).into_any_element())
 }
 
 fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Div {
