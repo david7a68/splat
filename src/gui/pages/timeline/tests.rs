@@ -2206,10 +2206,23 @@ fn the_timeline_at_each_window_size() {
             shell.expect_text(Query::under(format!("timeline-row-{gate}"), words));
         }
         shell.click("All");
-        show_row(shell, 14);
-        for words in ["Day 3", "Session 1"] {
-            shell.expect_text(Query::under(format!("timeline-row-{}", events[13]), words));
+        // The line above the rows says the day, so no row changes its words at the top.
+        let mut read = Vec::new();
+        for (top, day) in [(12, 3), (13, 3), (18, 4)] {
+            show_row(shell, top + 1);
+            let day = format!("Day {day} · Session 1");
+            shell.expect_text(Query::under("timeline-place", &day));
+            let at = shell.expect_unclipped(&row(&events[top.max(13)]));
+            let mut words = shell.drawn_words();
+            words.retain(|(_, place)| at.contains(&place.center()));
+            read.push(
+                words
+                    .into_iter()
+                    .map(|(words, _)| words)
+                    .collect::<Vec<_>>(),
+            );
         }
+        assert_eq!(read[0], read[1], "the first whole row");
         shell.click("Add long rest to Timeline");
         let rest = selected(shell).unwrap();
         edit(shell, &rest, |event| {

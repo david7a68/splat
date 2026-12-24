@@ -4250,12 +4250,13 @@ The Timeline is one file, `Timeline.md`, with all events in story order. The pag
 spine. A press on an event opens its form beside the list; in a narrow window the form takes the place of the
 list and **Events** goes back.
 
-**Reading the story.** A day heads its events with its number, title and session. Repeat the day and session
-when they change or the heading is out of view. A major event or fight shows the opening line of its notes
-under its title. A search shows the line it found. Links in the notes and places with a World note open
-in Lookup. Travel and rests take one quiet line. A long rest shows **Full starting HP** only when it counts.
-Show due day marks under their day or the journey or rest that crossed it. Show the next mark at the end.
-A press opens Trackers at the notice or the upcoming mark.
+**Reading the story.** A day heads its events with its number, title and session. A row repeats the day and
+session when they change. A line above the list says the day and session of the row at the top, once the list
+has scrolled. A row shows the same words at each place on screen, so nothing comes or goes during a scroll. A
+major event or fight shows the opening line of its notes under its title. A search shows the line it found.
+Links in the notes and places with a World note open in Lookup. Travel and rests take one quiet line. A long
+rest shows **Full starting HP** only when it counts. Show due day marks under their day or the journey or rest
+that crossed it. Show the next mark at the end. A press opens Trackers at the notice or the upcoming mark.
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name, always on one line.

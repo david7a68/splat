@@ -3,14 +3,16 @@ use super::pickers::session_words;
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list_place::Scroller as _;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors,
+};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ListOffset, ListState, ParentElement, Pixels,
+    Point, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -233,6 +235,8 @@ pub(crate) fn render(
     let scroll = follow_place(root, &rows, target);
     let gaps = gaps(root, &scroll, window, cx);
     let first = first_whole(&scroll);
+    let top = scroll.logical_scroll_top();
+    let place = place_line(root, &rows, top);
     let marks = Marks::of(root);
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
@@ -242,7 +246,7 @@ pub(crate) fn render(
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
-            let previous = (row != first && row > 0).then(|| rows[row - 1]);
+            let previous = row.checked_sub(1).map(|before| rows[before]);
             row_element(root, rows[row], previous, (&row_keys, row), &marks, cx)
         })
     };
@@ -262,14 +266,15 @@ pub(crate) fn render(
                 }
             }
         }
-        if first_whole(&scroll) != first {
+        if first_whole(&scroll) != first || scroll.logical_scroll_top().item_ix != top.item_ix {
             kit::refresh_next_frame(window);
         }
     });
-    div()
+    let list = div()
         .id("timeline-gaps")
         .relative()
-        .size_full()
+        .flex_1()
+        .min_h_0()
         .child(list)
         .child(follow)
         .children(gaps)
@@ -280,7 +285,38 @@ pub(crate) fn render(
         })
         .on_mouse_move(|_, window, _| window.refresh())
         .on_hover(|_, window, _| window.refresh())
-        .on_drop(cx.listener(drop_event))
+        .on_drop(cx.listener(drop_event));
+    kit::v_flex()
+        .size_full()
+        .child(place)
+        .child(list)
+        .into_any_element()
+}
+
+/// The day and session of the top row, on a line of their own: a row that gets to the top of the
+/// list shows the same words as before. The line has its room also when it is empty.
+fn place_line(root: &SplatRoot, rows: &[usize], top: ListOffset) -> AnyElement {
+    let line = kit::h_flex()
+        .id("timeline-place")
+        .flex_none()
+        .h(Type::Small.line_px() + XS)
+        .pb(XS)
+        .pl(MIN_TARGET + XS + FOCUS_WIDTH + S)
+        .gap(S);
+    let at = rows[top.item_ix.min(rows.len() - 1)];
+    let (book, muted) = (&root.app.timeline, colors().muted);
+    let day = book.shape().days[at];
+    let day = (day > 0).then(|| format!("Day {day}"));
+    let session = session_label(root, &book.events()[at]);
+    let words: Vec<_> = day.into_iter().chain(session).collect();
+    // At the start of the list the first row says it itself.
+    let start = top.item_ix == 0 && top.offset_in_item <= XS;
+    if start || words.is_empty() {
+        return line.into_any_element();
+    }
+    let words = kit::text::one_line(Type::Small, muted, words.join(" · "));
+    line.child(kit::icon(kind_icon(Kind::Day), Type::Name, muted))
+        .child(words.min_w_0())
         .into_any_element()
 }
 
