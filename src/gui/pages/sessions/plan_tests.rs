@@ -782,6 +782,20 @@ fn plan_rows_change_their_order() {
     shell.expect_focus(&format!("id:plan-row-{}", dawn.key(0)));
     let without = moved.replacen(GOBLINS, "", 1);
     assert_eq!(read(), without);
+    // The form of a new session lies over the plan, so the first press only names the act.
+    shell.press("ctrl-n");
+    shell.type_text("The gate");
+    shell.press("tab");
+    shell.expect_focus("Number");
+    shell.press("ctrl-z");
+    assert_eq!(read(), without, "the form covers the plan");
+    shell.expect_contains("Session · ");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert_eq!(read(), moved, "the second press acts");
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(read(), without);
+    shell.click("Discard");
     // Ctrl+Z in the note, an act on the Timeline and another page leave the Undo of a removal.
     let removed = note_words(shell);
     shell.focus_note();

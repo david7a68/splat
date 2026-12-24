@@ -588,7 +588,7 @@ fn a_definition_must_fit_its_trackers() {
     assert!(t.due_incomplete(), "a skipped change can hide a notice");
     for words in [
         "Seals now needs a name. Splat did not count 1 entry in Trackers.md.",
-        "Crowd Favor is -2, below its min of 0.",
+        "Crowd Favor is −2, below its min of 0.",
         "Splat did not count 1 entry in Trackers.md: no house rule note in play has gone.",
     ] {
         assert!(

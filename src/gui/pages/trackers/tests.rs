@@ -114,6 +114,67 @@ pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     shell.click(name);
 }
 
+/// Splat puts the keyboard in a field after some actions. Ctrl+Z still takes back the action. A
+/// field that the DM edited keeps the key, also when no edit is left to take back.
+#[test]
+fn only_an_edited_field_keeps_undo() {
+    let mut shell = Shell::new("trackers-undo-from-a-field", Seed::Campaign);
+    race_in_play(&mut shell);
+    the_race_session(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("Cistern or Sands");
+    assert_eq!(shell.due_count(), 1);
+    press_in_view(&mut shell, "Done: Bell");
+    let find = "Find a tracker";
+    shell.expect_focus(find);
+    shell.press("ctrl-z");
+    assert_eq!(shell.due_count(), 1, "Undo of Done from the empty search");
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.due_count(), 0);
+    shell.type_in(find, "favor");
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    shell.expect_focus(find);
+    assert!(shell.read(|root| root.pages.trackers.find.is_empty()));
+    let kept = (shell.due_count(), value(&mut shell, "race_clock", None));
+    assert_eq!(kept, (0, 20), "the search keeps the key");
+    shell.press("ctrl-t");
+
+    let scene = "Plan a scene: words, a person or a place";
+    shell.click_through(&["Events", "Add a scene", scene]);
+    shell.type_text("Meet the ferryman");
+    shell.press("enter");
+    shell.expect_focus(scene);
+    let task = "Open task: Meet the ferryman";
+    shell.expect_target(task, "the scene is in the plan");
+    shell.press("ctrl-z");
+    shell.expect_no_target(task, "Undo from the empty scene field");
+
+    shell.click("Timeline");
+    let titles = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let events = app.timeline.events().iter();
+            events.map(|event| event.title.clone()).collect::<Vec<_>>()
+        })
+    };
+    for add in ["Start Day 1", "Add long rest to Timeline"] {
+        let before = titles(&mut shell);
+        shell.click(add);
+        shell.expect_focus("Title");
+        let after = titles(&mut shell);
+        assert_eq!(after.len(), before.len() + 1);
+        shell.press("ctrl-z");
+        assert_eq!(titles(&mut shell), before, "Undo of {add} from the title");
+        shell.press("ctrl-shift-z");
+        assert_eq!(titles(&mut shell), after, "Redo of {add}");
+    }
+    let before = titles(&mut shell);
+    shell.type_in("Title", "Camp");
+    assert_ne!(titles(&mut shell), before);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(titles(&mut shell), before, "the title keeps the key");
+    assert!(!shell.shows_text("Nothing more to undo."));
+}
+
 /// The control stays under the pointer while a notice above it comes or goes.
 fn press_in_place(shell: &mut Shell, name: &str, due: usize) {
     let at = shell.scroll_into_view(name);
@@ -146,12 +207,12 @@ fn ledger_file(shell: &mut Shell) -> std::path::PathBuf {
 }
 
 /// Entries that another session or a sync wrote.
-fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
+pub(crate) fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
     ledger::commit(&ledger_file(shell), |_| Ok(Op::Append(entries))).unwrap();
     shell.update_and_notify(|root| root.app.trackers.read_disk());
 }
 
-fn change(id: &str, tracker: &str, line: Option<&str>, add: i32, label: &str) -> Entry {
+pub(crate) fn change(id: &str, tracker: &str, line: Option<&str>, add: i32, label: &str) -> Entry {
     Entry {
         session: Some(uuid::Uuid::from_u128(7)),
         ..Entry::test_change(id, tracker, line, Delta::Add { add }, Some(label.into()))
@@ -590,7 +651,7 @@ fn quick_actions_amounts_and_values() {
     shell.expect_focus("Enter room");
 
     let field = "Set value: Crowd Favor";
-    // A press must still hit the result it started on, even when leaving the field adds a result.
+    // A press on a result does not leave the field, so no new result comes under the pointer.
     press_in_view(&mut shell, "Enter room");
     press_in_view(&mut shell, field);
     shell.type_text("7");
@@ -605,6 +666,9 @@ fn quick_actions_amounts_and_values() {
     assert_eq!(shell.expect_unclipped(undo).center(), at);
     shell.release(at);
     assert_eq!(value(&mut shell, "race_clock", None), 0);
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(typed(&mut shell).as_deref(), Some("7"));
+    shell.press("tab");
     assert_eq!(value(&mut shell, "favor", None), 7);
     shell.click("Undo: Crowd Favor change");
     press_in_view(&mut shell, field);
@@ -1346,6 +1410,7 @@ fn tracker_panel_layout() {
                 assert_eq!(buttons(shell), before);
                 shell.click(press);
                 assert_eq!(value(shell, "seals", Some("Party")), end);
+                assert!(shell.shows_text(&crate::design::whole(end)));
                 assert_eq!(buttons(shell), before);
             }
             shell.press("ctrl-t");

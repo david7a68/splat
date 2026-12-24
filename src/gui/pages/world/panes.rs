@@ -127,7 +127,7 @@ fn creation(
     };
     let leave = kit::on_act(cx, |root| root.app.world_page.leave_pane());
     let column =
-        kit::pane_step::form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
+        kit::pane_step::page_form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
     pane("world-creation", footer, column.child(body))
 }
 

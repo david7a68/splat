@@ -618,11 +618,11 @@ fn package_head(row: &PackageRow, found: Option<&Found>, cx: &mut Context<SplatR
             content(root).choose_found(package, on)
         })
     };
-    let choose = Button::secondary(choose, format!("Choose {}", total - chosen))
+    let choose = Button::secondary(choose, format!("Choose {}", grouped_number(total - chosen)))
         .density(Density::Read)
         .hint("The entries on this list that are not chosen")
         .on_click(act(true));
-    let clear = Button::quiet(clear, format!("Clear {chosen}"))
+    let clear = Button::quiet(clear, format!("Clear {}", grouped_number(chosen)))
         .density(Density::Read)
         .hint("The chosen entries on this list")
         .on_click(act(false));

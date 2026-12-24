@@ -7,7 +7,7 @@ use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
 };
-use crate::gui::kit::WithTooltip;
+use crate::gui::kit::{WithTooltip, motion};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -70,10 +70,29 @@ fn side_mark(side: &str, size: f32) -> gpui::Div {
     }
 }
 
+/// The heights that the rows of a list can have in its room.
+#[derive(Clone, Copy)]
+struct Heights {
+    room: f32,
+    floor: f32,
+    top: f32,
+}
+
+impl Heights {
+    /// A row that opens counts as a part of a row.
+    fn of(self, count: f32) -> f32 {
+        ((self.room - 2.0) / count.max(1.0)).clamp(self.floor, self.top)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Plan {
     pub(super) height: f32,
     /// What the end of each row, for its [`tools`], takes from the numbers and from the states.
     overlap: f32,
+    heights: Heights,
+    /// The states and the result have a line each.
+    stacked: bool,
     scale: RunScale,
     aiming: bool,
     beside: bool,
@@ -96,7 +115,8 @@ impl Plan {
             (true, true) => (32.0, 68.0),
             (true, false) => (28.0, 52.0),
         };
-        let height = ((room - 2.0) / count).clamp(floor, top);
+        let heights = Heights { room, floor, top };
+        let height = heights.of(count);
         let scale = if wide && height >= 42.0 {
             theme::RUN_REGULAR
         } else {
@@ -164,6 +184,8 @@ impl Plan {
         Self {
             height,
             overlap: end - kept,
+            heights,
+            stacked: beside && height >= 52.0,
             scale,
             aiming,
             beside,
@@ -228,12 +250,114 @@ impl Plan {
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
-        let place = |at: usize| (at as f32 * self.height, (at + 1) as f32 * self.height);
-        let places: Vec<_> = (0..order.len()).map(place).collect();
-        kit::placed_rows(&places, handle, view, |at| {
-            row(root, run, order[at], self, live, window, cx)
-        })
+        let key = |index: usize| run.rows()[index].key.clone();
+        let entries = if live {
+            let keys = order.iter().map(|&index| key(index));
+            motion::entries("run-roster-entries", run.id(), keys, window, cx)
+        } else {
+            vec![motion::Entry::REST; order.len()]
+        };
+        let height = self
+            .heights
+            .of(entries.iter().map(|entry| entry.open).sum());
+        let plan = Self { height, ..*self };
+        let mut end = 0.0;
+        let place = |entry: &motion::Entry| {
+            let top = end;
+            end += height * entry.open;
+            (top, end)
+        };
+        let places: Vec<_> = entries.iter().map(place).collect();
+        let band = live.then(|| turn_band(run, order, &places, height, window, cx));
+        let band = band.flatten();
+        let look = Look {
+            live,
+            band: band.is_none(),
+        };
+        let rows = kit::placed_rows(&places, handle, view, |at| {
+            let row = row(root, run, order[at], &plan, look, window, cx);
+            let entry = entries[at];
+            if entry == motion::Entry::REST {
+                return row;
+            }
+            // The turn and the selection keep their own colour.
+            let own = run.current() == Some(order[at]) || run.is_target(order[at]);
+            let strength = if own { 0.0 } else { 0.11 * entry.tint };
+            // The words come when most of the row is open, so none of them stands cut.
+            let words = (2.0 * entry.open - 1.0).max(0.0);
+            let opening = div().flex_none().w_full().h(px(height * entry.open));
+            opening
+                .when(entry.open < 1.0, |row| row.overflow_hidden())
+                .bg(colors().result.success.opacity(strength))
+                .child(div().opacity(words).child(row))
+                .into_any_element()
+        });
+        // The list has its last length at once, so a scroll to a row lands where the row will be.
+        div()
+            .relative()
+            .w_full()
+            .min_h(px(self.height * order.len() as f32))
+            .children(band)
+            .child(rows)
+            .into_any_element()
     }
+}
+
+/// How a row draws in this frame.
+#[derive(Clone, Copy)]
+struct Look {
+    live: bool,
+    /// The row of the current turn has its own band. Not while the band is on its way.
+    band: bool,
+}
+
+fn current_band<E: Styled + ParentElement>(place: E) -> E {
+    let bar = div().absolute().left_0().top_0().w(TURN_BAR).h_full();
+    place
+        .bg(colors().current_row)
+        .child(bar.bg(colors().turn.current))
+}
+
+fn selected_turn_mark() -> gpui::Div {
+    kit::selected_mark().left(TURN_BAR + theme::XS / 2.0)
+}
+
+/// The band of the current turn on its way to its row. At a new round it comes in from above the
+/// first row, and does not cross the whole list.
+fn turn_band(
+    run: &Run,
+    order: &[usize],
+    places: &[(f32, f32)],
+    height: f32,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<gpui::Div> {
+    let current = run.current();
+    let place = current.and_then(|row| order.iter().position(|index| *index == row));
+    let place = place.map_or(0.0, |at| places[at].0);
+    let round = run.state().round;
+    let who = current.map(|row| run.rows()[row].key.clone());
+    let drawn = motion::follow(
+        "run-turn-band",
+        &(run.id(), round, who),
+        place,
+        motion::Length::Quick,
+        |(id, was, who), drawn| match who {
+            Some(_) if *id != run.id() => place,
+            Some(_) if round > *was => -height,
+            Some(_) => drawn,
+            None => place,
+        },
+        window,
+        cx,
+    );
+    let moves = current.is_some() && drawn != place;
+    moves.then(|| {
+        let band = div().absolute().left_0().w_full();
+        let band = current_band(band.top(px(drawn)).h(px(height)));
+        let selected = current.is_some_and(|row| run.is_target(row));
+        band.when(selected, |band| band.child(selected_turn_mark()))
+    })
 }
 
 pub(super) fn perception(p: &Participant) -> Option<i64> {
@@ -251,6 +375,7 @@ pub(super) fn life(
     index: usize,
     scale: RunScale,
     column: Option<(Pixels, &Window)>,
+    moving: Option<kit::hp::Moving>,
 ) -> gpui::Div {
     let c = colors();
     let p = &run.rows()[index];
@@ -264,7 +389,8 @@ pub(super) fn life(
     } else {
         (Type::Numeral, kit::hp::current_color(state))
     };
-    let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
+    let bar = px(scale.hp * 3.1);
+    let bar = kit::hp::bar_moving(p.hp(), p.max_hp, p.temporary_hp, bar, moving);
     let (hp, max) = (
         number(p.hp()),
         crate::design::fraction("", number(p.max_hp)),
@@ -292,27 +418,25 @@ pub(super) fn life(
         let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
         hp + temp + change <= room
     });
+    let part = |ty, size, color, words| {
+        let line = div().ty(ty).text_size(px(size));
+        line.line_height(px(scale.hp))
+            .text_color(color)
+            .child(words)
+    };
+    let tint = moving.and_then(|moving| kit::hp::changed_tint(moving, scale.hp));
+    let reading = kit::flex_row()
+        .relative()
+        .items_baseline()
+        .children(tint)
+        .child(part(hp_type, scale.hp, hp_color, hp))
+        .child(part(Type::Numeral, scale.hp_max, c.muted, max));
     kit::v_flex()
         .flex_none()
         .child(
             kit::flex_row()
                 .items_baseline()
-                .child(
-                    div()
-                        .ty(hp_type)
-                        .text_size(px(scale.hp))
-                        .line_height(px(scale.hp))
-                        .text_color(hp_color)
-                        .child(hp),
-                )
-                .child(
-                    div()
-                        .ty(Type::Numeral)
-                        .text_size(px(scale.hp_max))
-                        .line_height(px(scale.hp))
-                        .text_color(c.muted)
-                        .child(max),
-                )
+                .child(reading)
                 .when(p.temporary_hp > 0, |line| {
                     line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
                 })
@@ -1170,10 +1294,11 @@ fn row(
     run: &Run,
     index: usize,
     plan: &Plan,
-    live: bool,
+    look: Look,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let live = look.live;
     let c = colors();
     let p = &run.rows()[index];
     let scale = plan.scale;
@@ -1218,6 +1343,10 @@ fn row(
         cell(plan.perception, number(perception(p)))
     };
     let hp = px(plan.hp - plan.overlap);
+    let moving = live.then(|| {
+        let id = format!("run-row-{}-hp", p.key);
+        kit::hp::moving(&id, p.hp(), p.max_hp, window, cx)
+    });
     let first = kit::h_flex()
         .h(LINE)
         .pl(TURN_BAR + theme::XS)
@@ -1228,15 +1357,16 @@ fn row(
         .child(name)
         .child(cell(plan.ac, number(p.armor_class)))
         .when(plan.perception > 0.0, |row| row.child(known))
-        .child(
-            div()
-                .w(px(plan.hp))
-                .flex_none()
-                .child(life(run, index, scale, Some((hp, window)))),
-        );
+        .child(div().w(px(plan.hp)).flex_none().child(life(
+            run,
+            index,
+            scale,
+            Some((hp, window)),
+            moving,
+        )));
 
     let mut result = row_result(run, index);
-    let stacked = plan.beside && plan.height >= 52.0;
+    let stacked = plan.stacked;
     let room = if plan.beside {
         plan.states
     } else {
@@ -1310,12 +1440,9 @@ fn row(
         .when(live && !selected && !current, |row| {
             row.hover(|s| s.bg(c.hover))
         })
-        .when(current, |row| {
-            let bar = div().absolute().left_0().top_0().w(TURN_BAR).h_full();
-            row.bg(c.current_row).child(bar.bg(c.turn.current))
-        })
-        .when(selected && current, |row| {
-            row.child(kit::selected_mark().left(TURN_BAR + theme::XS / 2.0))
+        .when(current && look.band, |row| row.map(current_band))
+        .when(selected && current && look.band, |row| {
+            row.child(selected_turn_mark())
         })
         .child(body)
         .when(live && run.keyboard_mark() == Some(index), |row| {

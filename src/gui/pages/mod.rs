@@ -108,7 +108,7 @@ pub(crate) fn page_empty(
     super::kit::empty_state(icon, title, page.says(then), Some(action))
 }
 
-/// Ctrl+N on the pages that do not have [`super::kit::Header`] yet.
+/// Ctrl+N when no button of the page has the key, as in an editor or while the page is read.
 fn claim_new(page: Page, window: &Window, cx: &mut Context<SplatRoot>) {
     let (words, open): (_, fn(&mut SplatRoot)) = match page {
         Page::Sessions => ("New session or template", sessions::new_item),

@@ -48,7 +48,8 @@ fn gallery_layouts() {
         shell.press("ctrl-a");
         shell.insert_text("Cross the ford.");
         shell.click("Clear search");
-        shell.click("Session notes");
+        // One press on the text closes the menu and puts the keyboard there.
+        shell.click_through(&["id:g-scope", "Session notes"]);
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Cross the ford."));
         shell.click("Controls");

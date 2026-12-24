@@ -1588,6 +1588,8 @@ impl Catalogue {
             .is_some_and(|e| !["package", "reference", "campaign"].contains(&e.entry.kind.as_str()))
     }
     pub fn closure(&self, selections: &[PackageSelection], campaign: Uuid) -> Closure {
+        #[cfg(any(test, feature = "test-support"))]
+        content::work::entry_work(content::work::EntryWork::Closure);
         let mut result = Closure::default();
         for selection in &self.choices(selections) {
             let package = self.resolve_ref(&selection.package).ok();
@@ -1833,6 +1835,8 @@ impl Closure {
     ) {
         self.users.entry(id).or_default().extend(owner);
         if !self.direct.contains(&id) {
+            #[cfg(any(test, feature = "test-support"))]
+            content::work::entry_work(content::work::EntryWork::User);
             self.required
                 .entry(id)
                 .or_insert_with(|| {
@@ -2103,7 +2107,10 @@ impl CampaignDocument {
     fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(&campaign.path, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-        let entry = Entry::parse(path, &text)?;
+        let entry = Entry::parse(path, &text).map_err(|error| {
+            let why = repair_problem(path, &text).0;
+            format!("{path}: {}", why.unwrap_or(error))
+        })?;
         if entry.id != campaign.id {
             return Err(format!("{path} belongs to another campaign now."));
         }

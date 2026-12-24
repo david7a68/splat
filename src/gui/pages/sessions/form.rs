@@ -47,7 +47,7 @@ fn input(
         }))
 }
 
-pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
+pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let context = super::super::save::scope(super::super::save::Single::Session);
     let leave = kit::on_act(cx, |root: &mut SplatRoot| {
         let sessions = &mut root.app.sessions;
@@ -59,7 +59,11 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
             sessions.leave_form();
         }
     });
-    kit::pane_step::form(context, leave)
+    // The form of the details stands beside the plan of its session.
+    match details {
+        true => kit::pane_step::form(context, leave),
+        false => kit::pane_step::page_form(context, leave),
+    }
 }
 
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -122,14 +126,14 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         let fields = kit::h_flex()
             .flex_1()
             .min_w(L * 18.)
-            .min_h(Density::Glance.control())
+            .min_h(Density::Scan.control())
             .gap(S)
             .child(kit::secondary_text("#"))
             .child(div().flex_none().w(L * 4.).child(number))
             .child(div().min_w_0().flex_1().child(title))
             .child(div().flex_none().w(L * 7.).child(date));
         let line = kit::wrapping_row().gap_x(S).gap_y(XS);
-        return controls(cx)
+        return controls(true, cx)
             .w(FORM_WIDTH + L * 8.)
             .max_w_full()
             .child(line.child(fields).child(buttons))
@@ -161,7 +165,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             }));
         kit::field("Template", preview, None, choice).pb(S)
     });
-    controls(cx)
+    controls(false, cx)
         .w(FORM_WIDTH)
         .max_w_full()
         .child(kit::field("Title (optional)", None, None, title).pb(S))

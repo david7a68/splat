@@ -30,7 +30,7 @@ pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, T
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
 pub(crate) use tests::*;
-pub(crate) use tile::TileProse;
+pub(crate) use tile::{ProseSize, TileProse};
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
 pub use viewer::{PictureForm, image_preview};
@@ -132,6 +132,7 @@ impl DerefMut for Markdown {
 #[derive(Default)]
 pub struct Options {
     mode: Mode,
+    size: ProseSize,
     entries: bool,
     sections: Option<bool>,
     measure: Option<Pixels>,
@@ -159,6 +160,7 @@ pub struct Options {
     start: usize,
     end: Option<usize>,
     writing: Option<usize>,
+    fresh: bool,
     view: View,
     probe: Option<SourceProbe>,
     column: Option<ScrollHandle>,
@@ -405,6 +407,8 @@ impl Markdown {
         keeps_ctrl,
         /// The empty line that the next words go on.
         writing(usize),
+        /// The open empty line stands as the line of words that it becomes.
+        fresh,
         managed(Managed),
         entry(text),
         rules(Option<Rules>),
@@ -605,6 +609,7 @@ struct Key {
     words: SharedString,
     previews: Option<Previews>,
     mode: Mode,
+    size: ProseSize,
     source: parse::Source,
     managed: bool,
     sections: Option<bool>,
@@ -715,6 +720,7 @@ impl Markdown {
             words: self.source.clone(),
             previews,
             mode: self.mode,
+            size: self.size,
             source,
             managed: self.managed.is_some(),
             sections: self.sections,
@@ -737,6 +743,7 @@ impl Markdown {
             &self.source,
             &parse::Inputs {
                 mode: self.mode,
+                size: self.size,
                 index: index.as_deref(),
                 from: self.file.as_ref(),
                 art: Some(&art),
@@ -902,7 +909,9 @@ impl Markdown {
         words.find = self.find.clone();
         words.given = given;
         words.kept_in = Some(kept);
-        Some(words.when(self.mode == Mode::Tile, Markdown::in_tile))
+        words.size = self.size;
+        let tile = self.mode == Mode::Tile;
+        Some(words.when(tile, |words| words.in_tile(self.size)))
     }
 
     fn hidden_rows(&self, rows: &[Row]) -> placed::Hidden {
@@ -1183,6 +1192,7 @@ impl RenderOnce for Markdown {
             key: placed::MeasureKey {
                 width,
                 mode: doc.mode,
+                size: doc.size,
                 table_width,
                 prose_measure: draw.prose_measure,
                 art,

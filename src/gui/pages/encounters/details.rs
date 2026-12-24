@@ -58,7 +58,9 @@ pub(super) fn pane(
     }
     let Some(row) = row else {
         let words = "Select an encounter, group or fight to see its details.";
-        return pane.child(kit::secondary_text(words));
+        let title = "Nothing selected";
+        let empty = kit::empty_state(icons::ENCOUNTERS, title, words, None::<AnyElement>);
+        return pane.child(empty);
     };
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
     let mut body = kit::v_flex().w_full();
@@ -347,7 +349,10 @@ fn past_fight(
     if let (Some(path), Some(words)) = (encounter, another.and_then(|item| item.blocked.as_ref())) {
         let words = format!("You cannot start another fight. {words}");
         let line = kit::wrapping_row().gap_x(S).items_center();
-        body = body.child(line.child(kit::secondary_text(words)).child(edit(path, cx)));
+        body = body.child(
+            line.child(kit::secondary_text(words))
+                .child(edit(path, cx).flush()),
+        );
     }
     let Some(active) = root.app.campaigns.active_campaign() else {
         return body;
@@ -490,8 +495,9 @@ fn rewards(run: Uuid, rewards: &Rewards, copied: bool, cx: &mut Context<SplatRoo
     });
     let loot: Vec<_> = loot.collect();
     let heading = kit::wrapping_row()
+        .pt(L)
         .gap(S)
-        .child(kit::group_heading("Fight rewards", 0, false))
+        .child(kit::text::group_label("Fight rewards", 0))
         .child(copy);
     kit::v_flex()
         .child(heading)

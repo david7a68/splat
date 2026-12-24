@@ -1,9 +1,10 @@
 use crate::design::{HpState, hp_state};
 use crate::gui::icons;
+use crate::gui::kit::motion::{self, Length};
 use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{PARTY_SMALL, RunScale, Type, TypeExt, XS, colors};
-use gpui::{Div, Hsla, ParentElement, Pixels, Styled, div, px, relative};
+use gpui::{App, Div, Hsla, ParentElement, Pixels, Styled, Window, div, prelude::*, px, relative};
 
 pub fn emphasize(state: HpState) -> bool {
     matches!(state, HpState::Damaged | HpState::Bloodied | HpState::Zero)
@@ -53,23 +54,106 @@ pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, slot: Pixels, scale: &
         .child(max_words.ty_at(Type::Small, scale.hp_max).min_w(slot))
 }
 
-pub fn bar(hp: Option<i64>, max: Option<i64>, temp: i64, width: Pixels) -> Div {
-    let c = colors();
-    let part = |amount: i64, color: Hsla| {
-        let share = max.map_or(0., |max| (amount as f32 / max as f32).clamp(0.0, 1.0));
-        div().absolute().left_0().w(relative(share)).bg(color)
+fn share(amount: i64, max: Option<i64>) -> f32 {
+    max.map_or(0., |max| (amount as f32 / max as f32).clamp(0.0, 1.0))
+}
+
+/// HP on its way to a new number.
+#[derive(Clone, Copy)]
+pub struct Moving {
+    /// After a loss, how far the lost part still reaches. After a gain, how far the bar has grown.
+    drawn: f32,
+    /// Below 0 after a loss, above 0 after a gain.
+    tint: f32,
+}
+
+/// The number and its state change at once. Only the bar and the tints take time. A second hit
+/// adds to the lost part that still shows.
+pub fn moving(
+    id: &str,
+    hp: Option<i64>,
+    max: Option<i64>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Moving {
+    let id = |part| gpui::ElementId::Name(format!("{id}-{part}").into());
+    let sign = |was: &Option<i64>| if *was > hp { -1.0 } else { 1.0 };
+    let tint = motion::tint(id("tint"), &hp, sign, window, cx);
+    let place = |hp: Option<i64>, max: Option<i64>| {
+        let max = max.filter(|max| *max > 0);
+        share(hp.unwrap_or(0), max)
     };
+    let length = if tint < 0.0 {
+        Length::Loss
+    } else {
+        Length::Move
+    };
+    // A gain grows from the end of the bar, not from the end of a lost part.
+    let from = |(was, max): &(Option<i64>, _), drawn: f32| match *was > hp {
+        true => drawn,
+        false => drawn.min(place(*was, *max)),
+    };
+    let to = place(hp, max);
+    let drawn = motion::follow(id("bar"), &(hp, max), to, length, from, window, cx);
+    Moving { drawn, tint }
+}
+
+/// Behind the whole reading, in a relative parent with lines of `size`. It has 2 px round the
+/// digits at each size, and ends above the bar.
+pub fn changed_tint(moving: Moving, size: f32) -> Option<Div> {
+    let c = colors().result;
+    let color = if moving.tint < 0.0 {
+        c.error
+    } else {
+        c.success
+    };
+    (moving.tint != 0.0).then(|| {
+        div()
+            .absolute()
+            .top(px(size * 0.18 - 2.0))
+            .bottom(px(size * 0.125 - 2.0))
+            .left(px(-1.0))
+            .right(px(-1.0))
+            .rounded(crate::gui::theme::RADIUS_CONTROL)
+            .bg(color.opacity(0.2 * moving.tint.abs()))
+    })
+}
+
+pub fn bar(hp: Option<i64>, max: Option<i64>, temp: i64, width: Pixels) -> Div {
+    bar_moving(hp, max, temp, width, None)
+}
+
+pub fn bar_moving(
+    hp: Option<i64>,
+    max: Option<i64>,
+    temp: i64,
+    width: Pixels,
+    moving: Option<Moving>,
+) -> Div {
+    let c = colors();
+    let part = |share: f32, color: Hsla| div().absolute().left_0().w(relative(share)).bg(color);
     let known = max.is_some_and(|max| max > 0);
-    let filled = hp.filter(|_| known);
-    let filled = filled.map(|now| part(now, hp_color(hp_state(hp, max))));
-    let extra = (temp > 0 && filled.is_some()).then(|| part(temp, c.hp.temp));
+    let rest = Moving {
+        drawn: share(hp.unwrap_or(0), max.filter(|_| known)),
+        tint: 0.0,
+    };
+    let Moving { drawn, tint } = moving.unwrap_or(rest);
+    let filled = hp.filter(|_| known).map(|now| {
+        let gain = c.result.success.opacity(tint.max(0.0));
+        let color = hp_color(hp_state(hp, max)).blend(gain);
+        part(drawn.min(share(now, max)), color)
+    });
+    let lost = (tint < 0.0 && drawn > rest.drawn).then(|| part(drawn, c.result.error));
+    let bar = |bar: Div| bar.top_0().h_full().rounded(px(1.0));
+    let extra = (temp > 0 && filled.is_some()).then(|| part(share(temp, max), c.hp.temp));
     div()
         .relative()
         .w(width)
         .h(px(3.0))
         .rounded(px(1.0))
         .bg(c.hp.track)
-        .children(filled.map(|bar| bar.top_0().h_full().rounded(px(1.0))))
+        .children(lost.map(bar))
+        .children(filled.map(bar))
         .children(extra.map(|bar| bar.top(px(-2.0)).h(px(2.0)).min_w(px(3.0))))
 }
 

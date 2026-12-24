@@ -4,7 +4,8 @@ use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
+    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, M, S, SCROLL_BAR_WIDTH, Type, TypeExt, TypeFace, XS,
+    colors,
 };
 use crate::gui::{SplatRoot, icons};
 use crate::matching::choices::ChoiceList;
@@ -156,8 +157,9 @@ pub(super) fn list(
             let button = kit::Button::quiet(view_id(words), words).icon(icon);
             button.on_click(kit::clicked(cx, press))
         });
-        let buttons = kit::button::flush_line(buttons).pb(S);
-        let page = kit::v_flex().size_full().child(buttons);
+        let buttons: Vec<_> = buttons.collect();
+        let line = line(buttons, root, width, window, cx).pb(S);
+        let page = kit::v_flex().size_full().child(line);
         return page
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
@@ -275,9 +277,16 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         let sheet = root.app.party.sheet(id);
         let pin = sheet.and_then(|it| placement::pin_command(root, it.definition.splat_id));
         let copy = sheet.is_some().then_some(copy);
+        let url = format!("https://www.dndbeyond.com/characters/{id}");
+        let site = kit::RowCommand::menu("Open on D&D Beyond", move |_, _, cx| cx.open_url(&url));
         let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
         let delete = delete.blocked(Some(LEAVES_THERE));
-        return pin.into_iter().chain(copy).chain([delete]).collect();
+        return pin
+            .into_iter()
+            .chain([site])
+            .chain(copy)
+            .chain([delete])
+            .collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -425,7 +434,8 @@ impl<'a> Member<'a> {
         format!("{} {part}", self.glance.name)
     }
 
-    fn subtitle(&self) -> gpui::Div {
+    /// A condition comes before the words of the sync state: without room for both, its icon stays.
+    fn subtitle(&self, room: Pixels) -> gpui::Div {
         let c = colors();
         let line = kit::h_flex()
             .h(Type::Small.line_px())
@@ -433,7 +443,15 @@ impl<'a> Member<'a> {
             .whitespace_nowrap();
         let small =
             |color, words: &SharedString| kit::text::one_line(Type::Small, color, words.clone());
-        let attention = self.attention.as_ref();
+        let attention = self.attention.as_ref().map(|status| {
+            if self.glance.conditions.is_empty() || room >= px(240.) {
+                small(status.color, &status.word)
+            } else {
+                let color = status.icon_color.unwrap_or(status.color);
+                let icon = div().icon_font(Type::Small).text_color(color);
+                icon.child(status.icon.clone())
+            }
+        });
         let conditions = (!self.glance.conditions.is_empty()).then(|| {
             let words = self.glance.condition_words().into();
             let words = small(c.participant.condition, &words);
@@ -442,7 +460,7 @@ impl<'a> Member<'a> {
         let quiet = |words: &String| small(c.muted, &words.clone().into()).min_w_0();
         line.child(quiet(&self.class).flex_none().max_w(gpui::relative(0.6)))
             .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()))
-            .children(attention.map(|status| small(status.color, &status.word).flex_none()))
+            .children(attention.map(|state| state.flex_none()))
             .children(conditions)
             .children(self.source.as_ref().map(quiet))
     }
@@ -474,7 +492,7 @@ impl<'a> Member<'a> {
             .child(kit::target(ac, self.part("AC")))
     }
 
-    fn who(&self) -> gpui::Div {
+    fn who(&self, room: Pixels) -> gpui::Div {
         let g = self.glance;
         let title = kit::list::title(g.name.clone(), self.selected, &[]).min_w_0();
         let name = kit::h_flex()
@@ -483,7 +501,7 @@ impl<'a> Member<'a> {
             .child(kit::target(title, self.part("name")))
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
         let who = kit::v_flex().min_w_0().whitespace_nowrap();
-        who.child(name).child(self.subtitle())
+        who.child(name).child(self.subtitle(room))
     }
 
     fn numbers(&self, room: Pixels) -> gpui::Div {
@@ -523,7 +541,9 @@ impl<'a> Member<'a> {
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
         let room = (width * 0.5).clamp(CARD_MIN, px(320.));
-        let button = self.button(height, at, cx).child(self.who().flex_1());
+        let button = self
+            .button(height, at, cx)
+            .child(self.who(width - room).flex_1());
         let button = button.child(self.numbers(room).w(room).flex_none());
         self.hinted(div()).child(button).into_any_element()
     }
@@ -545,7 +565,7 @@ impl<'a> Member<'a> {
             Pixels::ZERO
         };
         let room = (width - S * 2. - menu).max(Pixels::ZERO);
-        let column = kit::v_flex().w_full().child(self.who());
+        let column = kit::v_flex().w_full().child(self.who(room));
         let column = column.child(self.numbers(room));
         let button = self.button(height, at, cx).child(column);
         let edge = div()
@@ -579,11 +599,35 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     }
 }
 
-pub(super) fn jump(
+/// The first line of a narrow page: its buttons, the switch, then the way to each member.
+pub(super) fn line(
+    buttons: Vec<kit::Button>,
     root: &mut SplatRoot,
+    room: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
+    let sync = super::sync_switch(root, cx);
+    let used = buttons.iter().map(|button| button.width(window));
+    let used = used.chain(sync.iter().map(|sync| sync.width(window)));
+    let left = used.fold(room, |left, width| left - width - M);
+    let jump = root.app.party.has_members();
+    let jump = jump.then(|| self::jump(root, left >= px(180.), window, cx).0);
+    kit::h_flex()
+        .gap(M)
+        .child(kit::button::flush_line(buttons))
+        .children(sync.map(|sync| div().flex_none().child(sync)))
+        .child(div().flex_1())
+        .children(jump)
+}
+
+/// The picker of a member, and its width. Without `words` it shows the number alone.
+pub(super) fn jump(
+    root: &mut SplatRoot,
+    words: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Pixels) {
     const PICKER: &str = "party-find-member";
     let glances = super::glances(root);
     let stamp = super::stamp(root);
@@ -601,16 +645,14 @@ pub(super) fn jump(
         root.pages.party.members.choices = choices;
         root.pages.party.members.choices_of = Some(stamp);
     }
-    let wide = window.viewport_size().width >= px(1200.);
     let n = glances.len();
-    let label = if wide {
-        format!("Find member · {n}")
-    } else {
-        n.to_string()
+    let (label, width) = match words {
+        true => (format!("Find member · {n}"), px(154.)),
+        false => (n.to_string(), px(54.)),
     };
     let picker = kit::Picker::new(PICKER, "Find a party member", members(), cx)
         .chosen(label, root.app.party.current().map(|id| id.to_string()))
-        .width(if wide { px(154.) } else { px(54.) })
+        .width(width)
         .choices_width(LIST_MEASURE)
         .search_name("Find a character, class or condition")
         .on_pick(|root, pick, _, cx| {
@@ -620,11 +662,10 @@ pub(super) fn jump(
             }
             kit::Answer::Took
         });
-    kit::h_flex()
-        .gap(XS)
-        .child(kit::icon(icons::SEARCH, Type::Body, colors().muted))
-        .child(picker)
-        .into_any_element()
+    let icon = kit::icon(icons::SEARCH, Type::Body, colors().muted);
+    let whole = width + XS + kit::measure::icon_width(window, Type::Body, icons::SEARCH);
+    let picker = kit::h_flex().gap(XS).child(icon).child(picker);
+    (picker.into_any_element(), whole)
 }
 
 fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {

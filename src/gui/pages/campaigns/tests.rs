@@ -395,6 +395,7 @@ fn campaign_tab_layouts() {
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
+            shell.expect_unclipped("4,500 to review");
             let changes = shell.expect_unclipped("Changes to review").size;
             shell.click("Rules and runs");
             run_settings_read(shell);
@@ -913,6 +914,20 @@ fn packages_review_and_apply() {
         })
         .collect::<Vec<_>>();
     assert_eq!(left, (1..16).collect::<Vec<_>>());
+    // What an Apply left undone stays on the page. The result with its Undo closes by itself.
+    let row = |at| format!("Spare Rod {at} (item): remove; no current entry uses it");
+    shell.click_through(&[&row("02"), &row("03")]);
+    let changed = active.path.join("Campaign Package/Items/Spare Rod 03.md");
+    let text = std::fs::read_to_string(&changed).unwrap();
+    std::fs::write(&changed, format!("{text}Keep it.\n")).unwrap();
+    shell.click("Apply 2 changes");
+    checked(&mut shell);
+    shell.expect_words("1 change applied.");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo apply", "the result is behind Recent actions");
+    shell.expect_words("Splat skipped 1 change because the review is out of date.");
+    shell.capture("campaign-content__20c-apply-left-one__1200x800");
+    shell.click("Dismiss this message");
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
     shell.show_page(Page::Settings);
     assert!(!shell.close_window());

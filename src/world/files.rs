@@ -185,7 +185,7 @@ impl Target {
         let at = index
             .at_file(id, path)
             .filter(|&at| index.items[at].is_private())
-            .ok_or_else(|| format!("Splat cannot find {path}. Reload from disk and try again."))?;
+            .ok_or_else(|| format!("Splat cannot find {path}. Press F5 and try again."))?;
         Ok(Self::of(&index.items[at].entry, index))
     }
 
