@@ -1438,7 +1438,7 @@ impl Run {
             let names = open.iter().map(|row| self.rows()[*row].shown_name());
             let names: Vec<_> = names.collect();
             let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let names = splat_campaign::encounter_run::some_names(&names);
+            let names = splat_combat::encounter_run::some_names(&names);
             return Some(format!("{SAVE_NEEDED}: {names}."));
         }
         let mut targets = self.targets().into_iter();

@@ -1805,11 +1805,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     assert!(field.is_some(), "the form of Bex has the keyboard");
     shell.click("Show the character");
     shell.press("escape");
-    assert_eq!(
-        keyboard(),
-        field,
-        "Escape gives the keyboard back to the field"
-    );
+    assert_eq!(keyboard(), field, "Escape gives the keyboard back to the field");
     shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {

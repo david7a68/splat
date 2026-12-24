@@ -761,7 +761,8 @@ fn world_places_change_and_undo() {
     shell.press("ctrl-s");
     shell.reload_index(Some(rook));
     shell.expect_unclipped("Change Relationships");
-    shell.click(Query::link("Vell Orrin"));
+    // The note names Vell Orrin twice: with the word of the relationship, and in its Connections.
+    shell.click(Query::under(("world-related", 0usize), "Vell Orrin"));
     assert_eq!(shell.selected_world_note(), Some(vell));
     assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
 }
@@ -1698,8 +1699,11 @@ fn world_facts_layout() {
         "the text starts under a few lines of facts: {views:?}"
     );
     assert!(
-        facts.compact < facts.minimum && facts.desktop <= facts.compact,
-        "a wider note gives the facts fewer lines: {views:?}"
+        facts.minimum < px(80.)
+            && facts.compact <= facts.minimum
+            && facts.desktop <= facts.compact
+            && facts.full_4k <= facts.desktop,
+        "the facts take two lines at the narrowest size, and never more in a wider note: {views:?}"
     );
     let moved = views.map(|view| view.2);
     assert!(
@@ -3096,6 +3100,54 @@ fn world_at_960() {
         matches!(app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)});
     assert!(beside, "a middle click opens the note in Lookup");
     shell.expect_world_note(second, "and the open note stays");
+}
+
+#[test]
+fn the_rows_stay_in_place_while_the_dm_writes() {
+    let mut shell = world("world-rows-unsaved", small_size());
+    shell.world_entry("Locations/Ashfall Keep.md", "location", "");
+    // The unsaved mark takes room from a long name, and from a short name with a status.
+    let notes = [
+        ("Warden of the Stairs", "alive"),
+        ("Rook Dane", "captured"),
+        ("Rook Pell", "imprisoned"),
+        ("Yarrow", "alive"),
+    ];
+    let ids = notes.map(|(name, status)| {
+        let words =
+            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
+        shell.flat_note(&format!("NPCs/{name}.md"), &words, "At the gate.\n")
+    });
+    shell.reload_index(None);
+    shell.show_page(Page::World);
+    let places = |shell: &mut Shell| {
+        let drawn = shell.drawn_words();
+        notes
+            .iter()
+            .zip(ids)
+            .map(|((name, _), id)| {
+                // The mark can cut the end of the name.
+                let start = &name[..6];
+                let mut words = drawn.iter();
+                let words =
+                    words.find(|(words, at)| words.starts_with(start) && at.left() < px(300.));
+                let row = format!("id:world-note-{}", id.as_u128() as u64);
+                let row = shell.expect_bounds(&row, "the row");
+                (*name, words.expect("the name in its row").1.origin, row)
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, (name, _)) in ids.into_iter().zip(notes) {
+        shell.show_note(id);
+        shell.settle();
+        let before = places(&mut shell);
+        shell.choose_menu("Add field", "Relationships as text");
+        shell.type_text("Guards");
+        assert!(shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+        assert_eq!(places(&mut shell), before, "words in {name} move no row");
+        shell.click("Discard relationships");
+        assert!(!shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+    }
 }
 
 #[test]
@@ -5908,7 +5960,11 @@ fn a_person_and_a_place_show_their_picture() {
     let isaura = "Keeps [[Quay]] safe.\n\n![[Isaura.png]]\n";
     let isaura = shell.flat_note("NPCs/Lady Isaura.md", npc, isaura);
     let varra = npc.replace("alive", "missing");
-    shell.flat_note("NPCs/Varra.md", &varra, "Gone.\n");
+    let varra = shell.flat_note("NPCs/Varra.md", &varra, "Gone.\n");
+    let long = "held in the old tower until the spring rain comes again";
+    shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
+    let abbey = "splat_type: location\nsplat_status: abandoned\nsplat_in: '[[Quay]]'";
+    let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
     shell.open_note(isaura);
     for note in [isaura, quay] {
         shell.show_note(note);
@@ -5943,13 +5999,28 @@ fn a_person_and_a_place_show_their_picture() {
         at[0] > 180 && at[1] < 70
     });
     assert!(red, "the row starts with the picture");
-    shell.expect_no_target("Lady Isaura · Alive", "alive goes without saying");
-    let away = shell.unique_text(|words, at| words == "Missing" && at.left() < row.right());
-    let away = away.expect("the status of Varra").1;
-    assert!(
-        row.right() - away.right() < px(24.),
-        "at the end of the row"
-    );
+    // The words of the list as drawn. The button of a row stands over its end, and covers no status.
+    let drawn = shell.drawn_words();
+    let listed = |starts: &str| {
+        let mut found = drawn.iter();
+        let found = found.find(|(words, at)| words.starts_with(starts) && at.right() < row.right());
+        found.map(|(words, at)| (words.as_str(), *at))
+    };
+    assert!(listed("Alive").is_none(), "alive goes without saying");
+    for (note, status) in [(varra, "Missing"), (abbey, "Abandoned")] {
+        let (words, status) = listed(status).expect("the status in the row");
+        let button = format!("id:world-list-menu:{note}-actions");
+        let button = shell.expect_bounds(&button, "the button of the row");
+        let gap = button.left() - status.right();
+        assert!((px(0.)..px(24.)).contains(&gap), "{words}: {gap:?}");
+    }
+    let whole = listed("Abandoned").unwrap().0;
+    assert_eq!(whole, "Abandoned", "a short name leaves the room");
+    // A status that has no room beside the name goes under it.
+    let (name, at) = listed("Odo").expect("the name");
+    let (held, under) = listed("Held").expect("the long status");
+    assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
+    assert!(under.top() >= at.center().y && under.left() == at.left());
 }
 
 /// A relationship and a picture need no file syntax. Undo takes each back.
@@ -5999,7 +6070,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         "{with}"
     );
     shell.reload_index(None);
-    shell.expect_unclipped("Face.png");
+    shell.expect_unclipped("NPCs/Face.png");
     shell.click("Undo change to Portrait");
     assert_eq!(read_note(&file), saved);
     assert!(copy.exists());
@@ -6009,6 +6080,41 @@ fn a_relationship_and_a_portrait_are_chosen() {
     shell.drop_files(title, &[copy.to_str().unwrap()]);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
     shell.expect_no_target("Face 2.png", "a file of the campaign is not copied");
+
+    // A note that cannot take the picture keeps its words, says why and gets no copy.
+    let files = |shell: &mut Shell| {
+        let notes = shell.campaign().path.join("NPCs");
+        std::fs::read_dir(notes).unwrap().count()
+    };
+    let before = files(&mut shell);
+    let line = with.lines().find(|line| line.starts_with("splat_image: "));
+    let line = line.expect("the value of the picture");
+    for (theirs, reload, why) in [
+        (
+            "splat_image: [[Face.png]]",
+            true,
+            "Correct it in Obsidian first.",
+        ),
+        ("splat_image: '[[Other.png]]'", false, "changed"),
+    ] {
+        std::fs::write(&file, &with).unwrap();
+        shell.reload_index(None);
+        let theirs = with.replace(line, theirs);
+        std::fs::write(&file, &theirs).unwrap();
+        if reload {
+            shell.reload_index(None);
+        }
+        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+        let title = title.expect("the title").1.center();
+        shell.drop_files(title, &[from.to_str().unwrap()]);
+        shell.expect_contains(why);
+        assert_eq!(read_note(&file), theirs);
+        assert_eq!(files(&mut shell), before, "no copy stays");
+        assert!(!shell.read_app(|app| {
+            let reader = &app.world_page.reader;
+            reader.field_unsaved(crate::world::InlineField::Image)
+        }));
+    }
 }
 
 /// A new place that a person moves to stands beside the old one, and the result names where.

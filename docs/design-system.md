@@ -2278,7 +2278,10 @@ list has no room for the row. An empty list says why: `No notes match “<words>
 **Rows.** A row starts with the picture of the note, else with the icon of its type (`world::type_icon`). The
 selected note has the selected fill only while its reader is open. Its words stay regular, so the name keeps its
 width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
-status at the right end. A short detail follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
+status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
+name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
+changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
+fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
 `File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
@@ -2499,7 +2502,7 @@ person or a place. A person has a round portrait of 72 px at the right of the ti
 title, as wide as the text and 160 px high. Another note shows the picture of its field at the right of the title.
 A press opens it full size. The list and the link card show it too. **Add field** has **Choose portrait…** (map,
 emblem or image for another type), **Paste portrait** and **Portrait path**. A picture file that the DM drops on the
-title does the same. A file from outside the campaign is copied to the place where the text of the note puts its
+title does the same. When the note cannot take it, Splat says why, and makes or keeps no copy. A file from outside the campaign is copied to the place where the text of the note puts its
 images, and Undo leaves that copy.
 
 **Relationships.** Each one shows its word and a link to its note. **Add field** → **Relationship…**, or **Add
@@ -3687,7 +3690,7 @@ A key that adds, moves or takes away marks acts only when the note then shows th
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
 that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
 at a quote changes all blocks in that quote.
-`splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
+`splat_note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag

@@ -15,8 +15,8 @@ use crate::rolls::Mode;
 use gpui::{Modifiers, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use splat_campaign::encounter_run::NOBODY_ACTS;
 use splat_campaign::file_batch::outside;
+use splat_combat::encounter_run::NOBODY_ACTS;
 use std::sync::Arc;
 
 fn armed(shell: &mut Shell) -> Option<Mode> {
@@ -1217,10 +1217,10 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__19-note-alone");
         // Beside a condition only the note gives room.
         give(shell, "Cinder Wolf 8", "Restrained");
-        let place = shell.expect_unclipped("Cinder Wolf 8");
+        let row = shell.expect_unclipped("Cinder Wolf 8");
         let mut shown = shell.texts().into_iter();
         let shown =
-            shown.find(|(words, at)| words.trim() == "Restrained" && place.contains(&at.center()));
+            shown.find(|(words, at)| words.trim() == "Restrained" && row.contains(&at.center()));
         let (_, at) = shown.expect("the condition beside the note");
         let whole =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, "Restrained"));
@@ -1322,7 +1322,7 @@ fn the_panel_splitter_keeps_the_dm_width() {
 #[test]
 fn the_run_folder_form_counts_before_it_moves() {
     use crate::encounter_settings::CombatFolder;
-    use splat_campaign::encounter_run::{body_reads, read_saved};
+    use splat_combat::encounter_run::{body_reads, read_saved};
     let mut shell = Shell::new("run-folder-defect", Seed::Campaign);
     shell.show_page(Page::Campaign);
     shell.click("Link and folder");

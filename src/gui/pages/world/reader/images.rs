@@ -85,23 +85,30 @@ fn set(root: &mut SplatRoot, host: Host, id: Uuid, image: Option<NewImage>) {
     let attached = match image {
         _ if reader.field_unsaved(field) => Err(WAITS.to_owned()),
         None => Err(NO_IMAGE.to_owned()),
-        Some(image) => crate::gui::links::attach(&campaign.path, &note, image),
+        // Before the copy: a value that Splat cannot read takes no picture.
+        Some(image) => match reader.refuses(field) {
+            Some(why) => Err(why),
+            None => crate::gui::links::attach(&campaign.path, &note, image),
+        },
     };
     let (embed, made) = match attached {
         Ok(attached) => attached,
         Err(why) => return reader.acts.refuse(why),
     };
     let target = embed.trim_start_matches("![[").trim_end_matches("]]");
-    reader.choose_words(field, target);
+    let given = reader.give_words(field, target);
     if let Some((made, _)) = made {
-        if reader.field_unsaved(field) {
-            // The note did not take it. The words with the reason stay, and the file goes.
+        if given.is_err() {
+            // The note did not take it, so the copy goes too.
             let _ = attach::unmake(&made);
         } else if let Ok(inside) = made.path.strip_prefix(&campaign.path) {
             let inside = inside.to_string_lossy().replace('\\', "/");
             let written = Changed::note(campaign.id, &inside);
             root.app.lookup.files_written(written);
         }
+    }
+    if let Err(why) = given {
+        host.reader(root).acts.refuse(why);
     }
     host.settle(root, &index);
 }
