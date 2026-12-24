@@ -27,6 +27,13 @@ impl Host {
         }
     }
 
+    /// The one way to a rest's form. A rest that a close kept comes back first, so no new form
+    /// takes its place.
+    pub(super) fn open_form(self, root: &mut SplatRoot, open: impl FnOnce(&mut CombatSync)) {
+        root.app.recover_rests();
+        self.with(root, open);
+    }
+
     fn id(self, part: impl std::fmt::Display) -> ElementId {
         let host = match self {
             Host::Party(owner) => format!("party-sync-{}-{}", owner.campaign, owner.character),
@@ -410,8 +417,8 @@ fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui:
     let rest = |part, label, icon, long| {
         button(part, label)
             .icon(icon)
-            .on_click(host.press(cx, move |sync| {
-                sync.open_rest(long);
+            .on_click(kit::clicked(cx, move |root| {
+                host.open_form(root, |sync| sync.open_rest(long));
             }))
     };
     let mut buttons = vec![
@@ -420,8 +427,9 @@ fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui:
     ];
     if sync.at_zero_hp() {
         buttons.push(
-            button("open-restore", "Restore to life…")
-                .on_click(host.press(cx, CombatSync::open_restore)),
+            button("open-restore", "Restore to life…").on_click(kit::clicked(cx, move |root| {
+                host.open_form(root, CombatSync::open_restore);
+            })),
         );
     }
     kit::button::line(buttons).into_any_element()
