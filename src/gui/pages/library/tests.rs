@@ -1757,6 +1757,20 @@ fn remove_package_in_use() {
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
     shell.expect_no_target("Undo remove Ashen Marches", "the Undo ran once");
+
+    // The Campaign page follows the removal and its Undo.
+    shell.click("Campaign");
+    shell.expect_unclipped("Use Ashen Marches");
+    library(&mut shell);
+    shell.click(remove);
+    loaded(&mut shell);
+    shell.click("Campaign");
+    shell.expect_no_target("Use Ashen Marches", "the package left Splat");
+    shell.expect_contains("Ashen Marches is not in your packages.");
+    shell.capture("remove-package-in-use__04-campaign-without-the-package__1200x800");
+    shell.press("ctrl-z ctrl-z");
+    shell.settle();
+    shell.expect_unclipped("Use Ashen Marches");
 }
 
 /// While `Searching…` shows, Enter is for the words, and a row that the DM chose is for itself.

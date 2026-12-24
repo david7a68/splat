@@ -7,7 +7,7 @@ use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
 use crate::lookup::card::Destination;
 use crate::lookup::filters::{Kind, Op};
-use crate::lookup::panel_view::{RESULTS_LISTED, Results, SEARCH_HINT, Showing};
+use crate::lookup::panel_view::{RESULTS_LISTED, Results, SEARCH_HINT, Showing, Shown};
 use crate::lookup::{GeneratedCard, Lookup, NoteFile, SearchFocus, WrittenIn};
 use crate::world::WorldType;
 use gpui::{
@@ -98,6 +98,12 @@ pub(crate) fn view(
         Host::Tile { rows, .. } => rows,
     };
     let keys = result_keys(root, page, focus);
+    let recent = Recent::of(root);
+    let listed = if root.app.lookup.results_shown() {
+        Some(&keys)
+    } else {
+        recent.as_ref().and_then(|recent| recent.keys.as_ref())
+    };
     let column = kit::v_flex().size_full().gap(XS).bg(colors().page);
     let (mut column, open_line) = match host {
         Host::Tile { open_line, .. } => (column, open_line),
@@ -106,7 +112,7 @@ pub(crate) fn view(
             (column.p(M).child(title), open_line)
         }
     };
-    column = column.child(search_line(root, host, width, focus, &keys, window, cx));
+    column = column.child(search_line(root, host, width, focus, listed, window, cx));
     let lookup = &root.app.lookup;
     if let Some(error) = &lookup.error {
         let retry = kit::clicked(cx, |root: &mut SplatRoot| {
@@ -198,9 +204,9 @@ pub(crate) fn view(
         && crate::lookup::filters::Query::parse(lookup.query()).filtered()
     {
         column = column.child(kit::secondary_text("Outside these results"));
-    } else if !has_words && !on_card {
+    } else if let Some(recent) = recent {
         root.pages.lookup.creating = false;
-        column = column.children(recent(root, window, cx));
+        column = column.children(recent.draw(root, window, cx));
     }
     if creates {
         column = column.children(creation(root, window, cx));
@@ -297,7 +303,7 @@ fn search_line(
     host: Host,
     width: gpui::Pixels,
     focus: SearchFocus,
-    keys: &kit::Keys<SplatRoot>,
+    keys: Option<&kit::Keys<SplatRoot>>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -342,7 +348,6 @@ fn search_line(
         }
         cx.notify();
     }));
-    let keys = lookup.results_shown().then_some(keys);
     if !lookup.offers_results() || lookup.match_count() != 1 {
         return filters::search(host, ops, field, keys, width, window, cx).into_any_element();
     }
@@ -668,85 +673,112 @@ fn generate(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<Button> {
     })
 }
 
-fn recent(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let recent = root.app.lookup.recent();
-    let showing = root.app.lookup.showing();
-    // With nothing open it stands under the help.
-    let generate = generate(root, cx).filter(|_| showing != Showing::Nothing);
-    let fold = |id, words: String, to| {
-        Button::quiet(id, words)
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                root.pages.lookup.expanded_recent = to;
-            }))
-    };
-    if recent.is_empty() {
-        return generate.map(|action| kit::button::flush_line([action]).into_any_element());
-    }
-    if showing != Showing::Nothing && root.pages.lookup.expanded_recent != Some(showing) {
-        let open = format!("Recent ({})", recent.len());
-        let open = fold("lookup-recent-open", open, Some(showing));
-        return Some(
-            kit::button::flush_line([open].into_iter().chain(generate)).into_any_element(),
-        );
-    }
-    let ids = recent
-        .iter()
-        .map(|(place, ..)| Some(format!("{place:?}").into()));
-    let index = std::rc::Rc::new(kit::RowIndex::new(ids));
-    let places: Vec<_> = recent.iter().map(|(place, ..)| place.clone()).collect();
-    let titles: Vec<_> = recent.iter().map(|(_, title, _)| title.clone()).collect();
-    let keys = kit::Keys::new(
-        recent.len(),
-        recent.len(),
-        |root: &mut SplatRoot| &mut root.pages.lookup.recent_keys,
-        move |root: &mut SplatRoot, row, window, cx| {
-            root.pages.lookup.expanded_recent = None;
-            root.app.lookup.open_recent(&places[row]);
-            super::focus_reader(root, window, cx);
-            cx.notify();
-            true
-        },
-    )
-    .indexed(move |_| index.clone());
-    let rows = recent
-        .into_iter()
-        .enumerate()
-        .map(|(at, (_, title, detail))| {
-            let shared = titles.iter().filter(|other| **other == title).count() > 1;
-            let detail = shared.then_some(detail);
-            let name = match &detail {
-                Some(detail) => format!("{title} · {detail}"),
-                None => title.clone(),
-            };
-            let line = kit::flex_row()
-                .items_baseline()
-                .gap(XS)
-                .min_w_0()
-                .child(kit::text(Type::Body, colors().text, title).flex_none())
-                .children(detail.map(|detail| kit::secondary_text(detail).truncate()));
-            Row::new(("lookup-recent", at), name)
-                .only_words(true)
-                .bind(&keys, at, cx.weak_entity())
-                .height(Density::Read.row())
-                .child(line)
-                .into_any_element()
+/// What stands under a search with no words.
+struct Recent {
+    shown: Vec<(Shown, String, String)>,
+    /// The keys of the open list, also from the search. None while it is folded or empty.
+    keys: Option<kit::Keys<SplatRoot>>,
+}
+
+impl Recent {
+    fn of(root: &SplatRoot) -> Option<Self> {
+        let lookup = &root.app.lookup;
+        let reads = lookup.index().is_none() || lookup.search_pending();
+        if reads || !lookup.query().is_empty() || lookup.generated_on_screen() {
+            return None;
+        }
+        let shown = lookup.recent();
+        let showing = lookup.showing();
+        let folded =
+            showing != Showing::Nothing && root.pages.lookup.expanded_recent != Some(showing);
+        let keys = (!folded && !shown.is_empty()).then(|| {
+            let ids = shown
+                .iter()
+                .map(|(place, ..)| Some(format!("{place:?}").into()));
+            let index = std::rc::Rc::new(kit::RowIndex::new(ids));
+            let places: Vec<_> = shown.iter().map(|(place, ..)| place.clone()).collect();
+            kit::Keys::new(
+                shown.len(),
+                shown.len(),
+                |root: &mut SplatRoot| &mut root.pages.lookup.recent_keys,
+                move |root: &mut SplatRoot, row, window, cx| {
+                    root.pages.lookup.expanded_recent = None;
+                    // The next Enter in the search is not for this row.
+                    root.pages.lookup.recent_keys.reset();
+                    root.app.lookup.open_recent(&places[row]);
+                    super::focus_reader(root, window, cx);
+                    cx.notify();
+                    true
+                },
+            )
+            .indexed(move |_| index.clone())
         });
-    let rows = rows.collect();
-    let heading = if showing == Showing::Nothing {
-        kit::group_heading("Recent", 0, true).into_any_element()
-    } else {
-        let close = fold("lookup-recent-close", "Hide recent".into(), None);
-        kit::button::flush_line([close]).into_any_element()
-    };
-    let list = keys.column("lookup-recent-keys", "Recent", root, rows, window, cx);
-    let column = kit::v_flex().pt(S).child(heading).child(list);
-    let generate = generate.map(|action| kit::button::flush_line([action]));
-    Some(column.children(generate).into_any_element())
+        Some(Self { shown, keys })
+    }
+
+    fn draw(
+        self,
+        root: &mut SplatRoot,
+        window: &mut Window,
+        cx: &mut Context<SplatRoot>,
+    ) -> Option<AnyElement> {
+        let Self { shown, keys } = self;
+        let showing = root.app.lookup.showing();
+        // With nothing open it stands under the help.
+        let generate = generate(root, cx).filter(|_| showing != Showing::Nothing);
+        let fold = |id, words: String, to| {
+            Button::quiet(id, words)
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    root.pages.lookup.expanded_recent = to;
+                }))
+        };
+        if shown.is_empty() {
+            return generate.map(|action| kit::button::flush_line([action]).into_any_element());
+        }
+        let Some(keys) = keys else {
+            let open = format!("Recent ({})", shown.len());
+            let open = fold("lookup-recent-open", open, Some(showing));
+            return Some(
+                kit::button::flush_line([open].into_iter().chain(generate)).into_any_element(),
+            );
+        };
+        let titles: Vec<_> = shown.iter().map(|(_, title, _)| title.clone()).collect();
+        let rows = shown
+            .into_iter()
+            .enumerate()
+            .map(|(at, (_, title, detail))| {
+                let shared = titles.iter().filter(|other| **other == title).count() > 1;
+                let detail = shared.then_some(detail);
+                let name = match &detail {
+                    Some(detail) => format!("{title} · {detail}"),
+                    None => title.clone(),
+                };
+                let line = kit::flex_row()
+                    .items_baseline()
+                    .gap(XS)
+                    .min_w_0()
+                    .child(kit::text(Type::Body, colors().text, title).flex_none())
+                    .children(detail.map(|detail| kit::secondary_text(detail).truncate()));
+                Row::new(("lookup-recent", at), name)
+                    .only_words(true)
+                    .bind(&keys, at, cx.weak_entity())
+                    .height(Density::Read.row())
+                    .child(line)
+                    .into_any_element()
+            });
+        let rows = rows.collect();
+        let heading = if showing == Showing::Nothing {
+            kit::group_heading("Recent", 0, true).into_any_element()
+        } else {
+            let close = fold("lookup-recent-close", "Hide recent".into(), None);
+            kit::button::flush_line([close]).into_any_element()
+        };
+        let list = keys.column("lookup-recent-keys", "Recent", root, rows, window, cx);
+        let column = kit::v_flex().pt(S).child(heading).child(list);
+        let generate = generate.map(|action| kit::button::flush_line([action]));
+        Some(column.children(generate).into_any_element())
+    }
 }
 
 impl kit::RowIds for Results {
