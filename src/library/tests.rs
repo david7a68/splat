@@ -65,10 +65,10 @@ impl Bench {
     /// Draw until nothing waits.
     fn frame(&mut self) {
         for _ in 0..4 {
-            self.library.begin(&self.ctx, &mut self.campaigns);
+            self.library.begin(&self.ctx, &mut self.campaigns, None);
             self.library.wait_for_load();
         }
-        self.library.begin(&self.ctx, &mut self.campaigns);
+        self.library.begin(&self.ctx, &mut self.campaigns, None);
     }
 
     /// The folder watcher saw a change in the package.
@@ -762,7 +762,7 @@ fn a_later_act_ends_the_copy_that_waits_for_its_load() {
         bench.library.choose_scope(Scope::All);
         bench.open("Ash.md");
         bench.copy(bench.source("Ash.md"), "Cedar");
-        bench.library.begin(&bench.ctx, &mut bench.campaigns);
+        bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
         assert!(bench.library.loading(), "{act}");
         press(&mut bench);
         let form = bench.library.form;
@@ -1625,7 +1625,7 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     assert_eq!(find(&mut bench, &pasted.join(" ")), ["Lantern"]);
     // The rows of the old words stay while the search runs.
     bench.library.set_search("sleep bridge");
-    bench.library.begin(&bench.ctx, &mut bench.campaigns);
+    bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
     let best = |bench: &Bench| {
         let at = bench.library.found().unwrap().note(0).unwrap();
         let note = &bench.library.loaded.as_ref().unwrap().notes[at];

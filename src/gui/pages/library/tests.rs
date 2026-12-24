@@ -1538,32 +1538,55 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     };
     let fireball = || ("Fireball".to_owned(), true);
 
-    // While the search is running, choose the top row, then walk to the next.
-    // The new search moves the second file before the preview timer runs.
-    ask(shell, "wolf", "w");
-    let (row, chosen, file) = shell.read_app(|app| {
-        let lib = &app.library;
-        let rows = lib.rows().unwrap();
-        let first = lib.found().unwrap().note(0).unwrap();
-        let second = lib.found().unwrap().note(1).unwrap();
-        (
-            first,
-            rows.id(1).unwrap(),
-            lib.note_file(second).unwrap().id,
-        )
-    });
-    shell.click(&format!("id:library-row-{row}"));
+    // With or without a click first, the new answer moves the chosen file
+    // during the pause. The reader must not open another best match instead.
+    let current = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.library
+                .note_file(app.library.selected().unwrap())
+                .unwrap()
+        })
+    };
+    for click in [false, true] {
+        ask(shell, "wolf", "w");
+        let (row, chosen, file) = shell.read_app(|app| {
+            let lib = &app.library;
+            let rows = lib.rows().unwrap();
+            let first = lib.found().unwrap().note(0).unwrap();
+            let second = lib.found().unwrap().note(1).unwrap();
+            (first, rows.id(1).unwrap(), lib.note_file(second).unwrap())
+        });
+        if click {
+            shell.click(&format!("id:library-row-{row}"));
+        }
+        let before = current(shell);
+        shell.press("down");
+        answer(shell);
+        let moved = shell
+            .read_app(|app| app.library.rows().unwrap().row_of(&chosen))
+            .unwrap();
+        assert_ne!(moved, 1, "the chosen file changed row");
+        assert_eq!(
+            current(shell),
+            before,
+            "the answer waits for the pending choice"
+        );
+        shell.wait(std::time::Duration::from_millis(150));
+        assert_eq!(
+            current(shell),
+            file,
+            "the preview follows the chosen file across a late answer"
+        );
+    }
+
+    ask(shell, "wolf", "fireball");
     shell.press("down");
     answer(shell);
-    let moved = shell
-        .read_app(|app| app.library.rows().unwrap().row_of(&chosen))
-        .unwrap();
-    assert_ne!(moved, 1, "the selected file changed row");
     shell.wait(std::time::Duration::from_millis(150));
     assert_eq!(
-        shell.read_app(|app| app.library.open_note().unwrap().entry.as_ref().unwrap().id),
-        file,
-        "the preview follows the chosen file across a late answer"
+        open(shell),
+        ("Fireball".into(), false),
+        "the chosen row went away"
     );
 
     let wolves = ask(shell, "wolf", "fireball");

@@ -666,7 +666,11 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         root.app.library.peek_id()?;
         super::super::lookup::shown_focus(root)
     })
-    .start_at(open.and_then(|row| library.rows()?.id(row)))
+    .start_at(
+        ids.0
+            .as_ref()
+            .and_then(|rows| library.selected().map(|at| rows.note_id(at))),
+    )
     .with_reader(library.form == Form::Closed, |root| {
         let library = &mut root.app.library;
         if library.dirty() {

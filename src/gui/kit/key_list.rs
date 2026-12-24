@@ -344,6 +344,13 @@ impl KeyList {
             .is_some_and(|focus| focus.is_focused(window))
     }
 
+    /// A search answer need not open its first match while this choice waits.
+    pub fn pending_reader(&self, window: &Window) -> Option<&str> {
+        self.reading.as_ref()?;
+        self.keyboard_row(window)?;
+        self.active_id.as_deref()
+    }
+
     pub(super) fn keyboard_row(&self, window: &Window) -> Option<usize> {
         row_has_keyboard(self.focus.as_ref()?, self.field.as_ref(), window)
             .then_some(self.active)?
@@ -774,6 +781,7 @@ impl<V: 'static> Keys<V> {
         let keys = self.clone();
         let read = move |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
             let list = (keys.owner)(view);
+            list.reading = None;
             list.keyboard_row(window)?;
             if list.active_id.as_ref()? != &chosen {
                 return None;

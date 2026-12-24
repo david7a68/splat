@@ -371,7 +371,7 @@ impl Library {
     }
 
     /// The frame starts: take a finished load, start one that waits, and open what was asked for.
-    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
+    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns, pending: Option<&str>) {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
@@ -410,7 +410,7 @@ impl Library {
         self.look_at_new_file(campaigns);
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
-        self.find_rows();
+        self.find_rows(pending);
     }
 
     fn set_loaded(&mut self, loaded: Option<Loaded>) {
