@@ -3,12 +3,13 @@
 use super::{Dismiss, LookUpSelection, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowAction};
-use crate::gui::theme::{Density, L, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, M, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
+use crate::text_size::TextSize;
 use crate::{CloseState, Page};
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Window, actions, div, px,
+    SharedString, Styled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 actions!(app_keys, [NewItem, EntrySource]);
@@ -22,12 +23,11 @@ kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
         Keys [Chord::Plain("f1"), Chord::Ctrl("/")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
-            "Search in Lookup, from every place. Escape closes the panel. \
-             In a note, link selected words or change a link",
+            "Search in Lookup",
         QuickOpen [Chord::Ctrl("p"), Chord::Ctrl("o")] => "Search in Lookup, also from a note",
         LookUpSelection [Chord::CtrlShift("k")] => "Look up the selected words",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On the DM screen, write in the What happened tile, and press again to go back. On Session, go to What happened. Alt+Left goes back",
+            "Open or close Notes",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
@@ -37,25 +37,43 @@ kit::key_table::actions! {
         Save [Chord::Ctrl("s")] => "Save the draft you are working on",
         Back [Chord::Alt("left")] => "Go back",
         Forward [Chord::Alt("right")] => "Go forward",
-        NextPane [Chord::Plain("f6")] =>
-            "Move to the next pane and restore focus",
-        PreviousPane [Chord::Shift("f6")] => "Move to the previous pane and restore focus",
-        NextTab [Chord::Ctrl("tab")] =>
-            "Go to the next tab in this pane, or on the page",
+        NextPane [Chord::Plain("f6")] => "Go to the next pane, where the keyboard was",
+        PreviousPane [Chord::Shift("f6")] => "Go to the previous pane",
+        NextTab [Chord::Ctrl("tab")] => "Go to the next tab in this pane, or on the page",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
-            "Close the menu or dialog. Leave the active edit before closing a side panel",
+            "Close the menu, the dialog or the panel. A field that you write in comes first",
         ClosePanel [Chord::Ctrl("w")] => "Close the open side panel",
         Reload [Chord::Plain("f5")] => "Read the files from disk again",
         Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
         Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
+        LargerText [Chord::Ctrl("="), Chord::Ctrl("+")] => "Make the text larger",
+        SmallerText [Chord::Ctrl("-")] => "Make the text smaller",
+        UsualText [Chord::Ctrl("0")] => "Go back to the usual text size",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
-            "Quit. Splat keeps local drafts and asks first if you could lose work or need to make a choice",
+            "Quit. Splat keeps your drafts, and asks first if you could lose work",
     }
 }
 
+/// The keys that a DM presses each session. The panel shows them first.
+const EVERYDAY: &[AppKey] = &[
+    AppKey::Lookup,
+    AppKey::Notes,
+    AppKey::Trackers,
+    AppKey::Find,
+    AppKey::Save,
+    AppKey::Undo,
+    AppKey::Back,
+    AppKey::Escape,
+    AppKey::Keys,
+];
+const LINK: KeyRow<()> = KeyRow::new(
+    (),
+    &[Chord::Ctrl("k")],
+    "Link the selected words, or change the link",
+);
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
 const RENAME: KeyRow<()> = KeyRow::new((), &[Chord::Plain("f2")], "Rename the open item");
 const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
@@ -193,60 +211,97 @@ pub(super) const NOTES_SETUP: &str = "Open or add a campaign to take notes";
 
 #[cfg(test)]
 pub(crate) fn sections(page: Page) -> Vec<Section> {
-    panel_sections(Some(page), Some("New".into()), true)
+    let shown = shown(Some(page), Some("New".into()), true, false);
+    [shown.open, shown.own, shown.closed].concat()
 }
 
-fn panel_sections(
+/// What the panel shows open: the everyday keys, this page's and the pages. Then the groups that
+/// stay closed until the DM opens one.
+struct Shown {
+    open: Vec<Section>,
+    own: Vec<Section>,
+    closed: Vec<Section>,
+}
+
+/// `in_note`: the DM writes in a note, so its keys stand first.
+fn shown(
     page: Option<Page>,
     new: Option<SharedString>,
     campaign_open: bool,
-) -> Vec<Section> {
+    in_note: bool,
+) -> Shown {
     let mut common = APP_KEYS.to_vec();
-    if !campaign_open && let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
-        row.words = NOTES_SETUP;
+    if let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
+        row.words = match page {
+            _ if !campaign_open => NOTES_SETUP,
+            Some(Page::Sessions) => "Write in What happened of the current session",
+            Some(Page::Screen) => {
+                "Write in the What happened tile, or go back from it. With no such tile, open or close Notes"
+            }
+            _ => row.words,
+        };
     }
-    let own = page.map(|page| page_sections(page, new));
-    let mut all = own.unwrap_or_default();
-    all.push(
-        Section::new("On every page", &common)
-            .orders(ORDERED)
-            .note("With focus in Lookup, Alt+Left and Alt+Right follow Lookup’s own history."),
-    );
-    all.push(Section::new("Navigation", PAGE_KEYS));
+    let (everyday, rest): (Vec<_>, Vec<_>) = common
+        .into_iter()
+        .partition(|row| EVERYDAY.contains(&row.action));
+    let open = vec![
+        Section::new("Everyday keys", &everyday).orders(ORDERED),
+        Section::new("Go to a page", PAGE_KEYS),
+    ];
+    let mut own = page
+        .map(|page| page_sections(page, new))
+        .unwrap_or_default();
     let no_list = [Page::Run, Page::Screen, Page::Library, Page::Settings];
     if page.is_some_and(|page| !no_list.contains(&page)) {
         let shared = [RowAction::Move, RowAction::Open, RowAction::Menu];
         let rows = kit::ROW_KEYS.iter().copied();
         let rows: Vec<_> = rows.filter(|row| shared.contains(&row.action)).collect();
-        all.push(Section::in_mode(
+        own.push(Section::in_mode(
             "In a list",
             "the list has the keyboard",
             &rows,
         ));
     }
-    let tabs = kit::tabs::KEYS;
-    all.push(Section::in_mode(
-        "On a row of tabs",
-        "a tab has the keyboard",
-        tabs,
-    ));
-    let find = kit::find::KEYS;
-    all.push(Section::in_field(
-        "In the find bar",
-        "a find bar has the keyboard",
-        find,
-    ));
-    all.push(Section::in_field(
-        "In Replace with",
-        "the find bar’s Replace with field has the keyboard",
-        kit::find::REPLACE_KEYS,
-    ));
-    let note = kit::note_editor::KEYS;
-    all.push(
-        Section::in_field("In a note", "a note’s words have the keyboard", note)
-        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table."),
-    );
-    all
+    let mut note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
+        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table.");
+    note.push(&LINK);
+    let mut closed = vec![
+        Section::new("On every page", &rest)
+            .orders(ORDERED)
+            .note("With focus in Lookup, Alt+Left and Alt+Right follow Lookup’s own history."),
+        Section::in_mode(
+            "On a row of tabs",
+            "a tab has the keyboard",
+            kit::tabs::KEYS,
+        ),
+        Section::in_field(
+            "In the find bar",
+            "a find bar has the keyboard",
+            kit::find::KEYS,
+        ),
+        Section::in_field(
+            "In Replace with",
+            "the find bar’s Replace with field has the keyboard",
+            kit::find::REPLACE_KEYS,
+        ),
+    ];
+    if in_note {
+        own.insert(0, note);
+    } else {
+        closed.insert(1, note);
+    }
+    Shown { open, own, closed }
+}
+
+/// The Keys panel from its opening to its close.
+#[derive(Default)]
+pub(crate) struct Panel {
+    filter: String,
+    /// The groups that the DM opened.
+    open: Vec<SharedString>,
+    in_note: bool,
+    /// The filter takes the keyboard in the first frame.
+    focus: bool,
 }
 
 const PANEL: &str = "app-keys";
@@ -261,8 +316,13 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
         root.copied = None;
+        root.reported = None;
         let stack = window.context_stack();
-        root.keys_for_note = stack.iter().any(|context| context.contains("NoteEditor"));
+        root.keys = Panel {
+            in_note: stack.iter().any(|context| context.contains("NoteEditor")),
+            focus: true,
+            ..Panel::default()
+        };
         kit::menu::open_for_reading(PANEL.into(), window, cx);
     }
     cx.notify();
@@ -327,6 +387,15 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
         AppKey::PreviousPane => step_pane(false, &root.focus, window, cx),
         AppKey::NextTab => step_page_tab(root, true, window, cx),
         AppKey::PreviousTab => step_page_tab(root, false, window, cx),
+        // A canvas that shows takes these keys for its own zoom.
+        AppKey::LargerText | AppKey::SmallerText | AppKey::UsualText
+            if pages::canvas::takes_zoom_keys(root, window, cx) =>
+        {
+            cx.propagate();
+        }
+        AppKey::LargerText => set_text_size(root, root.app.text_size.step(true), cx),
+        AppKey::SmallerText => set_text_size(root, root.app.text_size.step(false), cx),
+        AppKey::UsualText => set_text_size(root, Default::default(), cx),
         AppKey::FullScreen => window.toggle_fullscreen(),
         AppKey::Quit
             if root.app.close_state == CloseState::Open && root.should_close(window, cx) =>
@@ -337,10 +406,18 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
     }
 }
 
+fn set_text_size(root: &mut SplatRoot, size: TextSize, cx: &mut Context<SplatRoot>) {
+    root.app.text_size = size;
+    cx.notify();
+}
+
 pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
     surface
         .on_action(cx.listener(|root, &Press(key), window, cx| press(root, key, window, cx)))
         .on_action(cx.listener(|root, &OpenPage(page), window, cx| {
+            if open(window, cx) {
+                kit::menu::close_open_popup(window, cx);
+            }
             if !root.modal_open(window, cx) {
                 let page = root.asked(page);
                 root.show_page(page, cx);
@@ -350,7 +427,7 @@ pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surfac
 }
 
 pub(crate) fn layer(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -362,55 +439,104 @@ pub(crate) fn layer(
     let panel = panel(root, new, window.viewport_size().width - left, cx);
     let id = PANEL.into();
     let layer = kit::menu::layer_for(&id, panel, window, cx);
-    let origin = div().absolute().left(left).top(S * 2.0).w(px(0.0));
+    // The layer adds its own gap, and then covers the buttons of the page's header.
+    let origin = div().absolute().left(left).top(XS).w(px(0.0));
     Some(origin.child(layer).into_any_element())
 }
 
 fn panel(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     new: Option<SharedString>,
     room: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let campaign = root.app.campaigns.active_id().is_some();
-    let mut keys = panel_sections(root.app.content_page(), new, campaign);
-    let note = keys
-        .iter()
-        .position(|section| section.heading == "In a note");
-    if let Some(at) = note.filter(|_| root.keys_for_note) {
-        keys[..=at].rotate_right(1);
-    }
-    let wide = room >= px(440.0) * 2.0 + L * 3.0;
-    let (tables, width) = if wide {
-        let column = ((room - L * 3.0) / 2.0).min(px(520.0) + L * 4.0);
-        let lines = |sections: &[Section]| -> usize {
-            sections
-                .iter()
-                .map(|section| section.lines().count() + 1)
-                .sum()
-        };
-        let uneven = |at: &usize| lines(&keys[..*at]).abs_diff(lines(&keys[*at..]));
-        let (left, right) = keys.split_at((1..keys.len()).min_by_key(uneven).unwrap_or(0));
-        let row = kit::flex_row().items_start().gap(L);
-        let row = row.child(key_table::panel(left).w(column));
-        (
-            row.child(key_table::panel(right).w(column)),
-            column * 2.0 + L,
-        )
+    let Shown { open, own, closed } =
+        shown(root.app.content_page(), new, campaign, root.keys.in_note);
+    let filter = kit::TextField::search_for(
+        "keys-filter",
+        root.keys.filter.clone(),
+        "Find a key",
+        "Find a key by its name or what it does…",
+        cx,
+        |root: &mut SplatRoot, words| root.keys.filter = words.to_owned(),
+    )
+    .clearable("keys-filter-clear", "Clear key search")
+    .focus(std::mem::take(&mut root.keys.focus));
+    let wide = room >= px(440.0) * 2.0 + L * 4.0;
+    let column = if wide {
+        ((room - L * 4.0) / 2.0).min(px(520.0) + L * 4.0)
     } else {
-        (key_table::panel(&keys).w(px(520.0)), px(520.0))
+        px(520.0)
     };
+    let width = if wide { column * 2.0 + L } else { column };
+    let tables = if root.keys.filter.trim().is_empty() {
+        let closed = closed.iter().map(|section| {
+            let heading = section.heading.clone();
+            let shown = root.keys.open.contains(&heading);
+            let id = SharedString::from(format!("keys-{heading}"));
+            kit::QuietSection::new(id, heading.clone())
+                .open(shown)
+                .on_toggle(kit::on_edit(
+                    cx,
+                    move |root: &mut SplatRoot, open: &bool| {
+                        root.keys.open.retain(|other| *other != heading);
+                        root.keys.open.extend(open.then(|| heading.clone()));
+                    },
+                ))
+                .when(shown, |group| group.child(key_table::rows(section)))
+        });
+        let closed = kit::v_flex().gap(XS).children(closed);
+        // The page's own keys stand beside the everyday ones, or right under them.
+        if wide {
+            let (everyday, pages) = open.split_at(1);
+            let second = [pages, own.as_slice()].concat();
+            let (first, second) = match own.is_empty() {
+                true => (everyday.to_vec(), second),
+                false => (open.clone(), own),
+            };
+            let first = kit::v_flex()
+                .gap(M)
+                .child(key_table::panel(&first))
+                .child(closed);
+            let row = kit::flex_row().items_start().gap(L);
+            row.child(first.w(column))
+                .child(key_table::panel(&second).w(column))
+        } else {
+            let mut order = own;
+            order.splice(0..0, open[..1].iter().cloned());
+            order.extend(open[1..].iter().cloned());
+            let column = key_table::panel(&order);
+            kit::v_flex().gap(M).child(column).child(closed)
+        }
+    } else {
+        let found = [own, open, closed].concat();
+        let found = found
+            .iter()
+            .filter_map(|section| section.having(&root.keys.filter));
+        let found: Vec<_> = found.collect();
+        let none = found
+            .is_empty()
+            .then(|| kit::help("No key has these words."));
+        key_table::panel(&found).w(column).children(none)
+    };
+    let title = kit::text(Type::Title, colors().text, "Keys").flex_none();
+    let head = kit::h_flex()
+        .gap(L)
+        .child(title)
+        .child(div().flex_1().min_w_0().max_w(px(400.0)).child(filter));
     let panel = kit::v_flex()
-        .gap(S)
-        .p(XS)
-        .w(width + XS * 2.0)
-        .child(kit::text(Type::Heading, colors().text, "Keys"))
+        .gap(M)
+        .p(M)
+        .w(width + M * 2.0)
+        .child(head)
         .child(tables)
         .child(report_section(root, "keys-report-problem", cx));
     kit::target(panel, "Keys panel").into_any_element()
 }
 
-/// Report a problem, and separately the system details, which replace the clipboard.
+/// Report a problem, and separately the system details, which replace the clipboard. A browser that
+/// does not open gives no error, so the press shows the address.
 pub(crate) fn report_section(
     root: &SplatRoot,
     id: &'static str,
@@ -419,23 +545,48 @@ pub(crate) fn report_section(
     let report = kit::Button::quiet(id, "Report a problem")
         .density(Density::Read)
         .hint(REPORT_HINT)
-        .on_click(|_, _, cx| cx.open_url(&issue_page()));
-    let owner = format!("{id}-copy");
-    let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
-    let copy = kit::Button::quiet(owner.clone(), "Copy system details")
-        .copied(copied)
-        .density(Density::Read)
-        .hint("Copy the Splat version and operating system to the clipboard")
-        .on_click(cx.listener(move |root, _, window, cx| {
-            let owner = owner.clone();
-            root.copied = Some(kit::Copied::write(owner, system_words(), window, cx));
+        .on_click(cx.listener(move |root, _, _, cx| {
+            cx.open_url(&issue_page());
+            root.reported = Some(id);
             cx.notify();
         }));
-    let words = format!("If no browser opened, go to {}", issue_page());
+    let copy = |part: &str, label: &'static str, hint: &'static str, words: fn() -> String| {
+        let owner = format!("{id}-{part}");
+        let copied = root.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
+        kit::Button::quiet(owner.clone(), label)
+            .copied(copied)
+            .density(Density::Read)
+            .hint(hint)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                let owner = owner.clone();
+                root.copied = Some(kit::Copied::write(owner, words(), window, cx));
+                cx.notify();
+            }))
+    };
+    let system = copy(
+        "copy",
+        "Copy system details",
+        "Copy the Splat version and operating system to the clipboard",
+        system_words,
+    );
+    let asked = (root.reported == Some(id)).then(|| {
+        let address = copy(
+            "address",
+            "Copy address",
+            "Copy the address of the issue page to the clipboard",
+            issue_page,
+        );
+        kit::v_flex()
+            .child(kit::help(format!(
+                "If no browser opened, go to {}",
+                issue_page()
+            )))
+            .child(kit::button::line([address]))
+    });
     kit::v_flex()
         .gap(XS)
-        .child(kit::button::line([report, copy]))
-        .child(kit::help(words))
+        .child(kit::button::line([report, system]))
+        .children(asked)
         .into_any_element()
 }
 

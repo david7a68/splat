@@ -867,6 +867,24 @@ impl Library {
                 .is_some_and(|note| note.file() == place.file)
     }
 
+    /// A kept place, with the search and the order that the page has now. A search that stays shows
+    /// its first hit itself.
+    pub fn arriving(&self, kept: &Place) -> Option<Place> {
+        if kept.preview && self.view.searching() {
+            return None;
+        }
+        let mut place = kept.clone();
+        place.view = View {
+            scope: kept.view.scope,
+            section: kept.view.section,
+            ..self.view.clone()
+        };
+        let sort = self.sorts.get(&place.view.section);
+        place.sort = sort.copied().unwrap_or_default();
+        place.recent = self.recent.as_slice().into();
+        Some(place)
+    }
+
     pub fn open_place(&mut self, place: &Place) -> bool {
         let Some(at) = self.file_at(place.file.0, &place.file.1) else {
             return false;

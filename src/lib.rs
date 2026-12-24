@@ -25,6 +25,7 @@ mod recovery;
 mod rests;
 mod screen;
 mod settings;
+mod text_size;
 mod touchpad;
 #[path = "trackers/app.rs"]
 mod trackers;
@@ -90,6 +91,7 @@ struct Splat {
     /// A chosen sheet takes priority over inventory when only one fits.
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
+    text_size: text_size::TextSize,
     shown_page: Page,
     rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
@@ -156,6 +158,7 @@ impl Default for Splat {
             encounter_search_origin: None,
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
+            text_size: Default::default(),
             shown_page: Default::default(),
             rolled: None,
             notes_gave_way: false,
@@ -194,7 +197,9 @@ impl Default for Splat {
 
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+#[derive(
+    Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 enum Page {
     Screen,
     Run,
@@ -221,7 +226,7 @@ enum CloseState {
     AfterKeys(Vec<String>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PageTab {
     Campaign(CampaignTab),
     Settings(SettingsTab),
@@ -326,7 +331,7 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 enum CampaignTab {
     #[default]
     Packages,
@@ -346,7 +351,7 @@ impl CampaignTab {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 enum SettingsTab {
     #[default]
     Account,
@@ -389,6 +394,7 @@ impl Splat {
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
+        self.text_size = saved.text_size;
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
@@ -417,6 +423,7 @@ impl Splat {
         &self,
         column_widths: std::collections::BTreeMap<String, f32>,
         window: Option<ui_state::WindowPlace>,
+        last_places: std::collections::BTreeMap<Uuid, places::Item>,
     ) -> ui_state::UiState {
         let run = self.encounters.run();
         // With a run open, Close fight goes back to the page it began on after a restart.
@@ -428,7 +435,9 @@ impl Splat {
         ui_state::UiState {
             column_widths,
             window,
+            last_places,
             touchpad_speed: self.touchpad_speed,
+            text_size: self.text_size,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
             party_member: self.party.current_members().clone(),

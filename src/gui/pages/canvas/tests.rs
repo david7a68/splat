@@ -3177,6 +3177,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     assert!(quay(&mut shell).size.width < original_card.size.width);
     shell.press("ctrl-=");
     assert_eq!(quay(&mut shell).size, original_card.size);
+    let text = shell.read_app(|app| app.text_size);
+    assert_eq!(text, Default::default(), "the canvas took these keys");
     shell.press("shift-1");
     let fit = quay(&mut shell);
     shell.press("ctrl-0 !");

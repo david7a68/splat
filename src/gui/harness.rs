@@ -372,7 +372,8 @@ impl Shell {
     }
 
     pub(crate) fn restart(mut self, name: &str, exit: Exit) -> Self {
-        let window = self.size();
+        let zoom = self.read_window(|window, _| window.content_zoom());
+        let window = self.size().map(|side| side * zoom);
         match exit {
             Exit::Close => assert!(self.close_window(), "the app closes with nothing to lose"),
             Exit::Quit => {
@@ -1369,6 +1370,17 @@ impl Shell {
 
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
         self.click_at_with(position, Modifiers::default());
+    }
+
+    /// Press where the platform reports it, whatever the size of the text is.
+    pub(crate) fn click_on_screen(&mut self, name: &str) {
+        let at = self.scroll_into_view(name);
+        let zoom = self.read_window(|window, _| window.content_zoom());
+        let at = at.map(|side| side * zoom);
+        for input in pointer::click(at, MouseButton::Left, Modifiers::default(), 1) {
+            self.cx.simulate_platform_input(self.window, input);
+        }
+        self.settle();
     }
 
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {

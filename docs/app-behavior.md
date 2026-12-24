@@ -16,7 +16,7 @@ This reference describes how Splat behaves across pages. The
   to leave a fight open: the strip at the top shows the turn, **Next turn**, **Undo turn** and the
   way back. To put a fight aside, choose **Pause fight** on the run page. Resume it from
   **In progress** in Encounters.
-- Each page keeps its state when you leave it. Splat reopens on the last page or the open run,
+- Each page keeps its state when you leave it. Splat reopens on the last page and its open item, or the open run,
   with the window at the size and place you left it, if that screen is still there. On a first
   launch it opens on Encounters. With no campaign, each page that needs one offers a campaign form
   or your campaigns, and **Open the Library**.

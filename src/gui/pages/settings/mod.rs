@@ -184,7 +184,7 @@ pub(crate) fn render_account(
     let campaigns = kit::v_flex().child(list).child(results);
     let account = kit::v_flex()
         .child(account)
-        .child(this_computer(root, cx))
+        .child(this_computer(root, window, cx))
         .child(about(root, cx));
     let pane = kit::Pane::form("settings-campaigns").scroll(&root.pages.settings.scroll);
     let body = if split {
@@ -263,7 +263,7 @@ pub(crate) fn reload_notice(root: &SplatRoot) -> Option<String> {
 }
 
 /// What holds on this computer, for every campaign.
-fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
+fn this_computer(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> Div {
     let reload = kit::Button::secondary("settings-reload", "Reload from disk")
         .density(Density::Read)
         .icon(crate::gui::icons::REFRESH)
@@ -275,9 +275,10 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
         .pl(S)
         .pt(L)
         .gap(S)
-        .child(kit::group_heading("This computer", 0, true))
+        .child(kit::group_heading("Text and display", 0, true))
+        .child(root.text_size_control(window, cx))
         .child(root.touchpad_control(cx))
-        .child(kit::gap(S))
+        .child(kit::group_heading("Files", 0, false))
         .child(kit::button::line([reload]))
         .child(kit::named_target(status, gpui::Role::Status, words))
 }

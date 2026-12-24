@@ -257,7 +257,8 @@ fn remove_campaign_and_undo() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
     let version = format!("Splat {}", crate::commands::VERSION);
-    assert!(shell.texts().iter().any(|(text, _)| *text == version));
+    shell.scroll_into_view("id:settings-report-problem");
+    shell.expect_words(&version);
     shell.click("Library");
     add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
@@ -489,7 +490,20 @@ fn recording_tab() {
     );
     shell.expect_contains("The recording needs a key for OpenAI");
     shell.click_through(&["Speech service", "OpenAI"]);
+    // One line says that the key is missing, and the values that Splat knows stay closed.
+    let needed = |shell: &mut Shell| {
+        let words = shell.visible_words();
+        words
+            .filter(|words| words.contains("Needed before you can process"))
+            .count()
+    };
+    assert_eq!(needed(&mut shell), 1);
     shell.type_text("temporary");
+    assert_eq!(needed(&mut shell), 0);
+    assert!(!shell.has_target("Speech model"));
+    shell.click_starting("Other service · api.openai.com · ");
+    shell.expect_unclipped("Speech model");
+    shell.capture("settings-recording__14-other-service__1200x800");
     shell.click_through(&["Discard", "Discard changes"]);
     use crate::processing::settings::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
@@ -503,7 +517,7 @@ fn recording_tab() {
     shell.screen_reader();
     shell.click(instructions);
     let beside = gpui::point(
-        shell.expect_bounds("Speech model", "left column").left() + crate::gui::theme::XS,
+        shell.expect_bounds("Speech service", "left column").left() + crate::gui::theme::XS,
         px(400.0),
     );
     let wheel = |by: f32| gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by)));

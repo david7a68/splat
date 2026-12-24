@@ -236,7 +236,9 @@ pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -
     format!("{} · {BUILTIN_NAME}", kind.unwrap_or(&line))
 }
 
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub enum Scope {
     #[default]
     Uses,

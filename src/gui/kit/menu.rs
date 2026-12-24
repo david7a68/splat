@@ -340,8 +340,10 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
         super::focus::show_again(window, cx);
         return false;
     }
+    // A filter over words to read leaves the keys that scroll them.
+    let scrolls = reading && matches!(key, "down" | "up" | "pagedown" | "pageup");
     if keystroke.modifiers.modified()
-        || super::field::typing(window)
+        || super::field::typing(window) && !scrolls
         || super::key_list::walking(window)
     {
         return false;

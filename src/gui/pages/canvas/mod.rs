@@ -8,7 +8,7 @@ mod properties;
 pub(crate) mod tests;
 mod text;
 mod viewport;
-pub(crate) use viewport::{key_section, zoom_key};
+pub(crate) use viewport::{key_section, takes_zoom_keys, zoom_key};
 
 use crate::canvas::{self, Board};
 use crate::design::ResultOrder;

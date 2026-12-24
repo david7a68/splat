@@ -11,6 +11,8 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled
 pub struct State {
     pub(crate) prompts_open: bool,
     services_open: bool,
+    /// The services whose address and model the DM opened or closed.
+    other_open: [Option<bool>; 2],
     reveal_key: bool,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
@@ -346,8 +348,10 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     });
     let mut column = kit::v_flex().child(
         kit::wrapping_row()
+            .items_baseline()
+            .pt(L)
             .gap(S)
-            .child(kit::group_heading("Recording", 0, false))
+            .child(kit::group_heading("Recording", 0, true))
             .child(refresh)
             .children(check)
             .children(words.map(kit::secondary_text)),
@@ -431,7 +435,8 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     let mismatch = processing.key_mismatch(slot);
     let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
         .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
-        .on_select(kit::on_edit(cx, |root, choice: &ServiceChoice| {
+        .on_select(kit::on_edit(cx, move |root, choice: &ServiceChoice| {
+            root.pages.settings.recording.other_open[slot as usize] = None;
             root.app
                 .processing
                 .edit_service(ServiceEdit::Service(*choice));
@@ -451,11 +456,43 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             )
             .into_any_element();
     }
-    if !codex {
-        column = column.child(setting_field(root, url, cx));
+    let blank = |setting| root.app.processing.setting_is_blank(setting);
+    let asks = current.custom() || blank(model) || !codex && blank(url);
+    // An empty field stays while the DM fills it.
+    let shown = &mut root.pages.settings.recording.other_open[slot as usize];
+    let open = asks && *shown.get_or_insert(true) || *shown == Some(true);
+    let other = {
+        let value = |setting| root.app.processing.setting(setting).trim();
+        let host = value(url).split("://").last().unwrap_or_default();
+        let host = host.split('/').next().unwrap_or_default();
+        let (heading, host) = if codex {
+            ("Model", "")
+        } else {
+            ("Other service", host)
+        };
+        let parts = [heading, host, value(model)];
+        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        let title = if open {
+            heading.to_owned()
+        } else {
+            parts.join(" · ")
+        };
+        kit::QuietSection::new(format!("{id}-other"), title)
+            .open(open)
+            .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
+                root.pages.settings.recording.other_open[slot as usize] = Some(*open);
+            }))
+    };
+    let mut fields = Vec::new();
+    if open && !codex {
+        fields.push(setting_field(root, url, cx));
     }
-    column = column.child(setting_field(root, model, cx));
+    if open {
+        fields.push(setting_field(root, model, cx));
+    }
+    let other = other.children(fields);
     if codex {
+        column = column.child(other);
         column = column.child(kit::help(if root.app.processing.codex_found() {
             "Uses your Codex sign-in. It cannot change your campaign files. No API key is needed here. Codex cannot take audio; the speech service turns it into text first."
         } else {
@@ -465,9 +502,14 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
         let caption = if crate::processing::is_local(processing.setting(url)) {
             "API key (optional)"
         } else {
-            "API key"
+            API_KEY
         };
-        column = column.child(key_row(root, slot, key_label, caption, cx));
+        // The key is what the DM must give. The rest has a value already.
+        let key = key_row(root, slot, key_label, caption, cx);
+        column = match current.custom() {
+            true => column.child(other).child(key),
+            false => column.child(key).child(other),
+        };
     }
     column.into_any_element()
 }
@@ -529,6 +571,8 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::S
     prompts
 }
 
+const API_KEY: &str = "API key";
+
 fn key_row(
     root: &mut SplatRoot,
     slot: KeySlot,
@@ -586,6 +630,10 @@ fn key_row(
         .gap(S)
         .min_h(crate::gui::theme::Density::Read.control())
         .children(status.map(|status| kit::status(&status)));
+    if key.needed && caption == API_KEY {
+        let needed = "Needed before you can process a recording.";
+        status = status.child(kit::secondary_text(needed));
+    }
     if let Some(remove) = key.remove {
         status = status.child(remove_button(format!("{id}-remove"), label, remove, cx).fit());
     }

@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "gpui"
-version = "0.3.0+splat.2"
+version = "0.3.0+splat.3"
 dependencies = [
  "accesskit",
  "anyhow",
