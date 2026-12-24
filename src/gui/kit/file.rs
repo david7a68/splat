@@ -65,12 +65,13 @@ impl OpenFile {
         })
     }
 
-    /// Keep file actions together, just above the removal command.
+    /// The menu of a row keeps these together, after its link.
     pub fn commands<V: 'static>(path: PathBuf) -> [super::RowCommand<V>; 2] {
         [Self::Edit(path.clone()), Self::Show(path)].map(|file| {
             super::RowCommand::menu(file.label(), move |_, window, cx| {
                 window.dispatch_action(Box::new(file.clone()), cx)
             })
+            .at(super::key_list::Place::File)
         })
     }
 

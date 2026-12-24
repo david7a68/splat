@@ -388,7 +388,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
     }
 }
 
-/// The acts as the commands of a row, with the link of the row before the acts on its file.
+/// The acts as the commands of a row, with the link of the row and the ways to its file.
 pub(super) fn commands(
     root: &SplatRoot,
     at: usize,
@@ -415,8 +415,6 @@ pub(super) fn commands(
         }
         common.push(show);
     }
-    let on_file = |offer: &Offer| matches!(offer.act, Act::Rename | Act::Delete);
-    let link_at = offers.iter().position(on_file).unwrap_or(offers.len());
     let command = |offer: Offer| {
         let (act, target) = (offer.act, target.clone());
         let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
@@ -426,12 +424,10 @@ pub(super) fn commands(
             Act::Rename => kit::RowCommand::rename(press),
             Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
-            Act::Pin => kit::RowCommand::menu(placement::PIN_MENU, press),
+            Act::Pin => placement::pin_item(placement::PIN_MENU, press),
             _ => kit::RowCommand::menu(offer.label, press),
         };
         command.blocked(offer.blocked)
     };
-    let mut commands: Vec<_> = offers.into_iter().map(command).collect();
-    commands.splice(link_at..link_at, common);
-    commands
+    offers.into_iter().map(command).chain(common).collect()
 }

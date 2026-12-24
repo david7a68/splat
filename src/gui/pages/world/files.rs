@@ -1,7 +1,7 @@
 //! Rename and delete, in the menu of a row and of the title, and the rename dialog. The Library uses
 //! the dialog for the entries of the campaign.
 use super::{SplatRoot, footer::protect, on_key, on_words, reader::Host};
-use crate::gui::pages::canvas;
+use crate::gui::{kit::key_list::Place as Order, pages::canvas};
 use crate::lookup::{ContentIndex, Item};
 use crate::world::files::{Note, Rename};
 use crate::{gui::kit, persistence::Campaign};
@@ -123,13 +123,14 @@ pub(super) fn commands(
     }
 }
 
-/// The acts on the file of the shown note. A note that has a second copy has only its file here.
+/// The acts on the file of the shown note, in the order of a row menu. A note that has a second copy
+/// has only its file here.
 pub(super) fn title_menu(
     root: &SplatRoot,
     host: Host,
     item: &Item,
     campaign: &Campaign,
-    first: Vec<kit::MenuItem>,
+    first: Vec<(Order, kit::MenuItem)>,
     trigger: &gpui::FocusHandle,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::MenuButton> {
@@ -142,17 +143,11 @@ pub(super) fn title_menu(
         Host::World => choices(root, id),
         Host::Lookup => None,
     };
-    let menu = host.id(("world-file-menu", id.as_u128() as u64));
-    let more = kit::IconButton::more(host.id("world-file-more"), &item.entry.name);
-    let mut menu = kit::MenuButton::icon(menu, more.track(trigger));
-    menu = first.into_iter().fold(menu, kit::MenuButton::item);
-    if !own {
-        return Some(menu);
-    }
+    let mut items = first;
     let choice = |label, press: Box<dyn Fn(&mut SplatRoot)>| {
         kit::MenuItem::new(label).on_click(kit::clicked(cx, press))
     };
-    if let Some([command, _]) = &commands {
+    if own && let Some([command, _]) = &commands {
         let add = canvas::Add::new(root, command.campaign, &command.note);
         let copy = cx.listener(move |root, _, window, cx| {
             super::list::copy_title(root, id, window, cx);
@@ -160,38 +155,49 @@ pub(super) fn title_menu(
         let open = Box::new(move |root: &mut SplatRoot| root.app.open_in_lookup(id));
         let destination = add.destination().to_owned();
         let choose = add.can_choose().then(|| add.clone());
-        menu = menu
-            .item(kit::MenuItem::new("Copy link").on_click(copy))
-            .item(choice("Open in Lookup", open))
-            .item(
-                kit::MenuItem::new("Add to canvas")
-                    .detail(destination)
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        add.press(root, window);
-                        cx.notify();
-                    })),
-            );
-        if let Some(add) = choose {
-            menu = menu.item(choice(
-                "Choose canvas…",
-                Box::new(move |root| add.choose(root)),
-            ));
+        let index = root.app.lookup.index();
+        if index.is_some_and(|index| crate::world::edit::editable(item, &index)) {
+            let go = super::list::move_to(id);
+            let go =
+                cx.listener(move |root, _: &gpui::ClickEvent, window, cx| go(root, window, cx));
+            let go = kit::MenuItem::new("Move to…").on_click(go);
+            let reason = crate::world::unread(&item.entry, "in");
+            items.push((Order::Own, go.blocked(reason)));
         }
+        let press = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            add.press(root, window);
+            cx.notify();
+        });
+        let add = kit::MenuItem::new("Add to canvas").on_click(press);
+        items.push((Order::Own, add.detail(destination)));
+        if let Some(add) = choose {
+            let choose = choice("Choose canvas…", Box::new(move |root| add.choose(root)));
+            items.push((Order::Own, choose));
+        }
+        items.push((Order::Lookup, choice("Open in Lookup", open)));
+        items.push((Order::Link, kit::MenuItem::new("Copy link").on_click(copy)));
     }
-    let path = campaign.path.join(&item.entry.path);
-    let edit = kit::OpenFile::Edit(path.clone()).menu_item();
-    let show = kit::OpenFile::Show(path).menu_item();
-    menu = menu.item(edit.detail(item.entry.path.clone())).item(show);
-    for command in commands.into_iter().flatten() {
+    if own {
+        let path = campaign.path.join(&item.entry.path);
+        let edit = kit::OpenFile::Edit(path.clone()).menu_item();
+        items.push((Order::File, edit.detail(item.entry.path.clone())));
+        items.push((Order::File, kit::OpenFile::Show(path).menu_item()));
+    }
+    for command in commands.into_iter().flatten().filter(|_| own) {
         let (label, reason) = (command.label, command.reason);
         let removal = command.action == kit::RowAction::Delete;
         let item = choice(label, Box::new(move |root| command.press(root))).blocked(reason);
-        menu = menu.item(match removal {
-            true => item.removal(),
-            false => item.key("F2"),
+        // The Delete key is for a row of the list only.
+        items.push(match removal {
+            true => (Order::Delete, item.removal()),
+            false => (Order::Rename, item.key("F2")),
         });
     }
-    Some(menu)
+    let menu = host.id(("world-file-menu", id.as_u128() as u64));
+    let more = kit::IconButton::more(host.id("world-file-more"), &item.entry.name);
+    let menu = kit::MenuButton::icon(menu, more.track(trigger));
+    let items = kit::key_list::in_order(items);
+    Some(items.into_iter().fold(menu, kit::MenuButton::item))
 }
 
 fn submit(root: &mut SplatRoot, keep_alias: bool) {

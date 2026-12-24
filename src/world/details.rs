@@ -245,7 +245,7 @@ pub fn link_values<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
 }
 
 /// Why Splat cannot change a value: it cannot read what the file holds.
-pub(super) fn unread(entry: &Entry, key: &str) -> Option<String> {
+pub fn unread(entry: &Entry, key: &str) -> Option<String> {
     let flag = splat::content::formats::unread_world(entry, key)?;
     Some(format!(
         "{} Correct it in Obsidian first.",

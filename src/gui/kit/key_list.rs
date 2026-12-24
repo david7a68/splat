@@ -468,8 +468,27 @@ pub(crate) fn keys_of(key: RowAction) -> String {
     row.map(KeyRow::keys).unwrap_or_default()
 }
 
+/// Where a command stands in the menu of its row. The menu sorts by this, so no page chooses an order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Place {
+    Own,
+    Pin,
+    Lookup,
+    Link,
+    File,
+    Rename,
+    Delete,
+}
+
+pub(crate) fn in_order<T>(items: impl IntoIterator<Item = (Place, T)>) -> Vec<T> {
+    let mut items: Vec<_> = items.into_iter().collect();
+    items.sort_by_key(|(place, _)| *place);
+    items.into_iter().map(|(_, item)| item).collect()
+}
+
 pub struct RowCommand<V> {
     key: Option<RowAction>,
+    pub(crate) place: Place,
     words: SharedString,
     blocked: Option<SharedString>,
     destructive: bool,
@@ -482,13 +501,26 @@ impl<V: 'static> RowCommand<V> {
         words: SharedString,
         act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
+        let place = match key {
+            Some(Beside) => Place::Lookup,
+            Some(CopyLink) => Place::Link,
+            Some(Rename) => Place::Rename,
+            Some(Delete) => Place::Delete,
+            _ => Place::Own,
+        };
         Self {
             key,
+            place,
             words,
             blocked: None,
             destructive: false,
             act: Rc::new(act),
         }
+    }
+
+    pub(crate) fn at(mut self, place: Place) -> Self {
+        self.place = place;
+        self
     }
 
     pub fn keyed(
@@ -1085,7 +1117,7 @@ impl<V: 'static> Keys<V> {
             }
             return true;
         }
-        let items: Vec<_> = commands.map(|command| command.into_item(&id, cx)).collect();
+        let items = in_order(commands.map(|it| (it.place, it.into_item(&id, cx))));
         if items.is_empty() {
             return false;
         }

@@ -335,9 +335,16 @@ fn encounter_list() {
     shell.capture("encounter-build__01-encounter-list__1200x800");
     shell.expect_index();
     shell.press("shift-f10");
-    for action in ["Rename…", "Copy link", "Edit in Obsidian", "Show file"] {
-        shell.expect_unclipped(Query::menu(action));
-    }
+    let order = [
+        "Open in Lookup",
+        "Copy link",
+        "Edit in Obsidian",
+        "Show file",
+        "Rename…",
+        "Delete encounter",
+    ];
+    let tops = order.map(|action| shell.expect_unclipped(Query::menu(action)).top());
+    assert!(tops.is_sorted(), "a row menu has one order: {tops:?}");
     shell.capture("encounter-build__file-menu__1200x800");
     shell.press("escape ctrl-c");
     assert!(
@@ -2611,8 +2618,8 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("Guard");
     shell.press("shift-f10");
-    shell.expect_target("Add to Group 2 · New group", "Lookup names the second card");
-    shell.press("end enter");
+    // Lookup names the second card.
+    shell.click(Query::menu("Add to Group 2 · New group"));
     assert_eq!(
         shell
             .own_groups()

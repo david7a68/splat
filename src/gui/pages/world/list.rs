@@ -806,23 +806,30 @@ fn place_commands(root: &SplatRoot, id: Uuid, rows: &mut Vec<kit::RowCommand<Spl
             },
         ));
     }
-    if crate::world::edit::editable(&index.items[at], &index) {
-        rows.push(kit::RowCommand::menu(
-            "Move to…",
-            move |root: &mut SplatRoot, window, cx| {
-                let Some(index) = root.app.lookup.index() else {
-                    return;
-                };
-                if let Some(at) = index.position(id) {
-                    let page = &mut root.app.world_page;
-                    page.press_open(&index, at, None);
-                    page.reader.open_item(&index.items[at]);
-                    page.reader.press_change("in");
-                    super::reader::values::open_places(window, cx);
-                }
-                cx.notify();
-            },
-        ));
+    let item = &index.items[at];
+    if crate::world::edit::editable(item, &index) {
+        let go = kit::RowCommand::menu("Move to…", move_to(id));
+        let reason = crate::world::unread(&item.entry, "in");
+        rows.push(go.blocked(reason));
+    }
+}
+
+/// Opens the note with the list of places at its value. The menu of the title has it too.
+pub(super) fn move_to(
+    id: Uuid,
+) -> impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static {
+    move |root, window, cx| {
+        let Some(index) = root.app.lookup.index() else {
+            return;
+        };
+        if let Some(at) = index.position(id) {
+            let page = &mut root.app.world_page;
+            page.press_open(&index, at, None);
+            page.reader.open_item(&index.items[at]);
+            page.reader.press_change("in");
+            super::reader::values::open_places(window, cx);
+        }
+        cx.notify();
     }
 }
 

@@ -815,12 +815,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         let row = column.and_then(|column| column.row(column.index.row_of(id)?));
         let Some(row) = row else { return Vec::new() };
         let mut commands: Vec<_> = row.items.iter().map(command).collect();
-        let at = row
-            .items
-            .iter()
-            .position(|item| item.removes)
-            .unwrap_or(commands.len());
-        commands.splice(at..at, file_commands(root, row));
+        commands.extend(file_commands(root, row));
         commands
     })
     .no_menus()
@@ -918,7 +913,7 @@ pub(super) fn menu(
         .items
         .iter()
         .filter(|item| !shown.contains(&&*item.words));
-    let items = items.enumerate().map(|(at, item)| {
+    let own = items.enumerate().map(|(at, item)| {
         let id = match &item.action {
             ListAction::Plan(plan) => format!("plan-in-{}", plan.session).into(),
             _ => item.words.clone(),
@@ -930,23 +925,17 @@ pub(super) fn menu(
             Some(key) => menu.key(key_words(key)),
             None => menu,
         };
-        match (item.removes, at) {
+        let menu = match (item.removes, at) {
             (true, 0) => menu.removal(),
             (true, _) => menu.removal().rule_before(),
             _ => menu,
-        }
+        };
+        (command(item).place, menu)
     });
-    let mut items: Vec<_> = items.collect();
-    let at = row
-        .items
-        .iter()
-        .filter(|item| !shown.contains(&&*item.words))
-        .position(|item| item.removes)
-        .unwrap_or(items.len());
-    let extra = file_commands(root, row)
+    let files = file_commands(root, row)
         .into_iter()
-        .map(|item| item.into_item(&row.id, cx));
-    items.splice(at..at, extra);
+        .map(|item| (item.place, item.into_item(&row.id, cx)));
+    let items = kit::key_list::in_order(own.chain(files));
     row_menu(name_id(id), &row.name, items)
 }
 

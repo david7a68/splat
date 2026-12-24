@@ -3140,6 +3140,46 @@ fn world_rows_go_to_another_place() {
     shell.press("enter");
     shell.reload_index(Some(rook));
     assert_eq!(place(&mut shell, rook), Some(hall), "the menu moved it");
+    // The menu of the title has the order of a row menu, and the same way to another place.
+    shell.open_note(rook);
+    shell.click("More actions for Rook Ambry");
+    let items = [
+        "Move to…",
+        "Add to canvas",
+        "Open in Lookup",
+        "Copy link",
+        "Edit in Obsidian",
+        "Show file",
+        "Rename…",
+        "Delete note",
+    ];
+    let tops = items.map(|item| shell.expect_bounds(Query::menu(item), item).top());
+    assert!(tops.is_sorted(), "{tops:?}");
+    shell.capture("world-title-menu");
+    shell.click("Move to…");
+    shell.type_text("Ashfall Keep");
+    shell.press("enter");
+    shell.reload_index(Some(rook));
+    assert_eq!(place(&mut shell, rook), Some(keep), "the title moved it");
+    // A place that Splat cannot read blocks the move with its reason, in the row and in the title.
+    let text = read_note(&path);
+    let line = text.lines().find(|line| line.starts_with("splat_in:"));
+    let text = text.replace(line.expect("the place"), "splat_in:\n  x: 1");
+    std::fs::write(&path, text).unwrap();
+    shell.reload_index(Some(rook));
+    let why = "Use one place name or link. Correct it in Obsidian first.";
+    shell.open_note(keep);
+    assert!(!shell.has_text(|text| text.contains(why)));
+    shell.scroll_into_view(&row(rook));
+    shell.right_click(&row(rook));
+    shell.expect_contains(why);
+    shell.press("escape");
+    shell.open_note(rook);
+    shell.click("More actions for Rook Ambry");
+    let item = shell.expect_bounds(Query::menu("Move to…"), "the title menu");
+    let says = |text: &str, at: Bounds<Pixels>| text.contains(why) && item.contains(&at.center());
+    assert!(shell.unique_text(says).is_some(), "the title says it too");
+    shell.press("escape");
     shell.right_click(&row(keep));
     shell.click("Move to…");
     shell.type_text("Long Hall");
@@ -3235,13 +3275,17 @@ fn world_at_960() {
     shell.reload_index(Some(above));
     shell.press("shift-f10");
     shell.expect_bounds("Open in Lookup", "the row’s menu is open");
-    shell.press("enter");
+    shell.click(Query::menu("Copy link"));
     let link = shell.read_app(move |app| {
         let index = app.lookup.index().expect("the notes");
         index.link_to(index.position(second).expect("the note"))
     });
     let clipboard = shell.clipboard_text();
-    assert_eq!(clipboard, Some(link), "Copy link had the keyboard");
+    assert_eq!(
+        clipboard,
+        Some(link),
+        "Copy link acts on the row of the keyboard"
+    );
     let row = |note: uuid::Uuid| format!("id:world-note-{}", note.as_u128() as u64);
     shell.expect_copied_on(&row(second));
     shell.right_click(&row(first));
