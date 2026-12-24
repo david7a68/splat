@@ -339,7 +339,7 @@ Read the part's doc comment and its callers. See
 | Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Use `with_reader` for a reader beside the list. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
-| Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create | Label and action for the typed words |
+| Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create. `create_kind` of a `Hosted` adds another type for the typed name | Label and action for the typed words. `alternate_detail` of the source shows where each one leads |
 | Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
 | Follow a short form with a reader | [`Pane::fit()`](../src/gui/kit/panes.rs) lets the form shrink to its content and scrolls a long form | Supply the form and the reader below it |
 | Fill the remaining editor width | [`Pane::note_column`](../src/gui/kit/panes.rs) fills the available space | The pane's padding (`inset`, `flush`) |
@@ -436,7 +436,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. See [Pickers](#pickers) |
-| Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
+| Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of its count, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
@@ -590,13 +590,13 @@ layer. `Hosted` is the same list beside a field that the page owns.
   the revision and reads only the rows in view. `excluding` leaves out one key, `icon` and `row_at` give
   live details, and `preview` shows where a choice leads.
 - As it opens, the search has the keyboard and the chosen row is active. A choice for none, such as
-  `No session` (`clear`), shows first. The matches follow, then **Create “words”** and any second way to create.
+  `No session` (`clear`), shows first. The matches follow, then **Create “words”** and any other way to create.
   The words that take a value away, such as **Clear value** (`removal`), are the last row. That row stays in view
   under the list, and it shows only while there is a value. Both show only while no words are typed.
 - With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
   say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
   note has. When the usual new note cannot have its file or its link, the reason takes the place of **Create**. The
-  second way to create stays, because a note of another type has another path.
+  other ways to create stay, because a note of another type has another path.
 - Typing makes the first match active. When the rows are suggestions (`suggests`), the first one is active
   before a word is typed. `preselect` can make Create active, or wait for a choice when a typed name alone is
   not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the active row, and
@@ -605,7 +605,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
 - Two objects with one name show what tells them apart: their folder or a number from `place_label`.
   Use `picker::Detail::Suffix` for a folder or number that belongs to the name. Keep it after the name even
-  when the name is cut. Use `PickerRow::title` for the full words in search and the accessible name.
+  when the name is cut. When the row also has facts, `Detail::PathThen` puts the folder before them and keeps the end
+  of a long folder in view. Use `PickerRow::title` for the full words in search and the accessible name.
 - `choices_width(width)` gives a wider list with the detail below the name. `wide_rows(width)` gives each object
   one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
@@ -3430,8 +3431,9 @@ never the files, and ranks only the best rows.
   `[[Timeline#^<id>|<name>]]`.
 - After **`#`** the picker lists the headings and block IDs of the note named before it, or of this note. A
   repeated heading is listed once, because a link finds the first.
-- **Create** makes a plain note. **Create by type…** asks for a World type, with the name, the place, the path
-  and the template in view. Splat writes the link first and then the file. When the file cannot be made, the
+- **Create** makes a plain note. **Create NPC** and **Create location** make that type in one step and set no
+  place. **Create by type…** asks for a World type, with the name, the place, the path and the template in view.
+  Its first type is active. Splat writes the link first and then the file. When the file cannot be made, the
   words come back and the picker says why.
 - **`/`** at the start of a word lists the commands: link a note, create an NPC, a location, an organization, an
   event or a storyline, **Generate NPC**, an image from a file, and on a line of its own a table (`/4x3`). The
@@ -3483,21 +3485,27 @@ else the first line in view while the DM reads in the note. With the plan in vie
 the page is too short for that, it gets empty room until the keyboard leaves the note. A row that the DM adds or
 opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up goes on over the rows.
 
-**Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
-below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
+**Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. The second line of a
+row says whether the plan has it, its difficulty and its creatures. An encounter with unsaved changes says **Draft**
+and gives the facts of the draft, as its row in the plan does. Two files with one name show the end of their folders
+first. In **Fight** a new name has **Create encounter**: it makes an encounter with only the party and adds its row,
+and the DM stays in the plan. Its first Undo takes out the row, and the next one the file. Redo puts them back in
+turn. **Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
 Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
 Timeline.
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
-facts, then the state. One row is open at a time.
+facts, then the state. One row is open at a time. When both parts have rows, a quiet label heads each:
+`On the Timeline` and `In the plan`.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
   in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
   encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
-  An open row lists the members.
+  An open row lists the members. An encounter with only its party says `No creatures yet.` and has
+  **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
 - **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
@@ -3508,7 +3516,7 @@ facts, then the state. One row is open at a time.
 A fight or a group is a link to its file in a list line of the note. The row shows the file's current name. A
 link that names several files lists them and the DM opens the right one.
 
-**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. An event moves in the Timeline.
+**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. A row alone in its part starts no drag. An event moves in the Timeline.
 A fight or group moves with all its nested lines, and no other byte changes. **Remove from plan** takes out
 the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 
