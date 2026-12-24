@@ -597,7 +597,10 @@ fn controls<V: Host>(
     let value = kit::MenuButton::value("g-value", value, move |window, cx| {
         let first = kit::menu::takes_keyboard(window, cx);
         let number = kit::Stepper::new("g-value-number", "Players at the table", players, 1..=12);
-        let number = number.focus_selected(first).on_enter_or_leave(set);
+        let number = number
+            .focus_selected(first)
+            .in_layer()
+            .on_enter_or_leave(set);
         div().p(S).child(number).into_any_element()
     });
     let save = crate::design::Save {

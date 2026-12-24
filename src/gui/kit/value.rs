@@ -12,6 +12,7 @@ pub struct Value {
     press: Press,
     shown: AnyElement,
     expanded: Option<bool>,
+    waits: Option<SharedString>,
 }
 
 impl Value {
@@ -28,7 +29,18 @@ impl Value {
             press,
             shown: shown.into_any_element(),
             expanded: None,
+            waits: None,
         }
+    }
+
+    /// Why nobody can change the value now, as the hint. The value loses its line, and its press can
+    /// still open the layer that says what to do.
+    pub fn waits(mut self, why: Option<SharedString>) -> Self {
+        if why.is_some() {
+            self.press.hint.clone_from(&why);
+        }
+        self.waits = why;
+        self
     }
 
     super::properties! { in press: on_click(fn(&gpui::ClickEvent)), }
@@ -47,7 +59,7 @@ impl RenderOnce for Value {
             .min_w(MIN_TARGET)
             .min_h(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
-            .underline()
+            .when(self.waits.is_none(), Styled::underline)
             .when_some(self.expanded, super::menu::trigger)
             .child(self.shown);
         self.press.on(super::row_control(value), window, cx)

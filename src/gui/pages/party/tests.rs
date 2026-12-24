@@ -1977,7 +1977,11 @@ fn party_sync_editor_edits() {
     }
     shell.replace_in("Current HP", "58");
     shell.press("enter");
-    shell.click("Decrease Current HP");
+    shell.expect_no_target(
+        "Decrease Current HP",
+        "Enter sets the HP and closes the layer",
+    );
+    shell.click_through(&["Change HP", "Decrease Current HP"]);
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     let temp = shell.bounds("Temporary HP");
     let to_temp = (0..6).any(|_| {
@@ -2041,11 +2045,11 @@ fn party_sync_editor_edits() {
     let charges = |shell: &mut Shell| values(shell, "item/4", "charges");
     shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 1})));
     shell.replace_in("Wand of Web charges", "2");
-    shell.press("enter");
+    shell.press("tab");
     shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 2})));
     shell.update_app(|app| receive_wand(app, serde_json::json!({"maxUses": 4, "numberUsed": 2})));
     shell.replace_in("Wand of Web charges", "1");
-    shell.press("enter escape");
+    shell.press("enter");
     assert_eq!(charges(&mut shell), 3, "1 of 4 left");
     shell.press("ctrl-z");
     assert_eq!(charges(&mut shell), 2, "2 of 4 left");
@@ -2122,11 +2126,10 @@ fn a_value_changes_where_it_stands() {
         assert_eq!(removed(&mut shell), 4, "Escape takes the typed number back");
         shell.click("Change HP");
         shell.type_text("40");
-        shell.press("enter");
+        shell.press("tab");
         assert_eq!(removed(&mut shell), 22);
         shell.expect_words(&format!("Set Current HP of {name} to 40."));
-        shell.press("ctrl-a");
-        shell.type_text("0");
+        shell.replace_in("Current HP", "0");
         let body = shell
             .expect_bounds("party-sheet-body", "the page")
             .bottom_right();
@@ -2186,7 +2189,7 @@ fn one_open_layer_is_one_act() {
     };
     let set = |shell: &mut Shell, name: &str, to: &str| {
         shell.replace_in(name, to);
-        shell.press("enter");
+        shell.press("tab");
     };
     read(&mut shell, [4, 5]);
     shell.click("Change HP");
@@ -2362,7 +2365,7 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Change HP");
     shell.capture("party-values__07-after-a-fight__1200x800");
     shell.type_text("22");
-    shell.press("enter escape");
+    shell.press("enter");
     assert!(shows_hp(&mut shell, "22"));
     assert_eq!(removed(&mut shell), 38 - 22);
     // Undo gives the sheet its own old value, and the page the fight's.
@@ -2855,6 +2858,22 @@ fn a_rule_and_the_dms_note_about_a_character() {
     shell.expect_contains(&format!("{name} notes 2"));
 }
 
+/// Whether a line goes under all the first words of a value.
+fn underlined(shell: &mut Shell, value: &str) -> bool {
+    let place = shell.expect_unclipped(value);
+    let mut texts = shell.texts().into_iter().map(|(_, at)| at);
+    let words = texts.find(|at| place.contains(&at.center()));
+    let words = words.expect("the words of the value");
+    let shot = shell.screenshot();
+    let scale = shot.width() as f32 / f32::from(shell.size().width);
+    let pixel = |at: gpui::Pixels| (f32::from(at) * scale) as u32;
+    let ground = shot.get_pixel(pixel(place.left()), pixel(words.top()))[0];
+    let inked = |x, y| shot.get_pixel(x, y)[0].abs_diff(ground) > 40;
+    let mut lines = pixel(words.center().y)..pixel(words.bottom() + px(2.));
+    let across = pixel(words.left() + px(2.))..pixel(words.right() - px(2.));
+    lines.any(|y| across.clone().all(|x| inked(x, y)))
+}
+
 /// Between two fights Splat keeps the HP of a character whose sheet cannot change now, and of one
 /// made by hand. It stays through a restart, the next fight starts with it, and the sheet can have
 /// it later.
@@ -2866,7 +2885,11 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
         shell.update_app(|app| app.settings.simulate(account));
         shell.settle();
     };
+    let conditions = "Change conditions";
+    assert!(underlined(&mut shell, conditions));
     connect(&mut shell, crate::settings::Account::NotConnected);
+    assert!(!underlined(&mut shell, conditions), "nobody can change it");
+    assert!(underlined(&mut shell, "Change HP"), "Splat keeps the HP");
     let (id, linked, sheet, max) = shell.read_app(|app| {
         let party = &app.party;
         let id = party.selected_sheet().unwrap().to_owned();
@@ -2874,11 +2897,18 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
         let name = party.reader.member_name(&id).to_owned();
         (id, name, record.initial.hp, record.stat("max_hp").unwrap())
     });
+    // Only the sheet can have a condition: its words say so, and a press gives the way there.
+    let at = shell.expect_unclipped(conditions).center();
+    shell.hint_at(at, "Connect D&D Beyond to change these values.");
+    shell.capture("party-own-hp__00-conditions-wait__1200x800");
+    shell.click(conditions);
+    shell.expect_unclipped("id:party-value-connect");
+    shell.press("escape");
     shell.click("Change HP");
     shell.expect_contains("Until you connect, only Splat has these numbers.");
     shell.type_text("-9");
     shell.capture("party-own-hp__01-offline__1200x800");
-    shell.press("enter escape");
+    shell.press("enter");
     let mine = sheet - 9;
     assert!(shows_hp(&mut shell, &mine.to_string()));
     shell.expect_words(&format!("Set Current HP of {linked} to {mine}."));
@@ -2895,9 +2925,8 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     shell.press("ctrl-s");
     shell.click("Change HP");
     shell.type_text("-9");
-    shell.press("enter");
     shell.capture("party-own-hp__02-by-hand__1200x800");
-    shell.press("escape");
+    shell.press("enter");
     assert!(shows_hp(&mut shell, "32"));
     shell.target_starting("Nim Tansy · ");
     let hp = |shell: &mut Shell| {
@@ -3877,6 +3906,15 @@ fn compare_the_party() {
         }
         shell.capture_step("party-compare__01-tables");
     }
+    shell.press("ctrl-n");
+    shell.expect_no_target(
+        "Party comparison",
+        "the form of a new character took its place",
+    );
+    shell.expect_unclipped("Cancel");
+    shell.press("escape");
+    shell.click("Compare");
+    shell.expect_unclipped("Party comparison");
     shell.click_starting("Iselle Marrowind · ");
     shell.expect_unclipped("Stat block");
     shell.expect_no_target("Party comparison", "the sheet took its place");

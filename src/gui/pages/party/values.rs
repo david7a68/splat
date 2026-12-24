@@ -13,25 +13,27 @@ use gpui::{
 };
 use splat_party::combat_sync::editor::{Field, SheetValue};
 use splat_party::members::Member;
-use splat_party::party::{CurrentHp, Health, Hold, SheetOwner, Wait, record_age};
+use splat_party::party::{CurrentHp, Health, Hold, Party, SheetOwner, Wait, record_age};
 use uuid::Uuid;
 
 const WIDTH: Pixels = px(440.);
 const STATE: &str = "party-sheet-state";
 const FIGHT_HOLDS: &str = "The open fight holds these values.";
+const CHANGE: &str = "to change these values.";
+const SYNC_ON: &str = "Turn on Combat sync";
 const AMOUNTS: &str = "Type −9 or +5 to change the number by that much.";
 
-#[derive(Clone)]
-pub(super) struct Values {
+pub(super) struct Values<'a> {
+    party: &'a Party,
     root: WeakEntity<SplatRoot>,
     owner: SheetOwner,
     /// A press on Inspiration changes it at once.
     inspired: Option<bool>,
 }
 
-impl Values {
+impl<'a> Values<'a> {
     /// The values of the open sheet.
-    pub fn new(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Self> {
+    pub fn new(root: &'a SplatRoot, cx: &Context<SplatRoot>) -> Option<Self> {
         let party = &root.app.party;
         let owner = party.selected_owner()?;
         let ours = party.hold_of(owner, &SheetValue::Inspiration) == Hold::Sheet;
@@ -39,6 +41,7 @@ impl Values {
             .then(|| party.combat()?.value(&Field::Inspiration))
             .flatten();
         Some(Self {
+            party,
             root: cx.weak_entity(),
             owner,
             inspired: inspired.map(|on| on != 0),
@@ -53,12 +56,13 @@ impl Values {
     ) -> AnyElement {
         let id = ElementId::Name(format!("party-value-{}-{value:?}", self.owner.character).into());
         let trigger = kit::Value::new((id.clone(), "value"), name, shown);
-        let this = self.clone();
+        let trigger = trigger.waits(self.waits(&value));
+        let (root, owner) = (self.root.clone(), self.owner);
         if let (SheetValue::Inspiration, Some(on)) = (&value, self.inspired) {
             let trigger = trigger.on_click(move |_, _, cx| {
-                let _ = this.root.update(cx, |root, cx| {
+                let _ = root.update(cx, |root, cx| {
                     let party = &mut root.app.party;
-                    party.set_value(this.owner, &Field::Inspiration, (!on).into());
+                    party.set_value(owner, &Field::Inspiration, (!on).into());
                     party.end_edit();
                     cx.notify();
                 });
@@ -66,12 +70,25 @@ impl Values {
             return trigger.into_any_element();
         }
         MenuButton::value(id, trigger, move |window, cx| {
-            let layer = this.root.update(cx, |root, cx| {
-                layer(root, this.owner, &value, window, cx).into_any_element()
+            let layer = root.update(cx, |root, cx| {
+                layer(root, owner, &value, window, cx).into_any_element()
             });
             layer.unwrap_or_else(|_| div().into_any_element())
         })
         .into_any_element()
+    }
+
+    /// Why nobody can change the value. A sheet that Splat reads now can change in a moment.
+    fn waits(&self, value: &SheetValue) -> Option<SharedString> {
+        let Hold::Nobody(wait) = self.party.hold_of(self.owner, value) else {
+            return None;
+        };
+        Some(match wait {
+            Wait::Offline => format!("{} {CHANGE}", super::CONNECT).into(),
+            Wait::SyncOff => format!("{SYNC_ON} {CHANGE}").into(),
+            Wait::Fixed(words) => words.into(),
+            Wait::Reading => return None,
+        })
     }
 }
 
@@ -130,9 +147,7 @@ fn own_rows(
             .amounts(true)
             .focus_selected(std::mem::take(&mut first))
             .on_enter_or_leave(set)
-            .on_escape(|window, cx| {
-                kit::menu::close_open_popup(window, cx);
-            });
+            .in_layer();
         sync_editor::row(value.name(), LABEL, stepper)
     });
     rows.into_iter()
@@ -256,7 +271,6 @@ fn why(
     hold: Hold,
     cx: &Context<SplatRoot>,
 ) -> Option<gpui::Div> {
-    const CHANGE: &str = "to change these values.";
     let party = &root.app.party;
     let id = owner.character.to_string();
     let line = kit::wrapping_row().gap_x(XS);
@@ -282,7 +296,7 @@ fn why(
             }
         }
         Hold::Splat(Wait::SyncOff) | Hold::Nobody(Wait::SyncOff) => {
-            let on = Link::new("party-value-sync", "Turn on Combat sync").small();
+            let on = Link::new("party-value-sync", SYNC_ON).small();
             let on = on.on_click(kit::clicked(cx, |root| {
                 root.app.party.request_combat_sync(true);
             }));
