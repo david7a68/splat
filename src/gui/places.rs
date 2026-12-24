@@ -28,6 +28,7 @@ pub(super) struct Keyboard {
     last: Option<Visit>,
     recent: Vec<(Visit, At)>,
     lookup: kit::pane_step::Detour<Option<Visit>>,
+    notes: kit::pane_step::Detour<Option<Visit>>,
 }
 
 fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> bool {
@@ -57,10 +58,15 @@ fn focus_text(root: &mut SplatRoot) {
 pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let here = root.app.place().map(Visit);
     let beside = root.lookup_beside();
+    // Notes that gave way to Lookup come back when it closes.
+    let notes = root.notes_beside() || root.app.notes_gave_way;
     let keyboard = &mut root.keyboard;
     keyboard
         .lookup
         .show(here.clone(), beside, &root.focus, window, cx);
+    keyboard
+        .notes
+        .show(here.clone(), notes, &root.focus, window, cx);
     let last = std::mem::replace(&mut keyboard.last, here.clone());
     let Some(visit) = here else {
         return;

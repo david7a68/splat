@@ -255,6 +255,8 @@ pub enum Reveal {
     Run(PathBuf, EncounterSection),
     /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
+    /// The fight on screen ended and closed: no row is chosen until the DM moves.
+    NoRow,
 }
 
 #[derive(Clone)]
@@ -428,7 +430,7 @@ struct Now {
 }
 
 const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
-const CHANGED: &str = "This encounter changed. Reload from disk before keeping it in Ready.";
+const CHANGED: &str = "This encounter changed. Press F5, then keep it in Ready.";
 
 impl Encounters {
     pub fn saved_runs(&self) -> SavedRuns {
@@ -440,6 +442,12 @@ impl Encounters {
     /// Why the list cannot open another editor now.
     pub fn new_blocked(&self) -> Option<&'static str> {
         self.reading.busy().then_some(STILL_READING)
+    }
+
+    /// Splat could not read a note or a package.
+    pub fn read_failed(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|snapshot| !snapshot.catalogue.errors.is_empty())
     }
 
     pub fn reload_blocked(&self) -> Option<&'static str> {
@@ -607,7 +615,7 @@ impl Encounters {
         let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
         let summary = splat_combat::encounter_run::saved_summary(&saved);
         if summary.ended != ended || Some(summary.id) != target.id {
-            return Err("This saved fight changed. Reload from disk.".into());
+            return Err("This saved fight changed. Press F5 to read it again.".into());
         }
         Ok(read_run(summary, Rewards::from_saved(&saved)))
     }

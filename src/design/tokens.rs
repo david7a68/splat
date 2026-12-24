@@ -194,6 +194,9 @@ pub const FORM_WIDTH: f32 = 560.0;
 /// A list keeps its actions near the names on wide windows.
 pub const LIST_MEASURE: f32 = 880.0;
 
+/// How much the words of a wide DM screen tile grow. The DM reads them from a distance.
+pub const PROSE_LARGE: f32 = 1.125;
+
 /// Control and row sizes. A level belongs to a screen, not to the app.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Density {

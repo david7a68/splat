@@ -575,7 +575,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     } else {
         let encounters = &mut room.root.app.encounters;
         let roster = encounters.roster_words(&item.entry, item.revision());
-        let about = (member, roster);
+        let about = (member, roster, room.prose_size());
         entry::pinned(&name, index.clone(), at, from, note.clone(), bold, about)
     };
     let id = ElementId::Name(format!("screen-{name}-reader").into());

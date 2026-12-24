@@ -446,6 +446,25 @@ pub(crate) fn parted(
     Label::new(words, text, None)
 }
 
+/// Gives the words that have their own ground to what `Placed` paints first.
+pub(super) fn ground(layout: &gpui::TextLayout, (fills, grounds): &Fills, window: &Window) {
+    if fills.is_empty() {
+        return;
+    }
+    let lines = Drawn::of(layout);
+    for (range, color) in fills {
+        for part in lines.iter().filter_map(|line| line.part(range)) {
+            let side = XS / 2.0;
+            let part = part.extend(gpui::Edges {
+                left: side,
+                right: side,
+                ..Default::default()
+            });
+            grounds.add(part, *color, RADIUS_CONTROL, window);
+        }
+    }
+}
+
 impl Label {
     pub(super) fn new(
         words: SharedString,
@@ -607,25 +626,11 @@ impl Element for Label {
         if let Some((recorder, range, map)) = self.source.take() {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
-        let (fills, grounds) = &self.fills;
-        if self.links.is_empty() && fills.is_empty() {
-            return None;
-        }
-        let lines = Drawn::of(layout);
-        for (range, color) in fills {
-            for part in lines.iter().filter_map(|line| line.part(range)) {
-                let side = XS / 2.0;
-                let part = part.extend(gpui::Edges {
-                    left: side,
-                    right: side,
-                    ..Default::default()
-                });
-                grounds.add(part, *color, RADIUS_CONTROL, window);
-            }
-        }
+        ground(layout, &self.fills, window);
         if self.links.is_empty() {
             return None;
         }
+        let lines = Drawn::of(layout);
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
             let boxes = lines.iter().filter_map(|line| line.part(range));
             let boxes = boxes.map(|part| (at, part - bounds.origin));

@@ -159,7 +159,7 @@ pub(super) fn render(
             }
         }));
     let life = several.is_none();
-    let life = life.then(|| super::roster::life(run, index, theme::RUN_REGULAR, None));
+    let life = life.then(|| super::roster::life(run, index, theme::RUN_REGULAR, None, None));
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name)

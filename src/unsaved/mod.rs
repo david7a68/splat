@@ -774,6 +774,13 @@ impl Splat {
             || self.world_page.reader.unsaved_in(id, Place::World)
             || self.lookup.reader.unsaved_in(id, Place::Lookup)
     }
+
+    /// The mark of the note's row and title. Text that saves itself in a moment has none.
+    pub(crate) fn world_note_marked(&self, id: Uuid) -> bool {
+        self.world_page.reader.link_draft(id).is_some()
+            || self.world_page.reader.kept_in(id, Place::World)
+            || self.lookup.reader.kept_in(id, Place::Lookup)
+    }
 }
 
 fn open_session(root: &mut SplatRoot, item: Session) {

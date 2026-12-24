@@ -5136,8 +5136,14 @@ fn copy_to_two_folders() {
     wait_for_copy(&mut shell);
     expect_editor_keyboard(&mut shell);
     let words = shell.library_draft();
+    shell.click("Traits, actions and other text");
     shell.press("ctrl-z");
-    assert_eq!(shell.library_draft(), words);
+    assert_eq!(shell.library_draft(), words, "the text has its own history");
+    // The copy put the keyboard in the name. With no edit there, Ctrl+Z takes back the copy.
+    shell.click("id:library-field-Name");
+    shell.press("ctrl-z");
+    loaded(&mut shell);
+    assert!(!root.join("South/Aboleth.md").exists());
 
     // Only the part that differs, so the name keeps its room.
     let halls = "The sunken halls of the drowned kings";
@@ -5267,11 +5273,19 @@ fn package_folder_copied() {
     shell.capture(
         "package-folder-copied__06-copied-package-registered-alongside-original__1200x800",
     );
+    let torn = shell.campaign().path.join("Encounters/Torn Page.md");
+    std::fs::write(&torn, "---\nsplat_id: [\n---\n").unwrap();
     shell.click("Use the copy in encounters");
     loaded(&mut shell);
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");
     shell.capture("package-folder-copied__07-encounters-use-the-copy__1200x800");
+    // The result waits while the pointer is on it.
+    shell.click("id:library-search");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo source change", "the result is behind Recent actions");
+    shell.expect_contains("Splat could not read Encounters/Torn Page.md.");
+    std::fs::remove_file(torn).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
     shell.expect_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
@@ -5280,6 +5294,7 @@ fn package_folder_copied() {
     shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
+    assert!(!shown(&mut shell, "Splat could not read"));
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     shell.capture("package-folder-copied__11-copied-package-registration-undone__1200x800");
 }

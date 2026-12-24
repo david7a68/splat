@@ -91,7 +91,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
             page.close_creature();
         }
     });
-    kit::pane_step::form(super::super::save::scope(SaveTarget::Creature), leave)
+    kit::pane_step::page_form(super::super::save::scope(SaveTarget::Creature), leave)
         .size_full()
         .gap(XS)
         .child(title)

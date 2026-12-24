@@ -69,7 +69,7 @@ pub(super) fn active(
     };
     let leave = kit::on_window_act(cx, super::dismiss);
     Some(
-        kit::pane_step::form(Default::default(), leave)
+        kit::pane_step::page_form(Default::default(), leave)
             .pl(S)
             .child(form)
             .into_any_element(),
