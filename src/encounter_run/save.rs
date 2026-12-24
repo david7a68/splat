@@ -531,17 +531,19 @@ impl Run {
 
     /// Why a row cannot leave the fight in `next`: something of it would be lost.
     pub(super) fn still_waits(&self, next: &State) -> Option<String> {
-        // An arrival that Undo takes away goes with its numbers and its words, but not with a
-        // change that the sheet did not get.
-        let arrival = |row: &usize| *row >= next.participants.len();
-        let stays = |row: &usize| next.has(*row) || (arrival(row) && !self.sheet_waits(*row));
-        let row = *self.state.order.iter().find(|row| !stays(row))?;
+        let mut leave = self.state.order.iter().filter(|row| !next.has(**row));
+        leave.find_map(|row| self.row_waits(*row, *row >= next.participants.len()))
+    }
+
+    /// What of this row would be lost without it. An `arrival` that Undo takes away goes with its
+    /// numbers and its open rest, but not with words, or with a change that the sheet did not get.
+    fn row_waits(&self, row: usize, arrival: bool) -> Option<String> {
         let p = &self.rows()[row];
         let mut numbers = self.waits_for(Some(&p.key));
         let open = self.shares_to_leave();
         numbers.extend(open.iter().filter(|it| it.row.as_ref() == Some(&p.key)));
         // Setup shows no number. One that is left from the fight goes and comes with its creature.
-        if self.state.phase == Phase::Setup {
+        if arrival || self.state.phase == Phase::Setup {
             numbers.clear();
         }
         let typed = |field| {
@@ -555,7 +557,7 @@ impl Run {
             "Save or clear the note".into()
         } else if typed(Field::Effect) {
             "Add or clear the effect".into()
-        } else if sync.is_some_and(|sync| sync.preparing_rest()) {
+        } else if !arrival && sync.is_some_and(|sync| sync.preparing_rest()) {
             "Take or cancel the rest".into()
         } else if self.sheet_waits(row) {
             "Send or settle the D&D Beyond changes".into()

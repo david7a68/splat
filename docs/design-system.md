@@ -3436,6 +3436,8 @@ words do not fit. The steps last until the run closes, at most 100.
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
+- No creature leaves the fight with unsent words. While its note or its effect field holds some, Remove, Undo of its
+  arrival and Redo of its removal refuse, and the reason names the creature (`Run::still_waits`).
 - With nothing to undo, `Undo` keeps its place and has no frame.
 - A new step or roll ends Redo. Undo of an ending has no Redo. The header gives shortcuts only for
   steps the fight keys can take.
