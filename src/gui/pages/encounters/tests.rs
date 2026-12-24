@@ -3959,3 +3959,159 @@ fn list_formats_roster() {
         assert_eq!(fs::read_to_string(&path).unwrap(), bad);
     });
 }
+
+/// A built-in creature joins the chosen draft from either reader, without writing a note.
+#[test]
+fn a_creature_joins_an_encounter_from_where_it_is_read() {
+    const ASK: &str = "Add to encounter…";
+    const FIELD: &str = "How many to fight";
+    const SHRINE: &str = "Shrine of Cinders";
+    let mut shell = Shell::new("creature-to-encounter", Seed::Plain);
+    ready(&mut shell);
+    let file = shell.note("Encounters/Shrine of Cinders.md");
+    let before = std::fs::read(&file).unwrap();
+    shell.show_page(Page::Party);
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.type_text("Aboleth");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Aboleth"));
+    let aboleth = shell.read_app(|app| app.lookup.current_id().unwrap());
+    let counts = |shell: &mut Shell, name: &str| {
+        shell.read_app(|app| {
+            let mut drafts = app
+                .encounters
+                .editors()
+                .filter_map(|open| open.draft.as_ref());
+            let Some(draft) = drafts.find(|draft| draft.title() == name) else {
+                return Vec::new();
+            };
+            draft
+                .rows
+                .iter()
+                .filter(|row| row.creature.as_ref().and_then(|c| c.id) == Some(aboleth))
+                .map(|row| row.number())
+                .collect::<Vec<_>>()
+        })
+    };
+    if shell.has_target("Show the results") {
+        shell.click("Show the results");
+    }
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu(ASK));
+    shell.expect_focus("Add to Shrine of Cinders");
+    shell.replace_in("How many", "3");
+    shell.capture("creature-to-encounter__01-ask-in-lookup__1200x800");
+    shell.click("Add to Shrine of Cinders");
+    assert_eq!(counts(&mut shell, SHRINE), [3]);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    shell.capture("creature-to-encounter__02-added__1200x800");
+    shell.click("Undo add Aboleth");
+    assert!(counts(&mut shell, SHRINE).is_empty());
+    shell.click("Add Aboleth to an encounter…");
+    shell.press("enter");
+    shell.click("Open encounter");
+    assert_eq!(shell.page(), Page::Encounters);
+    if shell.lookup_open() {
+        shell.click("Close Lookup");
+    }
+    assert_eq!(shell.draft_name().as_deref(), Some(SHRINE));
+    assert_eq!(counts(&mut shell, SHRINE), [1]);
+
+    // The open draft comes first, even after an outside change.
+    shell.replace_in("Encounter name", "Shrine at dusk");
+    let outside = [before.as_slice(), b"\nThe lantern falls.\n"].concat();
+    splat_campaign::file_batch::outside::write(&file, &outside).unwrap();
+    shell.show_page(Page::Library);
+    shell.type_in("Search the Library", "Aboleth");
+    let row = shell.target_starting("Aboleth · ");
+    shell.right_click(&row);
+    shell.click(Query::menu(ASK));
+    shell.expect_focus("Add to Shrine at dusk");
+    shell.capture("creature-to-encounter__03-ask-in-library__1200x800");
+    shell.press("enter");
+    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1, 1]);
+    shell.capture("creature-to-encounter__04-in-the-draft__1200x800");
+    shell.click("Undo add Aboleth");
+    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+    assert_eq!(std::fs::read(&file).unwrap(), outside);
+
+    // While it is open, the reader adds with one press: as many as the number beside `Start fight`.
+    shell.show_page(Page::Party);
+    shell.press("ctrl-k");
+    shell.replace_in(FIELD, "2");
+    shell.capture("creature-to-encounter__06-open-encounter__1200x800");
+    shell.click("Add Aboleth to Shrine at dusk");
+    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1, 2]);
+    shell.expect_words("Added 2 × “Aboleth” to the draft of “Shrine at dusk”.");
+    shell.click("Undo add Aboleth");
+    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+    shell.click("Close Lookup");
+    shell.show_page(Page::Library);
+
+    shell.click(&row);
+    shell.expect_unclipped(FIELD);
+    if shell.has_target("Add Aboleth to an encounter…") {
+        shell.click("Add Aboleth to an encounter…");
+    } else {
+        shell.click("id:library-more");
+        shell.click(Query::menu(ASK));
+    }
+    shell.click("New encounter with Aboleth");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.expect_focus("Encounter name");
+    assert_eq!(counts(&mut shell, "New encounter"), [1]);
+    shell.capture("creature-to-encounter__05-new__1200x800");
+    shell.click("Undo add Aboleth");
+    assert!(counts(&mut shell, "New encounter").is_empty());
+    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+}
+
+#[test]
+fn start_with_three_and_add_one_more_in_setup() {
+    for (width, height) in [(960, 640), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized(
+            "creature-count",
+            Seed::Campaign,
+            width as f32,
+            height as f32,
+        );
+        ready(&mut shell);
+        shell.show_page(Page::Party);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.type_text("Aboleth");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Aboleth"));
+        let aboleth = shell.read_app(|app| app.lookup.current_id().unwrap());
+        shell.replace_in("How many to fight", "3");
+        shell.capture(&format!("creature-count__01-reader__{width}x{height}"));
+        shell.click("Start a fight with Aboleth");
+        assert_eq!(shell.page(), Page::Run);
+        if shell.lookup_open() {
+            shell.click("Close Lookup");
+        }
+        let fighting = |shell: &mut Shell| {
+            shell.read_run(|run| {
+                run.rows()
+                    .iter()
+                    .filter(|row| row.definition.id == aboleth)
+                    .count()
+            })
+        };
+        assert_eq!(fighting(&mut shell), 3);
+        let another = shell.read_run(|run| {
+            let first = run
+                .rows()
+                .iter()
+                .find(|row| row.definition.id == aboleth)
+                .unwrap();
+            format!("id:run-setup-another-{}", first.key)
+        });
+        shell.scroll_into_view(&another);
+        shell.expect_unclipped(&another);
+        shell.click(&another);
+        assert_eq!(fighting(&mut shell), 4);
+        shell.capture(&format!("creature-count__02-setup__{width}x{height}"));
+        shell.press("ctrl-z");
+        assert_eq!(fighting(&mut shell), 3);
+    }
+}

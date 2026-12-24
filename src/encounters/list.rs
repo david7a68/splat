@@ -15,7 +15,7 @@ use splat_session_records::rewards::Rewards;
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub path: String,
-    id: Uuid,
+    pub(super) id: Uuid,
     group: bool,
     name: String,
     print: Option<Print>,

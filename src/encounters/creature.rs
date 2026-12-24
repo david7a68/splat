@@ -440,9 +440,9 @@ impl Encounters {
             Some(CopyTo::Row(key)) => {
                 self.edit_row(&key, |row| row.creature = Some(EntryRef::id(id)))
             }
-            Some(_) => self.add_new(Table::Roster, id, &name),
+            Some(_) => self.add_new(Table::Roster, id, &name, 1),
             None if made_up => {
-                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name);
+                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name, 1);
                 self.made_creature(id, name, act);
             }
             None => self.acts.changed(format!("creature:{id}")),

@@ -1918,7 +1918,8 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
     }
     let mut shell = Shell::sized("library-act-states", Seed::Campaign, 960., 640.);
     library(&mut shell);
-    let built_in = "Start fight · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup";
+    let built_in =
+        "Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup";
     let not_chosen = "Edit Markdown · Pin… · Copy to… · Make NPC note (copy) · \
                       Choose for this campaign · Open in Lookup";
     let encounter =
@@ -1929,7 +1930,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         [
             built_in,
             not_chosen,
-            "Edit Markdown · Start fight · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
+            "Edit Markdown · Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
             encounter,
         ],
     );
@@ -1947,10 +1948,10 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         &mut shell,
         "a draft of the campaign creature",
         [
-            "Start fight · Pin… · Copy to… (save) · Make NPC note (copy) · Open in Lookup",
+            "Start fight · Add to encounter… · Pin… · Copy to… (save) · Make NPC note (copy) · Open in Lookup",
             "Edit Markdown (save) · Pin… · Copy to… (save) · Make NPC note (copy) · \
              Choose for this campaign (save) · Open in Lookup",
-            "Edit Markdown · Start fight (save it) · Pin… · Copy to… (save) · Make NPC note (save) · \
+            "Edit Markdown · Start fight (save it) · Add to encounter… (save it) · Pin… · Copy to… (save) · Make NPC note (save) · \
              Open in Lookup · Delete entry (save)",
             "Edit Markdown (save) · Pin… · Open in Encounters (save) · Copy to… (save) · \
              Open in Lookup · Delete entry (save)",
@@ -1971,9 +1972,9 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         &mut shell,
         "an open encounter",
         [
-            built_in,
+            "Add to Deep Ford · Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup",
             not_chosen,
-            "Edit Markdown · Add to Deep Ford · Start fight · Pin… · Copy to… · Make NPC note · \
+            "Edit Markdown · Add to Deep Ford · Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note · \
              Open in Lookup · Delete entry",
             encounter,
         ],
@@ -2126,9 +2127,9 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         &mut shell,
         "a fight",
         [
-            "Add to fight · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup",
+            "Add to fight · Add to encounter… · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup",
             not_chosen,
-            "Edit Markdown · Add to fight · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
+            "Edit Markdown · Add to fight · Add to encounter… · Pin… · Copy to… · Make NPC note · Open in Lookup · Delete entry",
             encounter,
         ],
     );
@@ -2149,6 +2150,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             "Aboleth",
             &[
                 "Start fight",
+                "Add to encounter…",
                 "Pin…",
                 "Copy to…",
                 "Make NPC note",
@@ -2160,6 +2162,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             &[
                 "Edit Markdown",
                 "Start fight",
+                "Add to encounter…",
                 "Pin…",
                 "Copy to…",
                 "Make NPC note",
@@ -2368,6 +2371,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         "Edit Markdown",
         &format!("Add to {LONG}"),
         "Start fight",
+        "Add to encounter…",
         "Pin…",
         "Copy to…",
         "Make NPC note",

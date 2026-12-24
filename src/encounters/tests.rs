@@ -1236,6 +1236,7 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
         name: "Scout".into(),
         creature: Some(scout),
         npc: false,
+        count: 1,
     };
     let start = |desk: &mut Desk| {
         desk.page.start_fight_with(&fight, &active);
@@ -1289,6 +1290,7 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
         name: "Stella".into(),
         creature: None,
         npc: true,
+        count: 1,
     };
     desk.page.start_fight_with(&npc, &active);
     assert!(
@@ -1324,6 +1326,30 @@ fn undo_puts_back_only_what_its_act_left() {
     let mut desk = Desk::arena();
     let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());
     let start = desk.draft().rows.clone();
+
+    // A reader adds to the draft. Its own row can leave after other rows were edited
+    // and the DM set the draft aside. An unfinished value on that row stops Undo.
+    let id = desk.draft().id;
+    let saved = desk.text(ARENA);
+    desk.page.add_to_encounter(Some(id), desk.scout, 3).unwrap();
+    let added = desk.keys()[2].clone();
+    assert_eq!(desk.page.row(&added).unwrap().number(), 3);
+    desk.page.set_count(&guard, &Ok(7));
+    desk.page.back();
+    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert!(desk.page.resume_draft(id));
+    assert_eq!(desk.keys(), [scout.clone(), guard.clone()]);
+    assert_eq!(desk.page.row(&guard).unwrap().number(), 7);
+    assert_eq!(desk.text(ARENA), saved);
+    desk.page.set_count(&guard, &Ok(1));
+    desk.page.add_to_encounter(Some(id), desk.scout, 2).unwrap();
+    let added = desk.keys()[2].clone();
+    desk.page.set_count(&added, &Err("3d".into()));
+    assert!(desk.undo("Undo add Scout").is_some());
+    assert_eq!(desk.page.typed(&added, "count"), Some("3d"));
+    desk.page.set_count(&added, &Ok(2));
+    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.draft().rows, start);
 
     // Two rows: each Undo stands alone.
     desk.page.remove_row(&guard);

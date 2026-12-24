@@ -195,12 +195,10 @@ fn run(root: &mut SplatRoot, action: ListAction) {
     }
 }
 
-pub(super) fn render(
+pub(super) fn with_story<R>(
     root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    tell: impl FnOnce(&mut Encounters, &Story<'_>) -> R,
+) -> R {
     let sessions = &root.app.sessions;
     let (links, planned) = (|| sessions.links(), sessions.planned());
     let timeline = &root.app.timeline;
@@ -214,7 +212,16 @@ pub(super) fn render(
             planned.revision(),
         )),
     };
-    let body = root.app.encounters.list_body(&story);
+    tell(&mut root.app.encounters, &story)
+}
+
+pub(super) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    let body = with_story(root, |page, story| page.list_body(story));
     let page = &root.app.encounters;
     let blocked = page.new_blocked();
     let new = |id: &'static str, group: bool, cx: &mut Context<SplatRoot>| {

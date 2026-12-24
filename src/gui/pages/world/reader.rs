@@ -9,6 +9,7 @@ pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
+use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
 use crate::gui::pages::screen::placement;
@@ -1064,6 +1065,10 @@ fn title_line(
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();
     let mut actions = Vec::new();
+    let from = match host {
+        Host::World => add_to::From::World,
+        Host::Lookup => add_to::From::Lookup,
+    };
     if let Some(fight) = &facts.fight {
         let name = &fight.name;
         let refused = fight.refused(index);
@@ -1071,7 +1076,11 @@ fn title_line(
             quiet("world-start-fight", "Start fight")
                 .icon(icons::RUN)
                 .name(format!("Start a fight with {name}"))
-                .blocked(refused.or_else(|| root.app.encounters.unplanned_blocked(fight)))
+                .blocked(
+                    refused
+                        .or_else(|| root.app.encounters.unplanned_blocked(fight))
+                        .or_else(|| add_to::count(root, from, id).err().map(str::to_owned)),
+                )
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")
                 .icon(icons::ADD)
@@ -1085,11 +1094,28 @@ fn title_line(
         let press = super::act(cx, move |root, _, _, _, _| {
             let reader = host.reader(root);
             let shown = reader.showing() == Some(id);
-            if let Some(fight) = shown.then(|| reader.press_fight()).flatten() {
+            if let Some(mut fight) = shown.then(|| reader.press_fight()).flatten()
+                && let Ok(count) = add_to::count(root, from, id)
+            {
+                fight.count = count;
                 crate::gui::pages::screen::fight_with(root, &fight);
             }
         });
-        actions.push(button.on_click(press).into_any_element());
+        let button = button.on_click(press).into_any_element();
+        actions.push(add_to::counted(root, from, id, button, cx).0);
+    }
+    if add_to::offered(root, index, at) {
+        let (label, name) = add_to::words(root, &item.entry.name);
+        let add = kit::Button::quiet(host.id("world-add-to-encounter"), label)
+            .density(read)
+            .flush()
+            .icon(icons::ADD)
+            .name(name)
+            .blocked(add_to::blocked(root, id))
+            .on_click(super::act(cx, move |root, _, _, _, cx| {
+                add_to::press(root, id, from, cx);
+            }));
+        actions.push(add.into_any_element());
     }
     actions.extend(pin.flatten());
     if facts.add_log && !logging {

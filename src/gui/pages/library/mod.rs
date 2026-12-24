@@ -143,18 +143,25 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
 }
 
 /// Add a creature to the open encounter or group draft.
-fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &str) -> bool {
+fn add_to_draft(
+    root: &mut SplatRoot,
+    key: Uuid,
+    (id, name): (Uuid, &str),
+    place: &str,
+    count: u64,
+) -> bool {
     let encounters = &mut root.app.encounters;
     let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
         return false;
     };
-    let Some(row) = encounters.add_copy_to_draft(id, name) else {
+    let Some(row) = encounters.add_copy_to_draft(id, name, count) else {
         return false;
     };
     let state = &mut root.pages.library;
     state.added.clear();
     state.added_to = Some((key, row));
-    let words = format!("Added “{name}” from {place} to “{draft}”.");
+    let many = encounters::add_to::times(count);
+    let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added
         .done("", words, format!("Undo add {name}"), move |root| {
@@ -190,6 +197,11 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
     );
     let joined = super::run::added(root, "library-fight-add", "library", cx);
     lines.extend(joined);
+    lines.extend(super::encounters::add_to::results(
+        root,
+        super::encounters::add_to::From::Library,
+        cx,
+    ));
     lines.extend(kit::acts(
         "library-acts",
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),

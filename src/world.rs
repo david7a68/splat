@@ -810,6 +810,7 @@ pub struct StartFight {
     pub name: String,
     pub creature: Option<Uuid>,
     pub npc: bool,
+    pub count: u64,
 }
 
 impl StartFight {
@@ -843,6 +844,7 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
                 .world_target(entry, "creature")
                 .map(|at| index.items[at].entry.id),
             npc: true,
+            count: 1,
         });
     }
     (entry.kind == "creature"
@@ -853,6 +855,7 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
             name: entry.name.clone(),
             creature: Some(entry.id),
             npc: false,
+            count: 1,
         })
 }
 

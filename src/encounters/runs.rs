@@ -681,6 +681,7 @@ impl Encounters {
         let mut draft = Encounter::for_party(snapshot);
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
+            row.count = RowCount::new(fight.count);
             if fight.npc {
                 row.overrides
                     .insert("name".into(), fight.name.as_str().into());
@@ -746,8 +747,13 @@ impl Encounters {
     }
 
     /// Add a creature that the Library just made. The result's id is for its Undo there.
-    pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
-        self.add_new(self.adding()?, id, name);
+    pub fn add_copy_to_draft(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        count: u64,
+    ) -> Option<design::ResultOrder> {
+        self.add_new(self.adding()?, id, name, count);
         Some(self.open.row_acts.newest_first().next()?.id)
     }
 
