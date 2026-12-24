@@ -555,6 +555,7 @@ fn quick_actions_amounts_and_values() {
             expected,
             "Redo Enter room"
         );
+        shell.click("Recent actions");
         shell.expect_unclipped("Undo: Enter room");
     }
     shell.click("Enter room");
@@ -568,6 +569,7 @@ fn quick_actions_amounts_and_values() {
     for expected in [10, 20, 30] {
         shell.press("ctrl-shift-z");
         assert_eq!(value(&mut shell, "race_clock", None), expected);
+        shell.click("Recent actions");
         assert_eq!(shell.bounds("Show notice").is_some(), expected == 20);
         shell.expect_unclipped("Add to Timeline");
     }
@@ -958,7 +960,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-shift-z");
     assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
     shell.capture("trackers__redo-roll__960x640");
-    shell.click("Undo: Rival Track roll");
+    shell.click_through(&["Recent actions", "Undo: Rival Track roll"]);
     shell.click("Roll Rival Track");
     shell.capture("trackers__04-rolled__960x640");
     // The press that raised the notice waits for the roll made on it.

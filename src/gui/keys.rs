@@ -273,7 +273,9 @@ fn shown(
             "On a row of tabs",
             "a tab has the keyboard",
             kit::tabs::KEYS,
-        ),
+        )
+        // A tab that has a name takes F2 before the page does.
+        .orders(RENAME.chords),
         Section::in_field(
             "In the find bar",
             "a find bar has the keyboard",
