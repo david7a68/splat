@@ -91,6 +91,25 @@ pub enum Reveal {
     Place(Option<design::list_place::ListPlace>),
 }
 
+/// What the DM sees while Enter waits for the rows of a search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    query: Query,
+    form: Form,
+    open: Option<(PathBuf, OpenedBy)>,
+    /// The row that goes to Lookup next, beside a draft.
+    peeks: bool,
+    rest: SeenAround,
+}
+
+/// The part of it that the Library does not know.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenAround {
+    pub on_page: bool,
+    pub campaign: Option<Uuid>,
+    pub in_lookup: Option<Uuid>,
+}
+
 /// The files that one link can mean.
 #[derive(Clone)]
 pub struct LinkChoices {
@@ -134,7 +153,57 @@ impl Rows {
 
 impl Library {
     pub fn searching_bodies(&self) -> bool {
-        self.body_search.busy()
+        self.search.busy()
+    }
+
+    /// The rows that show can be those of the words before.
+    pub(super) fn rows_wait(&self) -> bool {
+        let shown = self.found.as_ref().map(|(asked, _)| asked);
+        self.view.searching() && (self.search.busy() || shown != Some(&self.query()))
+    }
+
+    fn seen(&self, rest: SeenAround) -> Seen {
+        Seen {
+            query: self.query(),
+            form: self.form,
+            open: self.open_file().map(|file| (file, self.opened_by)),
+            peeks: self.peek.is_some(),
+            rest,
+        }
+    }
+
+    /// Enter before the DM chose a row asks for the best match of the words as typed. While their
+    /// rows are not there, it waits for them.
+    pub fn keep_enter(&mut self, rest: SeenAround) -> bool {
+        let waits = self.rows_wait();
+        self.enter = waits.then(|| self.seen(rest));
+        waits
+    }
+
+    /// The Enter that waits opens the best match when the rows come. It ends when the DM sees
+    /// anything else than at the press.
+    pub fn follow_enter(&mut self, rest: SeenAround) {
+        let Some(kept) = &self.enter else { return };
+        let same = *kept == self.seen(rest);
+        if same && self.rows_wait() {
+            return;
+        }
+        self.enter = None;
+        let row = self.leading_row().unwrap_or(0);
+        let best = self.found().and_then(|found| found.note(row));
+        if let Some(at) = best.filter(|_| same) {
+            self.entered = self.press(at);
+        }
+    }
+
+    /// The rows came, and Enter opened the one it is for.
+    pub fn take_entered(&mut self) -> bool {
+        std::mem::take(&mut self.entered)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_search(&mut self, held: bool) {
+        self.search.held = held;
     }
 
     pub fn query(&self) -> Query {
@@ -176,38 +245,43 @@ impl Library {
         }
         let (words, filter) = (self.view.words(), self.view.filter());
         let plain = self.view.section == Section::All && words.is_empty() && filter.is_empty();
-        let keep = asked && old.is_some_and(|(_, found)| found.of(loaded.index()));
+        let index = loaded.index();
+        let keep = old.is_some_and(|(_, found)| found.of(index));
         // The rows stay in their places while the DM opens them.
         if self.recent_shown.0.as_ref() != Some(&query) {
             self.recent_shown = (Some(query.clone()), self.recent.as_slice().into());
         }
-        if !keep || self.body_search.busy() {
+        if !(asked && keep) || self.search.busy() {
             let ((place, _), sort) = &query;
             let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
             // The DM did not choose a preview, so the groups show from the first.
             let preview = self.open.is_some() && self.opened_by == OpenedBy::Preview;
             let top = plain && preview && old.is_some() && !asked;
-            if (other || top) && self.reveal.is_none() {
-                self.reveal = Some(if top { Reveal::Top } else { Reveal::Row });
-            }
             let ctx = self.ctx.as_ref();
-            let found = self
-                .body_search
-                .find(ctx, loaded, *place, &words, &filter, keep);
+            let found = self.search.find(ctx, index, *place, &words, &filter, keep);
             if let Some(found) = found {
+                if (other || top) && self.reveal.is_none() {
+                    self.reveal = Some(if top { Reveal::Top } else { Reveal::Row });
+                }
                 let recent = self.recent_shown.1.iter();
                 let recent = recent.filter_map(|(owner, path)| loaded.file(*owner, path));
                 let found = match plain {
-                    true => loaded.index().grouped(place.0, recent),
-                    false => loaded.index().sorted(loaded, found, *sort),
+                    true => index.grouped(place.0, recent),
+                    false => index.sorted(loaded, found, *sort),
                 };
                 self.found = Some((query, Arc::new(found)));
             }
         }
+        if self.enter.is_some() {
+            if let Some(ctx) = self.ctx.as_ref().filter(|_| !self.search.busy()) {
+                ctx.request_repaint();
+            }
+            return;
+        }
         let linked = self.opened_by == OpenedBy::Link
             && self.open_note().is_some_and(|note| !note.is_manifest());
         let about_stays = self.about_open() && !self.best_opens;
-        if self.draft_holds() || self.body_search.busy() || about_stays || linked {
+        if self.draft_holds() || self.search.busy() || about_stays || linked {
             return;
         }
         let row = self.leading_row().or((!plain).then_some(0));
@@ -251,7 +325,7 @@ impl Library {
     }
 
     pub fn take_reveal(&mut self) -> Option<Reveal> {
-        let waits = self.body_search.busy() && matches!(self.reveal, Some(Reveal::Place(_)));
+        let waits = self.search.busy() && matches!(self.reveal, Some(Reveal::Place(_)));
         self.reveal.take_if(|_| !waits)
     }
 
@@ -418,7 +492,7 @@ impl Library {
     }
 
     fn hidden(&self) -> Option<(index::HiddenBy, usize)> {
-        self.found()?.hidden.filter(|_| !self.body_search.busy())
+        self.found()?.hidden.filter(|_| !self.search.busy())
     }
 
     /// How many matches the kind, or else the sources, of the list leave out.
@@ -466,7 +540,7 @@ impl Library {
 
     /// The rows are only names that are close to the words.
     pub fn close_names(&self) -> Option<&'static str> {
-        let found = self.found().filter(|_| !self.body_search.busy())?;
+        let found = self.found().filter(|_| !self.search.busy())?;
         let close = self.view.searching() && !found.is_empty() && found.typo_from() == 0;
         close.then_some(CLOSE_NAMES)
     }

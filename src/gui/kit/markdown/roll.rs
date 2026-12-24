@@ -86,11 +86,7 @@ impl Draw {
             laid,
             result.as_ref().and_then(|result| result.row),
             recorder.as_ref().zip(self.source[at].as_ref()),
-            (
-                self.doc.table_editor.as_ref(),
-                area,
-                self.doc.spelling.is_some(),
-            ),
+            (self.doc.table_editor.as_ref(), area),
             (window, cx),
         );
         let fault = table.roll().and_then(Result::err).map(warning);

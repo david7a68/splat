@@ -62,6 +62,7 @@ impl NoteBody {
 
     pub fn snapshot(&self) -> Snapshot {
         let snapshot = || Snapshot {
+            header: 0,
             words: self.text.shared(),
             revision: self.revision,
             load: self.load,

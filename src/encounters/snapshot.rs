@@ -242,7 +242,7 @@ pub(super) struct Snapshot {
     pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
-    pub finder: OnceLock<search::Index>,
+    pub finder: OnceLock<crate::matching::shelf::Shelf>,
     by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,

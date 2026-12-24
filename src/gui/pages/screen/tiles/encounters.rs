@@ -7,7 +7,7 @@ use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
-use crate::sessions::page::{Plan, PlanAct, Rows, What, fight_words};
+use crate::sessions::page::{Plan, PlanAct, Rows, What, planned_fight};
 use crate::timeline::{Book, FightStatus};
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
@@ -43,8 +43,7 @@ pub(super) fn view(room: &mut Room) -> View {
         });
         return View::empty(NOTHING_LEFT, Some(open.into_any_element()));
     }
-    let run = room.root.app.encounters.run();
-    let run = run.map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
+    let run = room.root.app.encounters.run().map(Run::id);
     let buttons = coming
         .iter()
         .map(|row| button(room, row, blocked.as_deref(), run));
@@ -116,8 +115,8 @@ impl Coming {
 enum ComingWhat {
     /// The last fight of the session: its state, its file and its encounter.
     Continue(String, RunTarget, Option<Uuid>),
-    /// Its words with their strong ranges, and its start. No start while it runs.
-    Fight(Uuid, String, Vec<std::ops::Range<usize>>, Option<Act>),
+    /// Its words with their strong ranges, and its act.
+    Fight(Uuid, String, Vec<std::ops::Range<usize>>, Act),
     /// Whether it can join the fight that is open.
     Group(Arc<RunGroup>, bool),
     Many(Vec<String>),
@@ -159,16 +158,16 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
-                let running = plan.open_encounter == Some(fight.id);
-                let shown = fight_words(plan, fight, name, day.as_deref(), running);
+                let shown = planned_fight(rows, row, (*at, day.as_deref()), plan);
                 name = shown.name;
-                let start = (!running).then(|| match &fight.saved {
-                    Some(saved) => Act::Resume(saved.target()),
-                    None => Act::Start(fight.path.clone()),
-                });
+                let act = match (shown.open, shown.saved) {
+                    (Some(open), _) => Act::Back(open.back),
+                    (None, Some(saved)) => Act::Resume(saved.target()),
+                    (None, None) => Act::Start(fight.path.clone()),
+                };
                 (
                     "fight",
-                    ComingWhat::Fight(fight.id, shown.words, shown.strong, start),
+                    ComingWhat::Fight(fight.id, shown.words, shown.strong, act),
                 )
             }
             What::Group(at) => {
@@ -200,15 +199,12 @@ enum Act {
 }
 
 impl Act {
-    fn of(row: &Coming, run: Option<(Uuid, &'static str)>) -> Self {
+    fn of(row: &Coming, run: Option<Uuid>) -> Self {
         match &row.what {
             ComingWhat::Continue(_, run, _) => Self::Continue(run.clone()),
-            ComingWhat::Fight(.., Some(start)) => start.clone(),
-            ComingWhat::Fight(.., None) => {
-                Self::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label))
-            }
+            ComingWhat::Fight(.., act) => act.clone(),
             ComingWhat::Group(group, joins) => match run.filter(|_| *joins) {
-                Some((run, _)) => Self::Join(run, group.clone()),
+                Some(run) => Self::Join(run, group.clone()),
                 None => Self::Group(group.id),
             },
             ComingWhat::Many(_) => Self::Session,
@@ -296,12 +292,7 @@ fn press(act: Act, held: Option<String>) -> RowAct {
 }
 
 /// The button of a row. A blocked one has an icon and says why.
-fn button(
-    room: &Room,
-    row: &Coming,
-    blocked: Option<&str>,
-    run: Option<(Uuid, &'static str)>,
-) -> Control {
+fn button(room: &Room, row: &Coming, blocked: Option<&str>, run: Option<Uuid>) -> Control {
     let act = Act::of(row, run);
     let encounters = &room.root.app.encounters;
     let held = match (&row.what, &act) {

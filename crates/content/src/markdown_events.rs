@@ -57,6 +57,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_link_definition_in_a_list_before_an_indented_blank_line() {
+        let text = "- [x]: y\n      ";
+        let events = crate::content::note_events(text);
+        let link = events.reference_definitions().get("x").unwrap();
+        assert_eq!(&text[link.span.clone()], "[x]: y");
+        let expected = [
+            Event::Start(Tag::List(None)),
+            Event::Start(Tag::Item),
+            Event::End(TagEnd::Item),
+            Event::End(TagEnd::List(false)),
+        ];
+        assert_eq!(Parser::new(text).collect::<Vec<_>>(), expected);
+        assert_eq!(events.map(|(event, _)| event).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
     fn a_list_and_an_item_start_at_the_marker() {
         for (text, starts) in [
             ("- a\n  - b\n", ["- a", "- b"]),

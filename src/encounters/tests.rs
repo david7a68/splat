@@ -2687,3 +2687,14 @@ fn what_belonged_to_a_deleted_encounter_stays_usable_and_never_takes_another() {
     desk.page.set_owner(id, None);
     assert!(desk.page.save(), "{:?}", desk.page.fault());
 }
+
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    use splat_content_ui::test_support::searches;
+    let mut desk = Desk::arena();
+    searches::check('F', |words| {
+        desk.page.search = words.to_owned();
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        found.rows.iter().map(|row| row.name.clone()).collect()
+    });
+}
