@@ -28,9 +28,9 @@ This reference describes how Splat behaves across pages. The
   to the next and the previous pane (a column, a side panel, a tile, the run strip, the sidebar)
   and back to the control it had there. They wait while a menu, a list of results or a dialog is
   open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+P and Ctrl+O also
-  search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2 renames the open World note or session. Ctrl+, opens Settings,
-  F11 switches full screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose
-  work.
+  search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2
+  renames the open World note, Library entry or session. Ctrl+, opens Settings, F11 switches full
+  screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
   Press Ctrl+Shift+K to look the selected words up instead.
@@ -98,7 +98,8 @@ This reference describes how Splat behaves across pages. The
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
   the campaign's choices changed since. An entry's row copies its link on Ctrl+C, and its menu
   (Shift+F10 or a right-click) has **Copy link** and each act of the entry. After **Delete entry**
-  the next entry of the list opens.
+  the next entry of the list opens. **Rename…** (F2) gives an entry of the campaign and its file a
+  new name and changes the links to it, as in World.
 - A World note or an encounter of the open campaign has **Open in World** or **Open in
   Encounters**. Each entry has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or

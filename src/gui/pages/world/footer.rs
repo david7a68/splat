@@ -26,16 +26,13 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     drafts.extend(app.encounters.draft_uses());
     drafts.extend(root.pages.canvas.protect_text(campaign.id));
     drafts.extend(root.pages.canvas.label_uses());
-    if app.library.dirty()
-        && let Some(file) = app.library.open_file()
-    {
-        drafts.push(DraftUse {
-            field: None,
-            note: None,
-            path: crate::world::indexed_path(&campaign.path, &file),
-            words: app.library.draft_text().to_owned(),
-        });
-    }
+    let library = app.library.draft_words();
+    drafts.extend(library.map(|(file, words)| DraftUse {
+        field: None,
+        note: None,
+        path: crate::world::indexed_path(&campaign.path, &file),
+        words: words.to_owned(),
+    }));
     app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),
@@ -53,6 +50,28 @@ pub(crate) fn guard() -> Guard {
     }
 }
 
+/// The results of the acts on the file of the shown note, and with `gone` those of deleted notes.
+pub(crate) fn file_acts(
+    root: &mut SplatRoot,
+    id: &'static str,
+    open: Option<Uuid>,
+    gone: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    if let Some(words) = root.app.world_page.files.copy.take() {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+    }
+    let files = &root.app.world_page.files;
+    kit::acts::guarded(
+        id,
+        (files.acts).shown(|owner| files.shows_act(owner, open, gone)),
+        cx,
+        |root| &mut root.app.world_page.files,
+        |files| &mut files.acts,
+        guard(),
+    )
+}
+
 /// The results of the shown note, and the unsaved words of notes that are gone.
 pub(crate) fn note_acts(
     root: &mut SplatRoot,
@@ -60,25 +79,12 @@ pub(crate) fn note_acts(
     open: Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    if let Some(words) = root.app.world_page.files.copy.take() {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
-    }
     let (id, files_id, from) = match host {
         Host::World => ("world-result", "world-file-result", add_to::From::World),
         Host::Lookup => ("lookup-result", "lookup-file-result", add_to::From::Lookup),
     };
-    let files = &root.app.world_page.files;
-    let gone = host == Host::World;
-    let acts = (files.acts).shown(|owner| files.shows_act(owner, open, gone));
     let mut lines = add_to::results(root, from, cx);
-    lines.extend(kit::acts::guarded(
-        files_id,
-        acts,
-        cx,
-        |root| &mut root.app.world_page.files,
-        |files| &mut files.acts,
-        guard(),
-    ));
+    lines.extend(file_acts(root, files_id, open, host == Host::World, cx));
     let (reader, store): (_, fn(&mut SplatRoot) -> &mut crate::world::Reader) = match host {
         Host::World => (&root.app.world_page.reader, |root| {
             &mut root.app.world_page.reader

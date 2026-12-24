@@ -87,10 +87,7 @@ fn issues(
         true => (icons::ERROR, c.error),
         false => (icons::WARN, c.warning),
     };
-    let lock = library
-        .edit_blocker()
-        .filter(|_| library.disk.is_none())
-        .or_else(|| library.page_locked().map(str::to_owned));
+    let lock = library.page_locked().map(str::to_owned);
     let words = crate::design::count(count, "file needs fixing", "files need fixing");
     Some(kit::MenuButton::details(
         "library-issues",

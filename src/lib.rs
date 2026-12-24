@@ -606,6 +606,9 @@ impl Splat {
 
     /// What the readers show of the run, the session in play and the Timeline.
     fn follow_world(&mut self, ctx: &StateContext) {
+        for (from, to, path) in self.world_page.moved_notes() {
+            self.library.follow_moved(from, to, path);
+        }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
         for changed in [
@@ -961,8 +964,9 @@ impl Splat {
     pub(crate) fn press_library_entry(&mut self, at: usize) -> bool {
         let library = &self.library;
         let note = library.loaded.as_ref().map(|loaded| &loaded.notes[at]);
-        let paged = note
-            .filter(|note| note.has_own_page() && !library.dirty() && !self.shares_library_id(at));
+        let paged = note.filter(|note| {
+            note.has_own_page() && !library.draft_stays() && !self.shares_library_id(at)
+        });
         let entry = paged.and_then(|note| note.entry.as_ref());
         match entry.map(|entry| (entry.id, entry.kind == "world")) {
             Some((id, true)) => self.show_in_world(id),
@@ -1288,7 +1292,7 @@ impl Splat {
                 self.world_page.open_passage(open.entry.id, Some(target));
             }
             self.lookup.close();
-        } else if !self.library.dirty() {
+        } else if !self.library.draft_stays() {
             self.page = Page::Library;
             self.library
                 .read_from_lookup(Some(open.file), &open.entry, campaign, open.find);
@@ -1497,7 +1501,7 @@ impl Splat {
         }
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
-        self.lookup.library_draft = self.library.dirty();
+        self.lookup.library_waits = self.library.draft_stays();
         let running = self.running_fight();
         // The sessions' poll can let go of a closing fight's session before it is written.
         let closing = self.sessions.running.is_some() && running.is_none();

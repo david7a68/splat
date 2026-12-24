@@ -602,40 +602,45 @@ impl LibraryIndex {
         });
         // Words find the notes of each source. Facts alone read the shortest list, which can be
         // the notes of one source or of one kind.
-        let matches = |list: &[u32], of_kind: &[u32]| -> Vec<u32> {
-            let mut candidates: Vec<u32> = match &answer {
-                Some(answer) => answer.found().collect(),
-                None => {
-                    let lists = [
-                        Some(Postings::one(of_kind)),
-                        self.shelf.facts.filter_candidates(filter),
-                        self.shelf.facts.term_candidates(&facts),
-                    ];
-                    let shortest = Postings::narrowest(lists, |_| None);
-                    shortest.expect("the list is a source").into_owned()
-                }
-            };
-            candidates.retain(|&at| accepts(list, at as usize));
-            candidates
+        let candidates_in = |list: &[u32]| -> Vec<u32> {
+            if let Some(answer) = &answer {
+                return answer.found().collect();
+            }
+            let lists = [
+                Some(Postings::one(list)),
+                self.shelf.facts.filter_candidates(filter),
+                self.shelf.facts.term_candidates(&facts),
+            ];
+            let shortest = Postings::narrowest(lists, |_| None);
+            shortest.expect("the list is a source").into_owned()
         };
-        let of_kind = |scope| match kinds.first() {
-            Some(Kind::Entry(kind)) => self.place((scope, *kind)),
-            _ => self.place((scope, Section::All)),
+        let candidates_of = |scope| {
+            let section = match kinds.first() {
+                Some(Kind::Entry(section)) => *section,
+                _ => Section::All,
+            };
+            candidates_in(&self.place((scope, section)))
+        };
+        let matches = |list: &[u32], candidates: &[u32]| -> Vec<u32> {
+            let candidates = candidates.iter().copied();
+            let own = candidates.filter(|&at| accepts(list, at as usize));
+            own.collect()
         };
         // The notes with a page of their own are in no section, so only the sum has them.
         let paged = |scope| {
             let paged = self.paged(scope);
-            matches(&paged, &paged)
+            matches(&paged, &candidates_in(&paged))
         };
-        let in_kinds = |scope| {
+        let in_kinds = |scope, candidates: &[u32]| {
             let mut counts = HashMap::from([(Section::All, paged(scope).len())]);
-            for at in matches(&self.place((scope, Section::All)), &of_kind(scope)) {
+            for at in matches(&self.place((scope, Section::All)), candidates) {
                 *counts.entry(self.sections[at as usize]).or_default() += 1;
             }
             counts
         };
         let searching = words || by_name;
-        let mut shown = matches(&list, &of_kind(scope));
+        let candidates = candidates_of(scope);
+        let mut shown = matches(&list, &candidates);
         if searching && section == Section::All {
             shown.extend(paged(scope));
         }
@@ -652,11 +657,12 @@ impl LibraryIndex {
         });
         let mut found: Vec<_> = ranked.collect();
         found.sort_unstable();
-        let kinds = searching.then(|| in_kinds(scope));
+        let kinds = searching.then(|| in_kinds(scope, &candidates));
         let hidden = kinds.as_ref().map(|kinds| {
             let others = kinds.values().sum::<usize>() - found.len();
             if found.is_empty() && others == 0 && scope != Scope::All {
-                (HiddenBy::Sources, in_kinds(Scope::All).values().sum())
+                let all = in_kinds(Scope::All, &candidates_of(Scope::All));
+                (HiddenBy::Sources, all.values().sum())
             } else {
                 (HiddenBy::Kind, others)
             }

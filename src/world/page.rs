@@ -735,6 +735,14 @@ impl WorldPage {
         self.reader.show_passage(None, None);
     }
 
+    /// The notes that a file act moved: the id before, the id now and the file.
+    pub fn moved_notes(&self) -> impl Iterator<Item = (Uuid, Uuid, &str)> {
+        self.files.went.iter().filter_map(|went| match went {
+            Went::Moved { from, to, path } => Some((*from, *to, path.as_str())),
+            Went::Gone(..) => None,
+        })
+    }
+
     /// Follows the notes that a file act took away or moved.
     pub fn follow_files(&mut self, lookup: &mut Lookup) {
         for went in std::mem::take(&mut self.files.went) {
@@ -761,7 +769,7 @@ impl WorldPage {
                     };
                     lookup.creation_undone(id, card);
                 }
-                Went::Moved { from, to } if self.at.note == Some(from) => self.press_note(to),
+                Went::Moved { from, to, .. } if self.at.note == Some(from) => self.press_note(to),
                 Went::Moved { .. } => {}
             }
         }

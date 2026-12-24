@@ -179,7 +179,7 @@ fn sections_list(
         Heading(AnyElement),
     }
     if let Some((label, mark)) = about(library) {
-        let unsaved = library.dirty() && about_open;
+        let unsaved = library.about().is_some_and(|at| library.unsaved(at));
         let row = section_row("library-about", label.into(), None, about_open, mark);
         let row = AnyRow::Row(row.unsaved(unsaved).into());
         rows.push((Some(("about".into(), None)), about_open, row));
@@ -598,7 +598,7 @@ pub(super) fn entries_column(
         let id = |part| ElementId::Name(format!("library-{part}-{at}").into());
         let words = format!("{name} · {}", entry.line.whole());
         let title = kit::list::title(name.clone(), open, &[]);
-        let unsaved = open && library.dirty();
+        let unsaved = library.unsaved(at);
         let content = if columns.table {
             let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
             columns.name(named(title, mark, &entry.line))
@@ -701,6 +701,12 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     )
     .with_reader(library.form == Form::Closed, |root| {
         let library = &mut root.app.library;
+        let rows = library.found().map_or(0, |found| found.len());
+        // A pause opens only what the list can open by itself.
+        let active = root.pages.library.keys.active(rows);
+        if library.waits_for_enter(active).is_some() {
+            return false;
+        }
         if library.dirty() {
             library
                 .acts

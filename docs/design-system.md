@@ -233,8 +233,8 @@ built-in entry read-only. These page shortcuts leave side panels and open menus 
 
 Keys that a DM knows from a browser or from Obsidian do the nearest act: Ctrl+P and Ctrl+O search in Lookup,
 Ctrl+W closes the side panel that shows, F5 reads the files again and says so, and Ctrl+/ shows the keys. F2
-renames the row with the ring in a list, else the open World note or session. Ctrl+digit stays with the DM
-screen and the fight. A status starts with a capital on every page, whatever the file holds.
+renames the row with the ring in a list, else the open World note, Library entry or session. Ctrl+digit stays
+with the DM screen and the fight. A status starts with a capital on every page, whatever the file holds.
 
 `Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard in `Find a key`.
 Its words match a key, what the key does or the name of a group, and each group shows the keys that match.
@@ -1567,14 +1567,21 @@ narrowest widths these ways too. `Delete entry` is always last in that menu, in 
 entry close the menu. `Markdown` is read only for a book, and says how to make a copy to edit.
 
 **The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
-reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`,
-and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both places
-(`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and
-the list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
-When no row is left, the search has it.
+reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Rename…` and
+`Delete entry`, and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both
+places (`library/acts.rs`). `Rename…` (F2) is for an entry of the campaign whose file has its name. It uses
+the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. `Delete
+entry` is for the campaign and the packages of the DM. Its result names who used the entry, and its Undo puts
+the file back while the package is still in Splat. After it the next row opens, or the one before it at the
+end of the list, and the list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent`
+until the DM reads it. When no row is left, the search has it.
 
-**While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
-stays.
+**A draft waits for its entry.** Back, a press in the list, a copy, New entry and `Open in Library` open the
+other entry in place of an unsaved one (`Library::leave_draft`). The row keeps the `Unsaved` mark, the drafts
+menu lists the draft as `<name> in <place> · Library`, and the draft comes back in its editor when the
+DM opens the entry again. Each entry keeps one draft. A link in the entry opens in Lookup, beside the draft. A
+search shows no preview of an entry whose draft waits: `Press Enter to open “<name>”.` After a restart, the
+draft that was open opens again, and the others wait.
 
 **An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
 empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
@@ -1669,29 +1676,31 @@ kind that its heading says.
 
 `About <package>` is the first row of a package's sections, and the first item of their menu. It opens the
 manifest, which is no entry and is never counted as one. Its mark is the error icon for a manifest that cannot
-be read, and the warning icon for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
-open, the row says `Save or discard the open draft to read the package details.`
+be read, and the warning icon for a deleted manifest or another problem. A choice of section closes an About
+with no draft.
 
-**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
-`type:` with a kind (`type:spells`) or a creature type leaves out the rest, as in Lookup.
-New words close an About and open their best match, also when only close names match. Here and in Lookup, a
-space at an end or a capital letter makes no new words. Down starts from the open entry. The reader follows
-the arrows after a pause. Enter from the list goes into the reader. From Search it opens the entry and
-keeps the keyboard in Search. A form stays open through a pause. An unsaved edit keeps its reader, and the
-best match is then the active row (`Library::leading_row`). Only a press opens a comparison in Lookup.
-Enter from the list gives that comparison the keyboard. Space and Enter from Search keep the keyboard in place.
-An entry that the DM opened stays while the DM changes the section or the filters and
-the list holds it. A change outside Splat never moves the reader to a better match. The heading is `Results`
-with a search, `Matches` with filters alone. When only close names match, say so (`matching::CLOSE_NAMES`).
-Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list
-and keeps its own changes. The menu's counts are for all the entries of the selected sources;
-`LibraryIndex::choices` works them out once for each change.
+**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the
+words. `type:` with a kind (`type:spells`) or a creature type leaves out the rest, as in Lookup. New words
+close an About and open their best match, also when only close names match. Here and in Lookup, a space at an
+end or a capital letter makes no new words. Down starts from the open entry. The reader follows the arrows
+after a pause. A row that opens on Enter only (below) waits for Enter. Enter from the list goes into the
+reader. From Search it opens the entry and keeps the keyboard in Search. A form stays open through a pause. An
+unsaved edit keeps its reader through a pause, and the best match is then the active row
+(`Library::leading_row`). A press opens the other entry. While the file of the draft changed, it opens a
+comparison in Lookup, and Enter from the list gives that comparison the keyboard. Space and Enter from Search
+keep the keyboard in place. An entry that the DM opened stays while the DM changes the section or the filters
+and the list holds it. A change outside Splat never moves the reader to a better match. The heading is
+`Results` with a search, `Matches` with filters alone. When only close names match, say so
+(`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter. A search starts
+with the filter of the list and keeps its own changes. The menu's counts are for all the entries of the
+selected sources; `LibraryIndex::choices` works them out once for each change.
 
 **World and Encounters in a search.** The Library does not list the World notes, the encounters and the groups
 of the campaign, and gives them no section and no count (`Note::has_own_page`). A search in All kinds shows
 their matches among its own, in one order. Such a row says `In World` or `In Encounters`, and a press or Enter
-opens it there. Beside a draft, or while two files have its ID, it opens in the Library. It never opens as the
-preview of the best match (the reader says `Press Enter to open “<name>”.`), and its menu has no `Edit`.
+opens it there. Beside a draft whose file changed, or while two files have its ID, it opens in the Library. It
+never opens as the preview of the best match (the reader says `Press Enter to open “<name>”.`), and its menu
+has no `Edit`.
 
 A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
 no match here, say `No entries in <kind> match “<words>”.` with `<N> matches in other kinds` below it. When no kind of these
@@ -1736,7 +1745,8 @@ others open to read.
 | No search and no filter | Opens, and the list goes to its section. A filter that this section kept and that hides the entry is cleared |
 | A scope that hides it | The same. The list widens: `Splat changed the list to everything on this computer, to show <name>.` The result of a new entry or a copy says it in the same line (`to show it`), so its Undo stays in view |
 | A search or a filter | Opens. The list stays, and says `Outside these results: <name>` when it does not hold it |
-| An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
+| An unsaved draft | Opens, and the draft waits for its entry. A link in the draft opens in Lookup |
+| A draft whose file changed | The draft stays in the editor. The entry opens in Lookup, a copy is only made, and Create waits |
 
 A copy waits to open while the Library reads its files again. When the DM opens another entry, a form or
 another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
@@ -1746,11 +1756,11 @@ Back and Forward put back the file, the scope, the section with its order, the f
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a
-file is its owner and its path. The error icon means that a file cannot be read; else the icon is the
-warning. While a draft holds the page, give that reason first and show the files as text. A row marks its
-file's faults: the error icon with the cause or `Line 4` for a file that cannot be read, and the warning
-icon with `Same entry in two files`, `First heading differs`, `2 broken links` or `Needs fixing` for any
-other. The kind `Cannot be read` holds the unreadable files.
+file is its owner and its path. The error icon means that a file cannot be read; else the icon is the warning.
+While a changed file holds the page, give that reason first and show the files as text. A row marks its file's
+faults: the error icon with the cause or `Line 4` for a file that cannot be read, and the warning icon with
+`Same entry in two files`, `First heading differs`, `2 broken links` or `Needs fixing` for any other. The kind
+`Cannot be read` holds the unreadable files.
 
 A file that cannot be read has the file name as its title, and its message says `this file`, because the
 file line has the path. Offer `Try again` when the disk refused the file, and `Fix in editor` when its words
@@ -1787,17 +1797,21 @@ row menu of the Library and Lookup, and in World for an NPC with a stat block. W
 the editor, the act of the reader in Lookup and World is **Add to <name>**, which adds with one press. The
 Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
 the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. The first
-one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the creature, and the keyboard is in the name.
-The creature goes in the draft of the encounter as one row. Splat writes no file: the DM saves in the editor.
-The result has **Undo**, which takes out only that row and refuses if it changed. It has **Open encounter**
-too while the encounter is not on screen. The number beside **Start fight** is for all these acts. An NPC joins only once.
+one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the
+creature, and the keyboard is in the name. The creature goes in the draft of the encounter as one row. Splat
+writes no file: the DM saves in the editor. The result has **Undo**, which takes out only that row and refuses
+if it changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
+fight** is for all these acts. An NPC joins only once.
 
-**A draft and its file.** While a draft or a changed file is open, the page's other actions wait and say
-why. When the file moved, say `This entry moved on disk. Saving your draft replaces the text in <path>.` and
-offer `Save my draft to <path>`. The file line has the new path, then `moved from <folder>/`. When the file
-is gone, say `This entry’s file was deleted on disk. Your draft is safe until you choose.` and offer `Save
-my draft again` and red `Close entry and lose draft`. The result of the second names the entries that need
-the deleted note and offers `Undo close <name>`.
+**A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
+alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
+<name> to <package>`, name the entry of the draft instead. The other entries have all their actions. While the
+file of the open draft changed, the page stays there, and its other actions wait and say why. A file that
+changed while its draft waited asks when the DM opens the entry. When the file moved, say `This entry moved on
+disk. Saving your draft replaces the text in <path>.` and offer `Save my draft to <path>`. The file line has
+the new path, then `moved from <folder>/`. When the file is gone, say `This entry’s file was deleted on disk.
+Your draft is safe until you choose.` and offer `Save my draft again` and red `Close entry and lose draft`.
+The result of the second names the entries that need the deleted note and offers `Undo close <name>`.
 
 **The form of an entry.** `Edit` shows a creature, a spell or an item as a form: the name, the values of its
 tables, and below them the other text of the note in one editor. A change writes one cell of the table and
@@ -1823,17 +1837,17 @@ package, and its help says what it saves. When the campaign takes the whole pack
 Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
 the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes
 to the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter
-adds no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard
-names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's
-reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor Class, its
-Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`), and `Add`
-opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown). Every reader shows
-`—` for an Armor Class or Hit Points that are not set.
+adds no line to the page. When a changed file blocks the form, give that reason and offer `Return to editor`.
+Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
+entry's reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor
+Class, its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`),
+and `Add` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown). Every
+reader shows `—` for an Armor Class or Hit Points that are not set.
 
 **Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
 has is a copy: say so, ask for a new name, and offer `Add as a new package`. Its result offers `Use the copy
 in encounters`, which points the campaign's encounters and groups at the copy. `Create package` shows the path
-that the name gives. Each of `Your packages` has `Remove from Splat`, which leaves the files, names the
+that the name gives. Each of `Your packages` has `Show entries`, and `Remove from Splat`, which leaves the files, names the
 campaigns that chose the package and the encounters that lose creatures, and has an Undo. Enter in a field
 runs the action of its section. Name packages that share a name with their folder. `Close` stands at the foot
 of the form.
@@ -1894,18 +1908,18 @@ link, the name after `Generate NPC`, else the search. So no key runs a command o
 Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
 card away, and the next Escape closes Lookup.
 
-**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
-it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
-several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
-change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`,
-`Open this session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
-jump keeps the heading or the found passage and gives the keyboard to the reader of the entry. It closes the
-panel, and the way back opens it again (`places::Places::left_lookup`). A found passage on the first screen
-opens the note at its top. A passage further down comes to the top of the text, under the name. Its mark stays
-until the text changes or another passage opens. On a window wider than the page and the widest panel, a line
-ends the panel. While a Library draft blocks it, say why above the entry. A session
-note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
-cannot be read are one line with `Show`.
+**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words
+found it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that
+matches several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
+change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`, `Open this
+session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no
+room. The jump keeps the heading or the found passage and gives the keyboard to the reader of the entry. It
+closes the panel, and the way back opens it again (`places::Places::left_lookup`). A found passage on the
+first screen opens the note at its top. A passage further down comes to the top of the text, under the name.
+Its mark stays until the text changes or another passage opens. On a window wider than the page and the widest
+panel, a line ends the panel. While a Library draft whose file changed blocks it, say why above the entry. A
+session note or an event lists up to three lines under `Found here`, and a press goes to that line. World
+notes that cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
 menu of every type, with `Plain note`, under the name. When other notes match, the line under the list has
