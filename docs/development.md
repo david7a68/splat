@@ -655,6 +655,21 @@ fn library_browse() {
 - Put an area's tests in its folder (`pages/<area>/tests.rs`, `#[cfg(test)] mod tests;`). Run them with
   `devenv shell -- gui-test gui::pages::<area>`.
 
+### Pairs of acts
+
+`gui::harness::pairs` has a table of acts of a DM. It makes each act after each other one, takes both back,
+makes both again, and takes the first one back while the second one stands. The files must be exact after
+each step, or Splat must refuse and change nothing. The normal suite makes the pairs inside one area. This
+makes all of them:
+
+```sh
+devenv shell -- gui-test --fast gui::harness::pairs::all -- --ignored --nocapture
+```
+
+When you add an Undo, add its act to the table of its area: one line with a name and the call. No check
+fails when you forget it, so a review must ask for it. `KNOWN` holds the pairs with a known fault: take a
+pair out when you repair it.
+
 ### Captures and repeat runs
 
 - Name captures `<scenario>__<step>__<w>x<h>`.
