@@ -417,12 +417,18 @@ impl State {
         self.leave(made);
         let (board, id) = (draft.board.clone(), draft.id.clone());
         let words = Print::of(draft.words.as_bytes());
+        let tab = self.tab().filter(|tab| tab.board.name() == board);
+        let opened = tab.map(|tab| tab.opened);
         self.active.acts.swap(
             format!("text/{board}/{id}"),
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
             move |root| {
                 let state = &mut root.pages.canvas;
+                // The canvas can have another name since then.
+                let mut tabs = state.active.open.iter();
+                let tab = tabs.find(|(_, tab)| Some(tab.opened) == opened);
+                let board = tab.map_or(&board, |(name, _)| name).clone();
                 if matches!(&state.mode, Mode::Text(v) if v.card.board == board && v.card.id == id)
                 {
                     return Err(format!("This text card is already open on {board}.canvas."));
@@ -430,7 +436,7 @@ impl State {
                 use std::collections::btree_map::Entry;
                 match state.active.text.held.entry((board.clone(), id.clone())) {
                     Entry::Vacant(slot) if card.is_some() => {
-                        slot.insert(card.take().unwrap());
+                        slot.insert(card.take().unwrap()).board = board;
                     }
                     Entry::Occupied(slot)
                         if card.is_none() && Print::of(slot.get().words.as_bytes()) == words =>

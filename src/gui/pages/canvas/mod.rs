@@ -563,6 +563,7 @@ impl State {
 
     fn set_names(&mut self, mut names: Vec<String>) {
         names.sort();
+        names.dedup();
         let rows = names.iter().map(|name| (name.clone(), name.clone(), None));
         self.name_choices = Revised::new(ChoiceList::new(rows));
         self.names = names;
@@ -600,15 +601,22 @@ impl State {
         let Some(tab) = self.active.open.remove(old) else {
             return;
         };
+        self.active.text.rename(old, tab.board.name());
+        self.names.retain(|other| other != old);
+        self.put_tab(tab);
+        self.resume();
+    }
+
+    /// Show this tab under its name. The results of an earlier file with that name end.
+    fn put_tab(&mut self, tab: Tab) {
         let name = tab.board.name().to_owned();
-        self.active.text.rename(old, &name);
-        self.active.open.insert(name.clone(), tab);
+        if let Some(gone) = self.active.open.insert(name.clone(), tab) {
+            self.active.acts.changed(gone.key());
+        }
         let mut names = std::mem::take(&mut self.names);
-        names.retain(|other| other != old);
         names.push(name.clone());
         self.set_names(names);
         self.switch(Some(name));
-        self.resume();
     }
 
     fn resume(&mut self) {
@@ -747,9 +755,7 @@ impl State {
         // never see the reversed step as permission to remove a note's card.
         swap(act)?;
         if let Some(tab) = kept.take() {
-            let name = tab.board.name().to_owned();
-            self.active.open.insert(name.clone(), *tab);
-            self.switch(Some(name));
+            self.put_tab(*tab);
             self.reload();
             self.resume();
             return Ok(());
@@ -836,12 +842,7 @@ impl State {
                     return Ok(None);
                 };
                 let board = Board::create(folder, &words)?;
-                let name = board.name().to_owned();
-                let mut names = std::mem::take(&mut self.names);
-                names.push(name.clone());
-                self.set_names(names);
-                self.active.open.insert(name.clone(), Tab::new(board));
-                self.switch(Some(name));
+                self.put_tab(Tab::new(board));
                 self.viewport().focus_board();
                 self.wrote(None);
                 return Ok(note);
@@ -1046,6 +1047,24 @@ fn cancel(root: &mut SplatRoot) {
         state.leave(state.new_text());
     }
     state.error = keep;
+}
+
+/// Undo and Redo show their canvas, so they wait for a name that the DM types.
+pub(crate) fn guard() -> kit::acts::Guard {
+    kit::acts::Guard {
+        blocked: None,
+        allow: |root| {
+            super::world::protect(root);
+            let Mode::Form(form) = &mut root.pages.canvas.mode else {
+                return true;
+            };
+            let waits = form.unfinished();
+            if waits {
+                form.name_error = Some("Save or cancel the name first.".into());
+            }
+            !waits
+        },
+    }
 }
 
 fn discard_form(root: &mut SplatRoot) {

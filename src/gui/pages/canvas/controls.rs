@@ -597,7 +597,7 @@ fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<
         .name(label.clone())
         .hint(label);
     let press = kit::on_act(cx, move |root: &mut SplatRoot| {
-        if (crate::gui::pages::world::guard().allow)(root) {
+        if (super::guard().allow)(root) {
             crate::design::acts::undo(root, |r| &mut r.pages.canvas.active.acts, id);
         }
     });
@@ -862,7 +862,7 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
         cx,
         |root| root,
         |root| &mut root.pages.canvas.active.acts,
-        crate::gui::pages::world::guard(),
+        super::guard(),
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
         lines.extend(properties::result(root, &id, cx));

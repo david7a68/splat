@@ -2155,6 +2155,23 @@ fn pasted_text_survives_sync_and_restart() {
     shell.press("enter");
     shell.click("Undo discard text");
     shell.expect_contains("already open");
+    // The draft comes back to its canvas, which has another name now.
+    shell.press("escape");
+    for name in ["Ebb", "Low water"] {
+        let from = shell.read(|root| root.pages.canvas.active.current.clone().unwrap());
+        shell.choose_menu(&format!("More actions for {from}"), "Rename canvas…");
+        shell.replace_in("Canvas name", name);
+        shell.press("enter");
+        if name == "Ebb" {
+            shell.click("Recent actions");
+            shell.click_starting("Undo discard text");
+            shell.expect_contains("Text draft kept for Ebb.canvas.");
+        }
+    }
+    shell.click("Review text");
+    shell.click(crate::design::RELOAD_DRAFT);
+    shell.click("Canvas item From the river");
+    shell.press("enter");
     shell.click("Text card editor");
     shell.press("ctrl-a");
     shell.insert_text("At the bridge");
@@ -3747,6 +3764,15 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click_starting("Undo rename");
     assert_eq!(read(&mut shell, BOARD), original);
     let path = shell.campaign().path.join(BOARD);
+    // Redo waits for a name that the DM types.
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "Half tide");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Save or cancel the name first.");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Half tide", "the typed name stays");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("escape");
     shell.press("ctrl-shift-z");
     shell.expect_unclipped("More actions for High water");
     assert!(!path.exists() && read(&mut shell, "Canvases/High water.canvas") == original);
@@ -4271,6 +4297,29 @@ fn an_outside_change_of_the_canvas_shows() {
         original,
         "Redo keeps the outside edit"
     );
+    // The result of a move goes with its canvas, also when a new canvas takes the name.
+    for outside in [false, true] {
+        write(&mut shell, BOARD, &original);
+        shell.focus_window_again();
+        shell.click("Card Mara Venn");
+        shell.press("shift-right");
+        shell.expect_target("Undo move card", "the result of the move");
+        if outside {
+            move_board(&mut shell, "Low water", "../Away");
+        } else {
+            shell.choose_menu("More actions for Low water", "Remove canvas");
+        }
+        shell.type_in("New canvas", "Low water");
+        shell.press("enter");
+        let names = shell.read(|root| root.pages.canvas.names.clone());
+        assert_eq!(names, ["Low water"], "outside: {outside}");
+        let stale = shell.read(|root| {
+            let canvas = &root.pages.canvas;
+            let mut acts = canvas.active.acts.shown(canvas.shown_owners());
+            acts.any(|act| act.words.starts_with("Moved "))
+        });
+        assert!(!stale, "outside: {outside}");
+    }
 }
 
 #[test]

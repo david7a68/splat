@@ -13,7 +13,7 @@ mod checks;
 pub(crate) mod files;
 mod footer;
 pub(crate) use files::rename;
-pub(crate) use footer::{file_acts, guard, note_acts, protect};
+pub(crate) use footer::{file_acts, note_acts, protect};
 mod list;
 mod mention;
 pub(crate) use mention::link_mention;
