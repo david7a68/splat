@@ -120,7 +120,7 @@ pub(super) fn render(
         let sync = (!super::is_running(run)).then(|| panel::sync_block(run, cx));
         let top = kit::v_flex().children(sync.flatten());
         Some(
-            top.child(kit::button::inset_toolbar(copy))
+            top.child(kit::button::flush_toolbar(copy))
                 .into_any_element(),
         )
     });

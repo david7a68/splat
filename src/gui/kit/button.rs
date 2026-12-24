@@ -269,6 +269,10 @@ impl Button {
         around.fold(whole, |sum, part| sum + part).max(self.height)
     }
 
+    fn key_rests(&self) -> bool {
+        self.key.as_ref().is_some_and(|(_, visible)| !visible)
+    }
+
     fn outside_border(&self) -> bool {
         matches!(self.kind, Kind::Secondary | Kind::Destructive)
     }
@@ -445,8 +449,12 @@ impl RenderOnce for Button {
             .when_some(self.expanded, super::menu::trigger);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
-        } else if self.reserve_label.is_some() {
-            button = button.w(width).justify_center();
+        } else if self.reserve_label.is_some() || self.key_rests() && !self.fit {
+            // At a text edge the words stay at the edge, and the room is after them.
+            let middle = self.start != Start::Flush;
+            button = button
+                .w(width)
+                .when(middle, |button| button.justify_center());
         }
         button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
         button = if self.glyph {
@@ -471,6 +479,8 @@ impl RenderOnce for Button {
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
         let suffix = self.suffix.take().map(|words| (words, true, XS));
         let key = self.key.take().map(|(key, visible)| (key, visible, S));
+        // A key that does not act now keeps its room, and the words stand in the middle of it.
+        let key = key.filter(|(_, visible, _)| *visible || self.fit || self.full_width);
         for (key, visible, gap) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
@@ -573,9 +583,9 @@ pub fn create_or(
         .child(form_actions(cancel, create))
 }
 
-pub fn inset_toolbar(first: Button) -> gpui::Div {
-    let inset = first.lead_in();
-    toolbar(first).pl(inset)
+/// A toolbar at the edge of a pane that has no gutter. Its first words or icon stand at the edge.
+pub fn flush_toolbar(first: Button) -> gpui::Div {
+    super::h_flex().gap(S).child(first.flush())
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {

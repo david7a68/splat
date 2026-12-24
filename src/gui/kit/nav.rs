@@ -5,7 +5,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-const ICON_WIDTH: Pixels = px(22.);
+/// So that the names stand over the words of the statuses.
+const ICON_WIDTH: Pixels = px(24.);
 
 /// A page of the rail, or, with a key, a panel beside the page.
 #[derive(IntoElement)]
@@ -72,7 +73,8 @@ impl RenderOnce for NavItem {
         } else {
             self.icon
         };
-        let icon = super::icon(icon, Type::Body, words).w(ICON_WIDTH).pl(XS);
+        // The icon stands clear of the mark of the open page and of the name.
+        let icon = super::icon(icon, Type::Prose, words).w(ICON_WIDTH).pl(XS);
         let mark = (open || waiting).then(|| {
             div()
                 .absolute()

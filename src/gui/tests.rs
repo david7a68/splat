@@ -747,6 +747,17 @@ fn a_side_panel_moves_no_list() {
                 root.app.world_page.set_filter(part.clone());
             });
             moved.extend(moves(shell, "id:world-note-", state));
+            if part.is_empty() {
+                let words = format!("label:Filter {}", crate::gui::icons::DOWN);
+                let words = shell
+                    .expect_bounds(&words, "the words of the filter")
+                    .left();
+                let field = shell.expect_unclipped("id:world-search").left();
+                assert_eq!(
+                    words, field,
+                    "{state}: Filter starts under the search field"
+                );
+            }
         }
         shell.show_page(Page::Library);
         let package = shell.read_app(|app| app.campaigns.modules()[0].id);

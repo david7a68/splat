@@ -1269,10 +1269,14 @@ impl<V: 'static> Keys<V> {
                     menu(window, cx);
                     cx.stop_propagation();
                 });
-                end = end.child(match selected || expanded {
+                let slot = match selected || expanded {
                     true => div().child(trigger.listed()),
                     false => trigger.on_row_hover(),
-                });
+                };
+                // It covers the end of a long name.
+                let ground = if selected { c.selected } else { c.hover };
+                let slot = slot.flex().items_center().h_full().rounded(RADIUS_CONTROL);
+                end = end.child(slot.bg(ground));
             }
             let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))

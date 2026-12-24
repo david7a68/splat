@@ -896,6 +896,7 @@ fn note_row(
         })
     };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
+        .only_words(true)
         .selected(selected)
         .unsaved(root.app.world_note_unsaved(id));
     let plain = terms.is_empty() && words.kept.is_empty();

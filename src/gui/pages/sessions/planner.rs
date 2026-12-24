@@ -1117,7 +1117,7 @@ pub(crate) fn play_bar(
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
-    let mut bar = kit::button::inset_toolbar(prep);
+    let mut bar = kit::button::flush_toolbar(prep);
     let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
     let words = words.id("play-session").min_w_0();
     bar = bar.child(words.with_tooltip(label));

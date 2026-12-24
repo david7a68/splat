@@ -178,6 +178,10 @@ impl RenderOnce for FilterBar {
             // Keep the trigger inside the bar so its frame clears the splitter.
             .selected(count > 0)
             .name(format!("Filter {}", self.entries));
+        // With a filter on it has a fill, which needs its padding.
+        if count == 0 {
+            trigger = trigger.flush();
+        }
         if self.keeps_room {
             trigger = trigger.reserve_label(widest_trigger());
         }

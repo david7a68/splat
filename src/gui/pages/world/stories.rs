@@ -85,7 +85,7 @@ impl Scene {
             }
         }));
         Some(
-            kit::button::inset_toolbar(advance)
+            kit::button::flush_toolbar(advance)
                 .flex_wrap()
                 .items_start()
                 .gap_y(gpui::px(0.))
@@ -163,7 +163,7 @@ fn reminder(
     let prompt = kit::body_text(prompt).min_w_0().max_w_full();
     line = line
         .child(prompt)
-        .child(kit::button::line([kit::Button::quiet(
+        .child(kit::button::flush_line([kit::Button::quiet(
             key("story-record"),
             "Log outcome…",
         )
