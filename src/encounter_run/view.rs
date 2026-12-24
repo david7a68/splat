@@ -1002,9 +1002,19 @@ mod tests {
         assert_eq!(level(&run), Some(6));
         (0..6).for_each(|_| run.step_exhaustion(0, false));
         assert_eq!(level(&run), None);
-        assert_eq!(exhaustion("Exhaustion 3"), Some(3), "a level typed by hand");
-        let march = exhaustion("Exhaustion (2) from the march");
-        assert_eq!(march, Some(2), "the words after it are not its level");
+        for (name, level, more) in [
+            ("Exhaustion 3", 3, false),
+            ("Exhaustion (2) from the march", 2, true),
+            ("exhaustion level 2", 2, false),
+            ("Exhaustion (Level 4)", 4, false),
+            ("Exhaustion: 2", 2, false),
+            ("Exhaustion 10 minutes", 1, true),
+            ("Exhaustion", 1, false),
+        ] {
+            assert_eq!(exhaustion(name), Some(level), "{name}");
+            let says_more = splat_content::combat::exhaustion_says_more(name);
+            assert_eq!(says_more, more, "{name}");
+        }
     }
 
     #[test]

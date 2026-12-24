@@ -5038,7 +5038,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores,
   **Guest** and the conditions of a linked character, in the same boxes (`condition_boxes`). A fight starts with
-  the conditions of the note. What happens to them in the fight stays there. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
+  the conditions of the note. What happens to them in the fight stays there. The conditions stand beside the fields
+  where three columns of boxes fit there, else below them. The level of Exhaustion that the note has keeps the words
+  of the note. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row, on a
   line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
   only after a Save (`ByHand::bar_state`). Enter in a field saves, as Ctrl+S does. The first save keeps the form and
   the field with the keyboard (`ByHand::opened_new`). Escape leaves a new form with no words in it, as `Cancel` does, and

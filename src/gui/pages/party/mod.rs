@@ -633,7 +633,7 @@ fn body(
     } else if narrow && comparing {
         Some(compare::pane(root))
     } else if narrow {
-        by_hand::pane(root, window, cx).or_else(|| {
+        by_hand::pane(root, room, window, cx).or_else(|| {
             (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
                 .then(|| sheet::view(root, connected, room, None, window, cx))
         })
@@ -657,7 +657,7 @@ fn body(
     }
     let content = if comparing {
         compare::pane(root)
-    } else if let Some(form) = by_hand::pane(root, window, cx) {
+    } else if let Some(form) = by_hand::pane(root, room, window, cx) {
         form
     } else if inventory_open && root.app.party.selected_sheet().is_none() {
         inventory::pane(root, room, window, cx)
