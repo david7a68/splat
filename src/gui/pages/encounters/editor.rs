@@ -318,12 +318,27 @@ fn head(
     if untouched {
         bar = bar.on_cancel(page_act(cx, |page| page.back()));
     }
-    // A save comes first: the plan links the file.
-    let plan = plan.flatten().filter(|_| !state.changed);
+    // A save comes first: the plan links the file. The button keeps its place, so Save does not move.
+    // An encounter in a fight has one more button there, and its row keeps the act.
+    let start = page.start_button().filter(|_| !group);
+    let in_fight = start
+        .as_ref()
+        .is_some_and(|start| start.another().is_some());
+    let changed = state.changed;
+    let plan = plan.flatten().filter(|_| !in_fight);
+    let plan = plan.map(|(words, plan)| {
+        let plan = plan.filter(|_| !changed);
+        let button = kit::Button::quiet("encounter-plan", words)
+            .blocked(plan.is_none().then_some("Save the encounter first."));
+        let button = match plan {
+            Some(plan) => button.on_click(list::act(cx, ListAction::Plan(plan))),
+            None => button,
+        };
+        div().flex_none().py(XS).child(button)
+    });
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
     let (bar, reason) = bar.reason_line(review);
-    let start = page.start_button().filter(|_| !group);
     let (help, running) = start
         .as_ref()
         .map(|start| (start.help, start.run_state.clone()))
@@ -339,11 +354,7 @@ fn head(
         .items_start()
         .gap(S)
         .child(div().flex_1().min_w_0().child(bar))
-        .children(plan.map(|(words, plan)| {
-            let plan = list::act(cx, ListAction::Plan(plan));
-            let plan = kit::Button::quiet("encounter-plan", words).on_click(plan);
-            div().flex_none().py(XS).child(plan)
-        }))
+        .children(plan)
         .children(start.map(|start| start_buttons(&start, state.changed, cx)));
     let toolbar = kit::wrapping_row()
         .items_center()
