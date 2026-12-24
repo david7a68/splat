@@ -198,6 +198,21 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
         .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
 }
 
+/// `Combat sync`, when the party has members on D&D Beyond.
+fn sync_switch(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Switch> {
+    let party = &root.app.party;
+    let campaign = root.app.campaigns.active_campaign()?;
+    if campaign.dndbeyond_campaign_id.is_none() || party.reader.members.is_empty() {
+        return None;
+    }
+    let live = party.combat_sync();
+    let words = splat_party::combat_sync::COMBAT_SYNC;
+    let switch = kit::Switch::new("party-combat-sync", words, live);
+    Some(switch.on_click(kit::clicked(cx, move |root| {
+        root.app.party.request_combat_sync(!live);
+    })))
+}
+
 /// The step that brings the sheets: connect, then link, then read.
 fn read_sheets(root: &SplatRoot, connected: bool, linked: bool, cx: &Context<SplatRoot>) -> Button {
     if !connected {
@@ -441,24 +456,16 @@ pub(crate) fn render(
         && root.pages.party.inventory.shown.is_none()
         && root.app.party.by_hand.form.is_none();
     let has_members = root.app.party.has_members();
-    let sync = (linked && !root.app.party.reader.members.is_empty()).then(|| {
-        let live = root.app.party.combat_sync();
-        kit::Switch::new(
-            "party-combat-sync",
-            splat_party::combat_sync::COMBAT_SYNC,
-            live,
-        )
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.party.request_combat_sync(!live);
-        }))
-    });
-    // A narrow page has the picker above its list or its sheet.
+    // A narrow page has the switch and the picker above its list or its sheet.
+    let sync = (reviewing || !narrow(room)).then(|| sync_switch(root, cx));
     let hides = !narrow(room) && list::Fit::of(root, room).hides(members.len());
-    let jump = (hides && has_members && !reviewing).then(|| list::jump(root, room, window, cx));
+    // Beside every other control there is room for the number alone.
+    let named = room >= px(960.);
+    let jump = (hides && has_members && !reviewing).then(|| list::jump(root, named, window, cx));
     let (jump, jump_width) = jump.unzip();
     let mut header = kit::Header::new("Party")
         .picker(jump, jump_width.unwrap_or_default())
-        .switch(sync)
+        .switch(sync.flatten())
         .news(kit::Status::new(icon, words, c.muted));
     if has_members {
         header = header.quiet(rest::button(&mut root.app, window, cx));
@@ -627,7 +634,7 @@ fn body(
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| show_members(root, window, cx)));
-        let line = list::line([back], root, room, window, cx);
+        let line = list::line(vec![back], root, room, window, cx);
         return page
             .child(line.pb(crate::gui::theme::M))
             .child(rest().child(pane))

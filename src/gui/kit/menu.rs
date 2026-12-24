@@ -104,11 +104,10 @@ pub(super) fn trigger(button: gpui::Stateful<Div>, open: bool) -> gpui::Stateful
 }
 
 /// A press here closes the layer that is open and does its own work too.
+/// The values under a filter are such a layer, and no menu is open then.
 pub(super) fn passes(bounds: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    if any_open(window, cx) {
-        let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
-        state(window, cx).passes.push(hit.id);
-    }
+    let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+    state(window, cx).passes.push(hit.id);
 }
 
 pub fn press_outside(
@@ -123,9 +122,8 @@ pub fn press_outside(
     if popup.outside.is_empty() || inside.clone().any(|bounds| bounds.contains(&position)) {
         return false;
     }
-    let switch = button == gpui::MouseButton::Left
-        && popup.open.is_some()
-        && popup.passes.iter().any(|hit| hit.is_hovered(window));
+    let switch =
+        button == gpui::MouseButton::Left && popup.passes.iter().any(|hit| hit.is_hovered(window));
     let writing = state(window, cx).writing.take();
     let writing = writing.filter(|(field, _)| field.is_focused(window));
     for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {

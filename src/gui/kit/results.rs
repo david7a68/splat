@@ -2,9 +2,12 @@
 use super::{Button, Message, NavItem, layer};
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
-use crate::gui::theme::{Density, M, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS};
-use gpui::{App, Context, FocusHandle, IntoElement, RenderOnce, Task, Window, div, prelude::*};
-use std::cell::RefCell;
+use crate::gui::theme::{Density, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS};
+use gpui::{
+    App, Bounds, Context, Div, FocusHandle, IntoElement, Pixels, Point, RenderOnce, Task, Window,
+    div, point, prelude::*, px,
+};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -18,7 +21,13 @@ struct Line {
 pub(super) struct Results {
     // Built anew by the visible pages and editors. The stores own every action and its checks.
     lines: RefCell<HashMap<ResultOrder, Line>>,
-    beside: Option<gpui::Pixels>,
+    /// The newest refusal or question that a pane shows in this frame.
+    local: Cell<ResultOrder>,
+    /// The newest one that a pane has shown.
+    told: ResultOrder,
+    beside: Option<Pixels>,
+    // The page and its side panel, as the last frame drew them.
+    area: Bounds<Pixels>,
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
@@ -29,6 +38,11 @@ struct Shown {
     _timer: Task<()>,
     hovered: bool,
     expanded: bool,
+    // How far the bar stands above its usual place. Set when it first shows.
+    lift: Option<Pixels>,
+    place: Bounds<Pixels>,
+    /// The caret that the line covers.
+    caret: Option<Bounds<Pixels>>,
 }
 
 pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
@@ -36,12 +50,13 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     let layers = layer::of(window, cx);
     layers.root = Some(owner);
     layers.results.lines.get_mut().clear();
+    layers.results.local.take();
     layers.results.beside = None;
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
-pub(crate) fn beside_editor(width: gpui::Pixels, window: &Window, cx: &mut App) {
-    if width > gpui::px(0.) {
+pub(crate) fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
+    if width > px(0.) {
         layer::of(window, cx).results.beside =
             Some(width - crate::gui::theme::L - SCROLL_BAR_WIDTH);
     }
@@ -60,12 +75,30 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// The DM sees the words that they write: a move of a caret under the line closes the line.
+pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
+    let shown = &mut layer::of(window, cx).results.shown;
+    let Some(line) = shown.as_mut().filter(|line| line.place.intersects(&at)) else {
+        return;
+    };
+    if line.caret.replace(at).is_some_and(|last| last != at) {
+        *shown = None;
+        super::refresh_next_frame(window);
+    }
+}
+
+/// A press of the pointer leaves the keyboard where the DM writes: the control can go away with
+/// its result, and the next words with it.
+fn keeps_keyboard<E: InteractiveElement>(element: E) -> E {
+    element.capture_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
 /// An action such as removing a pasted picture has no keyboard equivalent. The DM can
 /// ask to see the actions that still apply to the open objects, even after the timer.
-pub(crate) fn history(window: &Window, cx: &App) -> Option<NavItem> {
+pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
     let results = &layer::get(window, cx)?.results;
     results.available.map(|_| {
-        NavItem::new(
+        let item = NavItem::new(
             "show-results",
             crate::gui::icons::TRACKER_HISTORY,
             "Recent actions",
@@ -75,7 +108,8 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<NavItem> {
             let shown = start(window, cx, true);
             layer::of(window, cx).results.shown = Some(shown);
             window.refresh();
-        })
+        });
+        keeps_keyboard(div()).child(item)
     })
 }
 
@@ -88,6 +122,12 @@ pub(crate) fn report(
     layer::for_root(cx)
         .results
         .collect(order, build, dismissed, false);
+}
+
+/// A pane shows a refusal or a question at its foot, where the results lie.
+pub(crate) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) {
+    let local = &layer::for_root(cx).results.local;
+    local.set(local.get().max(order));
 }
 
 pub(super) fn addition(
@@ -148,20 +188,59 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
         _timer: timer,
         hovered: false,
         expanded,
+        lift: None,
+        place: Bounds::default(),
+        caret: None,
     }
+}
+
+/// The bar with four rows open. More rows scroll.
+fn tallest() -> Pixels {
+    (Density::Read.row() + S) * 4. + S * 2.
+}
+
+/// The room to add below the bar, so that it never comes over the control that the DM just pressed.
+fn lift(
+    area: Bounds<Pixels>,
+    foot: Pixels,
+    width: Pixels,
+    pointer: Option<Point<Pixels>>,
+) -> Pixels {
+    let (left, bottom) = (area.left() + M, area.bottom() - foot);
+    let bar = Bounds::from_corners(
+        point(left, bottom - tallest()),
+        point(left + width.min(NOTE_MEASURE), bottom),
+    );
+    pointer
+        .filter(|pointer| bar.dilate(MIN_TARGET).contains(pointer))
+        .map_or(px(0.), |pointer| {
+            (bottom - pointer.y + MIN_TARGET).max(px(0.))
+        })
 }
 
 /// Render after the editors have contributed their lines, before a dialog covers the page.
 #[derive(IntoElement)]
 pub(crate) struct Overlay {
-    pub(crate) width: gpui::Pixels,
+    pub(crate) width: Pixels,
     pub(crate) screen: bool,
 }
 
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let area = super::on_prepaint(|bounds, window, cx| {
+            layer::of(window, cx).results.area = bounds;
+        });
+        let bar = self.bar(window, cx);
+        div().absolute().inset_0().child(area).children(bar)
+    }
+}
+
+impl Overlay {
+    fn bar(self, window: &mut Window, cx: &mut App) -> Option<Div> {
         let results = &mut layer::of(window, cx).results;
         let mut lines = results.lines.take();
+        let asks = results.local.get() > results.told;
+        results.told = results.told.max(results.local.get());
         let available = lines.keys().copied().max();
         let width = results
             .beside
@@ -169,28 +248,39 @@ impl RenderOnce for Overlay {
         if results.available.is_some() != available.is_some() {
             super::refresh_next_frame(window);
         }
-        let hovered = results.shown.as_ref().is_some_and(|shown| shown.hovered);
+        // Under the pointer the bar keeps its place for the next result.
+        let held = results.shown.as_ref().filter(|shown| shown.hovered);
+        let held = held.map(|shown| shown.lift);
         if results.available != available {
             results.shown = None;
             results.available = available;
         }
-        let Some(id) = available else {
-            return div().absolute().size_0().into_any_element();
-        };
+        let id = available?;
         let latest = !lines[&id].dismissed;
         if id > results.newest {
             results.newest = id;
             let mut shown = start(window, cx, false);
-            shown.hovered = hovered;
+            shown.hovered = held.is_some();
+            shown.lift = held.flatten();
             layer::of(window, cx).results.shown = Some(shown);
+        } else if asks {
+            results.shown = None;
         }
         let results = &mut layer::of(window, cx).results;
         if !latest && results.shown.as_ref().is_some_and(|s| !s.expanded) {
             results.shown = None;
         }
-        let Some(shown) = results.shown.as_ref() else {
-            return div().absolute().size_0().into_any_element();
-        };
+        let area = results.area;
+        let shown = results.shown.as_mut()?;
+        // The screen can have a second row for pan keys or Arrange. Keep the
+        // bottom controls and the scroll lane free even when the older rows unfold.
+        let rows = if self.screen { 2.0 } else { 1.0 };
+        let foot = Density::Read.row() * rows + S * 3.0 + SCROLL_BAR_WIDTH;
+        // An action by key leaves the bar in its usual place, wherever the pointer rests.
+        let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
+        let lift = *shown
+            .lift
+            .get_or_insert_with(|| lift(area, foot, width, pointer));
         let message = latest.then(|| lines.remove(&id).unwrap().message.unwrap());
         let count = lines.len();
         let additions = lines.values().all(|line| line.addition);
@@ -231,14 +321,14 @@ impl RenderOnce for Overlay {
                     .map(|(_, line)| line.message.unwrap().earlier().small()),
             );
         }
-        let bar = super::menu::floating_bar()
+        let bar = keeps_keyboard(super::menu::floating_bar())
             .relative()
             .occlude()
             .w_full()
             .max_w(NOTE_MEASURE)
             .flex()
             .flex_col()
-            .max_h((Density::Read.row() + S) * 4. + S * 2.)
+            .max_h(tallest())
             .px(M)
             .id("window-results")
             .track_focus(&shown.focus)
@@ -252,13 +342,15 @@ impl RenderOnce for Overlay {
                 super::scroll_column("window-results-scroll", body)
                     .fit()
                     .results(),
-            );
-        // The screen can have a second row for pan keys or Arrange. Keep the
-        // bottom controls and the scroll lane free even when the older rows unfold.
-        let rows = if self.screen { 2.0 } else { 1.0 };
-        super::v_flex()
+            )
+            .child(super::on_paint(|place, window, cx| {
+                if let Some(shown) = &mut layer::of(window, cx).results.shown {
+                    shown.place = place;
+                }
+            }));
+        let bar = super::v_flex()
             .absolute()
-            .bottom(Density::Read.row() * rows + S * 3.0 + SCROLL_BAR_WIDTH)
+            .bottom(foot + lift)
             .left(M)
             .w(width)
             .items_start()
@@ -266,7 +358,7 @@ impl RenderOnce for Overlay {
                 bar,
                 gpui::Role::Group,
                 "Window results",
-            ))
-            .into_any_element()
+            ));
+        Some(bar)
     }
 }

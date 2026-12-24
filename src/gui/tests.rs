@@ -601,6 +601,18 @@ fn the_global_keys_open_and_close_panels() {
         !root.app.sessions.gv_form_open() && root.app.sessions.gv_selected().is_some()
     });
     shell.click("Encounters");
+    // The keyboard goes back to the words that the DM left, also after Lookup took the place of Notes.
+    let search = "Search encounters, groups and fights by name";
+    for keys in [
+        "ctrl-j ctrl-j",
+        "ctrl-j ctrl-w",
+        "ctrl-j ctrl-k escape ctrl-j",
+    ] {
+        shell.click(search);
+        shell.press(keys);
+        assert!(!shell.notes_open(), "{keys}");
+        shell.expect_focus(search);
+    }
     shell.press("ctrl-j");
     shell.type_in("Note text", "Ash");
     shell.press("f1");

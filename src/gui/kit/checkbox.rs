@@ -40,7 +40,7 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
         }
     }
 
-    pub(super) fn width(&self, window: &Window) -> gpui::Pixels {
+    pub fn width(&self, window: &Window) -> gpui::Pixels {
         Self::MARK_WIDTH + self.words_width(window) + XS
     }
 

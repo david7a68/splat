@@ -208,7 +208,8 @@ You decide on damage modifiers, condition effects, Concentration, death and
 recovery, and you can change what a roll gave. Splat records your decisions.
 
 Press F1 to see the shortcuts for the fight. Use letter shortcuts in the roster
-or Amount. When Notes is open, letters typed there go to the note. In Lookup,
+or Amount. When Notes is open, letters typed there go to the note, and
+Ctrl+Enter still goes to the next turn. With the caret in a link it opens the link. In Lookup,
 letters have no effect on combat. A digit goes to Amount from the roster,
 from Conditions, and from Lookup when no field has the keyboard. Enter in
 Dice rolls again, even when Amount still contains a number.

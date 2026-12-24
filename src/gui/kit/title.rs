@@ -112,7 +112,7 @@ impl Shown {
         } else if self.tab_row {
             less.tab_row = false;
         } else if self.sign_words {
-            // The words of a switch too.
+            // The words of a switch and of the news too.
             less.sign_words = false;
         } else {
             return None;
@@ -123,8 +123,8 @@ impl Shown {
 
 /// The most that the menu of the scope takes.
 const SCOPE_MAX: Pixels = px(280.0);
-/// With less room, news shows its icon alone.
-const NEWS_LEAST: Pixels = px(120.0);
+/// The room that the words of the news have at least, else the icon stands alone.
+const NEWS_LEAST: Pixels = px(96.0);
 
 struct Scope {
     menu: AnyElement,
@@ -249,11 +249,10 @@ impl Header {
     /// Call it while the page is built: it names the act of Ctrl+N. `room` is the page's width.
     pub fn draw(mut self, room: Pixels, window: &mut Window, cx: &mut App) -> Div {
         self.main = self.main.map(|main| main.new_key(window, cx));
-        let (shown, spare) = self.fit(room, window);
+        let shown = self.fit(room, window);
         let news = self.news.map(|news| {
             let words = news.word.clone();
-            let whole = kit::measure::width(window, Type::Small, &words);
-            let word = match spare >= whole.min(NEWS_LEAST) {
+            let word = match shown.sign_words {
                 true => words.clone(),
                 false => Default::default(),
             };
@@ -345,9 +344,8 @@ impl Header {
         kit::target(ruled(row), "Page header")
     }
 
-    /// The most that `room` can show in one line, and the width that is left. Below that, the title
-    /// is cut.
-    fn fit(&self, room: Pixels, window: &Window) -> (Shown, Pixels) {
+    /// The most that `room` can show in one line. Below that, the title is cut.
+    fn fit(&self, room: Pixels, window: &Window) -> Shown {
         let title = match &self.title {
             Some((_, width)) => *width,
             None => kit::measure::width(window, Type::Title, &self.name),
@@ -364,7 +362,9 @@ impl Header {
             let width = switch.width(window);
             (width, width - switch.words_width(window))
         });
-        let news = self.news.as_ref().map(|_| ICON_WIDTH + XS);
+        // Its room does not come from its words, so new words never change the row.
+        let icon = ICON_WIDTH + XS;
+        let news = self.news.as_ref().map(|_| (icon + NEWS_LEAST, icon));
         let row = self.tabs.as_ref().map(|row| row.width(window));
         let list = self.tabs.as_ref().map(|row| row.list_width(window));
         let is_button = |act: &&Part| matches!(act, Part::Button(_));
@@ -381,7 +381,8 @@ impl Header {
             let tabs = if shown.tab_row { row } else { list };
             let sign = |&(words, icon)| if shown.sign_words { words } else { icon };
             let count = count.filter(|_| shown.count).into_iter();
-            let facts = line(count.chain(signs.iter().map(sign)).chain(news).collect());
+            let signs = signs.iter().chain(&news).map(sign);
+            let facts = line(count.chain(signs).collect());
             let switch = switch.as_ref().map_or(px(0.0), |switch| M + sign(switch));
             let more = !self.more.is_empty() || shown.quiet < quiet.len();
             let more = more.then_some(kit::IconButton::SIZE);
@@ -393,7 +394,7 @@ impl Header {
         let mut shown = Shown {
             quiet: quiet.len(),
             count: count.is_some(),
-            sign_words: !signs.is_empty() || switch.is_some(),
+            sign_words: !signs.is_empty() || switch.is_some() || news.is_some(),
             tab_row: row.is_some(),
         };
         while needs(shown) > room
@@ -401,7 +402,7 @@ impl Header {
         {
             shown = less;
         }
-        (shown, room - needs(shown))
+        shown
     }
 }
 

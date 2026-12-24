@@ -250,7 +250,7 @@ impl Encounters {
         }
     }
 
-    /// Read the campaign again, as the Reload button asks.
+    /// Read the campaign again, as `Try again` beside a fault asks.
     pub fn reload(&mut self) {
         self.reading.want();
         self.asks.push(Ask::CampaignWritten);

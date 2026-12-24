@@ -772,6 +772,7 @@ impl RenderOnce for TextEditor {
             .w_full()
             .child(area)
             .child(caret_mark(input.clone()))
+            .child(super::on_prepaint(super::menu::passes))
             .when(fill, |frame| frame.h_full().min_h_0())
             .when(inset, |frame| {
                 frame
@@ -1032,6 +1033,7 @@ pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> 
             return;
         };
         paint_caret(at.cursor_bounds(), at.input_bounds(), window);
+        super::results::caret_at(at.cursor_bounds(), window, cx);
     })
 }
 

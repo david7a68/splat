@@ -65,7 +65,7 @@ pub(super) fn view(room: &mut Room) -> View {
         }
     };
     if room.arranging {
-        let prose = kit::TileProse::new(room.id("still"), section.words);
+        let prose = kit::TileProse::new(room.id("still"), section.words, room.prose_size());
         return View::body(Body::Content(prose.still(section.body, false)));
     }
     let actions = actions(room, &section);
@@ -83,7 +83,11 @@ pub(super) fn view(room: &mut Room) -> View {
         kit::text(theme::Type::Body, colors().muted, nothing).into_any_element()
     } else {
         let session = scene.session;
-        let mut prose = kit::TileProse::new(room.id(&format!("scene-{session}")), words);
+        let mut prose = kit::TileProse::new(
+            room.id(&format!("scene-{session}")),
+            words,
+            room.prose_size(),
+        );
         if let Some(note) = room.root.app.sessions.gv_note_of(session)
             && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
         {

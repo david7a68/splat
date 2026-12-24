@@ -575,6 +575,21 @@ fn encounter_list() {
     assert!(!launch.read_app(|app| app.encounters.has_run()));
     launch.press("enter");
     assert_eq!(launch.read_run(|run| run.id()), started);
+    // After the end of another fight, Enter opens nothing.
+    crate::gui::pages::run::tests_open::open_saved(&mut launch, crate::fixtures::RUN);
+    let end = [
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "Close fight",
+    ];
+    launch.click_through(&end);
+    assert_eq!(launch.page(), Page::Encounters);
+    launch.capture("encounter-launch__02-after-an-end__1200x800");
+    launch.press("enter");
+    assert!(!launch.read_app(|app| app.encounters.has_run()) && !launch.encounter_editor_open());
+    launch.press("down enter");
+    assert!(launch.read_app(|app| app.encounters.has_run()));
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.click_starting("Groups");
@@ -2671,8 +2686,15 @@ fn an_encounters_own_groups() {
         let words = join(&mut shell);
         assert!(words.contains(with_it), "{side}: {words}");
     }
-    std::fs::write(&note, foes).unwrap();
+    // A note that Splat cannot read is named with no press. `Try again` reads it after a repair.
+    std::fs::write(&note, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
+    shell.expect_contains("Shrine Reserve.md");
+    std::fs::write(&note, foes).unwrap();
+    shell.click("Try again");
+    ready(&mut shell);
+    shell.expect_no_target("Try again", "every note is read, and the section is closed");
+    shell.expect_words("Shrine Reserve");
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     let hero = shell

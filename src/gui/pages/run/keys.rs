@@ -46,7 +46,7 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes.",
+        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes. Ctrl+Enter goes to the next turn from the note too, but in a link it opens the link.",
     )]
 }
 
@@ -55,6 +55,7 @@ enum Place {
     /// A field of the fight, or Lookup and Notes beside it. `digits`: it takes no words now.
     Other {
         beside: bool,
+        in_note: bool,
         digits: bool,
     },
     Amount,
@@ -113,6 +114,10 @@ fn take_key(
     } else if beside || typing {
         Place::Other {
             beside,
+            // A picker of the note draws in the note, and its keys are its own.
+            in_note: within("NotesPanel")
+                && within("NoteEditor")
+                && !kit::note_editor::link_picker_has_keyboard(window),
             digits: !typing || within("RunEffectEmpty"),
         }
     } else if root.focus.is_focused(window)
@@ -214,8 +219,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         super::panel::leave(run);
         return true;
     }
-    if let Place::Other { beside, digits } = place
-        && !(action == RunKey::Next && !beside || action == RunKey::TypeAmount && digits)
+    if let Place::Other {
+        beside,
+        in_note,
+        digits,
+    } = place
+        && !(action == RunKey::Next && (!beside || in_note)
+            || action == RunKey::TypeAmount && digits)
     {
         return false;
     }
@@ -271,7 +281,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
                 run.arm_by_number(number);
             }
         }
-        RunKey::Next => run.next_turn(),
+        RunKey::Next => {
+            run.next_turn();
+            if matches!(place, Place::Other { in_note: true, .. }) {
+                // The keyboard never left the note, so the next word goes on in the same line.
+                run.page.focus = None;
+            }
+        }
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),

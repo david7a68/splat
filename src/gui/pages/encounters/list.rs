@@ -31,7 +31,8 @@ pub(crate) struct State {
     pub(crate) column: Option<Column>,
     /// The row that each section returns to.
     chosen: [Option<String>; 3],
-    /// A delete took the last row of its section. No row is chosen until the DM moves.
+    /// A delete took the last row of its section, or the fight on screen ended and closed.
+    /// No row is chosen until the DM moves.
     emptied: bool,
     /// The question that a row asked.
     asked: Option<Asked>,
@@ -555,11 +556,14 @@ pub(super) fn render(
 }
 
 fn issues(issues: &[String], root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
-    let section = kit::Section::new(
-        "encounters-issues",
-        content_issue_count(issues.len()),
-        false,
-    );
+    // A failed read opens the section by itself, unless the list would push the encounters away.
+    let failed = root.app.encounters.read_failed();
+    let id = match failed {
+        true => "encounters-unread",
+        false => "encounters-issues",
+    };
+    let count = issues.len();
+    let section = kit::Section::new(id, content_issue_count(count), failed && count <= 3);
     let words = issues
         .iter()
         .map(|issue| kit::secondary_text(issue.clone()));
@@ -598,6 +602,12 @@ fn ledger_body(
             root.app.encounter_search_origin = None;
             id
         }),
+        Some(Reveal::NoRow) => {
+            let state = &mut root.pages.encounters.list;
+            state.keys.reset();
+            (state.chosen, state.emptied) = (Default::default(), true);
+            None
+        }
         None => None,
     };
     if let Some(id) = &wanted {

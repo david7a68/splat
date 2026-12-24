@@ -255,6 +255,8 @@ pub enum Reveal {
     Run(PathBuf, EncounterSection),
     /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
+    /// The fight on screen ended and closed: no row is chosen until the DM moves.
+    NoRow,
 }
 
 #[derive(Clone)]
@@ -440,6 +442,12 @@ impl Encounters {
     /// Why the list cannot open another editor now.
     pub fn new_blocked(&self) -> Option<&'static str> {
         self.reading.busy().then_some(STILL_READING)
+    }
+
+    /// Splat could not read a note or a package.
+    pub fn read_failed(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|snapshot| !snapshot.catalogue.errors.is_empty())
     }
 
     pub fn reload_blocked(&self) -> Option<&'static str> {

@@ -659,6 +659,52 @@ fn a_shortcut_reveals_a_hidden_tile_before_it_acts() {
 }
 
 #[test]
+fn a_result_stays_clear_of_the_button_that_made_it() {
+    let mut shell = race("screen-result-clear", (960., 640.));
+    // A grid that scrolls can put the button anywhere, also where the result comes.
+    let file = tiles_file();
+    let low = file.replacen(r#""col": 0, "row": 0"#, r#""col": 0, "row": 20"#, 1);
+    let low = low.replacen(r#""col": 4, "row": 0"#, r#""col": 4, "row": 40"#, 1);
+    assert_ne!(low, file);
+    write_screen(&mut shell, &low);
+    shell.click(ENTER);
+    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
+    // The pointer is on the rail, so the result comes to its usual place.
+    shell.click("Recent actions");
+    let usual = shell.expect_unclipped("Window results");
+    let button = shell.scroll_into_view(ENTER);
+    shell.update_and_notify(|root| {
+        let scroll = &root.pages.screen.grid("table").scroll;
+        let down = usual.center().y - button.y;
+        scroll.set_offset(scroll.offset() + gpui::point(px(0.), down));
+    });
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "the first result has gone");
+    let button = shell.expect_unclipped(ENTER);
+    let at = button.center();
+    assert!(usual.contains(&at), "{usual:?} comes over {button:?}");
+    let before = clock(&mut shell);
+    shell.click_at(at);
+    let bar = shell.expect_unclipped("Window results");
+    shell.click_at(at);
+    assert_eq!(clock(&mut shell), before + 20, "{bar:?} over {button:?}");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(bar.bottom() <= button.top(), "{bar:?} over {button:?}");
+    shell.capture("screen-result-clear__960x640");
+    // The bar keeps its place when the pointer is on it and another result comes.
+    shell.pointer_batch(vec![pointer::hover(bar.center())]);
+    shell.update_app(|app| {
+        app.screen.add_grid("Grid 2").unwrap();
+    });
+    shell.expect_target("id:older-results", "the new grid is the newest result");
+    let next = shell.expect_unclipped("Window results");
+    assert_eq!(next.bottom(), bar.bottom());
+    shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "the result goes when the pointer leaves");
+}
+
+#[test]
 fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let mut shell = race("screen-trackers-lookup", SIZES[1]);
     let lookup = r#"{ "id": "none", "col": 0, "row": 4, "cols": 8, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] }"#;
