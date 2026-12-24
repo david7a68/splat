@@ -385,6 +385,55 @@ fn undo_the_first_tracker_in_a_copy_leaves_the_original_campaign_alone() {
     assert!(!rule.contains("Suspicion") && rule.contains("trackers:"));
 }
 
+/// One Undo too many takes the tracker too. Redo gives it back and then its counts: for the first
+/// tracker, with the note that Splat made, and for one more in that note.
+#[test]
+fn redo_brings_a_tracker_back_with_its_counts() {
+    let mut shell = Shell::new("trackers-redo", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    let folder = shell.campaign().path;
+    let files = ["Campaign.md", "House rules.md"].map(|name| folder.join(name));
+    let read = || files.each_ref().map(|file| fs::read(file).ok());
+    let count = |shell: &mut Shell, name: &str| {
+        shell.read_app(|app| {
+            let (rules, state) = (&app.trackers.rules, &app.trackers.state);
+            let named = rules.trackers.iter().find(|one| {
+                let def = one.def.as_ref();
+                def.is_ok_and(|def| def.name == name)
+            });
+            named.map(|one| state.value(rules, &one.key, None))
+        })
+    };
+    let start = read();
+    for name in ["Tide", "Moon"] {
+        let before = read();
+        shell.click("New tracker");
+        shell.type_text(name);
+        shell.type_in("Button 1", &format!("{name} rises"));
+        shell.click("Save tracker");
+        let made = read();
+        let press = format!("{name} rises");
+        shell.click_through(&[&press, &press]);
+        assert_eq!(count(&mut shell, name), Some(2));
+        shell.press("ctrl-z ctrl-z ctrl-z");
+        assert_eq!(read(), before, "{name} is gone");
+        assert_eq!(count(&mut shell, name), None);
+        shell.press("ctrl-shift-z");
+        assert_eq!(read(), made, "{name} is back");
+        assert_eq!(count(&mut shell, name), Some(0));
+        shell.press("ctrl-shift-z ctrl-shift-z");
+        assert_eq!(count(&mut shell, name), Some(2), "with its counts");
+    }
+    // The second tracker goes and the first one keeps its count. Then the first one goes too, with
+    // the note that Splat made for it.
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    let both = ["Tide", "Moon"].map(|name| count(&mut shell, name));
+    assert_eq!(both, [Some(2), None]);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(), start);
+}
+
 #[test]
 fn change_a_tracker() {
     for (name, undo) in [

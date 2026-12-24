@@ -2032,6 +2032,8 @@ Trackers or in its empty state. Ask for a name, start, optional goal, up to two 
 reminder. Use a campaign house rule note in play, or make one and put it in play. Each tracker has one
 menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
 drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
+Create, edit and delete have an Undo and a Redo. Redo of a new tracker brings back its exact words, with the note
+that Splat made for it, and after that its counts.
 If the tracker data block has a YAML comment, leave the whole block alone on create, edit, delete
 and Undo. Name the file, block `Save tracker` and make `Open note` the main action as soon as
 the form opens. Offer the same link when Delete or Undo cannot change the block.
