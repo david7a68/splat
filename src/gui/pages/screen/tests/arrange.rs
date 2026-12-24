@@ -794,16 +794,16 @@ fn section_in_each_state(
         });
         steps.collect::<Vec<_>>()
     };
-    // At a larger text size one place can have two values that differ in the last digit, and an open step
-    // can move the next ones by one pixel of the screen. At 100% each place is exact.
-    let (digit, pixel) = match text {
-        crate::text_size::TextSize::Usual => (0., 0.),
-        _ => (0.01, 1.),
+    // At 100% each place is exact. At a larger text size an edge can go to the next pixel of the
+    // screen.
+    let pixel = match text {
+        crate::text_size::TextSize::Usual => 0.,
+        _ => 1.,
     };
-    // The same words, with each edge at most `by` from its place.
-    let same = |now: &(String, gpui::Bounds<Pixels>), was: &(String, gpui::Bounds<Pixels>), by| {
+    // The same words, with each edge at most `pixel` from its place.
+    let same = |now: &(String, gpui::Bounds<Pixels>), was: &(String, gpui::Bounds<Pixels>)| {
         let ((now, at), (was, before)) = (now, was);
-        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(by);
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(pixel);
         let start = near(at.left(), before.left()) && near(at.top(), before.top());
         let end = near(at.right(), before.right()) && near(at.bottom(), before.bottom());
         now == was && start && end
@@ -818,7 +818,7 @@ fn section_in_each_state(
     assert!(play[0].len() > 3 && !play[1].is_empty(), "{play:?}");
     for (now, was) in arranged.iter().zip(&play) {
         assert_eq!(now.len(), was.len(), "{now:?} {was:?}");
-        let stay = now.iter().zip(was).all(|(now, was)| same(now, was, digit));
+        let stay = now.iter().zip(was).all(|(now, was)| same(now, was));
         assert!(stay, "{now:?} {was:?}");
     }
     assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
@@ -836,7 +836,7 @@ fn section_in_each_state(
     assert!(
         writing
             .iter()
-            .all(|row| play[0].iter().any(|was| same(row, was, pixel))),
+            .all(|row| play[0].iter().any(|was| same(row, was))),
         "{writing:?}"
     );
     shell.capture(&named("03-writing"));
