@@ -54,11 +54,16 @@ pub struct Party {
     editing: Option<linked::Editing>,
     /// The HP that the next fight starts with changed.
     carry_old: bool,
-    /// Each member's place and id, by the id of its note.
     places: RefCell<memo::Memo<(memo::Revision, memo::Revision), Places>>,
 }
 
-type Places = HashMap<Uuid, (usize, String)>;
+/// What the pages ask of the whole party in each frame, read when a sheet changes.
+struct Places {
+    of: HashMap<Uuid, (usize, String)>,
+    order: Arc<[Uuid]>,
+    /// The linked member whose sheet was read first.
+    oldest: Option<String>,
+}
 
 // Tests: a quiet frame asks for the same count of sheets, whatever the size of the party.
 #[cfg(any(test, feature = "test-support"))]
@@ -327,37 +332,46 @@ impl Party {
         overview_death_saves(now.hp, saves)
     }
 
-    pub fn order(&self) -> Vec<Uuid> {
-        let linked = self.reader.members.iter();
-        let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
-        let by_hand = self.by_hand.members().iter().map(|member| member.id);
-        linked.chain(by_hand).collect()
+    /// The notes of the members.
+    pub fn order(&self) -> Arc<[Uuid]> {
+        self.places(|places| places.order.clone())
     }
 
     /// The member whose note this is: its place in [`Party::glances`], and its id.
     pub fn member_of(&self, note: Uuid) -> Option<(usize, String)> {
-        let key = (self.reader.revision.revision(), self.by_hand.revision());
+        self.places(|places| places.of.get(&note).cloned())
+    }
+
+    /// Each accepted sheet has a new revision, also when only its age changes.
+    fn places<T>(&self, ask: impl FnOnce(&Places) -> T) -> T {
         let mut places = self.places.borrow_mut();
-        places
-            .get_or(key, || self.read_places())
-            .get(&note)
-            .cloned()
+        ask(places.get_or(self.numbers(), || self.read_places()))
     }
 
     fn read_places(&self) -> Places {
+        let mut oldest = None;
         let linked = self.reader.members.iter().map(|member| {
-            let note = self.sheet(&member.id).map(|r| r.definition.splat_id);
-            (note, member.id.clone())
+            let sheet = self.sheet(&member.id);
+            if let Some(sheet) = sheet {
+                let read = (sheet.source.fetched_at, &member.id);
+                oldest = Some(oldest.map_or(read, |first| read.min(first)));
+            }
+            (sheet.map(|r| r.definition.splat_id), member.id.clone())
         });
         let by_hand = self.by_hand.members().iter();
         let by_hand = by_hand.map(|member| (Some(member.id), member.id.to_string()));
-        let mut places = Places::new();
+        let (mut of, mut order) = (HashMap::new(), Vec::new());
         for (at, (note, id)) in linked.chain(by_hand).enumerate() {
             if let Some(note) = note {
-                places.entry(note).or_insert((at, id));
+                order.push(note);
+                of.entry(note).or_insert((at, id));
             }
         }
-        places
+        Places {
+            of,
+            order: order.into(),
+            oldest: oldest.map(|(_, id)| id.clone()),
+        }
     }
 
     /// The character made by hand at this place of the party.
@@ -456,8 +470,8 @@ impl Party {
             sheet_age: None,
             color: colors().muted,
         };
-        let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
-        let oldest = sheets.min_by_key(|record| record.source.fetched_at);
+        let oldest = self.places(|places| places.oldest.clone());
+        let oldest = oldest.and_then(|id| self.sheet(&id));
         let by_hand = !glances.is_empty() && glances.iter().all(|member| member.by_hand);
         let source = match (common_source(glances), oldest) {
             (HpFrom::Fight, _) => plain(icons::RUN, "From the open fight".into(), "This fight"),

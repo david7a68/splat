@@ -54,7 +54,7 @@ pub struct State {
     /// The sheet whose Hit Dice open after its read.
     dice_for: Option<splat_party::party::SheetOwner>,
     pub(crate) page: usize,
-    pub(crate) search: sheet::Search,
+    pub(crate) searches: sheet::Searches,
     reveal: std::cell::Cell<Option<String>>,
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(crate) open: HashSet<String>,

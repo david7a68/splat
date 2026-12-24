@@ -1071,6 +1071,14 @@ impl Splat {
                 written.add(lookup::Changed::note(campaign, &path));
             }
         }
+        if let Some(index) = self.lookup.index() {
+            // The first copy of a member's sheet is a new note.
+            let copied = std::mem::take(&mut self.party.reader.copied);
+            if copied.iter().any(|note| index.position(*note).is_none()) {
+                self.lookup.check_files();
+                ctx.request_repaint();
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();

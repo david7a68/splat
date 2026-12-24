@@ -143,6 +143,10 @@ fn list_and_sheet() {
     }
     let row = shell.target_starting("Iselle Marrowind · ");
     assert!(row.contains("HP 4/38 · Bloodied · after Cave"), "{row}");
+    assert!(
+        row.ends_with(" · HP from Cave"),
+        "the hint has the source: {row}"
+    );
     shell.capture("party__01b-hp-by-character__1200x800");
     shell.expect_words("Sync on · Not connected · Last read 3 h ago");
     // Beside Lookup the sheet stands alone, with no card to name its source.
@@ -711,6 +715,15 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("alt-left");
     shell.expect_member("9100005", "Back returns to the last opened sheet");
     assert_eq!(card(&mut shell, "9100005"), last);
+    // Each sheet keeps its own search.
+    shell.type_in("Filter this page", "missile");
+    shell.click("id:party-member-9100005");
+    shell.press("home enter");
+    shell.expect_no_target("Clear sheet search", "another sheet has no search");
+    shell.type_in("Filter this page", "absent");
+    shell.press("alt-left");
+    shell.expect_member("9100005", "Back returns to the sheet of the search");
+    shell.click("Clear sheet search");
     // Beside Lookup the members are a list. It shows the open one and has the keyboard.
     shell.press("ctrl-k");
     shell.click("Back to the party");
@@ -836,15 +849,14 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
             app.sessions.party_bar = Some(true);
             assert_eq!(app.rest_blocker(&crate::rests::Who::Party), None);
         });
-        // Only an open Rest menu asks each sheet if it can take the rest.
+        // The first sheet that can take the rest answers for an open Rest menu.
         for menu in [&["Party", "Rest party"][..], &["Session", "Events", "Rest"]] {
             let (menu, page) = menu.split_last().unwrap();
             shell.click_through(page);
             let closed = asked(&mut shell);
-            // Session asks each sheet in other parts too.
-            costs.extend((page == ["Party"]).then_some(closed));
+            costs.push(closed);
             shell.click(menu);
-            assert_eq!(asked(&mut shell), closed + count, "{page:?}");
+            assert_eq!(asked(&mut shell), closed + 1, "{page:?}");
             shell.press("escape");
         }
         assert!((1..count).any(|n| shell.has_target(&format!("{n} more"))));
@@ -852,6 +864,11 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         shell.click("DM screen");
         shell.outside_change(PARTY_TILE);
         shell.expect_unclipped("tile Party");
+        let tile = asked(&mut shell);
+        assert!(
+            tile <= 50,
+            "the players in view ask, not each member: {tile}"
+        );
         shell.press("alt-1 down");
         costs.extend([cost(&mut shell, None), cost(&mut shell, Some("down"))]);
         // A member in Lookup asks for one sheet, not for the sheet of each member.
@@ -1498,6 +1515,7 @@ fn party_read_feedback() {
     shell.read_changed(&second.id, |_| ());
     assert!(!shell.has_text(|s| s.contains("The second read failed.")));
     assert_eq!(positions(&mut shell), before);
+    let sheet = shell.read_app(|app| app.party.sheet(&second.id).unwrap().clone());
     shell.update_app(|app| {
         app.party.reader.sheets.remove(&second.id);
     });
@@ -1519,6 +1537,21 @@ fn party_read_feedback() {
     let roster = shell.read_app(|app| app.party.reader.members.clone());
     finish(Ok(roster));
     shell.settle();
+    // The first copy of a member's sheet is a new note, and Lookup reads it.
+    let copy = sheet.campaign_path(&shell.campaign().path);
+    let words = std::fs::read(&copy).unwrap();
+    splat_campaign::file_batch::remove_read(&copy, &words).unwrap();
+    shell.reload_index(None);
+    let note = sheet.definition.splat_id;
+    let known = move |root: &crate::gui::SplatRoot| {
+        root.app
+            .lookup
+            .index()
+            .is_some_and(|index| index.position(note).is_some())
+    };
+    assert!(!shell.read(known));
+    shell.update_app(|app| app.party.take_read(sheet));
+    shell.wait_until("Lookup has the new member", known);
     shell.press("ctrl-k escape");
     shell.resize(1200., 800.);
     let finish = shell.update_app(|app| {
@@ -1756,25 +1789,19 @@ fn every_way_to_a_member_makes_it_current() {
     shell.press("enter");
     shell.expect_member(&bex, "Enter opens the row of the keyboard");
     shell.expect_focus("Name");
-    // The form of a new character has no row. After a refused press the keyboard follows the
-    // pressed member, also when another name moves the rows.
+    // The form of a new character gives way to a press on a member, and keeps its words.
     shell.click(&format!("id:party-member-{ana}"));
     shell.click("New character…");
     shell.type_text("Cid Hand");
     shell.click(&format!("id:party-member-{bex}"));
+    shell.expect_member(&bex, "the press opens the member");
+    assert_eq!(
+        shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().id()),
+        Some(hands[1])
+    );
+    shell.click("New character…");
     let typed = shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone());
-    assert_eq!(typed, "Cid Hand", "the form holds the page");
-    let path = "Characters/Ana Hand.md";
-    let note = std::fs::read_to_string(shell.campaign().path.join(path)).unwrap();
-    let renamed = note.replace("Ana Hand", "Zoe Hand");
-    shell.outside_change_of(path, renamed.as_bytes(), |root| {
-        let members = root.app.party.by_hand.members().iter();
-        members
-            .last()
-            .is_some_and(|member| member.facts.name == "Zoe Hand")
-    });
-    shell.press("shift-tab tab");
-    keyboard_on(&mut shell, &bex, "a refused press with no open row");
+    assert_eq!(typed, "Cid Hand", "the form keeps its words");
     shell.click("id:party-hand-discard");
     shell.update_app(|app| app.sessions.party_bar = Some(true));
     shell.press("ctrl-k");
@@ -3621,7 +3648,8 @@ fn party_sheet_review() {
     shell.expect_words("HP conflict");
     shell.expect_words("57 HP, 5 temporary HP");
     shell.expect_words("68/70 HP, 1 temporary HP");
-    shell.expect_words("HP from the last full sheet");
+    let card = shell.target_starting(&format!("{first} · Conflict · "));
+    assert!(card.ends_with(" · HP from the last full sheet"), "{card}");
     shell.capture("party-sheet-review__04-permission__960x1080");
     let choice = shell.target_starting(&format!("{first} · HP conflict · Use "));
     shell.click(&choice);
@@ -4918,8 +4946,9 @@ fn a_tab_that_goes_gives_its_keyboard_to_the_chosen_one() {
     // The search keeps its words and the keyboard when the room or the tab changes.
     let lookup = |shell: &mut Shell, open| shell.update_app(|app| app.lookup.open = open);
     let words = |shell: &mut Shell| {
-        let search = shell.read(|root| root.pages.party.search.clone());
-        search.unwrap().1
+        shell.click("Filter this page");
+        shell.press("ctrl-a ctrl-c");
+        shell.clipboard_text().unwrap()
     };
     lookup(&mut shell, true);
     shell.click("Equipment");

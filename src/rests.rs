@@ -357,7 +357,7 @@ impl crate::Splat {
         results.filter(|act| act.stands()).collect()
     }
 
-    fn rest_targets(&self, who: &Who) -> Vec<Target> {
+    fn rest_targets(&self, who: &Who) -> impl Iterator<Item = Target> {
         let members = self.party.reader.members.iter();
         let members = members.filter(|m| !matches!(who, Who::One(id) if m.id != *id));
         let target = |member: &splat_party::party_sync::Member| Target {
@@ -371,7 +371,7 @@ impl crate::Splat {
                     .clone()),
             },
         };
-        members.map(target).collect()
+        members.map(target)
     }
 
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
@@ -407,17 +407,16 @@ impl crate::Splat {
         if hold.is_some() || !self.rest_on_sheets(who) {
             return hold.map(str::to_owned);
         }
-        let targets = self.rest_targets(who);
-        let mut held = targets
-            .iter()
-            .map(|sheet| Some((&sheet.name, sheet.to.as_ref().err()?)));
-        match (who, held.clone().flatten().next()) {
-            _ if targets.is_empty() => Some("No linked sheet for this rest.".into()),
-            (Who::One(_), Some((name, why))) => Some(format!("{name}’s sheet: {why}")),
-            (Who::Party, _) if held.all(|held| held.is_some()) => {
-                Some("No player’s sheet can take a rest now.".into())
-            }
-            _ => None,
+        let mut targets = self.rest_targets(who);
+        let Some(first) = targets.next() else {
+            return Some("No linked sheet for this rest.".into());
+        };
+        // The first sheet that can take the rest answers for the party.
+        match (who, first.to) {
+            (_, Ok(_)) => None,
+            (Who::One(_), Err(why)) => Some(format!("{}’s sheet: {why}", first.name)),
+            (Who::Party, _) if targets.any(|sheet| sheet.to.is_ok()) => None,
+            (Who::Party, _) => Some("No player’s sheet can take a rest now.".into()),
         }
     }
 
@@ -469,7 +468,7 @@ impl crate::Splat {
             rest,
             asked_in,
             sheets: if sends {
-                self.rest_targets(&who)
+                self.rest_targets(&who).collect()
             } else {
                 Vec::new()
             },

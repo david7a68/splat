@@ -4878,9 +4878,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Members
 
 - One horizontal ribbon under the header holds the members: portrait, name, class and level (`Fighter 6`), HP
-  with its bar and state, temporary HP, AC, PP, Ins and DC. `Guest`, `By hand`, a sync state and the conditions that
-  hold now follow the class; hover and the accessible name give them in full, with the sheet's conditions during a
-  fight. A condition has the room first: beside one, a narrow card shows only the icon of the sync state. Use `—` for a missing number.
+  with its bar and state, temporary HP, AC, PP, Ins and DC. Under the name, the conditions that hold now come first.
+  The class and level, `Guest` or `By hand`, the sync state and the source of the HP follow, and each shows only when
+  it fits whole. A sync state without room keeps its icon. Hover and the accessible name give all of them in full,
+  with the sheet's conditions during a fight. Use `—` for a missing number.
   HP and its state start at the left edge of the bar, and AC and DC end at its right edge. A sheet with no value yet
   says `Not read yet` under the name and shows no numbers.
 - The ribbon has one keyboard stop (`Keys::strip`). Left and Right move. Home and End reach the ends.
@@ -4985,8 +4986,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the button that opens the form has the keyboard. `Guest` is only a label: a guest
   counts as any other character until the DM deletes it. A name that another note in `Characters` has is refused
   with words about the name, not about the file.
-- A form with changes keeps its place: opening another member or New character says
-  `Save or discard this character first.` Its words survive a close or crash.
+- The form of a saved character with changes keeps its place: opening another member or New character says
+  `Save or discard this character first.` The form of a new character gives way, as on Escape: `New character`
+  opens it again with its words. The words of both survive a close or crash.
 - A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
   write a value back without loss (a comment in it), Save refuses and says why. A note with two classes shows
   its class and level read-only.

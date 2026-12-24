@@ -825,8 +825,9 @@ impl ByHand {
         }
     }
 
-    /// False when the form keeps unsaved values.
+    /// False when the form of a saved member keeps unsaved values. A new character waits aside.
     pub fn leave(&mut self) -> bool {
+        self.set_aside();
         let leave = self.may_leave();
         if leave {
             (self.form, self.made) = (None, None);
@@ -835,10 +836,19 @@ impl ByHand {
     }
 
     pub fn cancel(&mut self) {
-        if self.form.as_ref().is_some_and(|draft| draft.id().is_none()) {
-            self.held = self.form.take().filter(Draft::dirty);
+        if self.set_aside() {
             self.return_to_member();
         }
+    }
+
+    /// `New character` opens the form again with its words.
+    fn set_aside(&mut self) -> bool {
+        let new = self.form.take_if(|draft| draft.id().is_none());
+        let aside = new.is_some();
+        if aside {
+            self.held = new.filter(Draft::dirty);
+        }
+        aside
     }
 
     fn return_to_member(&mut self) {

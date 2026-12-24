@@ -1661,7 +1661,7 @@ impl<V: 'static> Keys<V> {
         (id, name): (&'static str, &'static str),
         view: &mut V,
         (room, width): (Pixels, Pixels),
-        card: impl Fn(&mut V, usize, &mut Context<V>) -> AnyElement,
+        card: impl Fn(&mut V, usize, &Window, &mut Context<V>) -> AnyElement,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
@@ -1682,7 +1682,7 @@ impl<V: 'static> Keys<V> {
         scroll.set_offset(gpui::point(-left, Pixels::ZERO));
         let end = ((left + room) / width).ceil() as usize;
         let shown = (left / width).floor() as usize..end.min(self.count);
-        let cards = shown.clone().map(|at| card(view, at, cx)).collect();
+        let cards = shown.clone().map(|at| card(view, at, window, cx)).collect();
         let cards = self.decorated(&id, view, (shown.clone(), cards), window, cx);
         let (before, after) = super::scroll::takes_asks(&scroll, gpui::Axis::Horizontal);
         let space = |cards: usize| div().flex_none().w(width * cards as f32);

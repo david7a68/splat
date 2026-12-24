@@ -125,17 +125,16 @@ pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) ->
 /// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
 type Place = (SharedString, Uuid);
 
-/// The place, the words in `Filter this page`, and the filter that the menu chose.
-pub(crate) type Search = Option<(Place, String, Option<SpellFilter>)>;
+/// The words in `Filter this page` of each sheet, and the filter that its menu chose.
+pub(crate) type Searches = HashMap<Place, (String, Option<SpellFilter>)>;
 
 fn place(host: &Host, record: &EntitySnapshot) -> Place {
     (host.key(), record.definition.splat_id)
 }
 
 fn searched<'a>(root: &'a SplatRoot, place: &Place) -> (&'a str, Option<SpellFilter>) {
-    let search = root.pages.party.search.as_ref();
-    let search = search.filter(|(at, ..)| at == place);
-    search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
+    let search = root.pages.party.searches.get(place);
+    search.map_or(("", None), |(words, chosen)| (words, *chosen))
 }
 
 fn search_id(place: &Place) -> gpui::ElementId {
@@ -163,11 +162,13 @@ fn offered(record: &EntitySnapshot) -> &'static [SpellFilter] {
 
 /// Drops a chosen filter that its sheet does not offer now.
 pub(super) fn poll(root: &mut SplatRoot) {
-    if let Some(((_, sheet), _, chosen @ Some(_))) = &mut root.pages.party.search {
-        let party = &root.app.party;
-        let sheet = party.member_of(*sheet).and_then(|(_, id)| party.sheet(&id));
-        let offered = sheet.map_or(&[][..], |record| offered(record));
-        *chosen = chosen.filter(|filter| offered.contains(filter));
+    for ((_, sheet), (_, chosen)) in &mut root.pages.party.searches {
+        if chosen.is_some() {
+            let party = &root.app.party;
+            let sheet = party.member_of(*sheet).and_then(|(_, id)| party.sheet(&id));
+            let offered = sheet.map_or(&[][..], |record| offered(record));
+            *chosen = chosen.filter(|filter| offered.contains(filter));
+        }
     }
 }
 
@@ -202,10 +203,11 @@ fn spell_filters(
     let choices = std::iter::once(None).chain(offered.iter().copied().map(Some));
     let menu = choices.fold(menu, |menu, choice| {
         let words = choice.map_or("All spells", SpellFilter::words);
-        let search = Some((place.clone(), rest.to_owned(), choice));
+        let (place, search) = (place.clone(), (rest.to_owned(), choice));
         let item = kit::MenuItem::new(words).checked(selected == choice);
         menu.item(item.on_click(kit::clicked(cx, move |root| {
-            root.pages.party.search.clone_from(&search);
+            let searches = &mut root.pages.party.searches;
+            searches.insert(place.clone(), search.clone());
         })))
     });
     (!offered.is_empty()).then_some(menu)
@@ -229,7 +231,8 @@ fn search_field(
         cx,
         move |root, words| {
             let state = &mut root.pages.party;
-            state.search = Some((place.clone(), words.to_owned(), chosen));
+            let search = (words.to_owned(), chosen);
+            state.searches.insert(place.clone(), search);
             state.page = shown.unwrap_or(state.page);
         },
     );
