@@ -4,7 +4,9 @@ use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::checks::{Checks, Findings, Found, Requested};
-use crate::world::page::{AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, Tick, View, WorldPage};
+use crate::world::page::{
+    AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, TASKS_TITLE, Tick, View, WorldPage,
+};
 use crate::world::{Passage, SuggestedPlace};
 use gpui::{
     AnyElement, Context, IntoElement, ListState, ParentElement, SharedString, Styled, div,
@@ -270,19 +272,19 @@ fn questions_head(
         root.app.world_page.at.resolved = *at == 1;
     }));
     const SEARCH: &str = "world-question-filter";
-    let none = searching.then(|| kit::NoMatches::new(SEARCH, "questions", &query));
+    let none = searching.then(|| kit::NoMatches::new(SEARCH, "tasks or questions", &query));
     let filter = kit::TextField::search_for(
         SEARCH,
         query,
-        "Filter questions",
-        "Find a question or its source…",
+        "Filter tasks and questions",
+        "Find a task, a question or its note…",
         cx,
         |root: &mut SplatRoot, words| {
             words.clone_into(&mut root.app.world_page.at.question_search);
         },
     );
     let mut column = kit::v_flex()
-        .child(title("Questions"))
+        .child(title(TASKS_TITLE))
         .child(state)
         .child(filter);
     for (draft, open) in page.lost_answers(index) {
@@ -312,8 +314,8 @@ fn questions_head(
             .child(kit::rule());
     }
     let words = match resolved {
-        true => "No resolved questions.",
-        false => "No open questions.",
+        true => "No resolved tasks or questions.",
+        false => "No open tasks or questions.",
     };
     let words = none.is_none().then(|| kit::secondary_text(words));
     column.when(empty, |column| column.children(words).children(none))
@@ -620,7 +622,7 @@ pub(super) fn question_row(
         None => waits.map(|waits| tick_box.blocked(Some(waits))),
     };
     let start = tick
-        .filter(|_| !resolved)
+        .filter(|_| !resolved && line.asks)
         .map(|tick| answer_button(tick, at, &line.words, cx).in_line());
     let row = row
         .items_start()

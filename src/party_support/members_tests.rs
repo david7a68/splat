@@ -180,13 +180,13 @@ fn a_save_changes_only_what_the_dm_changed() {
 #[test]
 fn the_form_names_its_first_wrong_value() {
     for (field, words, why) in [
-        (Field::Name, "", "Enter a name."),
+        (Field::Name, "", "Still needed: name."),
         (
             Field::Level,
             "21",
             "Level must be a whole number from 1 to 20.",
         ),
-        (Field::ArmorClass, "", "Enter armor class."),
+        (Field::ArmorClass, "", "Still needed: armor class."),
         (
             Field::Insight,
             "x",

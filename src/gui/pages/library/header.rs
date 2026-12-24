@@ -1,5 +1,5 @@
 //! The title line of the Library: its acts, and the menu of the files to fix.
-use crate::gui::theme::{Density, READER_MEASURE, S, XS, colors};
+use crate::gui::theme::{Density, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{DiskChange, Issues};
 use crate::lookup::ContentIndex;
@@ -130,40 +130,38 @@ pub(super) fn render(
         let packages = kit::MenuItem::keyed("packages", manage).on_click(packages);
         header.more(packages.blocked(locked))
     };
-    let column = header.draw(root.page_width(window, cx), window, cx);
-    if !no_campaign {
-        return column.into_any_element();
+    header
+        .draw(root.page_width(window, cx), window, cx)
+        .into_any_element()
+}
+
+/// With no campaign, what the Library cannot do yet, and the way to one.
+pub(super) fn campaign_first(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    let campaigns = &root.app.campaigns;
+    if campaigns.active_id().is_some() {
+        return None;
     }
-    let action = match campaigns.all().is_empty() {
-        true => "Add campaign",
-        false => "Open a campaign",
-    };
+    let first = campaigns.all().is_empty();
     let help = match campaigns.modules().is_empty() {
         true => {
             "Open a campaign or add a package to create and copy entries. NPC notes need a campaign."
         }
         false => "Open a campaign to make NPC notes or use entries in a fight.",
     };
-    let button = kit::Button::quiet("library-no-campaign", action)
-        .density(Density::Read)
-        .on_click(cx.listener(|root, _, window, cx| {
-            if root.app.campaigns.all().is_empty() {
-                root.app.campaigns.focus_add();
-                root.app
-                    .open_tab(crate::PageTab::Settings(crate::SettingsTab::Account));
-                cx.notify();
-            } else {
-                kit::menu::open_popup("active-campaign", window, cx);
-            }
-        }));
-    column
-        .child(
-            kit::wrapping_row()
-                .gap(S)
-                .pb(S)
-                .child(kit::secondary_text(crate::Page::Library.says(None)).min_w_0())
-                .child(kit::secondary_text(help).min_w_0())
-                .child(kit::button::line([button])),
-        )
-        .into_any_element()
+    let id = "library-no-campaign";
+    let button = match first {
+        true => kit::Button::secondary(id, "Create campaign").opens_form(),
+        false => kit::Button::secondary(id, "Open a campaign"),
+    };
+    let button = button.on_click(cx.listener(move |root, _, window, cx| {
+        if first {
+            // The start page has the form.
+            root.app.campaigns.focus_add();
+            root.show_page(crate::Page::Encounters, cx);
+        } else {
+            kit::menu::open_popup("active-campaign", window, cx);
+        }
+    }));
+    let column = kit::v_flex().items_start().gap(L);
+    Some(column.child(kit::body_text(help)).child(button))
 }

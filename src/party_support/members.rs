@@ -189,8 +189,7 @@ impl Form {
         if typed.trim().is_empty() {
             return match field {
                 Field::ArmorClass | Field::MaxHp | Field::Level => {
-                    let words = format!("Enter {}{}.", label[..1].to_lowercase(), &label[1..]);
-                    Err((field, words))
+                    Err((field, self.still_needed()))
                 }
                 _ => Ok(None),
             };
@@ -207,6 +206,19 @@ impl Form {
         })
     }
 
+    /// Every value that is missing, so that one Save names them all.
+    fn still_needed(&self) -> String {
+        let needed = [Field::Name, Field::Level, Field::ArmorClass, Field::MaxHp];
+        let missing = needed
+            .into_iter()
+            .filter(|field| self.value(*field).trim().is_empty());
+        let names = missing.map(|field| {
+            let label = field.label();
+            format!("{}{}", label[..1].to_lowercase(), &label[1..])
+        });
+        format!("Still needed: {}.", names.collect::<Vec<_>>().join(", "))
+    }
+
     fn misses_a_value(&self) -> bool {
         let empty = |(field, _): (Field, String)| self.value(field).trim().is_empty();
         self.check().is_err_and(empty)
@@ -214,7 +226,7 @@ impl Form {
 
     pub fn check(&self) -> Result<Facts, (Field, String)> {
         if self.name.trim().is_empty() {
-            return Err((Field::Name, "Enter a name.".into()));
+            return Err((Field::Name, self.still_needed()));
         }
         Ok(Facts {
             name: self.name.trim().to_owned(),

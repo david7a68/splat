@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub use crate::world::UNSAVED_NPC;
 
+pub const TASKS_TITLE: &str = "Tasks and questions";
 pub const PROBLEMS_TITLE: &str = "Things to check";
 pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an event, a link to no note, no summary, no links, or a name or sentence on two notes. Choose a note to check it.";
 
@@ -116,7 +117,7 @@ impl Place {
     pub fn tab(&self) -> &'static str {
         match self.view {
             View::Canvases => "Canvases",
-            View::Questions => "Questions",
+            View::Questions => TASKS_TITLE,
             View::Problems => PROBLEMS_TITLE,
             View::Reader => "Notes",
         }
@@ -1408,7 +1409,7 @@ impl WorldPage {
                 count.push_str(&unfinished);
                 detail.push_str(&unfinished);
             }
-            rows.push((View::Questions, "Questions", count, detail));
+            rows.push((View::Questions, TASKS_TITLE, count, detail));
         }
         let problems = checks.problems();
         if problems > 0 || self.at.view == View::Problems {

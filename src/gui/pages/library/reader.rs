@@ -25,7 +25,6 @@ use uuid::Uuid;
 const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
 /// The room of the menu button at the end of the tools.
 const MORE: Pixels = px(24. + 8.);
-const READ_ONLY: &str = "Built-in entries are read only. Copy to… makes one you can edit.";
 const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the ones that you add later. Splat saves this at once.";
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
@@ -66,7 +65,8 @@ pub(super) fn pane(
         } else {
             "Choose one from the list.".into()
         };
-        let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, None::<AnyElement>);
+        let next = super::header::campaign_first(root, cx);
+        let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, next);
         ("library-empty-reader", empty.into_any_element())
     };
     let pane = kit::Pane::form(id).child(body).messages(results(root, cx));
@@ -250,7 +250,12 @@ fn toolbar(
 }
 
 /// The state of the entry, its file, and the links to it.
-fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement> {
+fn file_line(
+    root: &SplatRoot,
+    width: f32,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
     let library = &root.app.library;
     let note = library.open_note()?;
     let (icon, words, color) = library.status(&root.app.campaigns);
@@ -281,7 +286,18 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
         _ => (&note.owner, None),
     };
     let Some(folder) = owner.root() else {
-        return Some(row.into_any_element());
+        // The words that stop the DM have the way on beside them.
+        let copy = library.selected().is_some_and(|at| {
+            let mut offers = acts::offers(root, at).into_iter();
+            offers.any(|offer| offer.act == Act::Copy && offer.blocked.is_none())
+        });
+        let target = acts::target(note);
+        let copy = copy.then(|| {
+            kit::Link::new("library-copy-to-edit", "Copy to edit…").on_click(cx.listener(
+                move |root, _, window, cx| acts::run(root, &target, Act::Copy, window, cx),
+            ))
+        });
+        return Some(row.children(copy).into_any_element());
     };
     let relative = moved.unwrap_or(&note.path).clone();
     let path = folder.join(&relative);
@@ -505,7 +521,6 @@ fn head(
     });
     let shown = library.source && library.disk.is_none() && !library.dirty();
     let problem = shown.then(|| problem(library, cx)).flatten();
-    let read_only = library.source && !library.editable();
     let gaps = library
         .parsed()
         .filter(|_| library.editable() && library.disk.is_none());
@@ -527,11 +542,10 @@ fn head(
         .w_full()
         .flex_none()
         .child(tools)
-        .children(file_line(root, width, window))
+        .children(file_line(root, width, window, cx))
         .children(whole.then(|| kit::help(WHOLE_PACKAGE)))
         .children(save)
         .children(problem)
-        .children(read_only.then(|| kit::secondary_text(READ_ONLY)))
         .children(gaps)
 }
 

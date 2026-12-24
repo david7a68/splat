@@ -96,6 +96,9 @@ pub struct Found {
     pub source: super::lines::SourceLine,
     pub words: String,
     pub open_box: Option<Box<(usize, Task)>>,
+    /// It takes an answer: its words ask, or it stands under `Open questions`. Another line is a
+    /// task.
+    pub asks: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -299,12 +302,16 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
     ((Reverse(count), name), requests.keys().copied().collect())
 }
 
-/// Whether the line is a question of the DM with no check box: it stands under `Open questions`.
-fn asks(line: &super::lines::Line) -> bool {
-    use super::lines::Kind;
+fn under_questions(line: &super::lines::Line) -> bool {
     let heading = line.heading.as_deref().unwrap_or_default().trim();
     let own = ["Open questions", "Questions"];
     own.iter().any(|title| heading.eq_ignore_ascii_case(title))
+}
+
+/// Whether the line is a question of the DM with no check box: it stands under `Open questions`.
+fn asks(line: &super::lines::Line) -> bool {
+    use super::lines::Kind;
+    under_questions(line)
         && (line.kind == Kind::Item || line.kind == Kind::Paragraph && line.text.ends_with('?'))
 }
 
@@ -342,6 +349,7 @@ impl Words {
             let found = |words: String| Found {
                 page,
                 source: line.source,
+                asks: under_questions(line) || words.trim_end().ends_with('?'),
                 words,
                 open_box: None,
             };

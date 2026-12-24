@@ -494,7 +494,7 @@ fn each_row_opens_its_own_work() {
         app.world_page.press_repair(&campaign, "Ford.md");
         app.world_page.edit_repair("Work in progress");
     });
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     shell.click("Answer When?");
     shell.insert_text("At dawn");
     shell.press("escape");

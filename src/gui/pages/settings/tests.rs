@@ -140,7 +140,11 @@ fn account_states() {
     assert!(shell.poll_until(200, |shell| {
         shell.read_app(|app| app.settings.account() == Account::Failed)
     }));
-    shell.click("Cancel");
+    shell.expect_no_target("id:rail-account", "the form on the page says it");
+    shell.click("Session");
+    shell.expect_unclipped("id:rail-account");
+    shell.click("Settings");
+    shell.click("Cancel sign-in");
     assert!(
         shell.read_app(|app| app.settings.cookie().is_empty()
             && app.settings.account() == Account::NotConnected)
@@ -150,9 +154,11 @@ fn account_states() {
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.settings.cookie().is_empty()));
     shell.type_text("synthetic-not-a-real-cookie");
-    shell.click_through(&["How to get your sign-in cookie", "Paste sign-in cookie"]);
-    shell.expect_words("3. Select dndbeyond.com and copy the value of CobaltSession.");
+    // No sign-in is saved, so the steps to one are open.
+    let steps = "3. Select dndbeyond.com and copy the value of CobaltSession.";
+    shell.expect_words(steps);
     shell.click("How to get your sign-in cookie");
+    assert!(!shell.shows_text(steps));
     shell.update_app(|app| app.settings.simulate(Account::Connected));
     assert!(!shell.has_target("Paste sign-in cookie"));
     // The line in the rail names the account and leads to it.
@@ -565,6 +571,13 @@ fn campaign_and_account_layout() {
         |shell| {
             shell.expect_primary("Connect");
             let cookie = shell.expect_unclipped("Paste sign-in cookie");
+            let cancel = shell.expect_unclipped("Cancel sign-in");
+            let connect = shell.expect_unclipped("Connect");
+            assert!(cancel.right() < connect.left() && connect.right() < cookie.right());
+            assert!(
+                cancel.top() > cookie.bottom(),
+                "the buttons follow the field"
+            );
             let name = shell.expect_bounds("Campaign name", "the local campaign form");
             let folder = shell.expect_unclipped("Folder");
             let add = shell.expect_unclipped("id:campaign-add");

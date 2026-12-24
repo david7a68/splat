@@ -906,7 +906,7 @@ impl SplatRoot {
     fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
         let add = self.app.campaigns.all().is_empty();
         let label = match add {
-            true => "Go to campaign setup",
+            true => "Create campaign",
             false => self.app.campaigns.switcher_label(),
         };
         let go = cx.listener(move |root, _, window, cx| {
@@ -922,7 +922,8 @@ impl SplatRoot {
                 root.add_campaign_in_settings(cx);
             }
         });
-        kit::Button::secondary(id, label.to_owned()).on_click(go)
+        let button = kit::Button::secondary(id, label.to_owned()).on_click(go);
+        if add { button.opens_form() } else { button }
     }
 
     /// The page before the first campaign, or while none is open.
@@ -1088,9 +1089,7 @@ impl SplatRoot {
         let body = match tab {
             CampaignTab::Packages => {
                 let page = pages::campaigns::render_packages(self, window, cx);
-                header = header
-                    .count(self.app.campaign_content.context())
-                    .main(pages::campaigns::add_package(self, cx));
+                header = header.main(pages::campaigns::add_package(self, cx));
                 page
             }
             CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),

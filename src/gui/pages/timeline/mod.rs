@@ -708,9 +708,9 @@ pub(super) fn add_kind(
     }
 }
 
-fn kinds(cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
-    Kind::ALL
-        .into_iter()
+fn kinds(from: &[Kind], cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
+    from.iter()
+        .copied()
         .map(|kind| {
             kit::MenuItem::new(kind.word()).on_click(cx.listener(move |root, _, window, cx| {
                 let held = root.pages.timeline.held.take();
@@ -726,7 +726,7 @@ pub(super) fn choices(
     cx: &Context<SplatRoot>,
 ) -> Option<gpui::Div> {
     let menu = if kit::menu::is_open(&KINDS.into(), window, cx) {
-        kinds(cx)
+        kinds(&Kind::ALL, cx)
             .into_iter()
             .fold(kit::LayerMenu::new(KINDS.into()), kit::LayerMenu::item)
     } else if kit::menu::is_open(&FIRST_DAY.into(), window, cx) {
@@ -881,9 +881,23 @@ fn add_controls(
                 cx.listener(move |root, _, window, cx| add_kind(root, kind, None, window, cx)),
             )
     };
+    // Day 1 is the first step, so the other events of an empty timeline wait in a menu.
+    let (shown, rest) = Kind::ALL.split_at(if empty { 1 } else { Kind::ALL.len() });
+    let more = empty.then(|| {
+        let other =
+            kit::Button::quiet("timeline-add-other", format!("Other event {}", icons::DOWN))
+                .name("Add another event")
+                .density(Density::Read)
+                .blocked(blocked);
+        let menu = kit::MenuButton::new("timeline-other-events", other);
+        kinds(rest, cx)
+            .into_iter()
+            .fold(menu, kit::MenuButton::item)
+    });
     let buttons = kit::wrapping_row()
         .relative()
-        .children(Kind::ALL.map(button))
+        .children(shown.iter().copied().map(button))
+        .children(more)
         .children(popup.map(|menu| div().absolute().bottom_0().child(menu)));
     let destination = destination(root, cx);
     if empty {

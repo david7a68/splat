@@ -1034,8 +1034,12 @@ fn a_new_character_form_stands_still() {
         expect_form_closed(shell);
         shell.press("enter");
         shell.type_text("Ana Brightwater");
-        let why = "Enter armor class.";
+        let why = "Still needed: armor class, maximum HP.";
         assert!(!shell.shows_text(why), "the DM still fills in the form");
+        assert!(
+            !shell.shows_text(crate::gui::pages::party::NEW_CHARACTER),
+            "the name heads the form"
+        );
         assert_eq!(form(shell), place, "the first letter");
         shell.press("ctrl-s");
         shell.expect_words(why);
@@ -1093,7 +1097,7 @@ fn a_party_made_by_hand() {
     // Enter saves, as Ctrl+S does. A refused one says why, and the keyboard stays in the field.
     let focused = || crate::gui::kit::probe::focused().map(|(at, _)| at);
     shell.press("enter");
-    shell.expect_words("Enter armor class.");
+    shell.expect_words("Still needed: armor class, maximum HP.");
     assert_eq!(focused(), shell.bounds("Name"));
     shell.press("tab");
     assert_eq!(focused(), shell.bounds("Level"));

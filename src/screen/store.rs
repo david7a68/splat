@@ -999,6 +999,7 @@ impl DmScreen {
                     return Err("Nothing was put back. DM screen.json changed since.".to_owned());
                 }
                 screen.save(next)?;
+                screen.original = None;
                 shown = !shown;
                 Ok(())
             });
