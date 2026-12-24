@@ -579,6 +579,13 @@ fn world_search_reads_place_and_type() {
             && !row_shown(shell, "Taper"),
         "clicking a place suggestion completes the filter and shows its notes"
     );
+    // One press on a row closes the values of a filter in Lookup and opens the note.
+    shell.press("ctrl-k");
+    shell.type_text("type:");
+    shell.expect_bounds("Type choices", "the values of the filter");
+    let serrin = note_id(shell, "Serrin");
+    shell.click(&format!("id:world-note-{}", serrin.as_u128() as u64));
+    assert_eq!(shell.selected_world_note(), Some(serrin));
 }
 
 fn list_tools(mut shell: Shell) {
