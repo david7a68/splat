@@ -1072,7 +1072,8 @@ When an action changes only some files, keep the warning about the others beside
 Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
-It takes no space from a note, list or grid. Put Undo after the words, then **N older**, with the close
+It takes no space from a note, list or grid. When the DM presses a control where the message comes,
+the message stands above the pointer, so the DM can press that control again. Put Undo after the words, then **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
