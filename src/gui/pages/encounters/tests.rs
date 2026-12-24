@@ -171,7 +171,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     let left = shell.read_app(|app| app.encounters.saved_names());
     assert_eq!(left, encounters, "Delete takes no other row");
 
-    let mut other = splat_campaign::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
+    let mut other = splat_combat::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
     other.source = uuid::Uuid::from_u128(17);
     other.id = uuid::Uuid::from_u128(18);
     std::fs::write(&copy, serde_json::to_vec(&other).unwrap()).unwrap();
@@ -2052,7 +2052,7 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
     let campaign = shell.campaign();
     shell.update_app(|app| {
         let page = &mut app.encounters;
-        page.carry = Some(splat_campaign::encounter_run::Carry {
+        page.carry = Some(splat_combat::encounter_run::Carry {
             rest_order: 0,
             full: false,
             from: "the bridge".into(),

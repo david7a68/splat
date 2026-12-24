@@ -156,6 +156,7 @@ default target directory. Test both checks with
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
 | `crates/campaign` | Campaign data, tracker rules and ledger operations |
+| `crates/combat` | Fight rules, saved fights and campaign folder checks (`splat-combat`) |
 | `crates/cli` | Verification tools |
 | `src/design` | Design tokens, icons, the plain-data parts (messages, acts with their Undo, the save state) and the design lint (`splat-design`) |
 | `src/trackers` | Trackers state and history (`splat-trackers`) |
@@ -184,6 +185,8 @@ Only the desktop depends on the Canvas editor. Edits to board actions rebuild Ca
 the desktop. Content UI owns the shared document format and the checks World needs to
 rename or remove a note. It supplies the note for a conversion so Canvas can write both
 files together and undo them in one step.
+Combat changes reach Party, Session Records, Encounters, Sessions and the desktop.
+Lookup reads the shared condition names from Content. Only Content UI tests need Combat.
 Encounters UI and Sessions UI share the saved fight records and the Timeline book.
 In an app build, edits to either crate rebuild that crate and the desktop.
 The Sessions tests use the Encounters crate to create saved-run fixtures.

@@ -11,6 +11,7 @@ test-support = ["splat-session-records/test-support", "splat-content-ui/test-sup
 [dependencies]
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
+splat-combat = { path = "../../crates/combat" }
 splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }

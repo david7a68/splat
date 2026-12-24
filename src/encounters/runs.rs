@@ -183,7 +183,7 @@ impl Encounters {
 
     /// Resume a saved fight, or show an ended one in History.
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
-        let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
+        let opened = splat_combat::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
                 self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());

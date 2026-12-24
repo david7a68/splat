@@ -6697,6 +6697,7 @@ dependencies = [
  "splat-campaign-packages",
  "splat-canvas",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6796,6 +6797,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-combat"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "splat-campaign",
+ "splat-content",
+ "uuid",
+]
+
+[[package]]
 name = "splat-content"
 version = "0.1.0"
 dependencies = [
@@ -6846,6 +6859,7 @@ dependencies = [
  "spellbook",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6887,6 +6901,7 @@ dependencies = [
  "serde_yaml_ng",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6924,6 +6939,7 @@ dependencies = [
  "serde_yaml_ng",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6953,6 +6969,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.10.9",
  "splat-campaign",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6976,6 +6993,7 @@ dependencies = [
  "sha2 0.10.9",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",

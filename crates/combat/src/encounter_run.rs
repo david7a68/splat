@@ -1,15 +1,15 @@
 //! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
 
-use crate::content::{
+use effect::Condition;
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
+use splat_content::content::{
     Entry,
     inspiration::Inspiration,
     overrides::{Base, Overrides, condition_names, same_condition},
     sides::Sides,
 };
-use effect::Condition;
-use serde::{Deserialize, Serialize};
-use serde_yaml_ng::{Mapping, Value};
 use splat_content::dice::Random;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -484,7 +484,7 @@ pub fn some_names(names: &[&str]) -> String {
             names.len() - SHOWN
         )
     } else {
-        crate::and_list(names)
+        splat_campaign::and_list(names)
     }
 }
 
@@ -1159,7 +1159,7 @@ impl Participant {
         self.changes
             .as_ref()
             .and_then(|changes| changes.overrides.loot.as_deref())
-            .map(crate::content::loot::parts)
+            .map(splat_content::content::loot::parts)
             .unwrap_or_default()
     }
 

@@ -881,7 +881,8 @@ impl Sessions {
             return summary.clone();
         }
         let read = || {
-            use splat_campaign::{encounter_run as runs, file_batch::Print};
+            use splat_campaign::file_batch::Print;
+            use splat_combat::encounter_run as runs;
             let missing = || "The run folder is not available.".to_owned();
             let directory = plan.run_directory.as_deref().ok_or_else(missing)?;
             let campaign = self.campaign_id().ok_or_else(missing)?;
