@@ -170,6 +170,7 @@ pub(crate) fn chip(id: ElementId, label: &str) -> Button {
         .density(Density::Scan)
         .selected(true)
         .name(remove_label(label))
+        .of_line(label.to_owned())
         .fit()
 }
 

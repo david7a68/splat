@@ -1254,8 +1254,14 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.click_through(&["Roll NPC initiative another way", "Individually"]);
     assert!(begin_focused(&mut shell));
 
-    shell.click("Start round 1");
+    // `Next turn` comes under the pointer. A double click ends no turn.
+    let at = shell.expect_unclipped("Start round 1").center();
+    shell.click_at_count(at, 1);
     assert_eq!(phase(&mut shell), Phase::Running);
+    assert!(shell.expect_unclipped("Next turn").contains(&at));
+    let begun = shell.read_run(Run::step_count);
+    shell.click_at_count(at, 2);
+    assert_eq!(shell.read_run(Run::step_count), begun, "a double click");
     let fights = |shell: &mut Shell| {
         let id = shell.read_run(Run::id);
         shell.read_app(|app| {
@@ -1551,8 +1557,17 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click(&redo);
     assert_eq!(loot(&mut shell), again);
     assert_eq!(read(), before);
-    shell.click_through(&["Add rewards", "Undo add rewards"]);
-    assert_eq!(read(), before);
+    // Each of the two takes the place of the other. A double click does the act one time.
+    let at = shell.expect_unclipped("Add rewards").center();
+    shell.click_at_count(at, 1);
+    let added = read();
+    assert!(added != before && shell.expect_unclipped("Undo add rewards").contains(&at));
+    shell.click_at_count(at, 2);
+    assert_eq!(read(), added, "a double click on Add rewards");
+    shell.click_at_count(at, 1);
+    assert!(read() == before && shell.expect_unclipped("Add rewards").contains(&at));
+    shell.click_at_count(at, 2);
+    assert_eq!(read(), before, "a double click on Undo add rewards");
     shell.click_through(&["Include XP", "Add rewards"]);
     let written = read();
     assert!(written.contains("120 gp") && !written.contains("XP "));
@@ -1602,6 +1617,16 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
             .unwrap()
             .contains("**Vault Guard**\n- ")
     );
+    // `Next turn` comes under the pointer. A double click ends no turn.
+    shell.resize(1920., 1080.);
+    let go_on = shell.expect_unclipped("Continue fight");
+    let at = gpui::point(go_on.right() - px(16.0), go_on.center().y);
+    shell.click_at_count(at, 1);
+    assert!(shell.expect_unclipped("Next turn").contains(&at));
+    let steps = shell.read_run(Run::step_count);
+    shell.click_at_count(at, 2);
+    let after = shell.read_run(Run::step_count);
+    assert_eq!(after, steps, "a double click on Continue fight");
 }
 
 #[test]

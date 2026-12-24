@@ -98,6 +98,49 @@ impl Shell {
     }
 }
 
+/// The second press of a double click acts only on the control that took the first press.
+#[test]
+fn a_double_click_belongs_to_one_control() {
+    let mut shell = Shell::new("one-double-click", Seed::Empty);
+    let acts = Rc::new(RefCell::new(Vec::new()));
+    let log = acts.clone();
+    shell.show_preview(Rc::new(move |_, _, _| {
+        let button = |name: &'static str, place| {
+            let log = log.clone();
+            kit::Button::quiet(place, name).on_click(move |_, window, _| {
+                log.borrow_mut().push(name);
+                window.refresh();
+            })
+        };
+        let done = |name| log.borrow().contains(&name);
+        // An act and its Undo have two ids. Two lines of a list have the id of their place.
+        let act = match done("Add") {
+            false => button("Add", "add"),
+            true => button("Undo", "undo"),
+        };
+        let line = if done("Take one") {
+            "Take two"
+        } else {
+            "Take one"
+        };
+        let line = button(line, "line").of_line(line);
+        let column = kit::v_flex().child(act).child(line);
+        column.child(button("Next", "next")).into_any_element()
+    }));
+    let mut press = |name: &str| {
+        let at = shell.expect_unclipped(name).center();
+        let before = acts.borrow().len();
+        for count in [1, 2, 3] {
+            shell.click_at_count(at, count);
+        }
+        acts.borrow()[before..].to_vec()
+    };
+    assert_eq!(press("Add"), ["Add"], "its Undo came there");
+    assert_eq!(press("Undo"), ["Undo"; 3], "one control acts on each press");
+    assert_eq!(press("Take one"), ["Take one"], "the next line came there");
+    assert_eq!(press("Next"), ["Next"; 3], "one control acts on each press");
+}
+
 #[test]
 fn restore_only_a_window_the_dm_can_use() {
     let rect = |x, y, w, h| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));

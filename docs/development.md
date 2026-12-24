@@ -17,7 +17,8 @@ GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and link
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family,
 exposes the headless platform callbacks below and lets a test window attach a renderer
 before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
-initial height estimates on resize until a reset or splice changes its rows. The [GPUI Kit patch](../nix/gpui-base.patch)
+initial height estimates on resize until a reset or splice changes its rows. The later presses of a
+double click act only on the element that took the first press. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description

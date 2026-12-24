@@ -1058,6 +1058,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
     let mut content = Vec::new();
+    let mut buttons = Vec::new();
     match &row.kind {
         RowKind::Unread(_) => {}
         RowKind::Draft { id, group } => {
@@ -1092,14 +1093,14 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                 .with_tooltip(row.detail.clone());
             content.push(facts.child(detail).into_any_element());
             let file = target.path.display();
-            content.push(details::open_state(row, "resume", cx).unwrap_or_else(|| {
+            buttons.push(details::open_state(row, "resume", cx).unwrap_or_else(|| {
                 let words = format!("{RESUME_FIGHT} for {}", row.name);
                 let resume = ListAction::Resume(target.clone());
                 let id = format!("resume:{file}");
                 icon(id, icons::RUN, words, blocked.clone(), resume, cx).into_any_element()
             }));
             // Its place stays when the note is gone, so each act stands under the same one.
-            content.push(match encounter {
+            buttons.push(match encounter {
                 Some(path) => {
                     let words = format!("Edit {}", row.name);
                     let edit = ListAction::Edit(path.clone());
@@ -1146,8 +1147,8 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Edit {}", row.name);
             let edit = ListAction::Edit(path.to_owned());
             let edit = icon(format!("edit:{path}"), icons::EDIT, words, None, edit, cx);
-            content.push(start.into_any_element());
-            content.push(edit.into_any_element());
+            buttons.push(start.into_any_element());
+            buttons.push(edit.into_any_element());
         }
         RowKind::Group {
             xp,
@@ -1171,7 +1172,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Edit group {}", row.name);
             let edit = ListAction::OpenGroup(path.to_owned());
             let id = format!("edit-group:{path}");
-            content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
+            buttons.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
         }
         RowKind::Past { target, .. } => {
             let runs = root.app.encounters.saved_files();
@@ -1184,7 +1185,10 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         }
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
-        content.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
+        buttons.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
+        // A press on a button of the row is not a press on the row.
+        let buttons = kit::h_flex().gap(S).children(buttons);
+        content.push(kit::row_control(buttons).into_any_element());
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
         .listed(keys.listed())

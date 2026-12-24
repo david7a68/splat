@@ -517,7 +517,8 @@ fn row(
         }
     }
     let label = format!("Remove {name}");
-    let remove = kit::IconButton::new(id("remove"), icons::REMOVE, label).on_click(remove);
+    let button = kit::IconButton::new(id("remove"), icons::REMOVE, label);
+    let remove = button.of_line(line.to_owned()).on_click(remove);
     kit::v_flex()
         .child(row.child(remove))
         .children(below.map(kit::secondary_text))

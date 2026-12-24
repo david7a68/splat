@@ -141,16 +141,12 @@ fn top(
         .density(Density::Glance)
         .when_some(begin_focus, |button, handle| button.focus_handle(handle))
         .blocked(blocked.clone())
-        .on_click(
-            cx.listener(|root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.page.started_by_click = matches!(event, gpui::ClickEvent::Mouse(_));
-                    run.page.show(Panel::Reference);
-                    run.run_command(Command::Begin);
-                }
-                cx.notify();
-            }),
-        );
+        .on_click(kit::clicked(cx, |root| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.page.show(Panel::Reference);
+                run.run_command(Command::Begin);
+            }
+        }));
     let acts = kit::h_flex()
         .gap(theme::S)
         .child(kit::flex_row().gap(px(2.0)).child(roll).child(modes))

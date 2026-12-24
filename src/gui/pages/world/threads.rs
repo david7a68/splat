@@ -231,6 +231,7 @@ pub(super) fn render(
         column = column.child(
             kit::Checkbox::new(("world-thread", at), thread.words.clone(), false)
                 .name(format!("Complete {}", thread.words))
+                .of_line(thread.words.clone())
                 .on_click(act(cx, move |root, _, index, _, _| {
                     change(root, index, key, Edit::Complete(target.clone()));
                 })),
