@@ -10,7 +10,7 @@ const OUTCOME: &str = "The cult fled through the crypt with the bell and two cap
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
 /// fight played once to its end.
-fn tonight(name: &str, window: (f32, f32)) -> Shell {
+pub(super) fn tonight(name: &str, window: (f32, f32)) -> Shell {
     let mut shell = Shell::sized(name, Seed::Groups, window.0, window.1);
     shell.click("Session");
     crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
@@ -215,7 +215,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
 /// and a reader in Lookup.
 const WAYS: [&str; 6] = ["Continue", "Start", "Resume", "bar", "menu", "Lookup"];
 
-fn fight_by(shell: &mut Shell, way: &str) {
+pub(super) fn fight_by(shell: &mut Shell, way: &str) {
     match way {
         "bar" => shell.click("id:play-resume"),
         "menu" => {
@@ -237,7 +237,7 @@ fn fight_by(shell: &mut Shell, way: &str) {
 }
 
 /// Only the fight of the plan is paused, so the bar resumes it.
-fn one_paused(shell: &mut Shell) {
+pub(super) fn one_paused(shell: &mut Shell) {
     shell.update_and_notify(|root| {
         let runs = root.app.encounters.saved_runs();
         let mut runs = runs.iter();

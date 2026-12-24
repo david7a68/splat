@@ -101,7 +101,7 @@ fn a_section_is_a_window_on_its_note() {
         ("ctrl-end", end..end),
         ("down", end..end),
         ("ctrl-a", start..end),
-        ("ctrl-shift-j", end..end),
+        ("ctrl-j", end..end),
     ] {
         shell.press(key);
         assert_eq!(read(&mut shell, "happened").0, selection, "{key}");
@@ -110,13 +110,12 @@ fn a_section_is_a_window_on_its_note() {
     shell.capture("screen-section-edges__01-focused__1920x1080");
 
     // A heading typed in the window ends it there. The caret's block stays in view.
-    shell.press("enter");
     shell.type_text("## Later");
     shell.press("enter enter");
     shell.type_text("Rain at dusk.");
     let now = session_words(&mut shell);
     assert!(
-        now.contains("cut.\n\n## Later\n\nRain at dusk.\n## Open threads"),
+        now.contains("cut.\n\n## Later\n\nRain at dusk.\n\n## Open threads"),
         "{now:?}"
     );
     assert!(shows(&mut shell, "happened").contains("Rain at dusk."));
@@ -137,6 +136,108 @@ fn a_section_is_a_window_on_its_note() {
     let kept = place(&mut shell);
     shell.press("ctrl-pagedown ctrl-pageup");
     assert_eq!(place(&mut shell), kept);
+}
+
+/// Each way to Notes writes in the log on the screen. The panel opens when no log takes words.
+#[test]
+fn notes_on_the_screen_go_to_its_log_and_back() {
+    let mut shell = plain_session_screen("screen-notes-key", SIZES[1]);
+    let tiles = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] },
+        { "id": "log", "col": 4, "row": 0, "cols": 4, "rows": 5, "tabs": [
+            { "id": "rolls", "kind": "rolls" },
+            { "id": "threads", "kind": "section", "heading": "Open threads" },
+            { "id": "view", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
+    write_screen(&mut shell, tiles);
+    let words = "## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n";
+    load_session(&mut shell, words);
+    let mut now = words.to_owned();
+    let mut writes = |shell: &mut Shell, typed: &str, why: &str| {
+        shell.type_text(typed);
+        now = now.replacen("\n\n## Open", &format!("\n\n{typed}\n\n## Open"), 1);
+        shell.expect_session_words(&now, why);
+        assert!(!shell.notes_open(), "{why}: no panel");
+    };
+    shell.press("alt-1 ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the key shows the hidden log");
+    writes(&mut shell, "Fog.", "the key");
+    shell.capture("screen-notes-key__01-writes__1920x1080");
+    shell.press("ctrl-j");
+    shell.expect_tile_focus("party", "a second press gives the keyboard back");
+    shell.click("id:nav-notes");
+    writes(&mut shell, "Rain.", "the rail");
+    shell.click("id:play-notes");
+    writes(&mut shell, "Hail.", "the button in the bar");
+    // The keyboard left the log, so the next press writes again.
+    shell.press("alt-1 ctrl-j ctrl-home alt-1 alt-2 enter ctrl-home ctrl-j");
+    writes(
+        &mut shell,
+        "Snow.",
+        "a press after the DM moved the caret opens a line",
+    );
+
+    // A press without words changes nothing, also with no line under the heading.
+    let bare = "## What happened\n## Open threads\n\nWho?\n";
+    for words in [bare, words] {
+        load_session(&mut shell, words);
+        shell.press("alt-1 ctrl-j");
+        shell.expect_session_words(words, "no word yet");
+        shell.press("ctrl-j");
+        shell.expect_tile_focus("party", "back");
+        shell.expect_session_words(words, "nothing stays");
+    }
+    load_session(&mut shell, bare);
+    shell.press("ctrl-j");
+    shell.type_text("Fog.");
+    let typed = "## What happened\nFog.\n## Open threads\n\nWho?\n";
+    shell.expect_session_words(typed, "the first word brings its line");
+    shell.press("ctrl-z");
+    shell.expect_session_words(bare, "Undo takes the line too");
+
+    // From another tab of the tile, the second press gives that tab and its caret back.
+    shell.click("tab Open threads");
+    shell.press("enter");
+    shell.type_text("A");
+    shell.press("ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the log");
+    shell.press("ctrl-j");
+    shell.expect_tab_of("log", "Open threads", "the tab from before");
+    shell.type_text("B");
+    let now = session_words(&mut shell);
+    assert!(now.contains("AB"), "its editor has the keyboard: {now}");
+    let search = tiles.replace(r#""rows": 5"#, r#""rows": 6"#).replace(
+        r#""id": "rolls", "kind": "rolls""#,
+        r#""id": "search", "kind": "lookup""#,
+    );
+    write_screen(&mut shell, &search);
+    shell.press("ctrl-k ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the log over Lookup");
+    shell.press("ctrl-j");
+    shell.type_text("Rook");
+    assert_eq!(shell.lookup_query(), "Rook", "the search has the keyboard");
+    write_screen(&mut shell, tiles);
+
+    let panel = |shell: &mut Shell, says: bool, why: &str| {
+        shell.press("alt-1 ctrl-j");
+        assert!(shell.notes_open(), "{why}");
+        let waits = "The What happened tile takes words only in play, so Notes opened.";
+        assert_eq!(shell.has_text(|text| text == waits), says, "{why}");
+        if says {
+            shell.capture("screen-notes-key__02-before-play__1920x1080");
+        }
+        shell.press("ctrl-j");
+        assert!(!shell.notes_open(), "{why}");
+        assert!(!shell.has_text(|text| text == waits), "{why}");
+        shell.expect_tile_focus("party", why);
+    };
+    shell.click_through(&["End play", "DM screen"]);
+    panel(&mut shell, true, "before play");
+    shell.click("Play session");
+    load_session(&mut shell, "## Open threads\n\nWho?\n");
+    panel(&mut shell, false, "no heading");
+    shell.click("Arrange");
+    shell.press("ctrl-j");
+    assert!(shell.notes_open(), "Arrange draws no editor");
 }
 
 #[test]
@@ -248,8 +349,12 @@ fn section_tiles_share_the_notes_one_draft() {
         root.app.sessions.gv_conflict()
     });
     assert!(conflict, "the DM has a choice");
-    shell.expect_tile_text("b", "changed on disk.", "the tile says so");
-    shell.expect_unclipped(Query::under("screen-tile-notes-b-box", "Choose in Notes"));
+    let waits = |shell: &mut Shell| {
+        let said = painted(shell).matches("changed on disk.").count();
+        assert_eq!(said, 1, "the page says it once, with the choices");
+        shell.expect_unclipped("Overwrite with my draft");
+    };
+    waits(&mut shell);
     shell.type_text(" Mist.");
     shell.press("ctrl-s");
     let more = draft.replace("Fog.", "Fog. Mist.");
@@ -261,7 +366,7 @@ fn section_tiles_share_the_notes_one_draft() {
     );
     shell.capture("screen-section-draft__02-conflict__1920x1080");
     shell.update_and_notify(|root| root.app.sessions.notes_open = false);
-    shell.expect_unclipped(Query::under("screen-tile-notes-b-box", "Choose in Session"));
+    waits(&mut shell);
 }
 
 /// The input method's letters land where the DM composed them, whatever changes meanwhile.
@@ -311,7 +416,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let other = fs::read_to_string(&other_file).unwrap();
     let played = shell.update_app(|app| app.sessions.gv_played());
     assert_eq!(played, first, "a sync alone does not switch play");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(newer)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
     assert_eq!(shell.selected_session(), first, "while the DM composes");
     commit(&mut shell, "a", "楓");
     assert_eq!(shell.selected_session(), Some(newer), "then it follows");
@@ -432,7 +537,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     set_note(&mut shell, "Words in a conflict.\n");
     let mill = session_file(&mut shell);
     edit_on_disk_then_flush(&mut shell);
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(session.unwrap())));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(session.unwrap()).is_ok()));
     shell.click("DM screen");
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);
