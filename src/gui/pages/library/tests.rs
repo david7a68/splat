@@ -1767,6 +1767,7 @@ fn remove_package_in_use() {
     shell.click("Campaign");
     shell.expect_no_target("Use Ashen Marches", "the package left Splat");
     shell.expect_contains("Ashen Marches is not in your packages.");
+    shell.capture("remove-package-in-use__04-campaign-without-the-package__1200x800");
     shell.press("ctrl-z ctrl-z");
     shell.settle();
     shell.expect_unclipped("Use Ashen Marches");

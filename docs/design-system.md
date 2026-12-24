@@ -1907,8 +1907,9 @@ then opens the best match. `Clear` empties the search and leaves the open entry.
 with the entry that the DM chose and no list (`Seen::chosen`). The next Ctrl+K shows the list.
 
 With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
-open, fold them into `Recent (<N>)`. Another campaign starts Lookup again with its own `Recent`. The UI state
-keeps ten for each campaign, so `Recent` is there after a restart.
+open, fold them into `Recent (<N>)`. From the search, Up, Down and Enter move in the open list, as in the
+results. Another campaign starts Lookup again with its own `Recent`. The UI state keeps ten for each campaign,
+so `Recent` is there after a restart.
 
 **The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
 takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
