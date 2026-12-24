@@ -1273,6 +1273,12 @@ mod tests {
         assert!(sessions.gv_locked() && sessions.gv_end_play());
         assert_eq!(sessions.selected, Some(later));
         assert!(ended(&sessions, today));
+        // The evening is over: the pages open with the newest session to come. New events still
+        // go to the session of today.
+        let next = sessions.notes[0].id;
+        assert_eq!(sessions.stage(next, &book), Some(Planned));
+        assert_eq!(sessions.on_screen().session(), Some(next));
+        assert_ne!(sessions.current(), Some(next));
     }
 
     #[test]

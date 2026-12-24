@@ -296,7 +296,7 @@ fn the_page_in_each_state_of_play() {
         super::current::take(shell, "wide", "Secrets and clues");
     };
     look(&mut shell);
-    shell.click_through(&["Session", "Recent actions", "Resume play"]);
+    shell.click_through(&["Session", "Resume play"]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
     shell.click("Return to play");
     let section = |shell: &mut Shell| {
@@ -374,7 +374,7 @@ fn a_paused_fight_resumes_from_the_screen() {
         "the refusal shows where the DM asked"
     );
     shell.expect_painted("Splat cannot find", "the missing file is explained");
-    shell.click_through(&["Session", "Recent actions", "Resume play"]);
+    shell.click_through(&["Session", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click("End play");
     fs::write(&path, bytes).unwrap();

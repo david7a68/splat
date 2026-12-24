@@ -268,6 +268,53 @@ fn pause(shell: &mut Shell) {
     shell.click("DM screen");
 }
 
+/// The DM writes in Notes beside a fight and comes back to the grid. Its log takes the next words,
+/// and each tile stands as it did before the fight.
+#[test]
+fn the_log_goes_on_from_the_notes_of_a_fight() {
+    let logs = crate::gui::harness::layouts("screen-log-after-fight", Seed::Groups, |shell| {
+        shell.click("Session");
+        crate::gui::pages::sessions::tests::new_session(shell, "Ash on the Road");
+        load_session(shell, "## What happened\n\nThe ropes were cut.\n");
+        add_to_plan(shell, &[SHRINE]);
+        shell.click("DM screen");
+        let tiles = ["party", TILE, "current-scene", "what-happened", "lookup"];
+        let places = |shell: &mut Shell| tiles.map(|id| tile_box(shell, id));
+        shell.press("alt-1");
+        let before = places(shell);
+        shell.click(&format!("Start fight for {SHRINE}"));
+        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
+        shell.press("ctrl-j");
+        shell.type_text("The key is brass.");
+        shell.click_through(&["Fight menu", "Pause fight"]);
+        assert_eq!(shell.page(), Page::Screen);
+        shell.capture_layout("screen-after-fight");
+        assert_eq!(places(shell), before, "each tile is in its place");
+        assert!(!shell.notes_open(), "the grid has the log");
+        shell.expect_tile_focus("what-happened", "the caret goes on in the log");
+        shell.type_text("It turns.");
+        let now = session_words(shell);
+        let words = crate::sessions::section_text(&now, "What happened").unwrap();
+        let lines: Vec<_> = words.split_whitespace().collect();
+        let all = "The ropes were cut. The key is brass. It turns.";
+        assert_eq!(lines.join(" "), all, "no word is lost");
+        shell.press("ctrl-j");
+        assert!(tile_has_keyboard(shell, TILE) || tile_has_keyboard(shell, "party"));
+
+        // The panel waits for the page that has no log. A panel that the DM closed does not come.
+        let resume = shell.target_starting("Resume fight for ");
+        shell.click(&*resume);
+        assert!(shell.notes_open(), "Notes is beside the fight again");
+        shell.press("ctrl-j");
+        assert!(!shell.notes_open());
+        shell.click_through(&["DM screen", "id:run-strip-back"]);
+        assert!(!shell.notes_open(), "it stays closed");
+        before[3].size
+    });
+    assert!(logs.compact.width < logs.desktop.width && logs.desktop.width < logs.full_4k.width);
+    assert!(logs.minimum.height < logs.narrow.height && logs.desktop.height < logs.tall.height);
+}
+
 /// The table of a fight that starts on the DM screen: from where, by the state of play. The
 /// session of the screen goes in play with it, at the section of the screen. When one of the two
 /// cannot start, neither does, and the footer says why.
@@ -532,7 +579,7 @@ fn a_fight_that_stays_ended_starts_no_play() {
         assert!(says.contains(why), "{when}: {says}");
     }
     shell.capture("screen-fight-ended__01-timeline__1920x1080");
-    shell.click_through(&["Session", "Recent actions", "Resume play"]);
+    shell.click_through(&["Session", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click_through(&["End play", "DM screen"]);
 

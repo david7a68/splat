@@ -194,16 +194,44 @@ impl Sessions {
         self.place().filter(|_| self.explicit_play().is_none())
     }
 
-    /// The session that the Session page, the DM screen and the Notes panel show until the DM opens
-    /// one: play, also when it waits and its file is gone, then the form that the last run left
-    /// open, then the session of today or the newest.
-    pub(super) fn opens_with(&self) -> Option<Uuid> {
+    /// The session of the play that goes on or waits, also when its file is gone, else of the form
+    /// that the last run left open.
+    fn left_open(&self) -> Option<Uuid> {
         let here = |id: &Uuid| self.place_of(*id).is_some();
         let play = self.place().map(|place| place.session);
         let play = play.filter(|id| self.explicit_play().is_none() || here(id));
         let form = self.form.as_ref().filter(|form| form.recovered);
-        let form = form.and_then(Form::owner).filter(here);
-        play.or(form).or_else(|| self.latest_destination())
+        play.or_else(|| form.and_then(Form::owner).filter(here))
+    }
+
+    /// The session that the Session page and the DM screen show until the DM opens one: the one
+    /// left open, else the session of today or the newest. After the play of today ended, a newer
+    /// session that the DM made for the next evening comes first.
+    pub(super) fn opens_with(&self) -> Option<Uuid> {
+        self.left_open().or_else(|| {
+            let latest = self.latest_destination()?;
+            let newest = self.notes.first().map(|note| note.id);
+            let next = newest.filter(|id| self.play_ended(latest) && !self.was_played(*id));
+            next.or(Some(latest))
+        })
+    }
+
+    /// The session that takes the words of Ctrl+J, as it takes the new events. The open session
+    /// whose play ended keeps them, also after midnight.
+    pub(super) fn takes_notes(&self) -> Option<Uuid> {
+        let ended = || self.selected.filter(|id| self.play_ended(*id));
+        let last = self.left_open().or_else(ended);
+        last.or_else(|| self.latest_destination())
+    }
+
+    /// Its play ended since Splat opened.
+    fn play_ended(&self, id: Uuid) -> bool {
+        let campaign = self.campaign.as_ref();
+        campaign.is_some_and(|campaign| self.ended.contains(&(campaign.id, id)))
+    }
+
+    fn was_played(&self, id: Uuid) -> bool {
+        self.play_ended(id) || self.folder_read.was_played(id) == Some(true)
     }
 
     pub fn on_screen(&mut self) -> OnScreen {
@@ -236,9 +264,7 @@ impl Sessions {
             return Some(Stage::InPlay);
         }
         let written = self.folder_read.was_played(id);
-        let campaign = self.campaign.as_ref();
-        let ended = campaign.is_some_and(|campaign| self.ended.contains(&(campaign.id, id)));
-        if book.shape().fought(id) || ended || written == Some(true) {
+        if book.shape().fought(id) || self.was_played(id) {
             return Some(Stage::Played);
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;

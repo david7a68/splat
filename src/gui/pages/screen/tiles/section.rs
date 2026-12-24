@@ -1083,18 +1083,12 @@ fn open(
     handle.focus(window, cx);
 }
 
-/// Ctrl+J on the screen: the caret goes to a new line of the log, and a second press gives the
-/// keyboard back. False when no log here takes words. The Notes panel opens then.
-pub(crate) fn notes_key(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
+/// The logs in sight on the grid, else those in hidden tabs (true). None while no tile takes the
+/// keyboard.
+fn logs(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
     let screen = &root.pages.screen;
     let busy = screen.arranging || screen.form.is_some() || screen.composing.is_some();
-    let Some(grid) = super::super::shown(root).filter(|_| !busy) else {
-        return false;
-    };
+    let grid = super::super::shown(root).filter(|_| !busy)?;
     let (mut hidden, mut visible) = (Vec::new(), Vec::new());
     for (key, tile) in grid.tiles() {
         let selected = super::super::selected(root, &key, tile).map(|tab| tab.id.clone());
@@ -1104,12 +1098,36 @@ pub(crate) fn notes_key(
             {
                 let shown = selected.as_ref() == Some(&tab.id);
                 let list = if shown { &mut visible } else { &mut hidden };
-                list.push((key.with(&tab.id), section));
+                list.push((key.with(&tab.id), section.clone()));
             }
         }
     }
     let switch = visible.is_empty();
-    let logs = if switch { hidden } else { visible };
+    Some((switch, if switch { hidden } else { visible }))
+}
+
+fn takes_words(root: &mut SplatRoot, key: &TabKey, section: &Section, cx: &mut gpui::App) -> bool {
+    let found = draft_found(root, key, section, cx);
+    matches!(found, Some((.., Found::Words(_) | Found::Empty { .. })))
+}
+
+/// The grid has a log that Ctrl+J writes in.
+pub(crate) fn log_takes_words(root: &mut SplatRoot, cx: &mut gpui::App) -> bool {
+    let logs = logs(root).map_or_else(Vec::new, |(_, logs)| logs);
+    let mut logs = logs.iter();
+    logs.any(|(key, section)| takes_words(root, key, section, cx))
+}
+
+/// Ctrl+J on the screen: the caret goes to a new line of the log, and a second press gives the
+/// keyboard back. False when no log here takes words. The Notes panel opens then.
+pub(crate) fn notes_key(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let Some((switch, logs)) = logs(root) else {
+        return false;
+    };
     for (key, section) in &logs {
         let inside = writing(root, key, section, window, cx).is_some();
         let back = root.pages.screen.tab(key, cx).kind.section.back.take();
@@ -1125,8 +1143,7 @@ pub(crate) fn notes_key(
             }
             return true;
         }
-        let found = draft_found(root, key, section, cx);
-        if !matches!(found, Some((.., Found::Words(_) | Found::Empty { .. }))) {
+        if !takes_words(root, key, section, cx) {
             continue;
         }
         let tile = root.pages.screen.tile(&key.tile, cx).focus.clone();

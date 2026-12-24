@@ -355,6 +355,74 @@ fn plain_evening_states() {
     shell.expect_contains("Several files use run");
 }
 
+/// The result of End play stays under the note, clear of the page's controls, until the DM took its
+/// steps, closed it or plays again.
+#[test]
+fn the_next_steps_of_an_evening_stay() {
+    const STEPS: [&str; 2] = ["Write what happened", "Prepare the next session"];
+    let views = crate::gui::harness::layouts("session-next-steps", Seed::Campaign, |shell| {
+        let later = |shell: &mut Shell| {
+            shell.advance_clock(std::time::Duration::from_secs(40));
+            shell.settle();
+        };
+        new_session_on_page(shell, "The long watch");
+        let rain = "Rain on the river.\n\n".repeat(80);
+        set_note(shell, &format!("{rain}## What happened\n\n"));
+        shell.click("Play session");
+        crate::gui::pages::run::tests_open::start(shell, "Encounters/Shrine of Cinders.md");
+        shell.click_through(&["DM screen", "End play"]);
+        later(shell);
+        let result = "Play of “Session 1: The long watch” ended. The fight “Shrine of Cinders” is still open.";
+        shell.expect_words(result);
+        shell.capture_layout("session-next-steps");
+        let note = shell.expect_bounds("Note text", "the note over the result");
+        let tools = shell.expect_unclipped("Markdown");
+        assert!(note.bottom() <= tools.top(), "{note:?} {tools:?}");
+        for button in ["Resume play", STEPS[0], STEPS[1], "Dismiss this message"] {
+            let at = shell.expect_unclipped(button);
+            assert!(tools.bottom() <= at.top(), "{button}: {tools:?} {at:?}");
+        }
+
+        // A step that the DM took leaves the result, and the other one stays with it.
+        shell.click(STEPS[0]);
+        shell.type_text("The key is brass.");
+        later(shell);
+        shell.expect_no_target(STEPS[0], "the caret is there");
+        shell.expect_unclipped(STEPS[1]);
+        // Play again takes the result with it. The X takes it too, and keeps its Undo.
+        shell.click("Resume play");
+        shell.expect_no_target(STEPS[1], "the evening goes on");
+        shell.click("End play");
+        shell.click("Dismiss this message");
+        shell.expect_no_target(STEPS[1], "the DM closed it");
+        shell.click_through(&["Recent actions", "Resume play", "End play", STEPS[1]]);
+        shell.type_text("The far bank");
+        shell.click("Create session");
+        shell.expect_no_target(STEPS[1], "the next session is there");
+        // The evening is over, so the DM screen shows the session that the DM prepares.
+        let next = shell.selected_session();
+        shell.click("DM screen");
+        let shown = shell.update_app(|app| app.sessions.on_screen().session());
+        assert_eq!(shown, next);
+        shell.click_through(&["Session", STEPS[0]]);
+        assert_ne!(shell.selected_session(), next, "in the note of the evening");
+        shell.expect_no_target("Resume play", "the last step took the result");
+        // Ctrl+J writes about the evening too, here and beside another page.
+        let evening = shell.selected_session();
+        for (page, words) in [("Session", "Fog."), ("World", "Hail.")] {
+            shell.click(page);
+            shell.press("ctrl-j");
+            shell.type_text(words);
+            assert_eq!(shell.selected_session(), evening, "{page}");
+            assert!(note_words(shell).contains(words), "{page}");
+        }
+        note.size.height
+    });
+    // The result takes one place under the note, and the note has the rest of a larger window.
+    assert!(views.minimum > px(200.) && views.minimum < views.compact);
+    assert!(views.compact < views.desktop && views.desktop < views.tall);
+}
+
 #[test]
 fn combat_starts_play_but_setup_and_reading_history_do_not() {
     use crate::encounter_run::Command;
@@ -385,13 +453,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.click_through(&["DM screen", "End play"]);
     // The result takes the fight and the new note into the record, and leads to the next session.
     shell.capture("play-combat__end-play__1200x800");
-    let [undo, next] = ["Undo", "Prepare the next session"].map(|button| {
-        let words = format!("label:{button}");
-        shell.expect_bounds(Query::under("window-results", &words), "an action")
-    });
-    assert!(next.top() > undo.bottom(), "the actions take two lines");
-    let edges = undo.left() - next.left();
-    assert!(edges.abs() < px(1.), "each line starts at the words");
+    shell.expect_no_target("Window results", "it stays on the page");
     // The press reads the campaign again: the note has no such heading and Venn another name.
     shell.replace_in_note("## People and places\n\n", "");
     let empty = note_words(&mut shell);
@@ -420,8 +482,9 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     assert_eq!(section(&mut shell, "What happened"), fight);
     assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
     shell.capture("play-combat__added__1200x800");
-    shell.click("1 older result");
-    shell.expect_bounds("Write what happened", "the result of End play");
+    // The new result has the steps that are left.
+    shell.expect_unclipped("Write what happened");
+    shell.expect_no_target("Resume play", "the result of End play made way");
     shell.expect_no_target("Add 1 event and 1 new note", "it is in the note");
     // Undo and Redo of the two parts keep the words that the DM wrote in between.
     let more = |shell: &mut Shell, words: &str| {
@@ -466,15 +529,15 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.click("Add 1 new note");
     let note = note_handle(&mut shell);
     let caret = shell.inspect(|cx| note.caret_bounds(cx)).unwrap();
-    let result = shell.expect_bounds("Window results", "what the act did");
+    let result = shell.expect_bounds("Undo add 1 new note", "what the act did");
     assert!(
-        caret.bottom() <= result.top() && result.top() < caret.bottom() + px(100.),
+        caret.bottom() <= result.top(),
         "the new words show above the result: {caret:?} {result:?}"
     );
     let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
     assert_eq!(section(&mut shell, "People and places"), people);
     set_note(&mut shell, &words);
-    shell.click_through(&["1 older result", "Write what happened"]);
+    shell.click("Write what happened");
     shell.type_text("Rain all night.");
     assert_eq!(section(&mut shell, "What happened"), "Rain all night.");
     shell.update_and_notify(|root| {
@@ -2365,7 +2428,7 @@ fn session_delete_and_undo() {
     assert!(mill.path.exists() && shell.has_target("Resume session"));
     delete(&mut shell, mill.id, "Delete session");
     shell.open_session(Some(ford.id));
-    shell.click_through(&["Play session", "DM screen", "End play", "1 older result"]);
+    shell.click_through(&["Play session", "DM screen", "End play", "Recent actions"]);
     shell.click(undo_mill);
     assert_eq!(shell.selected_session(), Some(mill.id));
     shell.expect_no_target("Resume session", "another session was played");
@@ -2729,6 +2792,14 @@ fn words_beside_a_page_go_into_the_note() {
             crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
         } else {
             shell.click(page.name());
+        }
+        if page == Page::Screen {
+            // The What happened tile of the starter grid takes the words in place of the panel.
+            assert!(!shell.notes_open());
+            const NO_LOG: &str = r#"{ "version": 2, "grids": [ { "id": "party", "name": "Party",
+                "tiles": [ { "id": "party", "col": 0, "row": 0, "cols": 6, "rows": 3,
+                "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
+            shell.outside_change(NO_LOG.as_bytes());
         }
         if !shell.notes_open() {
             shell.press("ctrl-j");

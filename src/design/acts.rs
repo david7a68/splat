@@ -7,6 +7,8 @@ type UndoFn<W> = Box<dyn FnMut(&mut W) -> Result<(), String>>;
 type OfferFn<W> = Rc<dyn Fn(&mut W)>;
 /// The one line for an act that did nothing.
 const REFUSED: &str = "\0refused";
+/// The tone of a finished act that offers the next steps. A warning and a question have others.
+const NEXT_STEPS: super::Tone = super::Tone::Success;
 
 thread_local! {
     /// The last step that refused an Undo and the last that refused a Redo, each with the newest act
@@ -172,6 +174,19 @@ impl<W: ?Sized> ResultLine<W> {
     pub fn stands(&self) -> bool {
         !self.replaced
     }
+
+    fn settle(&mut self) {
+        if self.attention == Some(NEXT_STEPS) {
+            (self.attention, self.dismissed) = (None, true);
+        }
+    }
+
+    fn withdraw(&mut self, label: &str) {
+        self.offers.retain(|(other, _)| other != label);
+        if self.offers.is_empty() {
+            self.settle();
+        }
+    }
 }
 
 /// Keep the result and its step together. Call swap once after a change. Capture the object
@@ -240,6 +255,21 @@ impl<W: ?Sized> Acts<W> {
     pub fn ask(&mut self, object: impl ToString, words: impl Into<String>) {
         self.say(object, words);
         self.here.last_mut().unwrap().attention = Some(super::Tone::Info);
+    }
+
+    /// The newest result offers the next steps. It stays on its page, as a question does, until the
+    /// last step is taken, the DM closes it or it is settled.
+    pub fn ask_next(&mut self) {
+        if let Some(newest) = self.here.last_mut().filter(|act| !act.offers.is_empty()) {
+            newest.attention = Some(NEXT_STEPS);
+        }
+    }
+
+    /// The result of `object` waits for no step any more. Its Undo stands with the older results.
+    pub fn settle(&mut self, object: &str) {
+        let acts = self.here.iter_mut();
+        acts.filter(|act| act.object == object)
+            .for_each(|act| act.settle());
     }
 
     /// A one-way Undo that expires when the owner reports a change.
@@ -415,14 +445,14 @@ impl<W: ?Sized> Acts<W> {
     /// Take the button off each result of `object`.
     pub fn withdraw(&mut self, object: &str, label: &str) {
         for act in self.here.iter_mut().filter(|act| act.object == object) {
-            act.offers.retain(|(other, _)| other != label);
+            act.withdraw(label);
         }
     }
 
     /// Take the button off each result that has it.
     pub fn withdraw_all(&mut self, label: &str) {
         for act in &mut self.here {
-            act.offers.retain(|(other, _)| other != label);
+            act.withdraw(label);
         }
     }
 
@@ -484,7 +514,10 @@ impl<W: ?Sized> Acts<W> {
     /// The DM closes a line. One with an Undo goes under the older results.
     pub fn dismiss(&mut self, id: ResultOrder) {
         self.here.retain_mut(|act| {
-            act.dismissed |= act.id == id;
+            if act.id == id {
+                act.settle();
+                act.dismissed = true;
+            }
             act.id != id || (act.undo.is_some() && act.refused.is_none())
         });
     }

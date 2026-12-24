@@ -954,6 +954,9 @@ fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             app.sessions
                 .offer_evening(ended, &app.timeline, index.as_deref());
         }
+        if let Some(run) = app.encounters.run() {
+            app.sessions.say_open_fight(&run.name);
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }
