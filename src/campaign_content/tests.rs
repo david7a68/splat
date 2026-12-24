@@ -503,12 +503,13 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                 if when != "as it was" {
                     read_files(&mut content, &active, &modules);
                 }
-                // An entry that the page does not show as chosen has nothing to clear.
+                // An entry that the page does not show as chosen has nothing to clear. The page
+                // shows no choice for a name that two packages have.
                 let scout = note(&mut content, "Ash Scout");
                 let chosen = content.entry_row(scout).unwrap().checked;
                 let nothing = act.starts_with("clear") && !chosen;
                 assert!(
-                    !nothing || when == "as it was" || (other, kind) == ("Guide", "broken"),
+                    !nothing || when == "as it was" || kind == "two files",
                     "{case}"
                 );
                 if when != "mended" {
