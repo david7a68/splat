@@ -171,14 +171,10 @@ impl Library {
             Some(typed) => Arc::clone(&typed.before),
             None => self.draft.shared(),
         };
-        let refused = match form::with(&before, label, words) {
-            Some(text) => {
-                self.edit_draft(&text);
-                None
-            }
-            None => Some(words.to_owned()),
-        };
-        self.refuse_words(label, refused);
+        let text = form::with(&before, label, words);
+        // The table has all the words of the field or none, so no part of them stays after a discard.
+        self.edit_draft(text.as_deref().unwrap_or(&before));
+        self.refuse_words(label, text.is_none().then(|| words.to_owned()));
         let changed = self.draft.as_str() != &*before;
         self.fields.typed = Some(Typed {
             label,
@@ -229,6 +225,7 @@ impl Library {
         };
         let Some(file) = self.open_file() else { return };
         self.refuse_words(label, None);
+        self.fields.typed.take_if(|typed| typed.label == label);
         let said = format!("Discarded the words in “{label}”.");
         let undo = format!("Undo discard of {label}");
         let (object, label) = (entry::draft_object(&file), label.to_owned());

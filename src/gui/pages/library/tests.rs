@@ -5327,6 +5327,10 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.click("Suggestions for Level");
     shell.click(Query::menu("4"));
     assert!(shell.library_draft().contains("| Level | 4 |"));
+    shell.scroll_into_view(field("Ritual").as_str());
+    shell.click("Suggestions for Ritual");
+    shell.click(Query::menu("Yes"));
+    assert!(shell.library_draft().contains("| Ritual | Yes |"));
     shell.scroll_into_view("Description");
     shell.capture("library-form__02-spell__1200x800");
     shell.click("Discard");

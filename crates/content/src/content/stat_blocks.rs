@@ -84,6 +84,12 @@ pub(super) fn row_names(kind: &str) -> Vec<&'static str> {
         _ => ITEM_ROWS.iter().map(|r| r.0).collect(),
     }
 }
+/// The rows that the DM fills in. The last two of a spell win over its casting time and its duration.
+pub(super) fn form_rows(kind: &str) -> Vec<&'static str> {
+    let flags = SPELL_FLAGS.iter().filter(|_| kind == "spell");
+    let rows = row_names(kind).into_iter();
+    rows.chain(flags.map(|r| r.0)).collect()
+}
 pub fn owns(kind: &str, character: bool) -> bool {
     !character && ["creature", "spell", "item"].contains(&kind)
 }
@@ -1648,9 +1654,9 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     let mut ranges: Vec<_> = metadata(body, &stat_section)
         .filter_map(|(r, key, _)| matches!(key, "omit" | "shape").then_some(r))
         .collect();
-    let mut names = row_names(kind);
+    let mut names = form_rows(kind);
     match kind {
-        "spell" => names.extend(SPELL_FLAGS.iter().map(|r| r.0).chain(["Range Text"])),
+        "spell" => names.push("Range Text"),
         "creature" => names.extend(TYPE_EXTRAS.iter().map(|r| r.0)),
         _ => (),
     }
