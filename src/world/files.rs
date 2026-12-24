@@ -549,24 +549,18 @@ impl Files {
         let file = campaign.path.join(&path);
         self.watch
             .keep(&object, [(file, Some(made.text().to_owned()))]);
-        let more = match &card {
-            Some(SavedCard::Canvas(placement)) if placement.current().is_some() => {
-                "Undo removes the note and its card.".to_owned()
-            }
-            _ => format!("Saved in {path}."),
+        let words = match &card {
+            Some(SavedCard::Canvas(_)) => format!("Created {name}."),
+            _ => format!("Created “{name}”. Saved in {path}."),
         };
         let campaign = campaign.clone();
-        self.acts.done(
-            object,
-            format!("Created “{name}”. {more}"),
-            format!("Undo create {name}"),
-            move |files| {
+        self.acts
+            .done(object, words, format!("Undo create {name}"), move |files| {
                 files.uncreate(&campaign, &made, card.as_ref())?;
                 files.wrote(&campaign, &made.relative);
                 files.went.push(Went::Gone(id, card.clone()));
                 Ok(())
-            },
-        );
+            });
         id
     }
 
