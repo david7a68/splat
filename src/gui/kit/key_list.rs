@@ -632,6 +632,8 @@ pub struct Keys<V> {
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
     keeps_enter: Option<Keeps<V>>,
+    /// The active row as the list draws it. A row reads it for the room of its menu.
+    drawn_active: super::list::ActiveRow,
 }
 
 impl<V> Clone for Keys<V> {
@@ -652,6 +654,7 @@ impl<V> Clone for Keys<V> {
             },
             tree: self.tree.clone(),
             keeps_enter: self.keeps_enter.clone(),
+            drawn_active: Rc::clone(&self.drawn_active),
         }
     }
 }
@@ -661,8 +664,9 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 }
 
 impl<V: 'static> Keys<V> {
-    pub fn listed(&self) -> super::list::Listed {
-        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
+    pub fn listed(&self, at: usize) -> super::list::Listed {
+        let active = Some((Rc::clone(&self.drawn_active), at));
+        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some(), active)
     }
 
     /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
@@ -685,6 +689,7 @@ impl<V: 'static> Keys<V> {
             follow: Follow::Press,
             tree: None,
             keeps_enter: None,
+            drawn_active: Rc::default(),
         }
     }
 
@@ -1145,6 +1150,7 @@ impl<V: 'static> Keys<V> {
             .filter(|_| !matches!(keys.follow, Follow::Each(..)));
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
+        self.drawn_active.set(active);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |at, row, stop, window, cx| {
             visit(1);

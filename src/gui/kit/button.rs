@@ -261,7 +261,9 @@ impl Button {
         let edged = self.reserve_label.is_some() || self.outside_border();
         let edges = edged.then_some(HAIRLINE_WIDTH * 2.);
         let around = [suffix, key, after, icon, edges].into_iter().flatten();
-        let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
+        // The width that a button keeps is the same at a text edge and with a fill.
+        let one_side = self.start == Start::Flush && self.reserve_label.is_none();
+        let sides = self.padding() * if one_side { 1. } else { 2. };
         let whole = words.fold(px(0.), Pixels::max) + sides;
         around.fold(whole, |sum, part| sum + part).max(self.height)
     }
@@ -445,7 +447,7 @@ impl RenderOnce for Button {
             .when_some(self.expanded, super::menu::trigger);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
-        } else if self.reserve_label.is_some() || self.key_rests() && !self.fit {
+        } else if self.reserve_label.is_some() || self.key_rests() {
             // At a text edge the words stay at the edge, and the room is after them.
             let middle = self.start != Start::Flush;
             button = button
@@ -476,7 +478,7 @@ impl RenderOnce for Button {
         let suffix = self.suffix.take().map(|words| (words, true, XS));
         let key = self.key.take().map(|(key, visible)| (key, visible, S));
         // A key that does not act now keeps its room, and the words stand in the middle of it.
-        let key = key.filter(|(_, visible, _)| *visible || self.fit || self.full_width);
+        let key = key.filter(|(_, visible, _)| *visible);
         for (key, visible, gap) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)

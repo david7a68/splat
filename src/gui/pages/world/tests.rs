@@ -216,6 +216,22 @@ fn world_list_and_new_npc() {
     shell.click_starting("Setting · ");
     shell.click_through(&["New ▾", "NPC…"]);
     assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
+    // Create keeps its width while another panel has the keyboard. Its words go to the middle.
+    let create = |shell: &mut Shell| {
+        let words = shell.expect_bounds("label:Create NPC", "the words of the action");
+        (shell.expect_unclipped("Create NPC"), words)
+    };
+    let (before, words) = create(&mut shell);
+    assert!(
+        words.center().x < before.center().x,
+        "the key is after them"
+    );
+    shell.press("ctrl-k");
+    let (button, words) = create(&mut shell);
+    let off = (words.center().x - button.center().x).abs();
+    assert!(off <= px(1.), "{words:?} in {button:?}");
+    shell.press("escape");
+    assert_eq!(create(&mut shell).0.size, before.size);
     shell.click("Create NPC");
     let file = shell.campaign().path.join("NPCs/Watchkeeper.md");
     assert!(file.exists(), "Create NPC writes {file:?}");
@@ -258,6 +274,17 @@ fn world_list_and_new_npc() {
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
     shell.expect_no_target(undo, "Save ended the creation result");
+    // The first result is the active row and shows its menu. Its words end before the button.
+    shell.type_in("Search the world", "Setting");
+    let row = shell.target_starting("Setting · ");
+    let row = shell.expect_unclipped(&row);
+    let menus = probe::find_all("More actions for the selected row");
+    let menu = menus.iter().find(|menu| row.contains(&menu.center()));
+    let menu = menu.expect("the menu of the active row").left();
+    let words = shell.texts().into_iter();
+    let words: Vec<_> = words.filter(|(_, at)| row.contains(&at.center())).collect();
+    let clear = words.iter().all(|(_, at)| at.right() <= menu);
+    assert!(!words.is_empty() && clear, "{words:?}, {menu}");
     list_tools(world("world-list", size(px(960.), px(1080.))));
     let mut shell = world_over("world-first", Seed::Campaign, default_size());
     shell.expect_bounds(
