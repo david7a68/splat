@@ -4219,13 +4219,13 @@ fn editor_layout(name: &str, roster: Roster) {
     };
     #[derive(Clone, Copy, Debug)]
     struct View {
-        notes: gpui::Size<gpui::Pixels>,
+        notes: gpui::Bounds<gpui::Pixels>,
         adds: usize,
     }
     let measure = |shell: &mut Shell, stage: &str| {
         shell.capture_layout(stage);
         View {
-            notes: shell.expect_unclipped(notes).size,
+            notes: shell.expect_unclipped(notes),
             adds: shell.whole_rows("add:"),
         }
     };
@@ -4333,21 +4333,35 @@ fn editor_layout(name: &str, roster: Roster) {
         let actual =
             shell.read_app(|app| app.encounters.row(&key).unwrap().side_now("").to_owned());
         assert_eq!(actual, "cultists of Varra");
+        shell.click(notes);
+        shell.press("ctrl-end enter enter");
+        shell.capture_layout(&format!("{name}-notes"));
+        let field = shell.expect_unclipped(notes);
+        let (caret, scrolled) = shell.read_root_window(|root, window, cx| {
+            let mut open = root.pages.encounters.notes.values();
+            let note = open.find(|note| note.focused(window, cx)).unwrap();
+            (note.drawn_caret(cx).unwrap(), note.scroll(cx).offset().y)
+        });
+        assert_eq!(scrolled, px(0.), "the words before the caret stay in view");
+        assert!(field.contains(&caret.origin) && field.contains(&caret.bottom_right()));
         (plain, lookup)
     });
     let plain = views.map(|view| view.0);
     let lookup = views.map(|view| view.1);
     for (stage, views) in [(name, &plain), (lookup_name.as_str(), &lookup)] {
-        let wider = views.desktop.notes.height > views.narrow.notes.height
-            && views.desktop.notes.height > views.compact.notes.height
-            && views.full_4k.notes.width > views.tall.notes.width;
+        let height = |view: &View| view.notes.size.height;
+        let wider = views.desktop.notes.top() < views.narrow.notes.top()
+            && views.desktop.notes.top() < views.compact.notes.top()
+            && height(&views.desktop) >= height(&views.narrow)
+            && views.full_4k.notes.size.width > views.tall.notes.size.width;
         let taller = views.desktop.adds > views.compact.adds
-            && views.tall.notes.height > views.desktop.notes.height
+            && height(&views.compact) > height(&views.minimum)
+            && height(&views.tall) > height(&views.desktop)
             && views.tall.adds > views.desktop.adds
             && views.full_4k.adds >= views.tall.adds;
         assert!(
             wider && taller,
-            "{stage}: wider shows more notes ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
+            "{stage}: wider shows the notes beside the rows ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
         );
     }
     assert!(
