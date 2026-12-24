@@ -2669,7 +2669,7 @@ fn a_new_fight_is_later_than_the_deleted_ones() {
             !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
         });
     hero.shell
-        .update_app(|app| assert!(app.sessions.play_shown(tonight).is_ok()));
+        .update_app(|app| assert!(app.sessions.play_shown(tonight, &app.timeline).is_ok()));
     hero.shell.settle();
     assert_eq!(hero.hp(), 20, "a restart keeps it");
     hero.fights(tonight, 5);
@@ -2692,7 +2692,7 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
     hero.dm_sets(11);
     hero.shell.update_app(|app| {
         assert!(app.sessions.gv_end_play());
-        assert!(app.sessions.play_shown(later).is_ok());
+        assert!(app.sessions.play_shown(later, &app.timeline).is_ok());
     });
     hero.shell.settle();
     assert_eq!(hero.hp(), hero.max, "the DM plays the session of the rest");
@@ -2960,15 +2960,17 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                     });
                 }
                 Date(date) => hero.date(tonight, date),
-                Play => hero
-                    .shell
-                    .update_app(|app| assert!(app.sessions.play_shown(tonight).is_ok())),
+                Play => hero.shell.update_app(|app| {
+                    assert!(app.sessions.play_shown(tonight, &app.timeline).is_ok())
+                }),
                 EndPlay => ends(&mut hero),
                 Resume => hero.shell.click_through(&["Session", "Resume play"]),
                 Newer => {
                     let next = hero.makes_session();
                     hero.date(next, TODAY);
-                    (hero.shell).update_app(|app| assert!(app.sessions.play_shown(next).is_ok()));
+                    (hero.shell).update_app(|app| {
+                        assert!(app.sessions.play_shown(next, &app.timeline).is_ok())
+                    });
                 }
                 OldFight(hp) => hero.fight(old, hp),
                 Fight(hp) => hero.fight(tonight, hp),
@@ -3200,7 +3202,7 @@ fn party_setup_and_play_give_one_number() {
         }
         shell.update_app(|app| {
             if rest_in == "an older one that was played" {
-                assert!(app.sessions.play_shown(older).is_ok());
+                assert!(app.sessions.play_shown(older, &app.timeline).is_ok());
                 assert!(app.sessions.gv_end_play());
             }
         });
@@ -3222,7 +3224,7 @@ fn party_setup_and_play_give_one_number() {
             close_setup(&mut shell);
             hp
         });
-        shell.update_app(|app| assert!(app.sessions.play_shown(page).is_ok()));
+        shell.update_app(|app| assert!(app.sessions.play_shown(page, &app.timeline).is_ok()));
         shell.settle();
         let played = on_page(&mut shell);
         open_setup(&mut shell, Some(&saved));

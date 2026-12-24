@@ -121,9 +121,9 @@ impl Sessions {
         let Some(session) = self.explicit_play() else {
             return;
         };
-        if self.before_play.is_none() {
+        if self.play.before.is_none() {
             let notes = self.seen(world_notes(index).collect());
-            self.before_play = Some(Rc::new(Before { session, notes }));
+            self.play.before = Some(Rc::new(Before { session, notes }));
         }
     }
 
@@ -153,7 +153,7 @@ impl Sessions {
     /// The World notes made since the play of `session` began. A note with the id or the file of
     /// one from before is that note.
     fn made_in(&self, session: Uuid, index: &ContentIndex) -> Vec<(Uuid, String)> {
-        let before = self.before_play.as_ref();
+        let before = self.play.before.as_ref();
         let Some(before) = before.filter(|before| before.session == session) else {
             return Vec::new();
         };

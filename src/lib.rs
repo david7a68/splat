@@ -412,8 +412,8 @@ impl Splat {
         self.touchpad_speed = saved.touchpad_speed;
         self.text_size = saved.text_size;
         self.less_motion = saved.less_motion;
-        self.sessions.places.clone_from(&saved.session_places);
-        self.sessions.ended.clone_from(&saved.ended_sessions);
+        self.sessions.play.places.clone_from(&saved.session_places);
+        self.sessions.play.ended.clone_from(&saved.ended_sessions);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.own.clone_from(&saved.party_hp);
@@ -467,8 +467,8 @@ impl Splat {
             dm_screen: self.screen_kept.clone(),
             lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
-            session_places: self.sessions.places.clone(),
-            ended_sessions: self.sessions.ended.clone(),
+            session_places: self.sessions.play.places.clone(),
+            ended_sessions: self.sessions.play.ended.clone(),
             open_run: run.and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: self.campaigns.active_id()?,
@@ -528,7 +528,7 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         let key = (
-            (session, self.sessions.started),
+            (session, self.sessions.play.started),
             self.rest_waits.then(|| self.sessions.play_facts()),
             self.timeline.revision(),
             self.timeline.open_fight.is_some(),
@@ -550,11 +550,11 @@ impl Splat {
         let remembered = remembered.max(self.encounters.remembered_order());
         self.timeline.remembered_order = remembered;
         let (sessions, book) = (&mut self.sessions, &mut self.timeline);
-        let plays = sessions.started.or(sessions.in_play());
+        let plays = sessions.play.started.or(sessions.in_play());
         let plays = plays.map(|id| sessions.ordered_by(&waits_in, id, book));
         let plays = plays.unwrap_or_default();
-        if (sessions.started.is_some() || !plays.is_empty()) && book.play(&plays) {
-            sessions.started = None;
+        if (sessions.play.started.is_some() || !plays.is_empty()) && book.play(&plays) {
+            sessions.play.started = None;
         }
         let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
         let mut over = waits_in;

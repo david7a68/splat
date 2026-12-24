@@ -5808,7 +5808,7 @@ fn a_thread_draft_belongs_to_its_note() {
     let play = |shell: &mut Shell, name: &str| {
         new_session_on_page(shell, name);
         let session = shell.selected_session().unwrap();
-        assert!(shell.update_app(|app| app.sessions.play_shown(session).is_ok()));
+        assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
         (session, session_file(shell))
     };
     let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
@@ -5876,7 +5876,7 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.update_app(|app| {
         assert!(app.sessions.gv_end_play());
         app.sessions.open(fog);
-        assert!(app.sessions.play_shown(fog).is_ok());
+        assert!(app.sessions.play_shown(fog, &app.timeline).is_ok());
     });
     show(&mut shell, ira);
     shell.click("Save thread");
@@ -5925,7 +5925,7 @@ fn world_continuity() {
     shell.click("Carry over");
     let carried = read_note(&fourth);
     let session = shell.selected_session().unwrap();
-    assert!(shell.update_app(|app| app.sessions.play_shown(session).is_ok()));
+    assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
     assert!(
         carried.contains(&format!("- [ ] {task}")),
         "the promise travelled"
@@ -6022,7 +6022,7 @@ fn world_continuity() {
     assert!(shell.read_app(|app| app.world_page.row_selected(keeper)));
     let mut shell = shell.reopen(NAME);
     shell.update_app(|app| app.sessions.open(session));
-    assert!(shell.update_app(|app| app.sessions.play_shown(session).is_ok()));
+    assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
     shell.show_page(Page::World);
     show(&mut shell, hall);
     let kept = |shell: &mut Shell, why: &str| {
@@ -6830,7 +6830,9 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
     }
     shell.update_app(|app| {
         app.sessions.open(Uuid::from_u128(2));
-        app.sessions.play_shown(Uuid::from_u128(2)).unwrap();
+        app.sessions
+            .play_shown(Uuid::from_u128(2), &app.timeline)
+            .unwrap();
         assert!(app.sessions.gv_end_play());
     });
     for (campaign, last) in [(home.id, "Session 2"), (copy.id, "Session 1")] {

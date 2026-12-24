@@ -1,10 +1,18 @@
 //! The session in play: where its events go, and the place that a restart leaves for the DM.
 //! A saved place never starts play. Only the DM can accept it.
+use super::evening::Before;
 use super::plan::two_files;
 use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
+use crate::design::memo::Revision;
+use crate::timeline::Event;
 use serde::{Deserialize, Serialize};
+use splat_campaign::file_batch::Print;
 use splat_content_ui::note_template::Date;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -51,6 +59,50 @@ impl OnScreen {
     }
 }
 
+/// The session in play and what Splat remembers of play. It is one value, so the Undo of a start
+/// puts all of it back.
+#[derive(Clone, Default)]
+pub struct Play {
+    pub places: BTreeMap<Uuid, SessionPlace>,
+    pub(super) next_event: Option<Option<Uuid>>,
+    pub(super) events_to: EventTarget,
+    /// The sessions of each campaign whose play ended, also before a restart. A copy of a campaign
+    /// has sessions with the same IDs.
+    pub ended: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
+    /// Those that ended while Splat was open.
+    pub(super) ended_now: HashSet<Uuid>,
+    /// The session whose play started, until its rests have their order. It stays after End play
+    /// while the Timeline cannot take the order.
+    pub started: Option<Uuid>,
+    /// The World notes from before the last play that began, for what the evening made.
+    pub(super) before: Option<Rc<Before>>,
+    /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
+    /// and play of another session ends it.
+    pub(super) deleted: Option<Resume>,
+    /// The fight that a restart interrupted. It keeps its session until the DM chooses play.
+    pub(super) interrupted: Option<Interrupted>,
+}
+
+/// A start of play that the DM can take back while nothing was written in its session.
+pub(super) struct Started {
+    session: Uuid,
+    /// The play and the Notes panel from before.
+    before: (Play, bool),
+    /// The note, as Splat read it, and the events of the session.
+    note: Option<Print>,
+    events: Vec<Event>,
+    /// The rests that waited for their order. An order can change HP.
+    rests: Vec<String>,
+    /// The book as last compared.
+    seen: Revision,
+    /// Why the start stays, as the book of events and the recorder say it.
+    pub(super) blocked: Option<&'static str>,
+}
+
+pub(super) const CHANGED: &str =
+    "Something was written in this session since play started. Use End play.";
+const RESTED: &str = "A long rest counts since play started, and it can change HP. Use End play.";
+
 /// What `Play session` asks before play starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayQuestion {
@@ -60,7 +112,7 @@ pub enum PlayQuestion {
     PlayedOn(String),
 }
 
-/// The result of End play. It ends when play starts again.
+/// The result of End play, or of the start of play. It ends when play starts or ends again.
 pub(super) const PLAY: &str = "play";
 pub(super) const NOT_OPEN: &str = "Splat could not open this session.";
 pub(super) const NO_FILE: &str = "Splat cannot find this note.";
@@ -83,12 +135,12 @@ pub struct Section {
 
 impl Sessions {
     pub(super) fn place(&self) -> Option<&Resume> {
-        let place = self.places.get(&self.campaign.as_ref()?.id)?;
+        let place = self.play.places.get(&self.campaign.as_ref()?.id)?;
         Some(&place.resume)
     }
 
     pub(super) fn choose(&mut self, choice: Option<Resume>) {
-        self.interrupted = None;
+        self.play.interrupted = None;
         let target = match &choice {
             None => EventTarget::Latest,
             Some(place) => EventTarget::Playing(place.session),
@@ -107,30 +159,32 @@ impl Sessions {
             Some(resume) => {
                 self.acts.changed(PLAY);
                 self.acts.settle_all();
-                self.deleted_play = None;
+                self.play.deleted = None;
                 if self.explicit_play() != next {
-                    self.before_play = None;
+                    self.play.before = None;
                 }
-                self.places.insert(campaign.id, SessionPlace { resume })
+                self.play
+                    .places
+                    .insert(campaign.id, SessionPlace { resume })
             }
-            None => self.places.remove(&campaign.id),
+            None => self.play.places.remove(&campaign.id),
         };
         let last = last.map(|place| place.resume.session);
-        let ended = Arc::make_mut(self.ended.entry(campaign.id).or_default());
+        let ended = Arc::make_mut(self.play.ended.entry(campaign.id).or_default());
         // Play that ended goes on: its first start already ended the wait of the older sessions.
         let goes_on = next.is_some_and(|next| ended.remove(&next));
         if next.is_some() && next != last && !goes_on {
-            self.started = next;
+            self.play.started = next;
         }
         if let Some(last) = last.filter(|last| Some(*last) != next) {
             ended.insert(last);
-            self.ended_now.insert(last);
+            self.play.ended_now.insert(last);
         }
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
-        self.events_to = target;
-        self.next_event = None;
+        self.play.events_to = target;
+        self.play.next_event = None;
         // After the end of a fight whose play waits, the panel stays with the offer to resume.
         let moved = self.notes_session() != self.selected && self.resume_offer().is_none();
         self.notes_open &= !moved;
@@ -151,7 +205,7 @@ impl Sessions {
 
     /// Play of a session goes on where it waits.
     fn start_of(&self, session: Uuid, label: String) -> Resume {
-        let waits = self.resume_offer().or(self.deleted_play.as_ref());
+        let waits = self.resume_offer().or(self.play.deleted.as_ref());
         let waits = waits.filter(|place| place.session == session);
         Resume {
             session,
@@ -163,18 +217,18 @@ impl Sessions {
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
         let Some(run) = self.running else {
             if matches!(
-                self.events_to,
+                self.play.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
             ) {
                 self.target(EventTarget::Latest);
             }
             return;
         };
-        if self.events_to != EventTarget::Latest {
+        if self.play.events_to != EventTarget::Latest {
             return;
         }
         // Also when the DM takes its end back.
-        if let Some(of) = self.interrupted.as_ref().filter(|of| of.run == run) {
+        if let Some(of) = self.play.interrupted.as_ref().filter(|of| of.run == run) {
             let owner = of.owner.unwrap_or_else(|| book.run_session(run));
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)
@@ -230,7 +284,7 @@ impl Sessions {
         let today = self.days.get(&crate::hermetic::today());
         let next = today.is_some_and(|id| !self.play_ended(*id));
         let past = |id| self.place_of(id).and_then(|at| self.past_date(at)) == Some(true);
-        let now = |id: &Uuid| self.ended_now.contains(id) && self.play_ended(*id);
+        let now = |id: &Uuid| self.play.ended_now.contains(id) && self.play_ended(*id);
         let ended = self.selected.filter(now);
         let ended = ended.filter(|id| !(next && past(*id)));
         let last = self.left_open().or(ended);
@@ -245,7 +299,7 @@ impl Sessions {
     }
 
     pub(super) fn ended_here(&self) -> Option<&BTreeSet<Uuid>> {
-        let ended = self.ended.get(&self.campaign.as_ref()?.id)?;
+        let ended = self.play.ended.get(&self.campaign.as_ref()?.id)?;
         Some(ended)
     }
 
@@ -267,7 +321,7 @@ impl Sessions {
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
         if self.explicit_play() == Some(session)
             && let Some(campaign) = &self.campaign
-            && let Some(place) = self.places.get_mut(&campaign.id)
+            && let Some(place) = self.play.places.get_mut(&campaign.id)
         {
             place.resume.section = Some(section);
         }
@@ -323,14 +377,14 @@ impl Sessions {
     pub fn ordered_by(&self, waiting: &[Uuid], plays: Uuid, book: &Book) -> Vec<Uuid> {
         let place = self.in_play();
         let before = place.filter(|id| *id != plays);
-        let goes_on = place == Some(plays) && self.started != place;
+        let goes_on = place == Some(plays) && self.play.started != place;
         let ends = |id: &Uuid| {
             !goes_on
                 && self.to_come_while(*id, &[before], book)
                 && !self.to_come_while(*id, &[before, Some(plays)], book)
         };
         let past = self.place_of(plays).and_then(|at| self.past_date(at));
-        let own = [place, self.started].contains(&Some(plays))
+        let own = [place, self.play.started].contains(&Some(plays))
             || past == Some(false) && !self.play_ended(plays);
         let ends = |id: &Uuid| own && *id == plays || ends(id);
         let mut ordered: Vec<_> = waiting.iter().copied().filter(ends).collect();
@@ -424,12 +478,75 @@ impl Sessions {
     }
 
     /// `Play session`, on each page.
-    pub fn play_shown(&mut self, session: Uuid) -> Result<(), String> {
+    pub fn play_shown(&mut self, session: Uuid, book: &Book) -> Result<(), String> {
+        let before = (self.play.clone(), self.notes_open);
+        let goes_on = self.explicit_play() == Some(session);
         self.play_at(&Resume {
             session,
             label: String::new(),
             section: None,
-        })
+        })?;
+        if goes_on {
+            return Ok(());
+        }
+        let waits = book.waiting_rests().map(|rest| rest.id.clone());
+        self.undo_play = Some(Started {
+            session,
+            before,
+            note: self.print_of(session),
+            events: events_of(session, book),
+            rests: waits.collect(),
+            seen: book.revision(),
+            blocked: None,
+        });
+        let label = self.label_of(session).unwrap_or_default();
+        let words = format!("Play of “{label}” started.");
+        self.acts
+            .done(PLAY, words, "Undo start of play", Self::undo_start);
+        self.acts.owned_by(super::files::EACH_PAGE);
+        Ok(())
+    }
+
+    fn print_of(&mut self, session: Uuid) -> Option<Print> {
+        let path = self.gv_note_of(session)?.path.clone();
+        self.folder_read.note_print(&path)
+    }
+
+    pub(super) fn follow_start(&mut self, book: &Book) {
+        let Some(start) = self
+            .undo_play
+            .as_mut()
+            .filter(|start| start.blocked.is_none() && start.seen != book.revision())
+        else {
+            return;
+        };
+        start.seen = book.revision();
+        let counts = |id: &String| {
+            let at = book.position(id);
+            at.is_some_and(|at| book.events()[at].hp_order > 0)
+        };
+        if start.rests.iter().any(counts) {
+            start.blocked = Some(RESTED);
+        } else if events_of(start.session, book) != start.events {
+            start.blocked = Some(CHANGED);
+        }
+    }
+
+    fn undo_start(&mut self) -> Result<(), String> {
+        let start = self.undo_play.as_ref();
+        let start = start.filter(|start| self.explicit_play() == Some(start.session));
+        let start = start.ok_or("This play ended or moved to another session.")?;
+        let (session, note, blocked) = (start.session, start.note, start.blocked);
+        let unsaved = self.draft.as_ref().is_some_and(|draft| draft.unsaved());
+        let written = unsaved && self.selected == Some(session) || self.print_of(session) != note;
+        let written = written.then_some(CHANGED);
+        if let Some(why) = self.play_lock().or(blocked).or(written) {
+            return Err(why.to_owned());
+        }
+        if let Some(start) = self.undo_play.take() {
+            (self.play, self.notes_open) = start.before;
+        }
+        Ok(())
     }
 
     /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
@@ -495,10 +612,10 @@ impl Sessions {
                 self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            let before = self.before_play.clone();
+            let before = self.play.before.clone();
             let undo = move |sessions: &mut Self| {
                 sessions.play_at(&place)?;
-                sessions.before_play.clone_from(&before);
+                sessions.play.before.clone_from(&before);
                 Ok(())
             };
             self.acts.done(PLAY, words, "Resume play", undo);
@@ -513,7 +630,7 @@ impl Sessions {
     }
 
     pub fn explicit_play(&self) -> Option<Uuid> {
-        match self.events_to {
+        match self.play.events_to {
             EventTarget::Playing(id) => Some(id),
             _ => None,
         }
@@ -521,12 +638,17 @@ impl Sessions {
 
     pub fn restore_run(&mut self, run: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
         let owner = (saved == run).then_some(session);
-        self.interrupted = Some(Interrupted { run, owner });
+        self.play.interrupted = Some(Interrupted { run, owner });
     }
 
     /// The interrupted fight goes on in a copy of its file, which has its own id.
     pub fn adopt_run_file(&mut self, previous: Uuid, current: Uuid) {
-        if let Some(of) = self.interrupted.as_mut().filter(|of| of.run == previous) {
+        if let Some(of) = self
+            .play
+            .interrupted
+            .as_mut()
+            .filter(|of| of.run == previous)
+        {
             of.run = current;
         }
     }
@@ -536,6 +658,13 @@ impl Sessions {
     }
 }
 
+fn events_of(session: Uuid, book: &Book) -> Vec<Event> {
+    let shape = book.shape();
+    let own = shape.of_session(Some(session)).iter();
+    own.map(|&at| book.events()[at].clone()).collect()
+}
+
+#[derive(Clone)]
 pub(super) struct Interrupted {
     run: Uuid,
     /// The session that it was in, or none. Not known: the event of the fight says it.

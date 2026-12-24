@@ -652,7 +652,10 @@ fn the_closed_strip_adds_and_a_planned_rest_is_a_row() {
     shell.click("Events");
     shell.update_and_notify(|root| {
         let id = root.app.sessions.gv_selected().unwrap();
-        root.app.sessions.play_shown(id).unwrap();
+        root.app
+            .sessions
+            .play_shown(id, &root.app.timeline)
+            .unwrap();
     });
     assert!(!open(shell));
     let before = shell.event_count();
