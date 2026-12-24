@@ -980,7 +980,8 @@ fn npc_in_lookup() {
         panic!("Tab does not reach {name}");
     };
     tab_to(&mut shell, "id:lookup-world-file-more");
-    for out in ["enter", "escape", "ctrl-s"] {
+    let ways = ["enter", "escape", "ctrl-s"].map(|out| (out, false));
+    for (out, choices) in ways.into_iter().chain([("ctrl-s", true)]) {
         for name in changes {
             shell.expect_no_target(name, "the values are only read");
         }
@@ -991,12 +992,26 @@ fn npc_in_lookup() {
             shell.expect_bounds(name, "a field of the NPC");
         }
         tab_to(&mut shell, "Done");
+        if choices {
+            // A link to several notes shows its choices over the fields.
+            shell.update_and_notify(|root| {
+                root.app.lookup.reader.many = Some(crate::world::reader::LinkChoice {
+                    positions: vec![0, 1],
+                    words: "Rook".into(),
+                    heading: None,
+                });
+            });
+            shell.expect_contains("Choose one.");
+        }
         shell.press(out);
         let more = shell.bounds("id:lookup-world-file-more");
         let now = crate::gui::kit::probe::focused().map(|(at, _)| at);
         assert_eq!(now, more, "{out}");
         assert!(shell.lookup_open(), "{out}");
     }
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.lookup.reader.link_choices().is_empty()));
+    assert!(shell.lookup_open(), "Escape closes the choices first");
     shell.click("Add Rook Ambry to the fight");
     assert_eq!(
         joined(&mut shell, "Rook Ambry").len(),

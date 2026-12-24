@@ -5513,8 +5513,8 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     // Ctrl+Enter on the link of a value is Ctrl+click for the keyboard.
     let on_link = (0..60).any(|_| {
         shell.press("tab");
-        let link = shell.bounds(Query::link("Quay"));
-        link.is_some() && link == kit::probe::focused().map(|(focus, _)| focus)
+        let link = shell.expect_bounds(Query::link("Quay"), "the link");
+        kit::probe::focused().is_some_and(|(focus, _)| focus == link)
     });
     assert!(on_link, "Tab reaches the link");
     shell.press("ctrl-enter");

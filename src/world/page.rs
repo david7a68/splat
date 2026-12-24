@@ -19,7 +19,7 @@ use crate::{
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

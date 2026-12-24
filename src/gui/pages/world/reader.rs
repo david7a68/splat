@@ -325,10 +325,10 @@ enum Keyboard {
     Text(Uuid, Uuid),
     /// Another field with its own Escape, such as the Log line.
     Own,
-    /// No edit, but a link to several notes shows its choices.
-    Choice,
     /// No edit, but a form is open around it.
     Form,
+    /// No edit and no form, but a link to several notes shows its choices.
+    Choice,
 }
 
 /// The one answer for Escape and Ctrl+S: the edit in the pane that has the keyboard.
@@ -349,10 +349,10 @@ fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Ho
         Keyboard::Field(field)
     } else if kit::field::has_own_escape(window) {
         Keyboard::Own
-    } else if reader.many.is_some() {
-        Keyboard::Choice
     } else if reader.form || reader.picker.is_some() || reader.ends_editing() {
         Keyboard::Form
+    } else if reader.many.is_some() {
+        Keyboard::Choice
     } else {
         return None;
     };
@@ -374,9 +374,11 @@ pub(crate) fn escape_key(
             reader.leave_field(field);
             window.focus(&host.rest(root), cx);
         }
-        Keyboard::Choice => reader.many = None,
-        Keyboard::Form => {
-            reader.escape();
+        // The choices of a link came last, so they close before the form.
+        Keyboard::Form | Keyboard::Choice => {
+            if reader.many.take().is_none() {
+                reader.escape();
+            }
         }
     }
     settle_shown(root, host);
