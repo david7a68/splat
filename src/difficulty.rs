@@ -147,20 +147,20 @@ impl Difficulty {
         }
     }
 
-    /// The parts with the room that is left, or the XP that is known and how many creatures it
-    /// leaves out.
-    pub fn roster_parts(&self) -> Option<Vec<Part>> {
-        let without = match self.unknown {
-            0 => {
-                let room = self.rating.as_ref().and_then(Rating::room);
-                let room = room.map(|room| (format!(" · {room}"), false));
-                return Some(self.parts()?.into_iter().chain(room).collect());
+    /// For the heading of a roster: the word, and the XP with the room that is left. Without a word,
+    /// the XP that is known and how many creatures it leaves out.
+    pub fn of_roster(&self) -> Option<(Option<&'static str>, String)> {
+        let xp = xp_words(self.xp);
+        let without = match (self.unknown, &self.rating) {
+            (0, Some(rating)) => {
+                let room = rating.room().map(|room| format!(" · {room}"));
+                return Some((Some(rating.word.text()), xp + &room.unwrap_or_default()));
             }
-            1 => "1 creature has".to_owned(),
-            more => format!("{more} creatures have"),
+            (0, None) => return Some((None, self.missing.as_ref()?.short().to_owned())),
+            (1, _) => "1 creature has".to_owned(),
+            (more, _) => format!("{more} creatures have"),
         };
-        let words = format!("{} · {without} unknown XP", xp_words(self.xp));
-        Some(vec![(words, false)])
+        Some((None, format!("{xp} · {without} unknown XP")))
     }
 
     /// The rating, or what is not known and of whom.

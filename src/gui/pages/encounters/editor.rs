@@ -23,8 +23,11 @@ fn beside_lookup(root: &SplatRoot) -> bool {
         && root.app.encounters.editor_open()
 }
 
+/// The words that the DM reads aloud have lines of one length beside the roster, at each size.
+const NOTES_WIDTH: Pixels = px(600.0);
+
 fn editor_limit(add_width: Pixels) -> Pixels {
-    FORM_WIDTH + LIST_MEASURE + XXL + S + SCROLL_BAR_WIDTH + add_width
+    NOTES_WIDTH + LIST_MEASURE + XXL + S + SCROLL_BAR_WIDTH + add_width
 }
 
 pub(crate) fn work_limit(root: &SplatRoot) -> Option<Pixels> {
@@ -104,13 +107,11 @@ impl Layout {
         }
         let room = content.min(editor_limit(add)) - add - S - SCROLL_BAR_WIDTH;
         let columns = room - XXL;
-        if columns < READER_MEASURE + PANEL_MIN_WIDTH {
-            return Self::Stacked(under(room));
+        if columns < READER_MEASURE + NOTES_WIDTH {
+            return Self::Stacked(under(room.min(NOTES_WIDTH)));
         }
         Self::Beside(Writing {
-            width: (columns * 0.45)
-                .min(columns - READER_MEASURE)
-                .min(FORM_WIDTH),
+            width: NOTES_WIDTH,
             least,
             most,
         })
@@ -127,6 +128,10 @@ impl Writing {
             .pr(L - HAIRLINE_WIDTH);
         let list = list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L);
         kit::flex_row().w_full().child(writing).child(list)
+    }
+
+    fn under(self, field: impl IntoElement) -> Div {
+        div().max_w(self.width).child(field)
     }
 
     /// The rows a note of these words takes, with an empty one after them, inside its limits.
@@ -187,8 +192,7 @@ pub(super) fn render(
     } else {
         loot::picker(root, window, cx)
     };
-    // Keep the roster, also when the search column shows the list of all items. Give up the notes
-    // column first, then the separate reader.
+    // Keep the roster. Give up the notes column first, then the separate reader.
     let split = !form
         && !beside_lookup(root)
         && root.pages.encounters.finder.creatures()
@@ -211,9 +215,14 @@ pub(super) fn render(
         SaveTarget::Encounter
     };
     let scope = super::super::save::scope(target);
+    // A list of loot has nothing to do with the creature, which comes back with the results.
+    let (reader, add) = match (&picker, block) {
+        (Some(_), Some(width)) => (None, add.spans(width)),
+        _ => (block, add),
+    };
     let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
     let body = if root.app.encounters.is_read() {
-        body(root, which, (layout, add, block, picker), window, cx)
+        body(root, which, (layout, add, reader, picker), window, cx)
     } else {
         kit::flex_row()
             .gap(S)
@@ -517,22 +526,15 @@ fn body(
 /// The XP and the rating of the open encounter.
 fn cost(root: &SplatRoot) -> Option<Div> {
     let c = colors();
-    let difficulty = root.app.encounters.difficulty()?;
-    let mut cost = kit::wrapping_row().items_baseline().gap_x(XS);
-    for (at, (words, rated)) in difficulty.roster_parts()?.into_iter().enumerate() {
-        let ty = match (at, rated) {
-            (0, _) if difficulty.unknown == 0 => Type::NumeralLarge,
-            (_, true) => Type::Heading,
-            _ => Type::Small,
-        };
-        let color = if at == 0 || rated { c.text } else { c.muted };
-        cost = cost.child(kit::text(ty, color, words));
-    }
+    let (word, words) = root.app.encounters.difficulty()?.of_roster()?;
+    let cost = kit::wrapping_row().items_baseline().gap_x(S);
+    let cost = cost.children(word.map(|word| kit::text(Type::NumeralLarge, c.text, word)));
+    let cost = cost.child(kit::text(Type::Small, c.muted, words));
     let groups = root.app.encounters.all_groups().next().is_some();
     Some(cost.children(groups.then(|| kit::secondary_text(" · without its groups"))))
 }
 
-/// How far the XP is, on the budgets of the three words.
+/// How far the XP is, on the budgets of the three words. The word of now stands in the heading.
 fn budget_bar(rating: &Rating) -> impl IntoElement {
     let c = colors();
     let [low, moderate, high] = rating.budgets;
@@ -547,13 +549,13 @@ fn budget_bar(rating: &Rating) -> impl IntoElement {
         let full = share(rating.xp.clamp(from, to) - from, to - from);
         let track = div().h(XS).w_full().bg(c.hairline);
         let track = track.child(div().h_full().w(full).bg(c.muted));
-        let color = if word == rating.word { c.text } else { c.muted };
+        let label = if word == rating.word { "" } else { word.text() };
         kit::v_flex()
             .w(share(to - from, high))
             .min_w_0()
             .pr(HAIRLINE_WIDTH)
             .child(track)
-            .child(kit::text(Type::Small, color, word.text()).text_right())
+            .child(kit::text(Type::Small, c.muted, label).text_right())
     });
     kit::flex_row()
         .id("difficulty-budgets")
@@ -695,7 +697,7 @@ fn roster(
             .child(groups)
             .child(loot.pt(L))
             .child(section_title("Read-aloud and notes"))
-            .child(notes.rows(writing.rows_for(&words)))
+            .child(writing.under(notes.rows(writing.rows_for(&words))))
             .child(options),
     };
     (column, pinned)
@@ -1047,7 +1049,7 @@ fn members(
         }
         Some(Layout::Tabs(writing) | Layout::Stacked(writing)) => column
             .child(section_title("Group notes").mt(S))
-            .child(editor.rows(writing.rows_for(&words))),
+            .child(writing.under(editor.rows(writing.rows_for(&words)))),
         None => {
             let title = if words.is_empty() {
                 "Add notes"

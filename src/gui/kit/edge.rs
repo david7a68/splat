@@ -87,6 +87,7 @@ pub struct EdgeColumn {
     natural: Pixels,
     pub(super) range: RangeInclusive<Pixels>,
     page_keeps: Pixels,
+    spans: Pixels,
     name: SharedString,
 }
 
@@ -103,6 +104,7 @@ impl EdgeColumn {
             natural,
             range,
             page_keeps: PAGE_KEEPS,
+            spans: Pixels::ZERO,
             name: SharedString::new_static(column.words),
         }
     }
@@ -117,7 +119,11 @@ impl EdgeColumn {
         Self::new(column, Side::Left, natural, range.start..=range.end)
     }
 
-    properties! { page_keeps(Pixels), }
+    properties! {
+        page_keeps(Pixels),
+        /// The width of the column beyond this one that its content covers too, for now.
+        spans(Pixels),
+    }
 
     fn bounds(&self, room: Pixels) -> (Pixels, Pixels) {
         let min = (*self.range.start()).min(self.natural);
@@ -170,7 +176,7 @@ impl EdgeColumn {
             .relative()
             .flex_none()
             .h_full()
-            .w(width)
+            .w(width + self.spans)
             .on_drag_move::<EdgeDrag>(move |event, window, cx| {
                 let drag = event.drag(cx);
                 if drag.key != id {
@@ -182,7 +188,7 @@ impl EdgeColumn {
                     Side::Left => pointer - start.left(),
                     Side::Right => start.right() - pointer,
                 };
-                column.resize(wanted, room, window, cx);
+                column.resize(wanted - column.spans, room, window, cx);
             })
             .child(super::layer::room_start(px(0.0)))
             .children(before)
