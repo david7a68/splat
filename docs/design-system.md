@@ -230,7 +230,7 @@ Ctrl+N presses the main act of the page. In a page header, that is the framed bu
 on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit::new_key`). Its hint shows
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
 shows the reason. On Timeline the page and F1 say the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
-Encounters, and on the DM screen before play, the key opens the New form. In Templates it starts a template. In Groups it starts a group.
+Encounters, and on the DM screen before play, the key opens the New form. In Templates it opens the menu of **New template**. In Groups it starts a group.
 In an open encounter or group it starts the next one, and unsaved words wait as a draft.
 In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
 opens the menu of event kinds. Ctrl+E switches between reading and editing in the open Library entry. Keep a
@@ -3910,15 +3910,17 @@ The campaign keeps the last session and live section. After a restart that sessi
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
 show the session whose form was left open, else the session of today or the newest. After **End play** of
-today's session, also after a restart, the newest one comes first when its play did not end yet. Words in a
+today's session, also after a restart, the newest one comes first when its play did not end yet and its
+date is not past. Words in a
 note do not change which session is shown. The notes stay with the evening: Ctrl+J
-writes in the open session after its play ended, also after midnight, else in the session of today. When a session of
+writes in the open session after its play ended, also after midnight, but only until Splat closes, else in the
+session of today. When a session of
 today was not played yet, Ctrl+J leaves the evening of an earlier day for it. **Resume session** and
 **End play** stand in the header, in the play bar and in the Notes panel, which
 shows no other session while the offer waits. During a fight that goes on after a restart, the panel shows the
-note of its session. No new work goes to the session in play until the DM accepts.
-When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
-wait. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
+note of its session. When that fight ends, the panel stays open with the offer. No new work goes to the session
+in play until the DM accepts. When the note is missing, unreadable, or in two files, the offer stands in its
+place and says why it must wait. During a fight that goes on, the panel says what is wrong with the note. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
 then does nothing, the page says why. The live section follows a renamed heading. When its heading is gone or
 repeated, the DM chooses the section again.
 
@@ -4095,9 +4097,12 @@ stay with the editor.
 **Session** in the rail go back to the note. The keyboard goes back to the field or the text that had it there,
 else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
-for a name, shows the file's path, and starts with the title line only. A template shows its fields as
+if the template is for a session or for World notes, then for a name or a type. It shows the file's path, and
+starts with the title line only. A template for World notes has their type in its properties (`splat_type`). The
+list has a group for each kind, and the form of a new session offers only the first. A template shows its fields as
 written, and **Insert field** puts one at the caret: `{{title}}`, `{{date}}`, `{{time}}` and `{{campaign}}`. Only
-sessions also fill `{{number}}`. The template of a World type, also one that the DM named, does not offer it. A template that cannot be read names its file and offers **Try again**; it still takes the place
+sessions also fill `{{number}}`, so a template for World notes does not offer it. A template with no `splat_type`
+and no `{{number}}` is for World notes when it has the name of a World type. A template that cannot be read names its file and offers **Try again**; it still takes the place
 of its built-in.
 
 ### Links in a note

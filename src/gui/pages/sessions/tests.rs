@@ -629,6 +629,18 @@ fn carry_whole_scenes_and_open_threads() {
     let planned = "- [ ] Ask [[Rowan]]\n- [ ] Cross";
     shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
+    // The day of a new date takes the place of `Last time`, and nothing points at its button.
+    let asks = "Choose Carry over to bring in last time’s notes.";
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
+        shell.click("Events");
+    }
+    shell.expect_words(asks);
+    shell.click("Edit date");
+    shell.replace_in("Date", "4 march");
+    shell.expect_words("Wednesday 4 March 2026");
+    shell.expect_no_target("Carry over", "the day stands there");
+    assert!(!shell.shows_text(asks));
+    shell.click("Cancel");
     // The open form leaves the act in reach.
     let play = shell.expect_unclipped("Play session");
     shell.click_through(&["Edit date", "Carry over"]);
@@ -650,6 +662,11 @@ fn carry_whole_scenes_and_open_threads() {
             .change_thread(&index, session, rowan, Edit::Complete(task))
     });
     assert!(thread(&mut shell).is_none(), "its task retires the thread");
+}
+
+/// Opens the form of a new template for sessions.
+pub(crate) fn new_template(shell: &mut Shell) {
+    shell.choose_menu("New template", "For a session…");
 }
 
 fn review_job(root: &mut crate::gui::SplatRoot, seconds: u64) {
@@ -1421,7 +1438,8 @@ fn a_conflict_keeps_both_versions() {
 fn a_template_conflict_is_its_own() {
     let mut shell = Shell::new("template-conflict", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
-    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    new_template(&mut shell);
     shell.type_text("Journey");
     shell.press("ctrl-s");
     let file = shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
@@ -1467,7 +1485,8 @@ fn close_retries_the_note_and_the_template() {
     shell.block_campaign_drafts();
     new_session_on_page(&mut shell, TITLE);
     let note = session_file(&mut shell);
-    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    new_template(&mut shell);
     shell.type_text("Journey");
     shell.press("ctrl-s");
     let template = shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
@@ -1900,7 +1919,8 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.press("escape");
     shell.click("id:plan-scene-cancel");
     // Forward gives the keyboard back to the field and to the text that had it.
-    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    new_template(&mut shell);
     shell.type_text("Dung");
     shell.press("alt-left alt-right");
     shell.type_text("eon");
@@ -1943,14 +1963,65 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         found
     };
     assert_eq!(fields(&mut shell), [true, true]);
-    shell.click("New template");
-    shell.type_text("Secret order");
+    // A type that no note has yet: the DM says that the template is for World notes.
+    // The menu opens by its key, and Escape gives the keyboard back to the text.
+    shell.click("Template text");
+    shell.press("ctrl-n escape");
+    types_in_template(&mut shell);
+    shell.press("ctrl-n down enter");
+    shell.type_text("faction");
+    shell.expect_words("Will create Templates/Faction.md");
     shell.press("ctrl-s");
     assert_eq!(fields(&mut shell), [true, false]);
+    let file = shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text, "---\nsplat_type: faction\n---\n# {{title}}\n\n");
+    std::fs::write(file.with_file_name("Secret order.md"), "# {{title}}\n").unwrap();
+    shell.refresh_sessions();
+    // The list stands beside the text again.
+    shell.click("Close Lookup");
+    shell.click("id:template-row-Secret order");
+    assert_eq!(fields(&mut shell), [true, false]);
+    let world = shell
+        .text_bounds(|words| words == "For World notes")
+        .unwrap();
+    for name in ["Faction", "Secret order", "Standard session"] {
+        let row = shell.expect_unclipped(&*format!("id:template-row-{name}"));
+        let below = row.top() > world.bottom();
+        assert_eq!(below, name != "Standard session", "{name}");
+    }
+    shell.capture("templates-ways__groups__1200x800");
+    // It is no World note: World, the links and the checks do not have it.
+    shell.reload_index(None);
+    shell.update_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let mut items = index.items.iter();
+        assert!(items.all(|item| !item.entry.path.contains("Templates/")));
+        assert!(!crate::world::is_own_template(&index, "Faction"));
+    });
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));
     shell.click_through(&["World", "Session"]);
     assert!(!templates(&mut shell));
+    shell.press("ctrl-n");
+    shell.click("Session template");
+    shell.expect_unclipped(Query::menu("Standard session"));
+    assert!(!shell.shows_text("Faction"), "a template for World notes");
+    // A number is for a session, so the name of a World type does not count.
+    let secret = file.with_file_name("Secret order.md");
+    std::fs::write(&secret, "# {{number}}: {{title}}\n").unwrap();
+    shell.refresh_sessions();
+    shell.press("escape");
+    shell.choose_menu("Session template", "Secret order");
+    shell.click("Create session");
+    // The last template became one for World notes. The form keeps it for the DM who tries another.
+    std::fs::write(&secret, "# {{title}}\n").unwrap();
+    shell.refresh_sessions();
+    shell.press("ctrl-n");
+    shell.choose_menu("Session template", "Standard session");
+    shell.click("Session template");
+    shell.expect_unclipped(Query::menu("Secret order"));
+    shell.press("escape escape");
     // The key of the list says why it waits.
     shell.press("ctrl-n ctrl-\\");
     shell.expect_words("Finish editing the session details first.");
@@ -2004,7 +2075,8 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.resize(1920., 1080.);
     assert_eq!(note_words(&mut shell), note);
     shell.press("ctrl-k");
-    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    new_template(&mut shell);
     shell.type_text("Dun");
     shell.resize(960., 640.);
     shell.expect_bounds("All templates", "the narrow page");
@@ -2615,8 +2687,30 @@ fn session_delete_and_undo() {
         delete(&mut shell, id, "Delete session");
     }
     shell.expect_contains("No session notes yet");
+    shell.expect_contains("Splat reads them from Sessions.");
     shell.expect_no_target("Write what happened", "the evening of a deleted session");
     shell.capture("session-delete__03-empty-undo__1200x800");
+    // The page names the folder that Splat reads, and not a name that the DM did not save yet.
+    shell.expect_unclipped("Edit session folder");
+    shell.update_and_notify(|root| root.app.sessions.set_folder_text("Other"));
+    shell.expect_contains("Splat reads them from Sessions.");
+    shell.update_app(|app| app.sessions.discard_folder());
+    // Notes can stand in a folder that Splat cannot list.
+    let shut = ford.path.with_file_name("Shut");
+    std::fs::create_dir(&shut).unwrap();
+    let mode = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&shut, mode).unwrap();
+    };
+    mode(0o300);
+    shell.refresh_sessions();
+    mode(0o700);
+    shell.expect_contains("No session notes found");
+    shell.expect_contains("Give your user account permission to read it.");
+    shell.capture("session-delete__04-folder-not-read__1200x800");
+    std::fs::remove_dir(&shut).unwrap();
+    shell.refresh_sessions();
+    shell.expect_contains("No session notes yet");
     shell.click(undo_ford);
     assert_eq!(read(&ford.path), ford_bytes);
     let resumes = shell.read_app(|app| {
@@ -2688,6 +2782,8 @@ fn the_notes_of_a_vault_become_sessions() {
         let arc = folder.join("Arc 1 - The long road to the gates of Kaun");
         std::fs::create_dir_all(&arc).unwrap();
         std::fs::write(arc.join("Oaths.md"), "").unwrap();
+        let long = "Barges on the road to Kaun.md";
+        std::fs::write(folder.join(long), "").unwrap();
         shell.refresh_sessions();
         shell.show_page(Page::Sessions);
         shell.expect_words("2 notes in Sessions are not sessions yet");
@@ -2716,6 +2812,7 @@ fn the_notes_of_a_vault_become_sessions() {
         }
         let drawn = shell.drawn_words();
         assert!(drawn.iter().any(|(words, _)| words.ends_with("Oaths.md")));
+        assert!(drawn.iter().any(|(words, _)| words == long), "{drawn:?}");
         let texts = shell.texts();
         texts
             .iter()
@@ -2736,6 +2833,7 @@ fn the_notes_of_a_vault_become_sessions() {
     shell.click(USE);
     shell.settle();
     shell.expect_words("2 notes are now sessions.");
+    assert!(note_has_keyboard(&mut shell, false));
     shell.capture("vault-sessions__02-used__1200x800");
     let facts = shell.read_app(|app| {
         let notes = app.sessions.gv_notes().iter();
@@ -2868,15 +2966,12 @@ fn the_notes_of_a_vault_become_sessions() {
 fn templates_keep_their_words() {
     {
         let mut shell = Shell::sized("template-return", Seed::Campaign, 1920., 1080.);
-        shell.click_through(&[
-            "Session",
-            "id:session-actions-button",
-            "Templates",
-            "New template",
-        ]);
+        shell.click_through(&["Session", "id:session-actions-button", "Templates"]);
+        new_template(&mut shell);
         shell.type_text("Travel");
         shell.press("enter");
-        shell.click_through(&["id:template-row-Travel", "New template"]);
+        shell.click("id:template-row-Travel");
+        new_template(&mut shell);
         shell.type_text("Downtime");
         shell.press("enter");
         shell.type_in("Template text", "Market day.");
@@ -2901,7 +2996,7 @@ fn templates_keep_their_words() {
         expect_active_template(&mut shell, "Downtime");
         shell.press("delete");
         assert!(!path.exists() && path.with_file_name("Travel.md").exists());
-        shell.click("New template");
+        new_template(&mut shell);
         shell.press("escape");
         shell.expect_focus("New template");
     }
@@ -2909,9 +3004,12 @@ fn templates_keep_their_words() {
     shell.click_through(&["Session", "id:session-actions-button", "Templates"]);
     shell.capture("session-notes__29-templates-built-in__1200x800");
     shell.click("Customize");
+    types_in_template(&mut shell);
+    // The editor draws the line with the caret in pieces.
+    shell.press("ctrl-end");
     shell.expect_words("Session {{number}}: {{title}}");
     for name in ["Travel", "Downtime"] {
-        shell.click("New template");
+        new_template(&mut shell);
         shell.type_text(name);
         shell.press("enter");
     }
@@ -2983,10 +3081,13 @@ fn templates_keep_their_words() {
     shell.type_text("Mist.");
     std::fs::write(&path, "Another version.\n").unwrap();
     shell.press("ctrl-s");
-    // The form of a new template waits behind it, and changes nothing.
-    for (key, pressed) in [("end", "Travel"), ("end", "Downtime"), ("ctrl-n", "Travel")] {
+    for (key, pressed) in [("end", "Travel"), ("end", "Downtime"), ("form", "Travel")] {
         shell.click(&row("Downtime"));
-        shell.press(key);
+        match key {
+            // The form of a new template waits behind it.
+            "form" => new_template(&mut shell),
+            _ => shell.press(key),
+        }
         shell.click(&row(pressed));
         shell.press("shift-tab tab");
         let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
@@ -2997,6 +3098,23 @@ fn templates_keep_their_words() {
         shell.expect_contains("“Downtime” has words that are not saved.");
     }
     shell.click(crate::design::OVERWRITE_DRAFT);
+    // The press on another row finds the change, so Downtime comes back in place of the form. The
+    // ring is on it, and the form keeps its name.
+    shell.click_through(&[&row("Downtime"), "Template text"]);
+    shell.press("ctrl-end");
+    shell.type_then_press_unsettled("Hail.", "ctrl-n");
+    shell.press("enter");
+    shell.update_app(|app| app.sessions.gv_set_new_template_name("Siege"));
+    std::fs::write(&path, "A third version.\n").unwrap();
+    shell.click(&row("Travel"));
+    shell.press("shift-tab tab");
+    let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
+    let open = shell.expect_bounds(&row("Downtime"), "the open template");
+    assert!(open.contains(&ring.center()), "{ring:?} on {open:?}");
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    let name = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
+    assert_eq!(name.as_deref(), Some("Siege"));
+    shell.click("Cancel");
     // A file that goes away leaves the typed words on screen, with the choices.
     shell.click_through(&[&row("Downtime"), "Template text"]);
     shell.press("ctrl-end");
@@ -3022,12 +3140,23 @@ fn templates_keep_their_words() {
     shell.expect_note_end("## In the market\n\nLight the lamps.", "the first prompt");
 }
 
+/// The text of the open template has the keyboard.
+fn types_in_template(shell: &mut Shell) {
+    shell.type_text("Fog.");
+    assert!(shell.read_app(|app| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().contains("Fog.")
+    }));
+    shell.press("ctrl-z");
+}
+
 fn expect_active_template(shell: &mut Shell, name: &str) {
+    // Each template here is for sessions, so the list has one heading above them.
     let active = shell.read(|root| {
         let items = &root.app.sessions.templates;
         let keys = &root.pages.sessions.template_keys;
-        let row = keys.active(items.len()).unwrap();
-        items[row].name.clone()
+        let row = keys.active(items.len() + 1).unwrap();
+        items[row - 1].name.clone()
     });
     assert_eq!(active, name);
     let row = shell.expect_unclipped(&format!("id:template-row-{name}"));
@@ -3676,7 +3805,7 @@ fn a_recorder_that_stops_says_why() {
     assert_eq!(note_words(&mut shell), note);
     // Nor the half-typed name of a new template.
     shell.click_through(&["Stop recording", "id:session-actions-button", "Templates"]);
-    shell.click("New template");
+    new_template(&mut shell);
     shell.type_text("Journey");
     shell.press("ctrl-alt-3");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
@@ -4827,7 +4956,14 @@ fn resume_play_respects_the_fight_and_the_recording() {
     assert_ne!(copy, run);
     // It keeps it too when the DM takes its end back, and the way back to its play stays.
     for undo in [true, false] {
+        shell.press("ctrl-j");
+        assert!(shell.notes_open());
         shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+        assert!(
+            shell.notes_open(),
+            "the panel stays, with the offer to resume"
+        );
+        shell.press("ctrl-j");
         if undo {
             shell.click("Undo: end fight");
             let destination = shell.read_app(|app| app.sessions.run_destination());
@@ -4967,7 +5103,18 @@ fn many_notes_of_a_vault_become_sessions() {
     });
     idle(&mut shell);
     assert_eq!(sessions(&mut shell), 201);
+    assert!(note_has_keyboard(&mut shell, false));
     shell.click("Undo use as sessions");
+    idle(&mut shell);
+    assert_eq!(sessions(&mut shell), 0);
+    // The DM goes to Lookup while Splat writes, and stays there.
+    shell.update_unsettled(|root, _, _| root.app.sessions.use_old_notes());
+    shell.press("ctrl-k");
+    idle(&mut shell);
+    shell.settle();
+    shell.type_text("wheel");
+    assert_eq!(shell.lookup_query(), "wheel");
+    shell.click_through(&["Close Lookup", "Undo use as sessions"]);
     idle(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
     assert!((1..=200).all(|n| std::fs::read_to_string(file(n)).unwrap() == words(n)));

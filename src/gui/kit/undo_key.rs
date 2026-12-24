@@ -139,6 +139,8 @@ impl Site {
                 (
                     "World",
                     app.page == World && files.shows_act(owner, world(), true)
+                        || app.page == Sessions
+                            && files.shows_act(owner, root.pages.sessions.made_note, false)
                         || app.page == Library
                             && files.shows_act(owner, app.library.open_id(), false)
                         || lookup().is_some() && files.shows_act(owner, lookup(), false),

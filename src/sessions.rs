@@ -389,17 +389,39 @@ pub struct Template {
 pub struct TemplateText {
     pub source: String,
     pub preview: String,
+    /// Whether the words say that it is for World notes. `None`: they do not say.
+    of_world: Option<bool>,
+}
+
+impl Template {
+    /// For whom the template is: the World notes of a type, or a session. Its type says so, then
+    /// the number that only a session has, then its name: `type_name` when that is a World type.
+    pub fn of_world(&self, type_name: bool) -> bool {
+        let says = self.body.as_ref().ok().and_then(|text| text.of_world);
+        says.unwrap_or(type_name)
+    }
 }
 
 impl TemplateText {
     fn new(source: String) -> Self {
+        use crate::world::properties::Properties;
         let body = body_of(&source);
         let found = headings(body);
         let start = after_title(&found, |text| text.contains("{{title}}"));
         let sections = found.iter().filter(|heading| heading.lines.start >= start);
         let names: Vec<_> = sections.map(|heading| heading.words.as_str()).collect();
         let preview = names.join(" · ");
-        Self { source, preview }
+        let front = split_note(&source).map(|(front, _)| front);
+        let typed = matches!(Properties::read(front), Properties::Read(own) if own.contains_key("splat_type"));
+        let of_world = match typed {
+            true => Some(true),
+            false => source.contains("{{number}}").then_some(false),
+        };
+        Self {
+            source,
+            preview,
+            of_world,
+        }
     }
 }
 
@@ -2012,6 +2034,19 @@ mod tests {
             [None; 4],
             "an unreadable note stops the search"
         );
+        let archive = dir.path().join("Archive");
+        fs::remove_file(archive.join("Session 2.md")).unwrap();
+        let mode = |mode| {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+            fs::set_permissions(&archive, mode).unwrap();
+        };
+        mode(0o300);
+        assert_eq!(
+            read(&book),
+            [None; 4],
+            "and a folder that Splat cannot list"
+        );
+        mode(0o700);
     }
 
     #[test]

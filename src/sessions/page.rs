@@ -67,7 +67,7 @@ mod recordings;
 mod rewards;
 #[path = "threads.rs"]
 pub mod threads;
-pub use files::{DraftAct, FolderAct, SessionRemoval};
+pub use files::{DraftAct, FolderAct, NewTemplate, SessionRemoval};
 pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
@@ -243,7 +243,7 @@ pub struct Sessions {
     pub template: Option<String>,
     template_draft: Option<Draft>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
-    pub new_template: Option<String>,
+    pub new_template: Option<NewTemplate>,
     pub templates_list_only: bool,
 
     /// The first note of each day.
@@ -1306,6 +1306,20 @@ mod tests {
         let (mut sessions, _) = opened(&campaign);
         sessions.ended = over;
         assert_eq!(sessions.on_screen().session(), Some(next));
+        // The numbers started again: an old session with the highest one is not to come.
+        let old = NewNote {
+            number: number + 40,
+            title: "Old",
+            date: "2025-10-01",
+            campaign: "Test",
+            template: "",
+        };
+        let old = create_note(&folder, &old).unwrap();
+        sessions.refresh();
+        assert_eq!(sessions.notes[0].id, old.id);
+        assert_eq!(sessions.on_screen().session(), Some(today));
+        fs::remove_file(old.path).unwrap();
+        sessions.refresh();
         assert_eq!(sessions.stage(today, &book), Some(Played));
         assert!(!sessions.is_to_come(Some(today), &book));
         sessions.select(Some(newest));
@@ -1930,7 +1944,7 @@ mod tests {
         let (_dirs, [a, _]) = two_campaigns();
         let (mut sessions, _) = opened(&a);
         sessions.select_template("Mine");
-        sessions.gv_new_template();
+        sessions.gv_new_template(false);
         sessions.gv_set_new_template_name("New template");
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "New session");

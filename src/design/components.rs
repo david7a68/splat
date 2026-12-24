@@ -194,6 +194,7 @@ thread_local! {
         const { std::cell::Cell::new((ResultOrder(0), false)) };
     /// The place just before the last letter of the DM, while they did nothing else after it.
     static TYPING: std::cell::Cell<Option<ResultOrder>> = const { std::cell::Cell::new(None) };
+    static INPUT: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
 }
 
 /// Each act says whether Ctrl+Z can take it back. A field ends its own edits only for an act that
@@ -234,6 +235,12 @@ impl ResultOrder {
     /// The DM pressed a key, pressed the pointer or scrolled.
     pub fn input() {
         TYPING.set(None);
+        INPUT.set(Self::issue());
+    }
+
+    /// Whether the DM pressed or scrolled after this act, other than for Undo and Redo.
+    pub fn input_since(self) -> bool {
+        INPUT.get() > self
     }
 
     /// Where the keys meet this act. The DM made it, or Splat made it by itself while they typed:

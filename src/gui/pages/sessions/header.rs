@@ -153,13 +153,18 @@ pub(super) fn render(
             .then(|| crate::design::count(count, "template", "templates"));
         let mut header = kit::Header::new("Templates").count(count);
         if !root.app.sessions.gv_new_template_open() {
-            header = header.main(
-                kit::Button::secondary("template-new", "New template")
-                    .opens_form()
-                    .icon(icons::ADD)
-                    .blocked(no_folder)
-                    .on_click(kit::clicked(cx, super::new_item)),
-            );
+            let button = kit::Button::secondary("template-new", "New template")
+                .icon(icons::ADD)
+                .blocked(no_folder);
+            let kinds = [("For a session…", false), ("For World notes…", true)];
+            let kinds = kinds.map(|(words, of_world)| {
+                kit::MenuItem::new(words).on_click(kit::clicked(cx, move |root| {
+                    root.app.sessions.gv_new_template(of_world);
+                    root.pages.sessions.focus_template = true;
+                }))
+            });
+            let menu = kit::MenuButton::new("template-new-menu", button);
+            header = header.main(kinds.into_iter().fold(menu, kit::MenuButton::item));
         }
         // A recording goes on here. Its words wrap, so they have a line of their own.
         return kit::v_flex()

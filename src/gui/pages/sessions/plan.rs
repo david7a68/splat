@@ -614,6 +614,7 @@ impl Line {
                 .children(self.details.map(|details| under(details).pt(S)))
                 .child(kit::target(kit::scroll::row_rule().mt(XS), "Plan row rule"))
         };
+        let row = kit::menu::row_shortcuts(row, id(format!("plan-menu-{key}")));
         match place {
             Some(place) => place.ordered(row.into_any_element(), &key, cx),
             None => row.into_any_element(),

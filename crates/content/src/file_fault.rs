@@ -156,7 +156,7 @@ impl FileFault {
                  UTF-8 text, or restore it from a backup.",
                 false,
             ),
-            Kind::ReadDenied => ("Give your user account permission to read the file.", false),
+            Kind::ReadDenied => ("Give your user account permission to read it.", false),
             Kind::WriteDenied => (
                 "Give your user account permission to change the file and its folder.",
                 false,

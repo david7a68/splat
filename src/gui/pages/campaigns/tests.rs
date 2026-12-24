@@ -58,18 +58,18 @@ fn link_and_folder() {
     shell.capture("campaign-link__02-rename__1200x800");
     shell.press("escape");
     assert_eq!(shell.campaign().name, active.name);
-    let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
+    let saved = shell.read_app(|app| app.sessions.typed_folder().to_owned());
     shell.block_campaign_drafts();
     shell.type_in("id:session_folder", " more");
     assert!(shell.read(|root| root.app.blocked_switch().is_some()));
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         format!("{saved} more")
     );
     shell.click("Discard");
     assert!(shell.read(|root| root.app.blocked_switch().is_none()));
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         saved
     );
     shell.type_in("id:session_folder", " more");
@@ -81,7 +81,7 @@ fn link_and_folder() {
     shell.press("ctrl-s");
     shell.expect_no_target("id:session-folder-discard", "Ctrl+S saved the folder");
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         format!("{saved} more")
     );
     let moved = active.path.with_file_name(format!("{} moved", active.name));
@@ -620,7 +620,7 @@ fn rules_and_runs_discard_and_undo() {
     let campaign = shell.campaign();
     assert_eq!(
         crate::sessions::folder_setting(&campaign).unwrap(),
-        shell.read(|root| root.app.sessions.folder_text().to_owned())
+        shell.read(|root| root.app.sessions.typed_folder().to_owned())
     );
     assert_eq!(rules(&mut shell), changed);
     shell.click("Rules and runs");
@@ -1063,22 +1063,22 @@ fn data_integrity() {
     assert_eq!(why(&mut shell), 1, "the key says the same");
     shell.click("Edit session folder");
     shell.expect_unclipped("Session folder");
-    let before = shell.read_app(|app| app.sessions.folder_text().to_owned());
+    let before = shell.read_app(|app| app.sessions.typed_folder().to_owned());
     shell.type_text(" x");
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         format!("{before} x")
     );
     crate::hermetic::closed::next_folder(campaign.path.join("Moved sessions"));
     shell.click("Browse for session folder");
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         "Moved sessions"
     );
     shell.expect_unclipped("Save session folder");
     shell.click("id:session-folder-discard");
     assert_eq!(
-        shell.read_app(|app| app.sessions.folder_text().to_owned()),
+        shell.read_app(|app| app.sessions.typed_folder().to_owned()),
         before
     );
 }

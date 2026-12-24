@@ -2,7 +2,7 @@
 //! template in an editor.
 use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::Sessions;
+use crate::sessions::page::{NewTemplate, Sessions};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
@@ -16,7 +16,7 @@ pub(super) fn render(
     let narrow = width < super::TWO_COLUMNS_FROM;
     let template = root.app.sessions.open_template();
     if narrow && root.app.sessions.templates_list_only {
-        return list(root, cx);
+        return list(root, window, cx);
     }
     let editor = editor(root, template, window, cx);
     if narrow {
@@ -32,7 +32,7 @@ pub(super) fn render(
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
-    let list = list(root, cx);
+    let list = list(root, window, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
     let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
     kit::ListDetail::new("template-columns", size, list)
@@ -48,35 +48,50 @@ fn delete_word(name: &str) -> &'static str {
     }
 }
 
-fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
     let chosen = sessions.template.clone();
     let chosen = chosen.filter(|_| !sessions.gv_new_template_open());
-    let rows: Rc<[(String, &str)]> = (sessions.templates.iter())
-        .map(|template| {
+    let (world, own): (Vec<_>, Vec<_>) =
+        (sessions.templates.iter()).partition(|template| of_world(root, template));
+    let groups = [("For sessions", own), ("For World notes", world)];
+    let mut names = Vec::new();
+    let mut lines = Vec::new();
+    for (title, templates) in groups.iter().filter(|(_, group)| !group.is_empty()) {
+        names.push(None);
+        lines.push(Err(kit::group_heading(title, 0, lines.is_empty())));
+        for template in templates {
             let kind = match (&template.body, &template.path) {
                 (Err(_), _) => "Cannot read",
                 (_, Some(_)) => "Campaign",
                 (_, None) => "Built-in",
             };
-            (template.name.clone(), kind)
-        })
-        .collect();
-    let names = rows.iter().map(|(name, _)| Some(name.clone().into()));
-    let index = Rc::new(kit::RowIndex::new(names));
-    let (shown, kinds) = (Rc::clone(&rows), Rc::clone(&rows));
+            names.push(Some(template.name.clone()));
+            let (name, open) = (&template.name, chosen.as_ref() == Some(&template.name));
+            let row_id = id(format!("template-row-{name}"));
+            lines.push(Ok(kit::two_line_row(row_id, name.clone(), kind, open)));
+        }
+    }
+    let own = sessions
+        .templates
+        .iter()
+        .filter(|t| t.path.is_some() && t.body.is_ok());
+    let own: Vec<String> = own.map(|template| template.name.clone()).collect();
+    let ids = names.iter().map(|name| Some(name.clone()?.into()));
+    let index = Rc::new(kit::RowIndex::new(ids));
     let keys = kit::Keys::new(
-        rows.len(),
-        rows.len(),
+        names.len(),
+        names.len(),
         |root: &mut SplatRoot| &mut root.pages.sessions.template_keys,
         move |_| Rc::clone(&index),
         move |root: &mut SplatRoot, row, _, cx| {
             cx.notify();
-            let name = shown.get(row).map(|(name, _)| name);
+            let name = names.get(row).and_then(Option::as_ref);
             name.is_some_and(|name| root.app.sessions.gv_choose_template(name))
         },
     )
-    .start_at(chosen.clone())
+    // While the form of a new one shows, the ring waits on the open template.
+    .start_at(sessions.template.clone())
     .commands(|root, name| {
         let name = name.to_owned();
         let (word, seen) = (delete_word(&name), root.app.sessions.template_print(&name));
@@ -87,29 +102,14 @@ fn list(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         let action = kit::RowAction::Delete;
         vec![kit::RowCommand::keyed(action, word, delete)]
     })
-    .menus_on(move |name| {
-        let own = |(row, kind): &(String, &str)| *row == name && *kind == "Campaign";
-        kinds.iter().any(own)
+    .menus_on(move |name| own.iter().any(|own| own == name));
+    let lines = lines.into_iter().enumerate().map(|(at, line)| match line {
+        Ok(row) => row.bind(&keys, at, cx.weak_entity()).into_any_element(),
+        Err(heading) => heading.into_any_element(),
     });
-    let row_keys = keys.clone();
-    let draw = move |_: &mut SplatRoot,
-                     range: std::ops::Range<usize>,
-                     _: &mut Window,
-                     cx: &mut Context<SplatRoot>| {
-        let row = |at: usize| {
-            let (name, kind) = rows.get(at)?;
-            let open = chosen.as_ref() == Some(name);
-            let row = kit::two_line_row(
-                id(format!("template-row-{name}")),
-                name.clone(),
-                *kind,
-                open,
-            );
-            Some(row.bind(&row_keys, at, cx.weak_entity()))
-        };
-        range.filter_map(row).collect::<Vec<_>>()
-    };
-    let list = keys.fill("template-list", "Templates", root, cx.processor(draw), cx);
+    let lines = lines.collect();
+    let list = keys.column("template-list", "Templates", root, lines, window, cx);
+    let list = kit::scroll_column("template-list-scroll", list);
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
@@ -138,13 +138,14 @@ fn editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
+    let new_form = root.app.sessions.new_template_form().cloned();
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
-    let pane = if let Some(name) = new_form {
+    let pane = if let Some(form) = new_form {
         let owns_save = super::form::owns_save(root);
-        kit::Pane::form("template").child(new_template(name, focus, owns_save, cx))
+        kit::Pane::form("template").child(new_template(form, focus, owns_save, cx))
     } else if let Some(name) = template {
         let listed = root.app.sessions.listed_template(&name).cloned();
+        let world = (listed.as_ref()).is_some_and(|template| of_world(root, template));
         let own = listed
             .as_ref()
             .is_some_and(|template| template.path.is_some());
@@ -156,14 +157,15 @@ fn editor(
             root.app.sessions.editor_draft(true).is_some(),
             listed.map(|template| template.body),
         ) {
-            (true, _) => template_editor(root, line, name.clone(), focus, window, cx),
+            (true, _) => template_editor(root, line, (name, world), focus, window, cx),
             (false, Some(Ok(body))) if !own => {
                 let muted = colors().document.read_only;
                 let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", muted);
                 let customize = kit::Button::secondary("template-customize", "Customize")
                     .name("Customize this template")
                     .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.gv_customize_template()
+                        root.app.sessions.gv_customize_template();
+                        root.pages.sessions.focus_template = true;
                     }));
                 let line = line.max_w(theme::READER_MEASURE);
                 let line = line.child(kit::status(&read_only)).child(customize);
@@ -178,10 +180,10 @@ fn editor(
                 (line, read_fault(why, cx).into_any_element())
             }
         };
-        let help = if of_world(root, &name) {
+        let help = if world {
             "Each new World note of this type starts from this template."
         } else {
-            "A new session starts from one of these. Name a template NPC or Location to use it for new notes of that type."
+            "A new session starts from one of these."
         };
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
@@ -191,11 +193,13 @@ fn editor(
     pane.into_any_element()
 }
 
-/// The template is for a type of World note: one of Splat's, or one that the notes here use.
-fn of_world(root: &SplatRoot, name: &str) -> bool {
+/// The template is for World notes and not for sessions. The name of a type is one of Splat's, or
+/// one that the notes here use.
+pub(super) fn of_world(root: &SplatRoot, template: &crate::sessions::Template) -> bool {
     let index = root.app.lookup.index();
+    let name = &template.name;
     let own = index.is_some_and(|index| crate::world::is_own_template(&index, name));
-    own || crate::sessions::world_template(name)
+    template.of_world(own || crate::sessions::world_template(name))
 }
 
 /// The fields that Splat fills in a new note, put in at the caret.
@@ -242,7 +246,7 @@ fn insert_field(
 fn template_editor(
     root: &mut SplatRoot,
     line: gpui::Div,
-    name: String,
+    (name, world): (String, bool),
     focus: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -276,7 +280,7 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
-    let fields = insert_field(of_world(root, &name), &path, &handle, cx);
+    let fields = insert_field(world, &path, &handle, cx);
     let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
         cx,
         move |root| {
@@ -326,16 +330,24 @@ pub(super) fn create_template(root: &mut SplatRoot) {
 }
 
 fn new_template(
-    name: String,
+    form: NewTemplate,
     focus: bool,
     owns_save: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let stem = crate::sessions::file_safe(&name);
-    let destination = if stem.is_empty() {
-        Err("Type a name first.".to_owned())
-    } else {
-        Ok(format!("{}/{stem}.md", crate::sessions::TEMPLATES))
+    let file = form.file();
+    let destination = file.map(|(name, _)| format!("{}/{name}.md", crate::sessions::TEMPLATES));
+    let (title, label, help) = match form.of_world {
+        true => (
+            "New template for World notes",
+            "Type of note",
+            "Each new World note of this type starts from the template.",
+        ),
+        false => (
+            "New template for sessions",
+            "Template name",
+            "Starts with the title line only.",
+        ),
     };
     let create = kit::Button::primary("template-create", "Create template")
         .key_when("Ctrl+S", owns_save)
@@ -345,8 +357,8 @@ fn new_template(
             root.app.sessions.new_template = None
         }));
     let actions = kit::button::create_actions(cancel, create, destination);
-    let field = kit::TextField::new("template-name", name)
-        .name("Template name")
+    let field = kit::TextField::new("template-name", form.name)
+        .name(label)
         .focus(focus)
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.sessions.gv_set_new_template_name(words);
@@ -356,13 +368,8 @@ fn new_template(
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()
-        .child(kit::heading(Type::Heading, "New template", true))
-        .child(kit::field(
-            "Template name",
-            Some("Starts with the title line only.".into()),
-            None,
-            field,
-        ))
+        .child(kit::heading(Type::Heading, title, true))
+        .child(kit::field(label, Some(help.into()), None, field))
         .child(actions)
         .into_any_element()
 }

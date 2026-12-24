@@ -2871,7 +2871,10 @@ fn a_note_is_found_by_its_role_and_not_its_folder() {
         ("Sessions/Beside.md", "World\n"),
         ("Sessions/Session 1.md", session),
         ("Sessions/Timeline.md", "---\ntimeline_version: 3\n---\n"),
-        ("Sessions/Templates/Lazy.md", "Template\n"),
+        (
+            "Sessions/Templates/Lazy.md",
+            "---\nsplat_type: faction\n---\n# {{title}}\n",
+        ),
         ("Sessions/Recordings/a/a.transcript.md", "raw\n"),
         ("Sessions/Recordings/a/a.marked.md", marked),
         ("Sessions/Recordings/a/a.review.md", "no\n"),

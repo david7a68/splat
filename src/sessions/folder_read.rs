@@ -383,7 +383,7 @@ impl SessionFolder {
     }
 
     pub(super) fn prior_xp(&self, id: Uuid, book: &crate::timeline::Book) -> Option<bool> {
-        if (self.files.values()).any(|file| !file.found.text || file.found.broken) {
+        if self.any_unread {
             return None;
         }
         let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();

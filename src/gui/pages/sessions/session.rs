@@ -113,23 +113,23 @@ pub(super) fn render(
             }))
             .into_any_element()
     };
+    // What the fields in the header say takes the place of `Last time`. The line has its room also
+    // without the two, so nothing moves.
+    let details = root.app.sessions.details_line(&root.app.timeline);
+    let last = last.filter(|_| details.is_none());
     let carry = last.as_ref().and_then(|last| last.carry.as_ref());
     let carry = matches!(carry, Some(Ok(_)));
     // `Last time` shares the line of Events while its words fit after the buttons there.
     let before = L * if aside { 12. } else { 23. };
     let shares = available - before >= theme::PANEL_MIN_WIDTH;
     let room = if shares { available - before } else { edge };
-    // What the fields in the header say stands over `Last time`. The line has its room also without
-    // the two, so nothing moves.
-    let details = root.app.sessions.details_line(&root.app.timeline);
     let details = details.map(|line| {
         let ink = match line {
             Ok(_) => colors().muted,
             Err(_) => colors().result.warning,
         };
         let words = line.unwrap_or_else(str::to_owned);
-        let words = kit::text::one_line(Type::Small, ink, words);
-        kit::h_flex().absolute().inset_0().child(words)
+        kit::text::one_line(Type::Small, ink, words)
     });
     // The panel beside the draft can show that session, with its name.
     let compares = shown && panel == Panel::Compare;
@@ -137,8 +137,7 @@ pub(super) fn render(
         let named = !(compares && comparison::showing(root, last.id));
         last_time(root, last, (room, named), cx)
     });
-    let last = last.map(|line| line.when(details.is_some(), |line| line.invisible()));
-    let line = kit::h_flex().relative().min_h(Density::Read.control());
+    let line = kit::h_flex().min_h(Density::Read.control());
     let line = line.flex_1().min_w_0().children(last).children(details);
     let mut line = Some(line);
     let recordings = recordings_button(root, cx);

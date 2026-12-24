@@ -839,7 +839,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
     shell.click_through(&["id:session-actions-button", "Templates"]);
-    shell.press("ctrl-n");
+    shell.press("ctrl-n enter");
     assert!(shell.read_app(|app| app.sessions.gv_new_template_open()));
     shell.press("escape");
     assert!(templates(&mut shell), "the first Escape closes the form");
@@ -1592,7 +1592,8 @@ fn each_campaign_keeps_its_own_drafts() {
         "Templates",
     ]);
     assert!(!locked(&mut shell));
-    shell.type_in("New template", "Winter");
+    super::pages::sessions::tests::new_template(&mut shell);
+    shell.type_text("Winter");
     assert!(!locked(&mut shell), "a short name holds nothing");
 
     shell.click_through(&["Party", "id:party-empty-add"]);
@@ -1695,7 +1696,8 @@ fn text_that_saves_itself_lets_the_campaign_go() {
             }
             "template" => {
                 new_session_on_page(&mut shell, "Camp");
-                shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+                shell.click_through(&["id:session-actions-button", "Templates"]);
+                super::pages::sessions::tests::new_template(&mut shell);
                 shell.type_text("Journey");
                 shell.press("ctrl-s");
                 shell.type_in("Template text", WORDS);

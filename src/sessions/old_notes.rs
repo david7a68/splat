@@ -283,7 +283,7 @@ impl Sessions {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
             let wrote = swap(&step.files);
-            return self.wrote_old(step, wrote);
+            return self.wrote_old(step, wrote, true);
         }
         if step.press.is_none() {
             self.acts.wait(step.id);
@@ -310,22 +310,38 @@ impl Sessions {
             let (id, press) = (step.id, step.press.is_some());
             let all = wrote.is_ok() && step.press.as_ref().is_none_or(String::is_empty);
             self.old_write = OldWrite::Ended(all);
-            let answer = self.wrote_old(step, wrote);
+            // The DM can be in another place by now, and types there.
+            let answer = self.wrote_old(step, wrote, !id.input_since());
             if !press {
                 self.acts.answered(id, answer.err());
             }
         }
     }
 
-    fn wrote_old(&mut self, step: Step, wrote: Result<(), String>) -> Result<(), String> {
+    /// `waits`: the DM did nothing since the press.
+    fn wrote_old(
+        &mut self,
+        step: Step,
+        wrote: Result<(), String>,
+        waits: bool,
+    ) -> Result<(), String> {
         // It keeps a draft with unsaved words, also when its session is gone.
         self.read_folder();
         let gone = match self.selected {
             Some(id) => self.gv_note_of(id).is_none(),
             None => true,
         };
-        if gone && self.draft.is_none() && self.form.is_none() {
+        let opens = gone && self.draft.is_none() && self.form.is_none();
+        if opens {
             self.select(self.opens_with());
+        }
+        // The button of the press goes away, so the note that opens takes the keyboard.
+        if let Some(draft) = self
+            .draft
+            .as_ref()
+            .filter(|_| opens && waits && step.press.is_some())
+        {
+            self.focus_notes = Some(super::note::NoteLine::Created(draft.body.revision()));
         }
         let Some(mut why) = step.press.clone() else {
             return wrote;
