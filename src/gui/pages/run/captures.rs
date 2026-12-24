@@ -1,4 +1,5 @@
 //! Rolls and references in a fight, the page's layouts at each size, and its scale.
+use super::measure;
 use super::tests::*;
 use super::tests_open::{open_saved, start};
 use crate::Page;
@@ -9,8 +10,9 @@ use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
 use crate::gui::kit::{self, probe};
+use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
-use gpui::{point, px};
+use gpui::{Modifiers, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
 use splat_campaign::file_batch::outside;
@@ -531,7 +533,11 @@ fn a_long_roster_builds_only_the_rows_in_view() {
 
     // An open Log builds the lines in view, and the newest is first.
     on_run(&mut shell, |run| {
-        let lines = (0..500).map(|at| format!("Line {at} of the Log"));
+        let line = |at| match at % 5 {
+            0 => format!("Round {}: Turn {at}’s turn.", 2 + at / 100),
+            _ => format!("Line {at} of the Log"),
+        };
+        let lines = (0..500).map(line);
         run.fixture_state().log.extend(lines);
         run.page.show(Panel::Log);
     });
@@ -823,7 +829,7 @@ fn fight_layouts() {
             run.row_click(index_in(run, OTHER), None);
         });
         enter_is_on(shell, "Roll damage");
-        let beside = roster(shell).size;
+        let lookup = roster(shell).size;
         shell.click("Stop");
         shell.press("ctrl-shift-d");
         shell.expect_unclipped("Roll dice");
@@ -928,7 +934,6 @@ fn fight_layouts() {
             play(shell, Command::Damage(row, amount));
         }
         select(shell, "Cinder Wolf 4");
-        shell.expect_contains("Sync on · Not connected");
         let still = shell.expect_unclipped("id:run-undo");
         assert_eq!(still, undo, "no notice and no step moves Undo");
         // The chosen row keeps its face beside its menu, and no mark stands without its word.
@@ -946,9 +951,45 @@ fn fight_layouts() {
             !words.is_empty() && !alone,
             "a mark without its word: {words:?}"
         );
+        // Two rows of header: the turn and who is next, then Undo and the fight's menu.
         let next = shell
             .text_bounds(|words| words.starts_with("Next: "))
             .unwrap();
+        let title = shell.target_starting("Turn heading: ");
+        let title = shell.expect_unclipped(&*title);
+        let menu = shell.expect_unclipped("Fight menu");
+        assert!(
+            still.bottom() - title.top() <= px(92.0) && menu.center().y == still.center().y,
+            "{title:?} {still:?} {menu:?}"
+        );
+        let beside = next.left() >= title.right();
+        if beside {
+            let words = [&title, &next].map(|at| at.center());
+            shell.update(|root, window, _| {
+                let run = root.app.encounters.run().unwrap();
+                let turn = format!("{}’s turn", run.rows()[run.current().unwrap()].shown_name());
+                let wide =
+                    |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
+                let (scale, small) = (theme::RUN_REGULAR, theme::RUN_COMPACT.name);
+                let sizes = [scale.hp, scale.name].into_iter();
+                let mut sizes = sizes.filter(|size| {
+                    (wide(Type::Title, *size, &turn) - title.size.width).abs() <= px(1.0)
+                });
+                let size = sizes.next().expect("the turn has one of its two sizes");
+                let line = run.next_words().unwrap();
+                assert!(
+                    next.size.width >= wide(Type::Name, small, &line) - px(1.0),
+                    "who is next keeps its size: {next:?}"
+                );
+                let base = |ty: Type, size: f32| measure::baseline_at(window, ty, px(size));
+                let turn = words[0].y + base(Type::Title, size);
+                let next = words[1].y + base(Type::Name, small);
+                assert!(
+                    (turn - next).abs() <= px(1.0),
+                    "one baseline: {turn:?} {next:?}"
+                );
+            });
+        }
         let due = shell.text_bounds(|words| words.ends_with("DC 10"));
         assert!(
             due.is_some_and(|at| list.contains(&at.center())),
@@ -962,6 +1003,9 @@ fn fight_layouts() {
         let row = index(shell, OTHER);
         let menu = shell.read_run(|run| format!("id:run-row-more-{}", run.rows()[row].key));
         let link = shell.target_starting("Apply 3 damage to");
+        // It is in the last row.
+        let end = ScrollDelta::Pixels(point(px(0.0), px(-900.0)));
+        shell.scroll(list.center(), end, Modifiers::default());
         let link = shell.expect_unclipped(&*link);
         shell.hint_at(link.center(), "");
         let menu = shell.expect_unclipped(&*menu);
@@ -1008,6 +1052,10 @@ fn fight_layouts() {
         on_run(shell, Run::undo);
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
+        shell.expect_contains("Not connected");
+        shell.click("Fight menu");
+        whole(shell, &["Stop sync", "Connect D&D Beyond"]);
+        shell.capture_step("fight-phases__18-fight-menu");
         shell.click("End fight…");
         whole(shell, &["Outcome", "Back to fight"]);
         shell.capture_step("fight-phases__07-outcome");
@@ -1023,7 +1071,7 @@ fn fight_layouts() {
             ],
         );
         shell.capture_step("fight-phases__08-ended");
-        (panel, beside, log, next.size.height)
+        (panel, lookup, log, beside)
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -1039,8 +1087,8 @@ fn fight_layouts() {
         "a wide window adds the Log"
     );
     assert!(
-        views.desktop.3 > views.compact.3,
-        "a wide roster has larger words"
+        views.compact.3 && views.desktop.3 && views.full_4k.3,
+        "who is next stands beside the turn"
     );
 }
 

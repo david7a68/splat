@@ -674,6 +674,12 @@ impl Button {
         button
     }
 
+    /// The icon stands for the words, which stay the name.
+    pub fn glyph(mut self, icon: &'static str) -> Self {
+        (self.label, self.icon, self.glyph) = (icon.into(), None, true);
+        self
+    }
+
     /// The list has the keyboard.
     pub(super) fn listed(mut self) -> Self {
         self.listed = true;

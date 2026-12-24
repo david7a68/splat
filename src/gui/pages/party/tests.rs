@@ -2123,7 +2123,12 @@ fn the_fight_holds_the_values_until_it_ends() {
     assert_eq!(shell.page(), Page::Run);
     shell.expect_unclipped("Current HP");
     let run = shell.read_app(|app| app.encounters.run().unwrap().id());
-    shell.click_through(&["End fight…", "id:run-end-confirm", "Close fight"]);
+    shell.click_through(&[
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "Close fight",
+    ]);
     shell.update_app(|app| {
         let session = app.sessions.current().expect("the session being played");
         app.timeline.move_run_to_session(run, session, "tonight");

@@ -4090,7 +4090,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
     assert_ne!(copy, run);
     // It keeps it too when the DM takes its end back, and the way back to its play stays.
     for undo in [true, false] {
-        shell.click_through(&["End fight…", "id:run-end-confirm"]);
+        shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
         if undo {
             shell.click("Undo: end fight");
             let destination = shell.read_app(|app| app.sessions.run_destination());

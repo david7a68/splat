@@ -1134,7 +1134,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.click("Save and return to fight");
     assert_eq!(shell.page(), crate::Page::Run);
     assert!(!shell.encounter_dirty());
-    shell.click("View encounters");
+    shell.click_through(&["Fight menu", "View encounters"]);
     assert_eq!(shell.page(), Page::Encounters);
     assert!(!shell.encounter_editor_open(),);
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
@@ -4308,7 +4308,7 @@ fn list_formats_group() {
         shell.expect_contains("HP lots");
         list_capture(shell, size, "08-group-in-arrivals");
         shell.press("escape");
-        shell.click("View encounters");
+        shell.click_through(&["Fight menu", "View encounters"]);
         ready(shell);
         open_group(shell, "Bridge guards.md");
         shell.expect_contains("HP lots");

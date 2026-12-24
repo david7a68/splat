@@ -21,6 +21,8 @@ pub enum Command {
     Health(usize, Option<i64>, Option<i64>),
     TempHp(usize, i64),
     Damage(usize, i64),
+    /// Damage of an attack or a save that the Log names.
+    Hit(usize, i64, String),
     Heal(usize, i64),
     Initiative(usize, Option<i64>),
     RollInitiative(usize),
@@ -68,6 +70,7 @@ impl Command {
             | C::Health(row, ..)
             | C::TempHp(row, ..)
             | C::Damage(row, ..)
+            | C::Hit(row, ..)
             | C::Heal(row, ..)
             | C::Initiative(row, ..)
             | C::RollInitiative(row)
@@ -408,14 +411,16 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
 }
 
 fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
-    let same = |two: &[Command]| std::mem::discriminant(&two[0]) == std::mem::discriminant(&two[1]);
+    let hit = |one: &Command| matches!(one, Command::Damage(..) | Command::Hit(..));
+    let kind = std::mem::discriminant::<Command>;
+    let same = |two: &[Command]| kind(&two[0]) == kind(&two[1]) || two.iter().all(hit);
     // Two hits on one row are not two participants.
     let rows: HashSet<_> = commands.iter().filter_map(Command::row).collect();
     let many = rows.len() > 1 && rows.len() == commands.len() && commands.windows(2).all(same);
     let mut labels: Vec<StepWords> = Vec::new();
     let mut most = (0, 0);
     for (at, command) in commands.into_iter().enumerate() {
-        if let Command::Damage(_, amount) = command {
+        if let Command::Damage(_, amount) | Command::Hit(_, amount, _) = command {
             most = most.max((amount, at));
         }
         let (label, line) = participant(next, command, ties)?;
@@ -462,6 +467,10 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
     let setup = state.phase == Phase::Setup;
     let waiting = state.moves_after_turn();
     let index = command.row().ok_or("Invalid participant command.")?;
+    let from = match &command {
+        C::Hit(.., from) => format!(" ({from})"),
+        _ => String::new(),
+    };
     let typed = match &command {
         C::Condition(_, typed) => Some(read_condition(state, typed)?),
         _ => None,
@@ -519,13 +528,13 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             p.set_temporary_hp(amount)?;
             (did(format!("{amount} temporary HP"), "on"), String::new())
         }
-        C::Damage(_, amount) => {
+        C::Damage(_, amount) | C::Hit(_, amount, _) => {
             let (absorbed, left) = p.damage(amount).map_err(|why| format!("{name} · {why}"))?;
             let absorbed = match absorbed {
                 0 => String::new(),
                 absorbed => format!(", {absorbed} from temporary HP"),
             };
-            let detail = format!("{absorbed}; {left} HP left");
+            let detail = format!("{from}{absorbed}; {left} HP left");
             let mut label = did(format!("{amount} damage"), "to");
             label.whole.push_str(focus(p));
             (label, detail)
@@ -589,7 +598,12 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let new = condition.name().to_owned();
             let own = condition.is_effect()
                 || (recognized_condition(&new).is_none() && view::exhaustion(&new).is_none());
-            let words = format!(": {}", condition.words());
+            let words = condition.words();
+            let words = if words == new {
+                String::new()
+            } else {
+                format!(": {words}")
+            };
             let Some(at) = p.conditions.iter().position(|c| c.named(&new)) else {
                 p.conditions.push(condition);
                 let kind = if own { "effect " } else { "" };
