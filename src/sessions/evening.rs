@@ -47,12 +47,14 @@ pub fn events_of(book: &Book, session: Uuid) -> Vec<String> {
 }
 
 /// The events that the words of What happened do not have. They have an event by a link to it, or
-/// by a line of its own. One line stands for one event: first for the one with the same result.
+/// by a line of its own. One line stands for one event: first for the one with the same result. A
+/// line with a link to an event is of that event only.
 fn unwritten<'a>(happened: &str, events: impl Iterator<Item = &'a Event>) -> Vec<&'a Event> {
     let linked = timeline::referenced_ids(happened);
     let mut left: Vec<_> = events.filter(|event| !linked.contains(&event.id)).collect();
-    let lines = happened.lines().map(|line| bare(line).to_lowercase());
-    let mut lines: Vec<_> = lines.collect();
+    let lines = happened.lines();
+    let lines = lines.filter(|line| timeline::referenced_ids(line).is_empty());
+    let mut lines: Vec<_> = lines.map(|line| bare(line).to_lowercase()).collect();
     let whole = |event: &Event, written: &str| written == line(event).to_lowercase();
     let named = |event: &Event, written: &str| {
         let after = written.strip_prefix(&event.label(0).to_lowercase());
@@ -288,6 +290,8 @@ fn each_line_stands_for_one_event() {
             "- [[Timeline#^t-1|The crossing]]\n- Rest\n- Ford",
             &["4", "5"],
         ),
+        // A link says which event the line is of, whatever its title.
+        ("- Gate: [[Timeline#^t-4|Open]]", &["1", "2", "3", "5"]),
         // The line with the same result is of that event. Another result does not add it again.
         ("- Gate: Shut", &["1", "2", "3", "4"]),
         ("- Gate: Broken\n- Gate: Shut", &["1", "2", "3"]),
