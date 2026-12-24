@@ -16,7 +16,7 @@ pub(super) struct Stats<'a> {
     /// Why what is left can be older than the HP.
     pub rest_note: Option<String>,
     /// The values that the DM changes here, and the HP where no line above has it.
-    pub values: Option<&'a Values>,
+    pub values: Option<&'a Values<'a>>,
     /// The slots and uses that the import has no pool for.
     pub other_pools: Vec<Step>,
     pub hp: Option<Hp>,

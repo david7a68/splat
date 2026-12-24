@@ -34,6 +34,8 @@ struct Entry {
     value: i64,
     of: Option<SharedString>,
     typed: Option<String>,
+    /// Another value took the place of a typed number that was not sent.
+    lost: bool,
     /// The caller takes amounts such as `−9` too.
     amounts: bool,
 }
@@ -72,6 +74,7 @@ pub struct Stepper {
     /// The reason why a number is wrong goes beside the field, in a row that cannot grow.
     beside: bool,
     on_escape: Option<super::OnAct>,
+    in_layer: bool,
     focus_selected: bool,
     amounts: bool,
     step: i64,
@@ -98,6 +101,7 @@ impl Stepper {
             shown: Shown::Plain,
             beside: false,
             on_escape: None,
+            in_layer: false,
             focus_selected: false,
             amounts: false,
             step: 1,
@@ -116,6 +120,10 @@ impl Stepper {
         /// How much one press changes; 1 or more.
         step(i64),
         on_escape(fn()),
+        /// The number stands in the layer of a value. Enter with a valid number closes the layer, and
+        /// so does Escape, which takes the typed number back. When a new value took the place of the
+        /// typed number, the next Enter shows that value and keeps the layer.
+        in_layer,
         /// The number takes the keyboard in this frame, with its text selected.
         focus_selected(bool),
         /// `−9` and `+5` change the number by that much, up to its limits.
@@ -210,7 +218,7 @@ impl RenderOnce for Stepper {
             // Never submit an old number on blur. Unfinished words still need correction.
             let same = e.value == field.value && e.of == field.of;
             if !same && e.current(shown, &range).is_some() {
-                e.typed = None;
+                e.lost |= e.typed.take().is_some();
             }
             (e.of, e.amounts) = (field.of, field.amounts);
             if let Some(kept) = &kept
@@ -236,8 +244,10 @@ impl RenderOnce for Stepper {
             Cancel,
         }
         // With nothing to put back, Escape is for the panel or the page around the field.
-        let puts_back = entry.read(cx).typed.is_some() || field.on_escape.is_some();
+        let puts_back =
+            entry.read(cx).typed.is_some() || field.on_escape.is_some() || field.in_layer;
         let typing = entry.clone();
+        let limits = range.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
                 return;
@@ -270,6 +280,9 @@ impl RenderOnce for Stepper {
             }
             match (action, &field.on_escape, result) {
                 (Edit::Cancel, Some(cancel), _) => cancel(window, cx),
+                (Edit::Cancel, None, _) if field.in_layer => {
+                    super::menu::close_open_popup(window, cx);
+                }
                 (_, _, Some(result)) if kept.is_some() || result != Ok(value) => {
                     if let Some(report) = &report {
                         report(&result, window, cx);
@@ -277,6 +290,7 @@ impl RenderOnce for Stepper {
                 }
                 _ => {}
             }
+            entry.update(cx, |e, _| e.lost = false);
             window.refresh();
         };
         let mut button = |by, id, icon, name: &str, end: Option<String>| {
@@ -305,6 +319,7 @@ impl RenderOnce for Stepper {
         let less = button(-1, "less", icons::SUBTRACT, "Decrease", least);
         let more = button(1, "more", icons::ADD, "Increase", most);
         let on_change = edit.clone();
+        let entered = typing.clone();
         let (up, down) = (edit.clone(), edit.clone());
         let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
@@ -315,7 +330,14 @@ impl RenderOnce for Stepper {
             .disabled(locked)
             .focus_selected(field.focus_selected)
             .on_change(move |words, w, c| on_change(Edit::Type(words), w, c))
-            .on_enter(move |w, c| enter(Edit::Accept, w, c))
+            .on_enter(move |w, c| {
+                let now = entered.read(c);
+                let took = !now.lost && now.current(shown, &limits).is_some();
+                enter(Edit::Accept, w, c);
+                if field.in_layer && took {
+                    super::menu::close_open_popup(w, c);
+                }
+            })
             .on_blur(move |w, c| leave(Edit::Accept, w, c))
             .when(puts_back, |well| {
                 well.on_escape(move |w, c| cancel(Edit::Cancel, w, c))
@@ -437,19 +459,45 @@ mod tests {
         shell.expect_clipboard("61", "a drag past the number keeps the caret there");
     }
 
-    /// The layer goes before its field can say that the DM left it.
+    /// Enter closes the layer, unless the number is wrong. With a press outside, the layer goes
+    /// before its field can say that the DM left it.
     #[test]
-    fn a_press_outside_a_layer_leaves_its_number() {
+    fn enter_and_a_press_outside_a_layer_leave_its_number() {
         let mut shell = crate::gui::harness::Shell::new("leave-step", crate::fixtures::Seed::Empty);
         let changes = Rc::new(std::cell::Cell::new(None));
         let saved = changes.clone();
+        let read = Rc::new(std::cell::Cell::new(4));
+        let shown = read.clone();
         shell.show_preview(Rc::new(move |_, _, _| {
             let saved = saved.clone();
-            let players = Stepper::new("players", "Players", 4, 1..=12)
+            let players = Stepper::new("players", "Players", shown.get(), 1..=12)
+                .in_layer()
                 .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)));
             let open = crate::gui::kit::Button::quiet("open-players", "Players…");
             crate::gui::kit::MenuButton::popover("players-layer", open, players).into_any_element()
         }));
+        for (typed, closes, sent) in [("x", false, None), ("7", true, Some(7)), ("", true, None)] {
+            changes.set(None);
+            if !shell.has_target("Increase Players") {
+                shell.click("Players…");
+            }
+            match typed {
+                "" => shell.click("Players"),
+                _ => shell.replace_in("Players", typed),
+            }
+            shell.press("enter");
+            assert_eq!(!shell.has_target("Increase Players"), closes, "{typed}");
+            assert_eq!(changes.get(), sent, "{typed}");
+        }
+        // A read replaces the typed number: the DM sees it before Enter closes the layer.
+        shell.click("Players…");
+        shell.replace_in("Players", "5");
+        shell.update_and_notify(|_| read.set(8));
+        for closes in [false, true] {
+            shell.press("enter");
+            assert_eq!(!shell.has_target("Increase Players"), closes);
+            assert_eq!(changes.get(), None, "the typed number is gone");
+        }
         shell.click("Players…");
         shell.replace_in("Players", "5");
         let layer = shell.expect_bounds("Increase Players", "in the layer");

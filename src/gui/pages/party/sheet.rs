@@ -417,7 +417,7 @@ fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
         .children(extra.map(|temp| kit::hp::temp(temp, true)))
 }
 
-fn life(hp: Hp, values: Option<&Values>) -> AnyElement {
+fn life(hp: Hp, values: Option<&Values<'_>>) -> AnyElement {
     let shown = numbers_of(hp);
     match values {
         Some(values) => values.on(SheetValue::Life, "Change HP", shown),
@@ -425,7 +425,7 @@ fn life(hp: Hp, values: Option<&Values>) -> AnyElement {
     }
 }
 
-pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> gpui::Div {
+pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values<'_>>) -> gpui::Div {
     let ac = known(numbers[0]);
     let row = kit::wrapping_row()
         .gap_x(S)
@@ -778,7 +778,7 @@ fn holds(entry: &SheetEntry, search: &str) -> bool {
 fn equipment(
     root: &SplatRoot,
     record: &EntitySnapshot,
-    (host, values): (&Host, Option<&Values>),
+    (host, values): (&Host, Option<&Values<'_>>),
     search: &str,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
@@ -822,7 +822,7 @@ fn entry_row(
     root: &SplatRoot,
     key: String,
     entry: &SheetEntry,
-    values: Option<&Values>,
+    values: Option<&Values<'_>>,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
     let open = root.pages.party.open.contains(&key);

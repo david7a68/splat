@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, S
 use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
-    root.pages.party.inventory.focus = false;
+    super::uncover(root);
     let hand = &mut root.app.party.by_hand;
     hand.add();
     root.pages.party.focus_name = hand.form.as_ref().is_some_and(|draft| draft.id().is_none());

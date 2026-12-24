@@ -322,9 +322,7 @@ pub(super) fn step_row_of(
         host.set(root, &changed, *value);
     }));
     let stepper = match host {
-        Host::Party(_) => stepper.on_escape(|window, cx| {
-            kit::menu::close_open_popup(window, cx);
-        }),
+        Host::Party(_) => stepper.in_layer(),
         Host::Run(_) => stepper,
     };
     let note = step.note.clone().map(kit::help);

@@ -178,7 +178,6 @@ pub(super) fn new_item(root: &mut SplatRoot) {
 
 pub(crate) fn show_held(root: &mut SplatRoot) {
     if root.app.party.by_hand.held_name().is_some() {
-        uncover(root);
         by_hand::add(root);
     }
 }
