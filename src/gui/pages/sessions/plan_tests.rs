@@ -1581,6 +1581,8 @@ fn plan_group_assembly() {
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");
+    shell.type_in("Add a scene", "The toll bridge");
+    shell.press("escape");
     shell.click("Edit group Ash Pack");
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Back to events");
@@ -1590,7 +1592,18 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
-    shell.click_through(&["Discard", "Back to events"]);
+    // The row of the scene opens its field in the place of the group, which waits.
+    shell.open_draft("Scene draft · Session 1: The Crossing");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The toll bridge", "the scene is on screen");
+    shell.press("ctrl-a backspace escape");
+    shell.open_draft("Group draft · Grey Pack");
+    shell.click("Group name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Grey Pack", "the group waited");
+    shell.click("Discard");
+    shell.show_page(Page::Sessions);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
@@ -1865,13 +1878,20 @@ fn storyline_copy_keeps_the_task_destinations() {
     set_note(shell, original);
     flush(shell);
     shell.reload_index(Some(court));
-    let links = shell.update(|root, _, cx| {
-        let owner = crate::gui::links::Host::Session(root.app.sessions.gv_selected());
-        crate::gui::links::note_links(root, cx, owner)
+    let (links, from) = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let note = &root.app.sessions.gv_note_of(session.unwrap()).unwrap().path;
+        let from = crate::gui::pages::sessions::note::document(&root.app.campaigns, note);
+        let owner = crate::gui::links::Host::Session(session);
+        (crate::gui::links::note_links(root, cx, owner), from)
     });
-    let found = links.sections("../Places/Court").map(|(key, _)| key);
+    let found = links.sections("../Places/Court", from.as_ref());
+    let found = found.map(|(key, _)| key);
     assert!(matches!(found, Some(crate::gui::kit::NoteKey::File { id, .. }) if id == court));
-    assert!(links.sections("./Court").is_none(), "no such sibling");
+    assert!(
+        links.sections("./Court", from.as_ref()).is_none(),
+        "no such sibling"
+    );
     start_storyline_from_outline(shell, original, "Check");
     shell.type_text("Gate/Inner/The signal");
     shell.press("enter");
@@ -1941,7 +1961,7 @@ fn prep_to_table() {
     open_fight(shell, "Back to setup: Shrine of Cinders", "Fight · Setup");
     assert_eq!(shell.page(), Page::Run);
     shell.capture("prep-to-table__01-run-setup__1200x800");
-    shell.click_through(&["More actions for Brannoch Vale", "Correct"]);
+    shell.click_through(&["More actions for Brannoch Vale", "Edit"]);
     let clears = ["Current HP", "Maximum HP", "Initiative bonus"];
     let clears = clears.map(|label| shell.expect_bounds(&format!("Clear {label}"), label).left());
     assert!(clears.iter().all(|left| *left == clears[0]), "{clears:?}");

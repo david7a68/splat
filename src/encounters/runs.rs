@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget, SETUP_HEADING,
-    SavedRunInfo,
+    CarryHp, Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget,
+    SETUP_HEADING, SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -13,7 +13,6 @@ pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
-pub const REST_BLOCKED_BY_RUN: &str = "Close the open fight before a rest.";
 
 /// Leave for a run opens it by its file lock, which only a window may take.
 pub struct InWindow(());
@@ -34,7 +33,7 @@ enum Fight {
 struct Participants {
     folder: PathBuf,
     rows: Vec<(Fighter, u64)>,
-    automatic_hp: Vec<usize>,
+    automatic_hp: Vec<(usize, CarryHp)>,
 }
 
 const EMPTY: &str = "Add participants first.";
@@ -186,7 +185,7 @@ impl Encounters {
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
         let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
-                self.reveal = Some(Reveal::Run(path.to_owned()));
+                self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());
             }
             self.open_paused(path, active)
@@ -194,6 +193,13 @@ impl Encounters {
         if let Err(error) = opened {
             self.fail(error);
         }
+    }
+
+    /// Show a paused fight in the list, where the DM can resume it. The open editor waits.
+    pub fn show_paused_run(&mut self, path: &Path) {
+        self.aside = None;
+        self.leave();
+        self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }
 
     /// Open an ended fight and ask to take its end away.
@@ -373,7 +379,7 @@ impl Encounters {
     /// owns its roster. A paused fight owns its participants independently of the note.
     pub fn fight_blocked(&self, id: Uuid, resume: Option<&RunTarget>) -> Option<String> {
         if let Some(target) = resume {
-            return self.resume_blocked(target);
+            return self.resume_blocked(target, false);
         }
         if let Some(editor) = self.editor(id).filter(|open| open.draft.is_some()) {
             return self.new_fight(editor).err();
@@ -398,7 +404,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(super) fn resume_blocked(&self, target: &RunTarget) -> Option<String> {
+    pub(super) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
@@ -406,6 +412,9 @@ impl Encounters {
         let id = target.id?;
         if runs.unique(id).is_some() {
             return None;
+        }
+        if file_named && runs.duplicate_on_disk(id) {
+            return Some(splat_session_records::encounter_run::KEEP_ONE_SAVE.to_owned());
         }
         let directory = self.run_directory(self.active.as_ref()?)?;
         runs.resolve(&directory, id).err().map(|why| why.message())
@@ -425,7 +434,7 @@ impl Encounters {
         if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
             return Err(BLOCKED_BY_CREATURE.into());
         }
-        if !new && !draft.dirty() {
+        if !new && !draft.dirty(self.snapshot.as_ref()) {
             return Ok(());
         }
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
@@ -448,13 +457,20 @@ impl Encounters {
         let mut automatic_hp = Vec::new();
         for (index, row) in draft.rows.iter().enumerate() {
             let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
-            let fighter = snapshot
-                .fighter(row, draft.more.combat_sync)
-                .map_err(named)?;
+            let none = Mapping::new();
+            let initial = snapshot
+                .starting(row, draft.more.combat_sync)
+                .unwrap_or(&none);
+            let fighter = snapshot.fighter(row, initial).map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
-                automatic_hp.extend(placed..end);
+            if !initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
+                let take = if initial.contains_key("temporary_hp") {
+                    CarryHp::HpOnly
+                } else {
+                    CarryHp::Both
+                };
+                automatic_hp.extend((placed..end).map(|index| (index, take)));
             }
             placed = end;
             rows.push((fighter, count));
@@ -507,13 +523,13 @@ impl Encounters {
                     return Ok(Fight::Return);
                 }
                 let target = run.target();
-                self.resume_blocked(&target)
+                self.resume_blocked(&target, false)
                     .map_or(Ok(Fight::Resume(target)), Err)
             }),
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
-            word: if draft.dirty() { saving } else { plain },
+            word: if draft.dirty(self.snapshot.as_ref()) { saving } else { plain },
             fight,
             reserve: saving,
             hint,
@@ -741,6 +757,66 @@ impl Encounters {
         Some(self.open.row_acts.newest_first().next()?.id)
     }
 
+    /// The encounters and the groups that have a creature of this package, saved or in an editor. Two
+    /// of one name have their folders.
+    pub fn with_creatures_of(&self, package: Uuid) -> [Vec<String>; 2] {
+        let Some(snapshot) = &self.snapshot else {
+            return Default::default();
+        };
+        let catalogue = &snapshot.catalogue;
+        let own = |id: Uuid| {
+            let entry = catalogue.entries.get(&id);
+            entry.is_some_and(|entry| entry.owner == package && entry.entry.kind == "creature")
+        };
+        let in_rows = |rows: &[Row]| rows.iter().filter_map(|row| row.id_in(catalogue)).any(own);
+        let saved = |path: &str| {
+            let roster = snapshot.previews.get(path).map(|preview| &preview.roster);
+            let mut rows = roster.into_iter().flatten();
+            rows.any(|(_, row)| row.creature.is_some_and(own))
+        };
+        let mut found = [BTreeMap::new(), BTreeMap::new()];
+        let templates = snapshot
+            .templates
+            .iter()
+            .map(|row| (0, row.id, &row.name, &row.path));
+        let groups = snapshot
+            .groups
+            .shared()
+            .iter()
+            .map(|row| (1, row.id, &row.name, &row.path));
+        for (kind, id, name, path) in templates.chain(groups) {
+            if saved(path) {
+                found[kind].insert(id, (name.clone(), path.clone()));
+            }
+        }
+        for open in self.editors() {
+            let draft = open
+                .draft
+                .iter()
+                .map(|draft| (0, &draft.doc.id, &draft.name, &draft.path, &draft.rows));
+            let groups = open
+                .draft
+                .iter()
+                .flat_map(|draft| &draft.groups)
+                .chain(&open.group);
+            let groups = groups.map(|group| (1, &group.id, &group.name, &group.path, &group.rows));
+            for (kind, id, name, path, rows) in draft.chain(groups) {
+                if in_rows(rows) {
+                    found[kind].insert(*id, (name.clone(), path.clone()));
+                }
+            }
+        }
+        found.map(|found| {
+            let folder = |path| Path::new(path).parent().unwrap_or(Path::new(""));
+            let found = found
+                .values()
+                .map(|(name, path)| (name.as_str(), folder(path)));
+            let mut labels: Vec<_> = crate::campaigns::folder_labels(found).collect();
+            labels.sort();
+            labels
+        })
+    }
+
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {
         self.editors().any(|open| open.uses(id, None))
     }
@@ -784,11 +860,9 @@ impl Encounters {
 }
 
 impl Snapshot {
-    fn fighter(&self, row: &Row, sync: bool) -> Result<Fighter, String> {
+    fn fighter(&self, row: &Row, initial: &Mapping) -> Result<Fighter, String> {
         let reference = row.creature.as_ref().ok_or("needs one creature.")?;
         let id = self.catalogue.resolve_ref(reference)?;
-        let none = Mapping::new();
-        let synced = sync && self.creature(id).is_some_and(|c| c.synced());
         let present = match row.extra.get("initial_presence").and_then(Value::as_str) {
             None | Some("active") => true,
             Some("absent" | "removed") => false,
@@ -799,7 +873,7 @@ impl Snapshot {
             row.key.clone(),
             row.side.clone(),
             self.run_entry(id, overrides.name.as_deref()),
-            if synced { &none } else { &row.initial },
+            initial,
             &overrides,
             present,
         )?;

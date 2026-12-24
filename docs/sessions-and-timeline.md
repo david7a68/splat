@@ -72,6 +72,7 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. Double-click empty space for a text card.
+  To turn it into a note, choose **Make a World note…** on the card menu.
   **Add note** finds a note by its name or text.
   To use the name for a new card, select **Create note** for a plain note
   or **Create by type** for a World entry. **Another type…** lets you find
@@ -259,7 +260,8 @@ Splat adds a blank line before the list. Press **Enter** on an empty item
 to end the list. In a nested list, the item moves out one level. Press
 **Tab** to move an item in one level and **Shift+Tab** to move it out.
 Press **Backspace** at the first letter of an item to take away its task
-box, then its level, then its bullet.
+box, then its level, then its bullet. At the first letter of a heading, a
+quote or a callout, it takes the mark away and keeps the words.
 In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.
@@ -394,6 +396,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   **Undo change to Session** below the event details.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
+  A link with a path, such as `[[./Ferry]]`, starts from the folder of the
+  Timeline file when that folder is in the campaign. `![[Ferry]]` shows the
+  words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
@@ -464,7 +469,11 @@ either side of the comparison.
   nothing. **Use disk version** reloads the file, with Undo while the file has not changed
   again. **Overwrite with my draft** asks first, because you cannot undo this write.
   The open fight's own updates never ask: after a change or a repair, Splat
-  reads the file again and applies the fight's latest result.
+  reads the file again. It updates an empty **Result**, “Round 2” or “Ended in round 2”
+  for any round number. For “Party won, round 2”, the outcome must match
+  an outcome saved with that fight, including punctuation. The run keeps each outcome
+  even after **Continue** or **Undo end fight**. Splat keeps other words, extra lines under **Result**
+  and repeated **Result** fields, even when you undo the start of the fight.
 
 Timeline saves keep unknown properties, fields and your own lines, around and
 inside each event. Splat rewrites only the field lines it changes. Deleting an

@@ -58,9 +58,12 @@ fn parts(text: &str, filler: fn(char) -> bool) -> Vec<&str> {
 
 /// The ranges where two texts differ, by their parts.
 fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2]> {
+    fn cut(part: &str, filler: fn(char) -> bool) -> (&str, &str) {
+        part.split_at(part.trim_end_matches(filler).len())
+    }
     let (a, b) = (parts(old, filler), parts(new, filler));
     let keys = [&a, &b].map(|parts| {
-        let keys = parts.iter().map(|part| part.trim_end_matches(filler));
+        let keys = parts.iter().map(|part| cut(part, filler).0);
         keys.collect::<Vec<_>>()
     });
     let deadline = Some(Instant::now() + Duration::from_millis(100));
@@ -68,10 +71,9 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
     let ops = similar::capture_diff_slices_deadline(myers, &keys[0], &keys[1], deadline);
     let (mut was, mut now) = (0..0, 0..0);
     let mut hunks: Vec<[Range<usize>; 2]> = Vec::new();
-    let mut step = |old: &[&str], new: &[&str]| {
-        let len = |parts: &[&str]| parts.iter().map(|part| part.len()).sum::<usize>();
-        was = was.end..was.end + len(old);
-        now = now.end..now.end + len(new);
+    let mut step = |old: &str, new: &str| {
+        was = was.end..was.end + old.len();
+        now = now.end..now.end + new.len();
         match hunks.last_mut() {
             _ if old == new => {}
             Some([before, after]) if before.end == was.start && after.end == now.start => {
@@ -83,10 +85,14 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
     for op in ops {
         let (old, new) = (&a[op.old_range()], &b[op.new_range()]);
         if op.tag() == similar::DiffTag::Equal {
-            let pairs = old.chunks(1).zip(new.chunks(1));
-            pairs.for_each(|(old, new)| step(old, new));
+            for (old, new) in old.iter().zip(new) {
+                // The same words stay, also with another filler after them.
+                let ((word, old), (_, new)) = (cut(old, filler), cut(new, filler));
+                step(word, word);
+                step(old, new);
+            }
         } else {
-            step(old, new);
+            step(&old.concat(), &new.concat());
         }
     }
     hunks
@@ -109,6 +115,44 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     changes
 }
 
+/// The same for a key. The letters that are equal from the start and from the end stay, so there only
+/// what stands between two letters can change. The words in the middle are compared.
+pub fn changes_of_key(old: &str, new: &str) -> Vec<Change> {
+    let letter = |c: char| c != '>' && !c.is_whitespace();
+    let [mut a, mut b] = [old, new].map(|text| text.match_indices(letter).collect::<Vec<_>>());
+    let alike = |(a, b): &(&(usize, &str), &(usize, &str))| a.1 == b.1;
+    let first = a.iter().zip(&b).take_while(alike).count();
+    let rest = a[first..].iter().rev().zip(b[first..].iter().rev());
+    let last = rest.take_while(alike).count();
+    a.drain(first..a.len() - last);
+    b.drain(first..b.len() - last);
+    a.push((old.len(), ""));
+    b.push((new.len(), ""));
+
+    let (mut changes, mut was, mut now) = (Vec::new(), 0, 0);
+    for ((old_at, kept), (new_at, _)) in a.into_iter().zip(b) {
+        let (gone, put) = (&old[was..old_at], &new[now..new_at]);
+        if gone.contains(letter) && put.contains(letter) {
+            let words = changes_between(gone, put).into_iter();
+            changes.extend(words.map(|change| Change {
+                at: now + change.at,
+                ..change
+            }));
+        } else if gone != put {
+            let (prefix, suffix) = common(gone, put);
+            // A caret before a letter stays there, also when something only goes in before it.
+            let prefix = if prefix < gone.len() { prefix } else { 0 };
+            changes.push(Change {
+                at: now + prefix,
+                old: gone.len() - prefix - suffix,
+                new: put.len() - prefix - suffix,
+            });
+        }
+        (was, now) = (old_at + kept.len(), new_at + kept.len());
+    }
+    changes
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub selection: Selection,
@@ -127,6 +171,8 @@ pub(crate) struct Logged {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub words: Arc<str>,
+    /// The words before it are in the page's own header.
+    pub header: usize,
     pub revision: BodyRevision,
     pub load: BodyRevision,
     pub folds: FoldOwner,

@@ -1093,6 +1093,10 @@ mod tests {
         let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
         fs::write(path(&mut sessions, broken), [0xff]).unwrap();
         sessions.refresh();
+        assert_eq!(sessions.stage(fought, &book), None);
+        book.edit_event(&event, |event| {
+            event.record_play(Some(fought), 1);
+        });
         // Sync brings a recording and changes no note.
         assert_eq!(sessions.stage(recorded, &book), None);
         fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
@@ -1684,6 +1688,7 @@ mod tests {
             name: "Bridge Ambush".into(),
             round: 2,
             state: timeline::RunState::Running,
+            past_outcomes: Default::default(),
             steps: 1,
         }
     }

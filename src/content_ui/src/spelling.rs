@@ -22,9 +22,30 @@ pub fn key(word: &str) -> String {
     }
 }
 
+/// Words of the game that a dictionary does not have, or has with no plural.
+const GAME: &str = "\
+    aasimar ac aoe artificer battlemap beholder bladesinger callout cantrip cha cp crit \
+    darkvision dc demiplane dex dm dragonborn drow elemental ep feywild firbolg githyanki \
+    githzerai gm gnoll greataxe greatsword handaxe hexcrawl homebrew homebrewed hp illithid \
+    kenku lich loremaster medusa metagame metagaming minis multiclass multiclassing npc \
+    oneshot owlbear ranger reroll rpg shadowfell spellbook spellcaster spellcasting \
+    statblock str tabaxi tiefling ttrpg underdark warforged wikilink worldbuilding xp";
+
+/// A known word, its possessive, or the plural of a word of the game or of a name.
 pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     let lower = key(word);
-    extra(&lower) || lower.strip_suffix("'s").is_some_and(extra) || dictionary().check(word, &lower)
+    let game = |word: &str| GAME.split(' ').any(|game| game == word);
+    let known = |word: &str| game(word) || extra(word);
+    let one = lower.strip_suffix("'s").unwrap_or(&lower);
+    let plural = || {
+        let hisses = |one: &str| ["s", "x", "ch", "sh"].iter().any(|end| one.ends_with(end));
+        let long = one.strip_suffix("es").filter(|one| hisses(one));
+        let short = one.strip_suffix('s').filter(|one| !hisses(one));
+        // The dictionary has the plurals of its own words: `thes` is no word.
+        let has = |one: &str| game(one) || (extra(one) && !dictionary().check(one, one));
+        long.is_some_and(has) || short.is_some_and(has)
+    };
+    known(&lower) || known(one) || dictionary().check(word, &lower) || plural()
 }
 
 /// For these links the displayed words are also the destination.
@@ -33,17 +54,20 @@ pub fn destination(event: &Event<'_>) -> bool {
         if matches!(link_type, LinkType::WikiLink { has_pothole: false } | LinkType::Autolink | LinkType::Email))
 }
 
+/// A character that goes on with a word.
+pub(crate) fn in_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(c, '’' | '\'' | '_')
+        || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark)
+}
+
 pub fn words(text: &str, mut each: impl FnMut(Range<usize>, &str)) {
     for part in text.split_whitespace() {
         let part = part.split_once("](").map_or(part, |(label, _)| label);
         if part.contains("://") || part.contains('@') || part.starts_with("www.") {
             continue;
         }
-        for word in part.split(|c: char| {
-            !(c.is_alphanumeric()
-                || matches!(c, '’' | '\'' | '_')
-                || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark))
-        }) {
+        for word in part.split(|c| !in_word(c)) {
             let word = word.trim_matches(['’', '\'']);
             if (2..=64).contains(&word.len())
                 && word
@@ -230,6 +254,24 @@ mod tests {
     fn dictionary_and_campaign_words() {
         assert!(accepted("bridge", |_| false) && !accepted("brdge", |_| false));
         assert!(suggestions("brdge").iter().any(|s| s == "bridge"));
+        // Words of the game, and the forms of a name. A word of a book is known, its `s` is not.
+        let book = |word: &str| ["zyrrith", "the", "bridge"].contains(&word);
+        for known in [
+            "DM",
+            "NPCs",
+            "DCs",
+            "githyanki",
+            "statblocks",
+            "liches",
+            "greataxes",
+            "Zyrriths",
+            "Zyrrith’s",
+        ] {
+            assert!(accepted(known, book), "{known}");
+        }
+        for wrong in ["thes", "bridgs", "Zyrrit", "dmm", "lichs", "statblockes"] {
+            assert!(!accepted(wrong, book), "{wrong}");
+        }
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(FILE);
         let mut file = File::open(root.path());

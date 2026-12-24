@@ -682,7 +682,9 @@ fn notebook_layout() {
             };
             let drawn = first_line(shell, "Recap of last time");
             shell.click("id:session-source");
-            let source = first_line(shell, "## Recap of last time");
+            // Source has the title that the page shows in its head.
+            let title = shell.text_bounds(|line| line.starts_with("# Session "));
+            let source = title.expect("the title").top();
             assert!((source - drawn).abs() < px(2.), "Source starts at one line");
             shell.click("id:session-source");
             set_note(
@@ -2374,6 +2376,9 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     let typed = gong.replace("What happened", "XYWhat happened");
     shell.expect_note(&typed, "both letters");
     assert_eq!(panel_words(&mut shell), typed);
+    set_note(&mut shell, "## Plan\n\nAsh.");
+    shell.press("ctrl-home backspace");
+    shell.expect_note("Plan\n\nAsh.", "in a whole note no heading makes the part");
     set_note(&mut shell, &gong);
     // A load ends the panel's Undo. The app's own words are a step of it.
     shell.press("ctrl-end");
@@ -2395,6 +2400,12 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     shell.type_text("A heron.");
     let added = renamed.replace("A bell.", "A bell.\n\nA heron.");
     shell.expect_note(&added, "under What happened");
+    // Backspace leaves a line that is not written yet.
+    let ash = "## What happened\n\n- Ash";
+    set_note(&mut shell, ash);
+    shell.press("ctrl-j ctrl-j backspace");
+    shell.type_text("en");
+    shell.expect_note(&format!("{ash}en"), "at the end of the item");
     shell.press("escape escape");
     assert!(!shell.notes_open());
 }
@@ -2534,15 +2545,36 @@ fn words_beside_a_page_go_into_the_note() {
 fn two_editors_share_one_draft() {
     let mut shell = Shell::sized("session-two-editors", Seed::Campaign, 1920., 1080.);
     new_session_on_page(&mut shell, TITLE);
-    let words = long_note("The ferryman returned.\n\n## What happened\n");
+    let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    let title = format!("# Session {}: {TITLE}\n\n", note.number);
+    // A note with only its title, opened again, takes the first press below the title.
+    set_note(&mut shell, &title);
+    let mut shell = shell.reopen("session-two-editors");
+    shell.click("id:nav-Session");
+    shell.open_session(Some(note.id));
+    shell.settle();
+    shell.click("Note text");
+    shell.type_then_press_unsettled("Q", "ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), format!("{title}Q"));
+    let body = long_note("The ferryman returned.\n\n## What happened\n");
+    let words = format!("{title}{body}");
     set_note(&mut shell, &words);
+    // The page's head has the title. The keys, and a press in the margin, stay below it.
+    let page = note_handle(&mut shell);
+    let (first, second) = (title.len(), words.find("The ferryman waits").unwrap());
+    let y = shell.inspect(|cx| page.drawn_point(second, cx).expect("the row is drawn").y);
+    let left = shell.expect_bounds("Note text", "the note").left();
+    shell.click_at(gpui::point(left - px(3.), y + px(4.)));
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), second);
+    shell.press("ctrl-home up left");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), first);
     shell.choose_menu("Left panel view", "Editor");
     shell.click("Note text");
     shell.press("ctrl-home");
     shell.click("Left note text");
     shell.press("ctrl-home");
     shell.type_then_press_unsettled("At dusk. ", "ctrl-s");
-    let edited = format!("At dusk. {words}");
+    let edited = format!("{title}At dusk. {body}");
     assert_eq!(review_saved_body(&mut shell), edited);
     shell.click("Note text");
     shell.undo_to_note(&words, "Undo crosses the editors");
@@ -2553,13 +2585,68 @@ fn two_editors_share_one_draft() {
         shell.read(|root| super::note::handle(root, super::NoteView::Left).expect("the left one"));
     let page = note_handle(&mut shell);
     shell.inspect(|cx| {
-        assert_eq!((left.caret(cx), page.caret(cx)), (edited.len(), 0));
+        assert_eq!((left.caret(cx), page.caret(cx)), (edited.len(), first));
         assert!(left.is_source(cx) && !page.is_source(cx));
         assert!(left.scroll(cx).offset().y < px(0.) && page.scroll(cx).offset().y == px(0.));
     });
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // With all its words gone, the note still starts below the title.
+    shell.click("Note text");
+    for (body, keys, after) in [
+        ("Ash", "ctrl-a delete ctrl-home", "Q"),
+        ("Ash", "ctrl-a delete backspace ctrl-home", "Q"),
+        ("Ash\n\nElm", "ctrl-home shift-end delete", "Q\n\nElm"),
+    ] {
+        set_note(&mut shell, &format!("{title}{body}"));
+        shell.press(keys);
+        shell.type_text("Q");
+        shell.expect_note(&format!("{title}{after}"), keys);
+    }
+    // Other words come in with the end of their own title.
+    // Nothing of the old words is left, so the caret is after the new ones. Then only the date is new.
+    let ash = "Ash and elm.";
+    let dated = format!("{title}{}\n\n{ash}", note.date);
+    for (words, rest) in [(format!("{title}{ash}"), ""), (dated, ash)] {
+        set_note(&mut shell, &words);
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], rest);
+        shell.press("ctrl-home");
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
+    }
+    // A key in one editor changes the marks or the numbers of several lines. The caret of the other
+    // stays in its word: `E‸lm`, and the first `E‸cho` of two.
+    let quote = "> Ash\n>\n> Elm\n>\n> Fir";
+    let echo = "> Echo\n>\n> > Echo";
+    let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
+    let open = "Ash\n> Oak\n>";
+    let (note, plain) = (
+        "> [!note] Cave\n> Echo\n>\n> > Echo",
+        "Cave\nEcho\n\n> Echo",
+    );
+    let list = "1. Old Ash\n2. Red Elm\n3. Low Fir";
+    let longer = "1. Old Ash\n2. \n3. Red Elm\n4. Low Fir";
+    for (words, rest, from, key, after) in [
+        (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
+        (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
+        ("> 14\n> 11", "4\n", "> ", "backspace", "14\n11"),
+        ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
+        (under, "cho\n", "Ash\n> ", "backspace", parted),
+        (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
+        (note, "cho\n", "> [!note] ", "backspace", plain),
+        (list, "lm\n", "1. Old Ash", "enter", longer),
+    ] {
+        set_note(&mut shell, words);
+        let at = words.find(rest).unwrap();
+        shell.update(|_, window, cx| left.set_caret(at, window, cx));
+        shell.focus_note_at(from.len());
+        for (key, words) in [(key, after), ("ctrl-z", words), ("ctrl-y", after)] {
+            shell.press(key);
+            shell.expect_note(words, key);
+            let at = shell.inspect(|cx| left.caret(cx));
+            assert!(words[at..].starts_with(rest), "{key}: {:?}", &words[at..]);
+        }
+    }
 }
 
 fn tab_to(shell: &mut Shell, target: &str) {
@@ -3275,7 +3362,7 @@ fn interrupted_entry_names() {
     let moved = "- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. ^west\n\n/loc";
     load_note(&mut shell, moved);
     let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
-    shell.click_through(&["World", "Drafts saved locally"]);
+    shell.click_through(&["World", "id:rail-saved-drafts-trigger"]);
     shell.capture("entry-names__1200x800");
     shell.click_starting("Storyline title · Salt road · ^west · ");
     let file = dir.join("Storylines/Salt road.md");
@@ -3288,14 +3375,14 @@ fn interrupted_entry_names() {
     // The other task was done meanwhile: its name can only be copied.
     set_note(&mut shell, &linked.replacen("- [ ]", "- [x]", 1));
     checkpoint(&mut shell);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Storyline title · High tide · ^east · ");
     shell.expect_no_target("Storyline title", "a finished task makes no storyline");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("High tide"));
     shell.press("escape");
     // A name that a file already has is refused, and the file stays.
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Location name · The Three Crows · ");
     let location = dir.join("Locations/The Three Crows.md");
     std::fs::create_dir_all(location.parent().unwrap()).unwrap();
@@ -3382,10 +3469,11 @@ fn a_reload_ends_the_text_history() {
     shell.expect_note(&words, "line endings are not words");
     shell.press("ctrl-s");
     assert_eq!(read(), crlf, "no edit, no write");
-    let note = shell.focus_note_at(4);
-    shell.press("ctrl-e ctrl-e");
-    assert_eq!(shell.inspect(|cx| note.caret(cx)), 4);
     let mark = "## What happened";
+    let at = words.find(mark).unwrap() + mark.len();
+    let note = shell.focus_note_at(at);
+    shell.press("ctrl-e ctrl-e");
+    assert_eq!(shell.inspect(|cx| note.caret(cx)), at);
     let outside_above = |shell: &mut Shell, line: &str| {
         change_note_outside(shell, |_, file| {
             file.replacen(mark, &format!("{line}\n\n{mark}"), 1)

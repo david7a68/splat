@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     self, Entry,
-    creature_filter::{Facets, Filter, Query},
+    creature_filter::{Facets, Filter},
     links,
     list_formats::Column,
     overrides::{self, Overrides, Resolved},
@@ -354,7 +354,7 @@ impl Encounters {
     }
 
     pub fn encounter_dirty(&self) -> bool {
-        self.open.dirty()
+        self.open.dirty(self.snapshot.as_ref())
     }
 
     pub fn draft_name(&self) -> Option<String> {

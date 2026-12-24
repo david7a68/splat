@@ -12,6 +12,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     };
     let app = &mut root.app;
     let mut drafts = app.world_page.draft_uses();
+    drafts.extend(app.world_notes.link_uses(campaign.id));
     drafts.extend(app.world_page.reader.draft_uses());
     drafts.extend(app.lookup.reader.draft_uses());
     drafts.extend(
@@ -41,7 +42,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     ];
 }
 
-fn guard() -> Guard {
+pub(crate) fn guard() -> Guard {
     Guard {
         blocked: None,
         allow: |root| {
