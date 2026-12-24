@@ -1756,6 +1756,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("end enter");
     let field = keyboard();
+    assert!(field.is_some(), "the form has the keyboard");
     assert_ne!(
         field,
         shell.bounds("New character…"),
@@ -1800,9 +1801,11 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.type_in("New character…", "Ada Hand");
     shell.press("escape");
     shell.expect_unclipped("Unsaved character: Ada Hand");
+    let field = keyboard();
+    assert!(field.is_some(), "the form of Bex has the keyboard");
     shell.click("Show the character");
     shell.press("escape");
-    shell.expect_focus("Show the character");
+    assert_eq!(keyboard(), field, "Escape gives the keyboard back to the field");
     shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {

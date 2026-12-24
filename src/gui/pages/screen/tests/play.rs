@@ -96,7 +96,11 @@ fn play_shows_the_party_and_the_fight() {
     assert_eq!(marked(&first), [current(&mut shell)]);
     shell.update_app(|app| app.encounters.run_mut().unwrap().next_turn());
     let second = turns(&mut shell);
-    assert_eq!(marked(&second), [hurt.0.clone()], "the mark goes on");
+    assert_eq!(
+        marked(&second),
+        std::slice::from_ref(&hurt.0),
+        "the mark goes on"
+    );
     assert_eq!(
         second[0].0, hurt.0,
         "a small tile starts at the current turn"

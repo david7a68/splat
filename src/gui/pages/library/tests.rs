@@ -1423,6 +1423,7 @@ fn library_scope() {
     cold.press("ctrl-e");
     cold.replace_in("id:library-field-Hit Points", "41");
     open_from_form(&mut cold, "Ember Cultist");
+    cold.click("World");
     let mut cold = cold.reopen("library-first-visit");
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));
     cold.press("ctrl-k");
@@ -1472,7 +1473,8 @@ fn library_file_fault() {
     shell.expect_bounds("Try again", "the fault opens while the draft waits");
     shell.open_draft(ASH_DRAFT);
     assert_eq!(shell.library_draft(), kept);
-    shell.click("Discard");
+    // The list went to the rules with the draft.
+    shell.click_through(&["Discard", "id:library-section-0-0"]);
     search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
@@ -1715,10 +1717,10 @@ fn remove_package_in_use() {
         app.encounters.with_creatures_of(package)
     });
     let encounters = [
+        "Bridge Ambush · Encounters",
+        "Bridge Ambush · Night",
         "Deep Ford",
-        "Encounters · Bridge Ambush",
-        "Encounters · Shrine of Cinders",
-        "Night · Bridge Ambush",
+        "Shrine of Cinders · Encounters",
     ];
     assert_eq!(
         losing,
@@ -5318,7 +5320,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert_eq!(mode(&mut shell), Mode::Markdown);
     shell.expect_contains("A table cannot hold the words in “Gear”: ");
     shell.capture("library-form__03-words-outside-a-table__1200x800");
-    shell.click_through(&["Discard these words", "Discard"]);
+    shell.click("Discard these words");
     assert!(!shell.library_dirty());
     open(&mut shell, "Ashfall");
     shell.press("ctrl-e");
@@ -5327,6 +5329,10 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.click("Suggestions for Level");
     shell.click(Query::menu("4"));
     assert!(shell.library_draft().contains("| Level | 4 |"));
+    shell.scroll_into_view(field("Ritual").as_str());
+    shell.click("Suggestions for Ritual");
+    shell.click(Query::menu("Yes"));
+    assert!(shell.library_draft().contains("| Ritual | Yes |"));
     shell.scroll_into_view("Description");
     shell.capture("library-form__02-spell__1200x800");
     shell.click("Discard");

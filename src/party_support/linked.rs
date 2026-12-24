@@ -395,7 +395,7 @@ impl Party {
         let member = health(field).and_then(|_| self.member(owner));
         let to = At {
             value: to,
-            ..At::own(member.and_then(|member| self.from_sheet(member)))
+            ..At::own(member.and_then(|member| self.sheet_own(member)))
         };
         self.change(Place::Sheet(owner, field.clone()), to);
     }

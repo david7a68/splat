@@ -54,6 +54,7 @@ fn choices(kind: &str, label: &str) -> &'static [&'static str] {
         ("creature", "Type") => &TYPES,
         ("spell", "Level") => &LEVELS,
         ("spell", "School") => &SCHOOLS,
+        ("spell", "Ritual" | "Concentration") => &["No", "Yes"],
         ("item", "Type") => &ITEM_TYPES,
         ("item", "Rarity") => &RARITIES,
         ("item", "Attunement") => &["No", "Yes"],
@@ -251,7 +252,7 @@ pub fn fields(text: &str) -> Vec<Field> {
     let kind = tables.kind.as_str();
     let abilities = ABILITIES.iter().map(|(short, ..)| *short);
     let abilities = abilities.filter(|_| tables.abilities.is_some());
-    let labels = stat_blocks::row_names(kind);
+    let labels = stat_blocks::form_rows(kind);
     let (first, details) = labels.split_at(if kind == "creature" { 8 } else { labels.len() });
     let labels = first
         .iter()
@@ -431,21 +432,21 @@ pub fn prose(text: &str) -> Option<Range<usize>> {
 /// The text with other words in the place of the prose, and the place of these words.
 pub fn with_prose(text: &str, place: Range<usize>, words: &str) -> (String, Range<usize>) {
     // A line right under a table is a row of it, and one right over a heading hides it.
-    let blank_line = |text: &mut String| {
-        while !text.is_empty() && !text.ends_with("\n\n") {
-            text.push('\n');
-        }
+    let gap = |above: &str, below: &str| {
+        let above = above.len() - above.trim_end_matches('\n').len();
+        let below = below.len() - below.trim_start_matches('\n').len();
+        "\n".repeat(2_usize.saturating_sub(above + below))
     };
     let mut new = text[..place.start].to_owned();
     if !words.is_empty() {
-        blank_line(&mut new);
+        new.push_str(&gap(&new, words));
     }
     let start = new.len();
     new.push_str(words);
     let end = new.len();
     let rest = &text[place.end..];
     if !rest.is_empty() {
-        blank_line(&mut new);
+        new.push_str(&gap(&new, rest));
     }
     new.push_str(rest);
     (new, start..end)
@@ -529,6 +530,25 @@ mod tests {
         assert!(new.contains("| --- | --- | --- | --- |\n| Dex | 18 | +4 | +4 |\n\n"));
         assert_eq!(value(&new, "Dex"), "18");
         assert_eq!(with(&text, "Senses", "a\nb"), None);
+    }
+
+    #[test]
+    fn a_spell_says_if_it_needs_concentration() {
+        let read = |text: &str| {
+            let entry = Entry::parse("Ball.md", text).unwrap();
+            let spell = &entry.fields["splat_spell"];
+            ["ritual", "concentration"].map(|key| spell[key].as_bool())
+        };
+        let text = builtin("spells/fireball.md");
+        assert_eq!(value(&text, "Ritual"), "No");
+        // The row of the note wins over the words of the duration, so the form shows both.
+        let long = with(&text, "Duration", "Concentration, up to 1 minute").unwrap();
+        assert_eq!(value(&long, "Concentration"), "No");
+        assert_eq!(read(&long), [Some(false); 2]);
+        let long = with(&long, "Concentration", "Yes").unwrap();
+        assert_eq!(read(&long), [Some(false), Some(true)]);
+        let ritual = with(&long, "Ritual", "Yes").unwrap();
+        assert_eq!(read(&ritual), [Some(true); 2]);
     }
 
     #[test]
@@ -629,6 +649,29 @@ mod tests {
         assert!(!ball.contains("splat:"));
         assert_eq!(prose("# A note\n"), None);
         assert_eq!(fields("---\nsplat_kind: rule\nsplat_name: A\n---\n"), []);
+    }
+
+    #[test]
+    fn each_key_in_the_words_changes_only_the_words() {
+        let text = builtin("spells/fireball.md");
+        let place = prose(&text).unwrap();
+        let bare = text[..place.start].trim_end().to_owned() + "\n" + &text[place.end..];
+        for text in [text, bare] {
+            let mut at = prose(&text).unwrap();
+            let above = text[..at.start].trim_end().to_owned();
+            let below = text[at.end..].to_owned();
+            let mut new = text;
+            let mut first = None;
+            for words in ["A", "A b", "A b\n", "A b\n\nc", "", "D", "De"] {
+                (new, at) = with_prose(&new, at, words);
+                let blank = new[above.len()..at.start].to_owned();
+                let first = first.get_or_insert_with(|| blank.clone());
+                assert_eq!(blank, *first, "{words:?}");
+                assert!(blank.starts_with("\n\n"));
+                assert_eq!(new, format!("{above}{blank}{words}\n\n{below}"));
+                assert_eq!(&new[at.clone()], words);
+            }
+        }
     }
 
     /// Each value of each built-in entry comes back byte for byte.
