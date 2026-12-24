@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 pub const EDIT_IN_OBSIDIAN: &str = "Edit in Obsidian";
 pub const SHOW_FILE: &str = "Show file";
+pub const OPEN_FOLDER: &str = "Open folder";
 
 /// Obsidian reads each byte outside this set as `%XX`.
 pub fn obsidian_url(path: &Path) -> String {
@@ -26,12 +27,13 @@ pub fn file_url(path: &Path) -> Option<String> {
 pub enum OpenFile {
     Show(PathBuf),
     Edit(PathBuf),
+    Folder(PathBuf),
 }
 
 impl OpenFile {
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::Show(path) | Self::Edit(path) => path,
+            Self::Show(path) | Self::Edit(path) | Self::Folder(path) => path,
         }
     }
 
@@ -39,6 +41,7 @@ impl OpenFile {
         match self {
             Self::Show(_) => SHOW_FILE,
             Self::Edit(_) => EDIT_IN_OBSIDIAN,
+            Self::Folder(_) => OPEN_FOLDER,
         }
     }
 
@@ -53,6 +56,15 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
+    /// Keep file actions together, just above the removal command.
+    pub fn commands<V: 'static>(path: PathBuf) -> [super::RowCommand<V>; 2] {
+        [Self::Edit(path.clone()), Self::Show(path)].map(|file| {
+            super::RowCommand::menu(file.label(), move |_, window, cx| {
+                window.dispatch_action(Box::new(file.clone()), cx)
+            })
+        })
+    }
+
     pub fn menu_item(self) -> super::MenuItem {
         super::MenuItem::new(self.label())
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
@@ -63,16 +75,20 @@ impl OpenFile {
         if !path.is_absolute() {
             return Err("This path is incomplete. Check the folder and file name.".to_owned());
         }
+        let kind = match self {
+            Self::Folder(_) => "folder",
+            Self::Show(_) | Self::Edit(_) => "file",
+        };
         match path.metadata() {
-            Ok(info) if info.is_file() => match self {
-                Self::Show(_) => file_url(path).ok_or_else(|| {
+            Ok(info) if info.is_dir() == (kind == "folder") => match self {
+                Self::Edit(_) => Ok(obsidian_url(path)),
+                Self::Show(_) | Self::Folder(_) => file_url(path).ok_or_else(|| {
                     "Splat cannot open this path. Check the folder and file name.".to_owned()
                 }),
-                Self::Edit(_) => Ok(obsidian_url(path)),
             },
-            Ok(_) => Err("This path no longer points to a file.".to_owned()),
+            Ok(_) => Err(format!("This path no longer points to a {kind}.")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err("This file is no longer there.".to_owned())
+                Err(format!("This {kind} is no longer there."))
             }
             Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
         }

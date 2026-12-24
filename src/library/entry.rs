@@ -1,9 +1,10 @@
 //! The open entry: its draft, its file on disk, and the acts on it.
 use super::*;
 use crate::content_workspace::{
-    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, note_id, repair_problem,
+    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, RepairKey, note_id,
+    repair_problem,
 };
-use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
+use crate::link_rename::{LinkEdits, Linking, Renames, by_name, kept_links};
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
 use std::rc::Rc;
@@ -89,8 +90,42 @@ pub struct Parsed {
     corrections: Vec<Correction>,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
-    /// A creature whose Actions have no words yet.
-    pub empty_actions: bool,
+    /// What a creature does not have yet.
+    pub gaps: Vec<&'static str>,
+    /// The values of the form, if the entry has one.
+    pub fields: Vec<content::form::Field>,
+}
+
+pub(super) const ARMOR_CLASS: &str = "Armor Class";
+const ACTIONS: &str = "actions";
+
+fn gaps(entry: &Entry) -> Vec<&'static str> {
+    let vitals = super::creature::empty_vitals(entry).map(|label| match label {
+        "ARMOR CLASS" => ARMOR_CLASS,
+        _ => "Hit Points",
+    });
+    let actions = entry.body.trim_end().ends_with("## Actions");
+    vitals.chain(actions.then_some(ACTIONS)).collect()
+}
+
+/// Where the DM writes what is missing: in the row of the stat table, or under `## Actions`.
+fn gap_place(text: &str, gap: &str) -> Option<usize> {
+    let short = if gap == ARMOR_CLASS { "AC" } else { "HP" };
+    let in_line = |line: &str| {
+        if gap == ACTIONS {
+            return (line.trim() == "## Actions").then_some(line.len());
+        }
+        let (label, value) = line.strip_prefix('|')?.split_once('|')?;
+        let mut names = [gap, short].into_iter();
+        let named = names.any(|name| content::layout::same_label(label, name));
+        named.then_some(label.len() + 2 + usize::from(value.starts_with(' ')))
+    };
+    let mut start = 0;
+    text.split_inclusive('\n').find_map(|line| {
+        let at = in_line(line).map(|at| start + at);
+        start += line.len();
+        at
+    })
 }
 
 impl Parsed {
@@ -102,8 +137,8 @@ impl Parsed {
             revision,
             corrections: read.map(corrections).unwrap_or_default(),
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
-            empty_actions: creature
-                .is_some_and(|entry| entry.body.trim_end().ends_with("## Actions")),
+            gaps: creature.map(gaps).unwrap_or_default(),
+            fields: content::form::fields(text),
             entry,
         }
     }
@@ -142,7 +177,7 @@ fn body_start(text: &str) -> usize {
 
 fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     if whole {
-        return "Whole package, including future additions".into();
+        return "Whole package".into();
     }
     let chosen = design::chosen_count(count.chosen, count.total, "entries");
     match count.needed {
@@ -211,6 +246,11 @@ impl Library {
     }
 
     fn refusal(&self) -> Option<String> {
+        if let Some(label) = self.fields.refused.keys().next() {
+            return Some(format!(
+                "A table cannot hold the words in “{label}”. Change them to save."
+            ));
+        }
         let parsed = self.parsed()?;
         self.loaded
             .as_ref()?
@@ -272,7 +312,10 @@ impl Library {
         self.acts.changed("scope");
         match source {
             true => self.show_source(),
-            false => (self.source, self.focus) = (false, None),
+            false => {
+                (self.source, self.focus) = (false, None);
+                self.fields.leave_line();
+            }
         }
     }
 
@@ -288,11 +331,12 @@ impl Library {
         }
     }
 
-    /// Show the entry as Markdown. The editor has the keyboard, at the line to repair if there is one.
+    /// Show the entry in an editor. The editor has the keyboard, at the line to repair if there is one.
     pub(super) fn show_source(&mut self) {
         let broken = self.open_note().is_some_and(|note| note.error.is_some());
         let line = self.problem_line().filter(|_| broken);
         self.source = true;
+        self.keep_markdown();
         self.focus = Some(line.map_or(Focus::Kept, Focus::Line));
     }
 
@@ -308,7 +352,18 @@ impl Library {
     pub fn edit_line(&mut self, line: usize) {
         if self.disk.is_none() && self.editable() {
             self.set_source(true);
-            self.focus = Some(Focus::Line(line));
+            self.focus_line(line);
+        }
+    }
+
+    /// Open the editor at the first gap of the creature.
+    pub fn edit_gap(&mut self) {
+        let gap = self
+            .parsed()
+            .and_then(|parsed| parsed.gaps.first().copied());
+        if let Some(gap) = gap.filter(|_| self.disk.is_none() && self.editable()) {
+            self.set_source(true);
+            self.focus = Some(Focus::Gap(gap));
         }
     }
 
@@ -322,11 +377,7 @@ impl Library {
                 let before = text.split_inclusive('\n').take(line.saturating_sub(1));
                 Some(before.map(str::len).sum())
             }
-            Focus::ArmorClass => {
-                let cell = "| Armor Class | ";
-                let at = text.find(cell).map(|at| at + cell.len());
-                Some(at.unwrap_or_else(|| body_start(text)))
-            }
+            Focus::Gap(gap) => Some(gap_place(text, gap).unwrap_or_else(|| body_start(text))),
         }
     }
 
@@ -360,7 +411,7 @@ impl Library {
             design::discarded_draft(&name),
             format!("Undo discard of {name}"),
         );
-        self.draft.replace(text);
+        self.start_draft(text);
         self.just_saved = false;
     }
 
@@ -547,7 +598,7 @@ impl Library {
             DiskChange::Missing | DiskChange::Looking(_) => {
                 self.open = None;
                 self.source = false;
-                self.draft.clear();
+                self.start_draft("");
                 return;
             }
             DiskChange::Unreadable(fault) => Note {
@@ -561,7 +612,7 @@ impl Library {
             DiskChange::Moved { owner, path, text } => Note::read(owner, &path, text),
         };
         self.source &= note.fault.is_none();
-        self.draft.replace(note.text.to_string());
+        self.start_draft(note.text.to_string());
         self.rebase(at, note);
     }
 
@@ -634,6 +685,7 @@ impl Library {
         let (id, package) = (old.owner.package_id(), entry.kind == "package");
         let text = self.draft.as_str().to_owned();
         self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
+        self.fields.saved(self.draft.shared());
         // A load that began before this write does not have it.
         self.stale |= self.pending.is_some();
         if package && let (Some(id), Some(note)) = (id, self.note(at)) {
@@ -663,8 +715,7 @@ impl Library {
         }
         let linking = loaded.linking(&old).into_iter();
         let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-        let (link, markdown) = (&by_name(&old, &new), None);
-        if LinkEdits::count(files, Renames { link, markdown }) == 0 {
+        if LinkEdits::count(files, Renames::names(&by_name(&old, &new))) == 0 {
             return;
         }
         let renamed = Rc::new(Renamed {
@@ -679,7 +730,7 @@ impl Library {
 
     fn say_links(&mut self, renamed: Rc<Renamed>) {
         let Renamed { path, old, new, .. } = &*renamed;
-        self.acts.say(
+        self.acts.ask(
             links_object(path),
             format!("Change links from “{old}” to “{new}”."),
         );
@@ -709,7 +760,7 @@ impl Library {
             new,
             ..
         } = &**renamed;
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         let loaded = self
@@ -731,8 +782,7 @@ impl Library {
         });
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let (link, markdown) = (&by_name(old, new), None);
-        let edits = LinkEdits::plan(files, Renames { link, markdown }).write();
+        let edits = LinkEdits::plan(files, Renames::names(&by_name(old, new))).write();
         let details = edits.report.words();
         if edits.files() == 0 && details.is_empty() {
             let none = format!("No note links to “{old}” now.");
@@ -744,24 +794,26 @@ impl Library {
         }
         roots.iter().for_each(|root| self.wrote(root.clone()));
         let count = design::count(edits.files(), "note", "notes");
-        let words = format!("Links in {count} now say “{new}”. {details}");
+        let words = format!("Links in {count} now say “{new}”.");
         let renamed = Rc::clone(renamed);
         self.did(
             links_object(path),
-            words.trim_end().to_owned(),
+            words,
             format!("Undo link update to {new}"),
             move |library, _| {
                 let undone = edits.undo().map_err(|report| report.words())?;
                 roots.iter().for_each(|root| library.wrote(root.clone()));
-                match undone.1.words() {
-                    details if details.is_empty() => {}
-                    details => library.acts.say("kept links", details),
-                }
+                kept_links(
+                    &mut library.acts,
+                    links_object(&renamed.path),
+                    undone.1.words(),
+                );
                 library.say_links(Rc::clone(&renamed));
                 Ok(())
             },
         );
         self.acts.owned_by(file_object(path));
+        kept_links(&mut self.acts, links_object(path), details);
         Ok(())
     }
 
@@ -787,7 +839,7 @@ impl Library {
     }
 
     pub fn write_manifest(&mut self) {
-        let locked = self.page_locked().is_some();
+        let locked = self.open_locked().is_some();
         let Some(repair) = self.manifest_repair().filter(|_| !locked) else {
             return;
         };
@@ -1088,7 +1140,7 @@ impl Library {
         let Some((first, _)) = repair.copies.first() else {
             return Ok(());
         };
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         if !first.key().current(campaigns) {
@@ -1097,7 +1149,7 @@ impl Library {
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
-        let usual = kind.map_or("", |entry| kind_folder(&entry.kind));
+        let usual = kind.map_or("", copy_folder);
         let path = Path::new(first.path());
         let file = path.strip_prefix(usual).unwrap_or(path).display();
         let (object, words) = match repair.copies.len() {
@@ -1117,7 +1169,7 @@ impl Library {
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
-                    return Err("The folder’s registration changed. Nothing was undone.".into());
+                    return Err("Your list of packages changed. Nothing was undone.".into());
                 }
                 notes.edits.undo()?;
                 library.wrote(key.root.clone());
@@ -1194,7 +1246,6 @@ impl Library {
                     "Undo package choice".to_owned(),
                     move |library, campaigns| {
                         campaigns.still_open(&open)?;
-                        campaigns.check_choice()?;
                         choice.undo()?;
                         library.wrote(folder.clone());
                         Ok(())
@@ -1243,7 +1294,7 @@ impl Library {
     }
 
     fn copy_linked_entry(&mut self, id: Uuid, campaigns: &Campaigns) -> Result<(), String> {
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         let (Some(note), Some(loaded)) = (self.open_note(), &self.loaded) else {
@@ -1257,6 +1308,9 @@ impl Library {
         let linked = linked.first().map(|&at| &loaded.notes[at]);
         let linked = linked.and_then(|note| Some((note, note.entry.clone()?)));
         let (linked, entry) = linked.ok_or("The linked entry cannot be read.")?;
+        if let Some(name) = self.draft_of(&linked.file()) {
+            return Err(save_first(name));
+        }
         let source = CopySource {
             entry,
             text: linked.text.to_string(),
@@ -1274,7 +1328,8 @@ impl Library {
             format!("{name} copied to {} and linked.", package.name),
             format!("Undo copy {name}"),
             move |library, _| {
-                note_path(&package.path, &plan.relative)?;
+                let copy = note_path(&package.path, &plan.relative)?;
+                library.may_undo(Some(copy.as_path()))?;
                 made.undo_linked(&package.path, &path)?;
                 library.wrote(package.path.clone());
                 Ok(())
@@ -1283,26 +1338,42 @@ impl Library {
         Ok(())
     }
 
-    /// Move an entry of the campaign out of its folder, and open the next one of the list.
+    /// Move an entry of the campaign or of a package out of its folder, and open the next one of the
+    /// list.
     pub fn delete(&mut self, at: usize) -> Result<(), String> {
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.entry_locked(at) {
             return Err(why.into());
         }
         let loaded = self.loaded.as_ref().ok_or(NOTE_CHANGED)?;
         let note = &loaded.notes[at];
-        let (Owner::Campaign(campaign), Some(file)) = (&note.owner, entry_file(note)) else {
-            return Err("Delete an entry of a package in its own folder.".into());
+        let (Some(root), Some(file)) = (note.owner.root(), entry_file(note)) else {
+            return Err(NOTE_CHANGED.into());
         };
-        let root = campaign.path.clone();
+        let root = root.to_owned();
+        let key = RepairKey {
+            owner: note.owner.key(),
+            root: root.clone(),
+        };
         let path = note_path(&root, &note.path)?;
         let locked = ReadOnly::of(&root, &path);
         locked.map_or(Ok(()), |locked| Err(locked.delete_reason()))?;
-        let (name, id) = (note.name().to_owned(), campaign.id);
-        let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
+        let name = note.name().to_owned();
+        let mut words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
+        let campaign = loaded.owners.iter().find_map(|owner| match owner {
+            Owner::Campaign(campaign) => Some(&campaign.name),
+            _ => None,
+        });
+        if let Some(campaign) = campaign.filter(|_| loaded.chose(at)) {
+            words.push_str(&format!(" {campaign} chose it."));
+        }
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
-        match self.found().and_then(|found| found.beside(at)) {
+        let next = |found: &Arc<index::Found>| found.beside(at, |at| self.previews(at));
+        match self.found().and_then(next) {
             Some(next) => {
-                self.press(next);
+                self.form = Form::Closed;
+                self.wanted = None;
+                // The DM did not choose this one, so it is not recent.
+                self.show(next, OpenedBy::Preview);
                 self.reveal = Some(Reveal::Row);
             }
             None => self.close_entry(),
@@ -1317,10 +1388,14 @@ impl Library {
             words,
             label,
             move |library, campaigns| {
-                campaigns.still_open(&Some((id, root.clone())))?;
+                if let OwnerKey::Campaign(id) = key.owner {
+                    campaigns.still_open(&Some((id, key.root.clone())))?;
+                } else if !key.current(campaigns) {
+                    return Err("Add the package to Splat again, then undo.".into());
+                }
                 act.undo()?;
-                library.wrote(root.clone());
-                library.read_file(file.clone(), Some(id));
+                library.wrote(key.root.clone());
+                library.read_file(file.clone(), campaigns.active_id());
                 Ok(())
             },
         );

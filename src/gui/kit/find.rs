@@ -103,7 +103,7 @@ impl Told {
         let skipped = match self.asked - self.done {
             _ if self.changed => return done + " The note changed.",
             0 => String::new(),
-            count => format!(" Skipped {count}. Edit in Source."),
+            count => format!(" Skipped {count}. Edit in Markdown."),
         };
         match self.read_only {
             0 => done + &skipped,
@@ -181,7 +181,7 @@ struct State {
     /// `back` is a note, so closing the bar selects the match there.
     from_note: bool,
     reader: Option<FocusHandle>,
-    source: Option<(Revision, Found)>,
+    source: Option<((ElementId, Revision), Found)>,
     shown: Vec<Part>,
     drawing: Vec<Part>,
     /// The matches in `drawing`.
@@ -647,11 +647,12 @@ impl FindHandle {
     ) {
         let Some(query) = self.query() else { return };
         let kept = self.state().source.clone();
-        let found = kept.filter(|(seen, _)| *seen == revision);
+        let key = (id.clone(), revision);
+        let found = kept.filter(|(seen, _)| *seen == key);
         let found = found
             .map(|(_, found)| found)
             .unwrap_or_else(|| found_in(query.matches(text, 0..text.len()), true));
-        self.state().source = Some((revision, found.clone()));
+        self.state().source = Some((key, found.clone()));
         let marks = self.report(id, found, None, window, cx);
         let current = marks.current.filter(|_| marks.reveal);
         if let Some(range) = current.and_then(|at| marks.found[at].source()) {
@@ -1256,7 +1257,7 @@ impl RenderOnce for FindBar {
 
 #[derive(Clone)]
 pub(super) enum Target {
-    Search(Entity<InputState>),
+    Search(gpui::ElementId, Entity<InputState>),
     Text(FindHandle),
 }
 
@@ -1307,6 +1308,20 @@ pub(super) fn register(target: Target) -> impl IntoElement {
     })
 }
 
+/// Empties the search on screen that has this id, and gives it the keyboard.
+pub(super) fn clear_search(id: &gpui::ElementId, window: &mut Window, cx: &mut App) {
+    let search = drawn(window, cx)
+        .targets
+        .iter()
+        .find_map(|(target, _)| match target {
+            Target::Search(of, input) if of == id => Some(input.clone()),
+            _ => None,
+        });
+    if let Some(input) = search {
+        super::field::empty(&input, window, cx);
+    }
+}
+
 pub fn page_region() -> impl IntoElement {
     super::on_paint(|bounds, window, cx| drawn(window, cx).page = Some(bounds))
 }
@@ -1331,9 +1346,11 @@ pub fn fallback(
         let here =
             layer.is_some() || page.is_none_or(|page| page.contains(&at.center()) != in_side);
         match target {
-            Target::Search(input) if input.read(cx).focus_handle(cx).is_focused(window) => Some(0),
+            Target::Search(_, input) if input.read(cx).focus_handle(cx).is_focused(window) => {
+                Some(0)
+            }
             Target::Text(handle) if here && at_rest && handle.state().pressed => Some(1),
-            Target::Search(_) if here => Some(2),
+            Target::Search(..) if here => Some(2),
             Target::Text(_) if here => Some(3),
             _ => None,
         }
@@ -1341,7 +1358,7 @@ pub fn fallback(
     targets.retain(|(target, at)| rank(target, at).is_some());
     let targets = targets.into_iter();
     match targets.min_by_key(|(target, at)| rank(target, at)) {
-        Some((Target::Search(input), _)) => {
+        Some((Target::Search(_, input), _)) => {
             input.update(cx, |input, cx| input.focus(window, cx));
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }

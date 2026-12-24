@@ -46,7 +46,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
         3,
         "a split"
     );
-    let undo = undo_named(&mut shell, "Undo add");
+    let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
     file.expect_bytes(FILE.as_bytes(), "both tiles go back");
     market(&mut shell);
@@ -60,7 +60,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     open(&mut shell, Target::Note("Other.md".into()), "Market");
     shell.expect_target("Pin here", "another note may have that heading");
     shell.press("escape");
-    let undo = undo_named(&mut shell, "Undo add");
+    let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
     file.expect_bytes(FILE.as_bytes(), "Undo gives the exact bytes back");
 
@@ -92,8 +92,18 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     let words = "# Keep\n\n## Vault\n\nThe vault is under the keep.\n";
     fs::write(&note, words).unwrap();
     shell.reload_index(None);
+    let empty = file.read().unwrap();
     shell.press("ctrl-k");
     shell.type_text("Vault");
+    // The menu of the row pins the section that the row names, not the whole note.
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu("Pin section…"));
+    shell.press("enter");
+    let saved = file.read_to_string().unwrap();
+    assert!(saved.contains(r#""heading":"Vault""#), "{saved}");
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    file.expect_bytes(&empty, "Undo takes the pin of the row");
     shell.click("Pin section…");
     let before = file.read().unwrap();
     for changed in [
@@ -139,9 +149,22 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.press("ctrl-k");
     shell.type_text("Verori");
     let to = tile(&mut shell, "Due").center();
+    let selected = || !crate::gui::kit::probe::find_all("Selected words").is_empty();
+    // The row of the result has the same words above the note.
+    let texts = shell.texts().into_iter();
+    let lines = texts.filter(|(words, _)| words == "No ruler, only a law code.");
+    let lines = lines.map(|(_, at)| at);
+    let line = lines.max_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())));
+    let line = line.expect("the words of the note");
+    let middle = |x| gpui::point(x, line.center().y);
+    shell.drag(middle(line.left() + px(2.)), middle(line.center().x));
+    assert!(selected(), "a drag over words selects them");
     let pin = shell.scroll_into_view("Pin to DM screen");
-    shell.drag(pin, to);
+    shell.hold_and_move(pin, to);
+    assert!(!selected(), "a drag of the pin selects no words");
+    shell.release(to);
     shell.settle();
+    assert!(!selected(), "and the drop selects none");
     shell.expect_tab_of("other", "Verori", "a drop on a tile adds a tab");
     let held = file.read().unwrap();
     let undo = undo_named(&mut shell, "Undo pin");
@@ -153,13 +176,107 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.click_through(&["Pin to DM screen", "Select existing tab in Due +1"]);
     shell.capture("screen-pin-existing__01-existing__1920x1080");
     shell.press("enter");
-    shell.expect_painted("Selected “Verori” in Table, with “Due”.", "the answer");
+    let answer = "“Verori” is on the DM screen, with “Due” in Table.";
+    shell.expect_painted(answer, "the answer");
     assert_eq!(shell.page(), Page::Library);
     file.expect_bytes(&held, "nothing is written");
-    shell.show_page(Page::Screen);
+    shell.click("Show");
+    assert_eq!(shell.page(), Page::Screen);
     shell.expect_tab_of("other", "Verori", "it is in front");
-    shell.click(&undo);
+    shell.expect_tile_focus("other", "Show gives the tile the keyboard");
+    shell.click_through(&["Recent actions", &undo]);
     file.expect_bytes(TILES.as_bytes(), "the pin's own Undo");
+
+    // At the edge of a tile a drop takes a half of it.
+    let other = tile_box(&mut shell, "other");
+    let edge = gpui::point(other.center().x, other.bottom() - px(12.));
+    let pin = shell.scroll_into_view("Pin to DM screen");
+    shell.drag(pin, edge);
+    shell.settle();
+    let new = focused_tile(&mut shell).expect("the new tile");
+    let place = place_of(&mut shell, &new).unwrap();
+    assert_eq!((place.col, place.row, place.span.rows), (6, 4, 4));
+    shell.press("ctrl-z");
+    file.expect_bytes(TILES.as_bytes(), "Undo of a split");
+}
+
+/// Each list of entries, and the outline of a session, pins from the menu of a row. The result
+/// names the DM screen and goes there.
+#[test]
+fn a_row_pins_from_its_menu() {
+    let mut shell = world_at("screen-pin-row", crate::gui::WINDOW_SIZE);
+    shell.expect_index();
+    const PIN: &str = "Pin to DM screen…";
+    let pin = |shell: &mut Shell, row: &str, page: &str| {
+        shell.right_click(row);
+        shell.expect_unclipped(Query::menu(PIN));
+        shell.capture(&format!("screen-pin-row__{page}__1200x800"));
+        shell.click(Query::menu(PIN));
+        shell.expect_target("Pin here", page);
+    };
+    shell.press("ctrl-k");
+    shell.type_text("Verori");
+    shell.wait_until("Lookup finds the note", |root| {
+        root.app.lookup.result_row(0).is_some()
+    });
+    pin(&mut shell, "id:lookup-result-0", "01-lookup");
+    shell.press("escape");
+    let verori = shell.read_app(|app| app.lookup.result_row(0).unwrap().file.unwrap().id);
+    shell.press("escape");
+    shell.show_page(Page::World);
+    shell.type_in("Search the world", "Verori");
+    pin(
+        &mut shell,
+        &format!("id:world-note-{}", verori.as_u128() as u64),
+        "02-world",
+    );
+    shell.click("Add tab to Lookup");
+    shell.press("enter");
+    let done = "Pinned “Verori” to the DM screen, with “Lookup” in Table.";
+    shell.expect_painted(done, "the result says where it is");
+    shell.capture("screen-pin-row__03-result__1200x800");
+    shell.click("Show");
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_tab_of("lookup", "Verori", "the page opens at the pin");
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    assert!(
+        !shell
+            .screen_file()
+            .read_to_string()
+            .unwrap_or_default()
+            .contains("Verori")
+    );
+
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The keep");
+    shell.update_and_notify(|root| {
+        let words = "## Ramparts\n\nTwo guards.\n\n## Vault\n\nCoins.\n";
+        root.app.sessions.gv_note_set(words)
+    });
+    shell.choose_menu("Left panel view", "Outline");
+    pin(&mut shell, "Vault", "04-outline");
+    shell.press("enter");
+    let file = shell.screen_file().read_to_string().unwrap();
+    assert!(
+        file.contains("Vault") && !file.contains("Ramparts"),
+        "{file}"
+    );
+
+    shell.show_page(Page::Party);
+    let card = shell.target_starting("Iselle Marrowind · ");
+    pin(&mut shell, &card, "05-member");
+    shell.press("enter");
+    shell.show_page(Page::Encounters);
+    shell.click("New encounter");
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
+    let row = Query::child("encounter-results", "row-0", "id:add:");
+    let wolf = shell.target_starting(row);
+    pin(&mut shell, &wolf, "06-creature");
+    shell.press("enter");
+    let file = shell.screen_file().read_to_string().unwrap();
+    for name in ["Iselle Marrowind", "Cinder Wolf"] {
+        assert!(file.contains(&format!(r#""name":"{name}""#)), "{file}");
+    }
 }
 
 /// Two pages of tiles, one over the other: a grid that scrolls at the least window.
@@ -214,7 +331,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         "\"row\":4,\"cols\":4,\"rows\":3",
     );
     let (full, watched, tall, gap) = (Some(&*full), Some(WATCHED), Some(TALL), Some(TWO_GRIDS));
-    // The starter, with its log as a file can name it. The editor finds it by this name too.
+    // The log as a file can name it, under a short section. The editor finds it by this name too.
     let named = layout(&[
         tile_of("party", (0, 0, 4, 3), &["party"]),
         tile_of("scene", (4, 0, 4, 3), &["current-scene"]),
@@ -236,29 +353,33 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         tile_of("lookup", (8, 0, 4, 9), &["lookup"]),
     ]);
     let (named, over, middle) = (Some(&*named), Some(&*over), Some(&*middle));
-    // In the starter: beside the list of fights, beside the log, then a tab on the first pin.
-    let beside: &[At] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
-    let below: &[At] = &[(0, 7, 4, 5), (4, 7, 4, 5)];
+    // In the starter: new rows under the columns. In the least window they do not fit, so a part
+    // of the tall section, then a tab on that pin.
+    let under: &[At] = &[(0, 7, 4, 2), (4, 7, 4, 2)];
+    let part: &[At] = &[(4, 4, 4, 3), (4, 4, 4, 3)];
+    // Beside the list of fights, beside the log, then a tab on the first pin.
+    let short: &[At] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
     // The pins, then `Due` from Add tile: free room, a part of a tile, height from each tile, or
     // a tab on the list of fights when no more rows fit.
     let cases: [(&str, Option<&str>, _, &[At], At); 15] = [
-        ("minimum", None, least, beside, (0, 3, 4, 2)),
-        ("narrow", None, SIZES[0], beside, (0, 7, 3, 2)),
-        ("compact", None, usual, beside, (0, 7, 3, 2)),
-        ("desktop", None, SIZES[1], beside, (0, 7, 3, 2)),
-        ("tall", None, (1920., 2160.), below, (8, 7, 3, 3)),
-        ("full_4k", None, (3840., 2160.), below, (8, 7, 3, 3)),
-        ("fight", None, usual, beside, (0, 7, 3, 2)),
+        ("minimum", None, least, part, (0, 2, 4, 2)),
+        ("narrow", None, SIZES[0], under, (8, 7, 3, 2)),
+        ("compact", None, usual, under, (8, 7, 3, 2)),
+        ("desktop", None, SIZES[1], under, (8, 7, 3, 2)),
+        ("tall", None, (1920., 2160.), under, (8, 7, 3, 2)),
+        ("full_4k", None, (3840., 2160.), under, (8, 7, 3, 2)),
+        ("fight", None, usual, under, (8, 7, 3, 2)),
         ("gap", gap, usual, &[(8, 0, 4, 5)], (5, 2, 3, 3)),
         ("watched", watched, SIZES[1], &[(0, 5, 4, 2)], (0, 7, 3, 2)),
         ("full", full, usual, &[(0, 7, 4, 2)], (4, 7, 3, 2)),
         ("scrolled", tall, least, &[(0, 8, 6, 3)], (6, 8, 6, 3)),
         ("chosen", tall, least, &[(3, 0, 3, 8)], (9, 0, 3, 8)),
-        ("named", named, usual, beside, (0, 7, 3, 2)),
+        ("named", named, usual, short, (0, 7, 3, 2)),
         ("over", over, least, &[(4, 0, 4, 2)], (4, 2, 4, 8)),
         ("middle", middle, least, &[(4, 4, 4, 4)], (4, 6, 4, 2)),
     ];
     let mut pins = Vec::new();
+    let wrong = std::cell::RefCell::new(Vec::new());
     for (name, file, size, places, due) in cases {
         let mut shell = at(&format!("screen-in-view-{name}"), size);
         harbour(&mut shell);
@@ -279,19 +400,31 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         }
         let look = |shell: &mut Shell, how: &str| {
             let (tiles, scrolls) = in_view(shell);
-            let long = [tall, over, middle].contains(&file);
-            assert_eq!(scrolls, long, "{name}, {how}: a scroll bar");
+            // Arrange leaves the least window at a new row, with its title in view.
+            let row = name == "minimum" && how == "The ferryman";
+            let long = row || [tall, over, middle].contains(&file);
+            let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+            let most = scroll.max_offset().y;
+            if scrolls != long {
+                let words = format!("{name}, {how}: scrolls {most:?}. {tiles:?}");
+                wrong.borrow_mut().push(words);
+            }
             tiles
         };
         let check = |shell: &mut Shell, before: &[(String, String)], place, words: &str| {
             let now = look(shell, words);
             let new: Vec<_> = now.iter().filter(|tile| !before.contains(tile)).collect();
             let [(new, _)] = &new[..] else {
-                panic!("{name}, {words}: one new tab in view, not {new:?}")
+                let words = format!("{name}, {words}: one new tab in view, not {new:?}");
+                wrong.borrow_mut().push(words);
+                return now;
             };
             let at = place_of(shell, new).unwrap();
             let at = (at.col, at.row, at.span.cols, at.span.rows);
-            assert_eq!(at, place, "{name}, {words}");
+            if at != place {
+                let words = format!("{name}, {words}: {at:?}, not {place:?}");
+                wrong.borrow_mut().push(words);
+            }
             let others = |all: &[(String, String)]| {
                 let others = all.iter().filter(|(tile, _)| tile != new);
                 Vec::from_iter(others.cloned())
@@ -306,9 +439,14 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         shell.click("Arrange");
         shell.click_through(&["Add tile", "Section", "What happened", "Done"]);
         // `Done` does not move the view, so the part of the tall tile can have it.
-        let added = if file == over { due } else { places[0] };
+        let added = match name {
+            "over" => due,
+            "minimum" => under[0],
+            _ => places[0],
+        };
         check(&mut shell, &start, added, "The ferryman");
-        shell.click("Undo add “What happened”");
+        shell.expect_no_target("Window results", "Done closes the layout message");
+        shell.click_through(&["Recent actions", "Undo pin “What happened”"]);
         let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");
         for (at, place) in places.iter().enumerate() {
@@ -324,10 +462,12 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         let (width, height) = size;
         shell.capture(&format!("screen-in-view__{name}__{width}x{height}"));
     }
-    let [minimum, narrow, compact, desktop, tall, full_4k, ..] = pins[..] else {
+    let wrong = wrong.into_inner();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let [_, narrow, compact, desktop, tall, full_4k, ..] = pins[..] else {
         unreachable!()
     };
-    assert!(minimum.height < narrow.height && compact.height < desktop.height);
+    assert!(compact.height < narrow.height && compact.height < desktop.height);
     assert!(compact.width < desktop.width && desktop.height < tall.height);
     assert!(tall.width < full_4k.width);
 }
@@ -568,7 +708,7 @@ fn the_expected_result_of_a_place_is_what_the_page_draws() {
             };
             let (_, result) = expected(&mut shell, &kind, None);
             shell.update(|root, window, cx| {
-                arrange::add(root, "table", Some(kind), window, cx);
+                arrange::add(root, "table", Some(kind), None, window, cx);
             });
             shell.settle();
             shell.click("Done");

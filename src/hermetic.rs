@@ -152,6 +152,7 @@ pub mod closed {
         static NEXT_UUID: Cell<Option<u128>> = const { Cell::new(None) };
         static NEXT_FOLDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
         static NEXT_IMAGES: Cell<Option<Vec<PathBuf>>> = const { Cell::new(None) };
+        static DOCUMENTS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Open the character cache at a temporary folder for this test process.
@@ -175,7 +176,14 @@ pub mod closed {
     }
 
     pub fn documents() -> Option<PathBuf> {
-        Some(std::env::temp_dir().join("splat-test-documents"))
+        let shared = || format!("splat-test-documents-{}", std::process::id());
+        let own = DOCUMENTS.with_borrow(Option::clone);
+        Some(own.unwrap_or_else(|| std::env::temp_dir().join(shared())))
+    }
+
+    /// Each shell has its own documents folder, because tests and whole runs go side by side.
+    pub fn documents_in(folder: PathBuf) {
+        DOCUMENTS.set(Some(folder));
     }
 
     pub fn pick_folder(_: Option<&Path>) -> Option<PathBuf> {

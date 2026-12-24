@@ -4,7 +4,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{
     self, Form, Library, NewEntry, Owner, OwnerKey, PackageFocus,
-    presentation::{NEW_KINDS, PACKAGE_MEANS, kind_help},
+    presentation::{NEW_KINDS, PACKAGE_MEANS, RARE_KINDS, kind_help},
 };
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const FOLDER_HELP: &str =
     "Choose a folder or type a new one. Splat creates it with the entry.";
-const WHOLE: &str = "Uses every entry in this package, including future entries.";
+const WHOLE: &str = "Uses every entry in this package, also the ones that you add later.";
 
 fn named(words: String) -> ElementId {
     ElementId::Name(words.into())
@@ -96,7 +96,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             Ok(format!("{name}/{}", form.path()))
         }
     };
-    let waits = library.edit_blocker().is_some();
+    let waits = library.page_locked().is_some();
     let taken = library.name_taken(campaigns);
     let places = Library::new_places(campaigns);
     let kinds = NEW_KINDS
@@ -135,6 +135,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .on_enter(kit::on_act(cx, create));
     let help = kind_help(&form.kind).map(SharedString::new_static);
     let kind = kit::Dropdown::keyed("library-new-kind", "Kind of entry", kinds, Some(form.kind))
+        .group_at(RARE_KINDS)
         .on_select(kit::on_edit(cx, move |root, kind: &String| {
             edit(root, &|form| form.set_kind(kind))
         }));
@@ -294,7 +295,9 @@ fn add_folder(
         let chosen = !package.copy_not_used;
         let help = match chosen {
             true => WHOLE,
-            false => "This campaign keeps the original. The copy is registered but not chosen.",
+            false => {
+                "This campaign keeps the original. Splat adds the copy, but does not choose it."
+            }
         };
         let used = campaigns.active_id().is_some().then(|| {
             let toggle = |library: &mut Library| {
@@ -306,7 +309,7 @@ fn add_folder(
             let app = &mut root.app;
             app.library.register_copied_package(&mut app.campaigns);
         };
-        let blocked = library.register_blocked(campaigns);
+        let blocked = library.register_blocked();
         let name = kit::TextField::new("library-copy-name", package.copy_name.clone())
             .name("New package name")
             .on_enter(kit::on_act(cx, register))
@@ -315,18 +318,18 @@ fn add_folder(
             }));
         let cancel = |root: &mut SplatRoot| root.app.library.package.naming = false;
         let cancel = quiet("library-copy-cancel", "Cancel", cancel, cx);
-        let commit = kit::Button::primary("library-register", "Register")
+        let commit = kit::Button::primary("library-register", "Add package")
             .blocked(blocked)
             .on_click(kit::clicked(cx, register));
         form = form
             .child(warning)
-            .child(kit::group_heading("Register a copy", 0, false))
+            .child(kit::group_heading("Add a copy", 0, false))
             .children(used)
             .child(kit::secondary_text("New package name"))
             .child(div().pt(XS).child(name))
             .child(actions(Some(cancel), commit, blocked.map(str::to_owned)));
     } else {
-        let repair = kit::Button::secondary("library-copy-repair", "Register as a new package")
+        let repair = kit::Button::secondary("library-copy-repair", "Add as a new package")
             .density(Density::Read)
             .blocked(locked)
             .on_click(kit::clicked(cx, |root| {
@@ -426,7 +429,7 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         form = new_package(root, focus == Some(PackageFocus::Name), form, cx);
     }
     form = form
-        .child(kit::group_heading("Registered packages", 0, false))
+        .child(kit::group_heading("Your packages", 0, false))
         .child(kit::rule());
     if root.app.campaigns.modules().is_empty() {
         form = form.child(kit::text(Type::Body, c.muted, "None yet."));
@@ -436,11 +439,24 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         let module = module.clone();
         let unregister = move |root: &mut SplatRoot| {
             let app = &mut root.app;
-            app.library.unregister(&module, &mut app.campaigns);
+            let losing = app.encounters.with_creatures_of(module.id);
+            app.library.unregister(&module, losing, &mut app.campaigns);
         };
+        let show = move |root: &mut SplatRoot| {
+            let library = &mut root.app.library;
+            library.form = Form::Closed;
+            library.choose_scope(library::Scope::Package(id));
+        };
+        let show = quiet(
+            named(format!("library-show-{id}")),
+            "Show entries",
+            show,
+            cx,
+        )
+        .name(format!("Show the entries of {label}"));
         let id = named(format!("library-unregister-{id}"));
-        let button = quiet(id, "Unregister", unregister, cx)
-            .name(format!("Unregister {label}"))
+        let button = quiet(id, "Remove from Splat", unregister, cx)
+            .name(format!("Remove {label} from Splat"))
             .blocked(library.page_locked());
         let words = kit::v_flex()
             .flex_1()
@@ -448,7 +464,14 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             .child(kit::text(Type::Strong, c.text, label))
             .child(kit::secondary_text(path));
         form = form
-            .child(kit::h_flex().gap(S).py(XS).child(words).child(button))
+            .child(
+                kit::h_flex()
+                    .gap(S)
+                    .py(XS)
+                    .child(words)
+                    .child(show)
+                    .child(button),
+            )
             .child(kit::rule());
     }
     let close = |root: &mut SplatRoot| root.app.library.form = Form::Closed;

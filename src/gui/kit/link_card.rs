@@ -14,6 +14,9 @@ const FACE: Pixels = gpui::px(32.0);
 
 pub const WAIT: Duration = Duration::from_millis(500);
 
+/// Two hints wide: a condition's rule is a few short paragraphs.
+const RULE_WIDTH: Pixels = gpui::px(420.0);
+
 /// What a card describes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subject {
@@ -22,6 +25,12 @@ pub enum Subject {
         name: String,
         display: std::sync::Arc<crate::library::reader::SpellDisplay>,
         preview: super::spell::Preview,
+    },
+    Rule {
+        name: String,
+        text: String,
+        /// Where the DM reads more.
+        more: String,
     },
 }
 
@@ -39,6 +48,8 @@ struct Preview {
     by_key: bool,
     /// The boxes of the link and the card that the pointer is in.
     under: Vec<ElementId>,
+    /// A press opened it. It stays until the next key or press.
+    pinned: bool,
     phase: Phase,
 }
 
@@ -71,6 +82,10 @@ impl Preview {
             Subject::Spell { name, display, .. } => Some(Card::Object(
                 crate::lookup::card::Facts::for_spell(name.clone(), (**display).clone()),
             )),
+            Subject::Rule { name, .. } => {
+                let facts = crate::lookup::card::Facts::for_rule(name.clone());
+                Some(Card::Object(facts))
+            }
         }
     }
 }
@@ -82,7 +97,8 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     if blocked || !drawn {
         cards.active = None;
     }
-    cards.active.take_if(|p| !p.by_key && p.under.is_empty());
+    let left = |p: &mut Preview| !p.by_key && !p.pinned && p.under.is_empty();
+    cards.active.take_if(left);
 }
 
 #[cfg(test)]
@@ -110,6 +126,12 @@ fn enter(
         }
         return;
     }
+    if let Some(p) = &cards.active
+        && p.pinned
+        && p.shown().is_some()
+    {
+        return;
+    }
     if cards.active.take().is_some_and(|p| p.shown().is_some()) {
         window.refresh();
     }
@@ -131,8 +153,43 @@ fn enter(
         to: to.clone(),
         by_key: at.is_none(),
         under: at.into_iter().cloned().collect(),
+        pinned: false,
         phase: Phase::Waiting { _timer: timer },
     });
+}
+
+/// Shows a card at the control `link` at once, until the next key or a press outside it. Page Up and
+/// Page Down scroll a long one. The keyboard stays where it is. The control draws the card with `pinned`.
+pub fn pin(link: ElementId, to: Subject, window: &mut Window, cx: &mut App) {
+    let cards = &mut layer::of(window, cx).cards;
+    cards.link_now = true;
+    cards.active = Some(Preview {
+        link,
+        to,
+        by_key: false,
+        under: Vec::new(),
+        pinned: true,
+        phase: Phase::Shown(ScrollHandle::new()),
+    });
+    window.refresh();
+}
+
+/// The card that a press opened at this control.
+pub fn pinned(link: &ElementId, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let own = |p: &Preview| p.pinned && p.link == *link;
+    let cards = &mut layer::of(window, cx).cards;
+    let p = cards.active.as_ref().filter(|p| own(p))?;
+    let to = p.to.clone();
+    let shown = prepare(link, &to, false, window, cx)?;
+    Some(layer(shown, None, false))
+}
+
+/// Any key ends a card that a press opened, and goes on to its own work.
+pub fn key_pressed(window: &mut Window, cx: &mut App) {
+    let active = &layer::of(window, cx).cards.active;
+    if active.as_ref().is_some_and(|p| p.pinned) {
+        escape(window, cx);
+    }
 }
 
 /// Hides the card until the pointer or the keyboard comes back. Returns whether one was shown.
@@ -149,24 +206,27 @@ pub fn escape(window: &mut Window, cx: &mut App) -> bool {
     shown
 }
 
-fn spell_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
+/// The scroll of a card with a long text: a spell or a rule.
+fn text_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
     let card = active.shown().and_then(|_| active.card(cx));
     let spell = matches!(card, Some(Card::Object(facts)) if facts.spell.is_some());
-    (spell && (active.by_key || !by_key)).then(|| active.shown().cloned())?
+    let long = spell || matches!(active.to, Subject::Rule { .. });
+    let has_keys = active.by_key || active.pinned;
+    (long && (has_keys || !by_key)).then(|| active.shown().cloned())?
 }
 
 pub fn page_key(key: &gpui::Keystroke, window: &mut Window, cx: &App) -> bool {
     !key.modifiers.modified()
         && matches!(key.key.as_str(), "pageup" | "pagedown")
-        && spell_scroll(window, cx, true).is_some_and(|scroll| {
+        && text_scroll(window, cx, true).is_some_and(|scroll| {
             super::scroll::key_step(&scroll, gpui::Axis::Vertical, &key.key, window)
         })
 }
 
 pub fn pressed(window: &mut Window, cx: &mut App) {
     let at = window.mouse_position();
-    if !spell_scroll(window, cx, false).is_some_and(|scroll| scroll.bounds().contains(&at)) {
+    if !text_scroll(window, cx, false).is_some_and(|scroll| scroll.bounds().contains(&at)) {
         escape(window, cx);
     }
 }
@@ -286,10 +346,26 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
     };
     let name = super::text(Type::Strong, c.text, facts.name.clone());
     let kind = super::secondary_text(facts.kind.clone());
+    if let Subject::Rule { text, more, .. } = &shown.to {
+        let words = super::markdown::Markdown::new("rule-card-text", text.clone()).in_card();
+        let content = super::v_flex()
+            .w_full()
+            .gap(XS / 2.0)
+            .child(name)
+            .child(words)
+            .child(super::secondary_text(more.clone()));
+        let content = super::scroll_column("rule-card-scroll", content).fit();
+        // A press on the card reaches nothing under it.
+        return short
+            .max_w(widest)
+            .w(RULE_WIDTH.min(widest))
+            .occlude()
+            .child(content.tracked(&shown.scroll));
+    }
     if let Some(spell) = &facts.spell {
         let preview = match &shown.to {
             Subject::Spell { preview, .. } => preview.clone(),
-            Subject::Link(_) => super::spell::Preview::read(None),
+            _ => super::spell::Preview::read(None),
         };
         let hint = Some(preview.hint).filter(|hint| !hint.is_empty());
         let above = super::v_flex()
@@ -308,7 +384,7 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
                 "spell-card-text",
                 spell,
                 Some(above.into_any_element()),
-                false,
+                None,
             ));
         let content = super::scroll_column("spell-card-scroll", content).fit();
         let card = short

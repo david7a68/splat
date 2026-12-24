@@ -12,6 +12,7 @@ use super::Chord::Plain;
 super::key_table::actions!(pub TabKey, KEYS {
     Next [Plain("right")] => "The next tab",
     Previous [Plain("left")] => "The tab before",
+    Rename [Plain("f2")] => "Rename the tab, if available",
 });
 
 #[derive(IntoElement)]
@@ -22,11 +23,13 @@ pub struct Segmented {
     small: bool,
     listed: bool,
     on_select: Option<OnSelect>,
+    on_rename: Option<OnSelect>,
 }
 
 #[derive(Clone)]
 pub(super) struct Row {
     id: SharedString,
+    /// Empty for a row in a menu or a picker.
     focus: Vec<FocusHandle>,
     count: usize,
     chosen: usize,
@@ -86,6 +89,18 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
+/// Step the first row of tabs inside `area`, for a keyboard that is on none. A row in a menu or a
+/// picker has no tab to look for. Only a page draws one, so it counts as inside.
+pub fn step_first(area: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
+    let inside = |row: &&Row| {
+        let mut tabs = row.focus.iter();
+        row.focus.is_empty() || tabs.any(|tab| area.contains(tab, window))
+    };
+    let row = super::layer::get(window, cx).and_then(|state| state.tabs.iter().find(inside));
+    row.cloned()
+        .is_some_and(|row| row.step(forward, window, cx))
+}
+
 /// Keep Ctrl+Tab for a picker without building a segment for every choice.
 pub fn menu_row(
     id: impl Into<ElementId>,
@@ -135,6 +150,7 @@ impl Segmented {
             small: false,
             listed: false,
             on_select: None,
+            on_rename: None,
         }
     }
 
@@ -232,6 +248,7 @@ impl Segmented {
     }
 
     event_handler!(on_select(&usize));
+    event_handler!(on_rename(&usize));
 }
 
 pub(crate) fn segment(
@@ -292,6 +309,7 @@ impl RenderOnce for Segmented {
             window.focus(chosen, cx);
         }
         let tabs = self.register(focus.clone(), window, cx);
+        let rename = self.on_rename.clone();
         let keys = move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
             let key = &event.keystroke;
             // The open list has its own keys.
@@ -300,7 +318,12 @@ impl RenderOnce for Segmented {
                 super::key_table::find(KEYS, &key.key, key.modifiers, key.modifiers.secondary(cx))
                 && on_tab
             {
-                tabs.step(step == TabKey::Next, window, cx);
+                if step == TabKey::Rename {
+                    let Some(rename) = &rename else { return };
+                    rename(&tabs.chosen, window, cx);
+                } else {
+                    tabs.step(step == TabKey::Next, window, cx);
+                }
                 cx.stop_propagation();
             }
         };
@@ -321,8 +344,27 @@ impl RenderOnce for Segmented {
                 let segment = segment(id.clone(), words, chosen, self.faces());
                 let ring = super::focus::Ring::Border;
                 let mut segment = super::focus::tab_stop(segment, &focus[index], ring, window, cx);
-                if let Some(on_select) = self.on_select.clone().filter(|_| !chosen) {
-                    segment = segment.on_click(move |_, window, cx| on_select(&index, window, cx));
+                let select = self.on_select.clone().filter(|_| !chosen);
+                if let Some(rename) = self.on_rename.clone() {
+                    let right = rename.clone();
+                    let opener = focus[index].clone();
+                    let handle = focus[index].clone();
+                    segment = segment
+                        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                            window.focus(&opener, cx);
+                            right(&index, window, cx);
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |event, window, cx| {
+                            window.focus(&handle, cx);
+                            if event.click_count() == 2 {
+                                rename(&index, window, cx);
+                            } else if let Some(select) = &select {
+                                select(&index, window, cx);
+                            }
+                        });
+                } else if let Some(select) = select {
+                    segment = segment.on_click(move |_, window, cx| select(&index, window, cx));
                 }
                 let segment = target(segment, words.clone());
                 target(segment, element_name(&id))

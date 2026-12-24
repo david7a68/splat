@@ -155,10 +155,10 @@ fn campaign(path: &Path) {
                 ctx.put(requests::LINK_INDEX, (!late).then(|| index.clone()));
                 time("start", || {
                     library.refresh_destination(&campaign.path);
-                    library.begin(&ctx, &mut campaigns);
+                    library.begin(&ctx, &mut campaigns, None);
                 });
                 time("worker", || library.wait_for_load());
-                time("accept", || library.begin(&ctx, &mut campaigns));
+                time("accept", || library.begin(&ctx, &mut campaigns, None));
                 if late {
                     ctx.set(requests::LINK_INDEX, index.clone());
                 }
@@ -168,7 +168,7 @@ fn campaign(path: &Path) {
                         std::hint::black_box(library.entry_row(i, Some(&index), &[])).unwrap();
                     }
                 });
-                time("next frame", || library.begin(&ctx, &mut campaigns));
+                time("next frame", || library.begin(&ctx, &mut campaigns, None));
                 assert!(
                     !library.loading(),
                     "opening after a refresh loaded the Library twice"

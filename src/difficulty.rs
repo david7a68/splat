@@ -58,6 +58,25 @@ pub enum Word {
 }
 
 impl Word {
+    /// An XP that is equal to a budget still has its word.
+    fn of(xp: u64, budgets: &[u64; 3]) -> Self {
+        match budgets.iter().position(|budget| xp <= *budget) {
+            Some(0) => Self::Low,
+            Some(1) => Self::Moderate,
+            Some(_) => Self::High,
+            None => Self::AboveHigh,
+        }
+    }
+
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Low => Some(Self::Moderate),
+            Self::Moderate => Some(Self::High),
+            Self::High => Some(Self::AboveHigh),
+            Self::AboveHigh => None,
+        }
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Self::Low => "Low",
@@ -111,16 +130,21 @@ impl Missing {
 impl Difficulty {
     pub fn parts(&self) -> Option<Vec<Part>> {
         match (&self.rating, &self.missing) {
-            (Some(rating), _) => Some(rating.parts(true)),
+            (Some(rating), _) => Some(rating.parts()),
             (None, Some(missing)) => Some(vec![(missing.short().to_owned(), false)]),
             (None, None) => None,
         }
     }
 
-    /// The parts, or the XP that is known and how many creatures it leaves out.
+    /// The parts with the room that is left, or the XP that is known and how many creatures it
+    /// leaves out.
     pub fn roster_parts(&self) -> Option<Vec<Part>> {
         let without = match self.unknown {
-            0 => return self.parts(),
+            0 => {
+                let room = self.rating.as_ref().and_then(Rating::room);
+                let room = room.map(|room| (format!(" · {room}"), false));
+                return Some(self.parts()?.into_iter().chain(room).collect());
+            }
             1 => "1 creature has".to_owned(),
             more => format!("{more} creatures have"),
         };
@@ -131,7 +155,7 @@ impl Difficulty {
     /// The rating, or what is not known and of whom.
     pub fn form(&self) -> Option<String> {
         match (&self.rating, &self.missing) {
-            (Some(rating), _) => Some(rating.form(true)),
+            (Some(rating), _) => Some(rating.form()),
             (None, Some(missing)) => missing.words().or(Some(missing.short().into())),
             (None, None) => None,
         }
@@ -251,14 +275,8 @@ impl Scale {
             }
             (low, high) = (low.min(level), high.max(level));
         }
-        let word = match budgets.iter().position(|budget| xp <= *budget) {
-            Some(0) => Word::Low,
-            Some(1) => Word::Moderate,
-            Some(_) => Word::High,
-            None => Word::AboveHigh,
-        };
         Some(Rating {
-            word,
+            word: Word::of(xp, &budgets),
             budgets,
             xp,
             characters: party.len(),
@@ -275,28 +293,35 @@ pub fn xp_words(xp: u64) -> String {
 }
 
 impl Rating {
-    pub fn parts(&self, limit: bool) -> Vec<Part> {
-        let mut parts = vec![
+    pub fn parts(&self) -> Vec<Part> {
+        vec![
             (format!("{} · ", xp_words(self.xp)), false),
             (self.word.text().to_owned(), true),
-        ];
-        if limit && self.word != Word::AboveHigh {
-            parts.push((
-                format!(
-                    " (up to {})",
-                    crate::encounter_run::grouped_number(self.budgets[self.word as usize])
-                ),
-                false,
-            ));
-        }
-        parts
+        ]
     }
 
-    pub fn form(&self, limit: bool) -> String {
-        self.parts(limit)
-            .into_iter()
-            .map(|(words, _)| words)
-            .collect()
+    pub fn form(&self) -> String {
+        self.parts().into_iter().map(|(words, _)| words).collect()
+    }
+
+    /// The XP that still has this word: `2,400 to Moderate`.
+    pub fn room(&self) -> Option<String> {
+        let next = self.word.next()?.text();
+        let left = self.budgets[self.word as usize] - self.xp;
+        Some(format!(
+            "{} to {next}",
+            crate::encounter_run::grouped_number(left)
+        ))
+    }
+
+    /// The same party against `xp` more.
+    pub fn after(&self, xp: u64) -> Self {
+        let xp = self.xp.saturating_add(xp);
+        Self {
+            word: Word::of(xp, &self.budgets),
+            xp,
+            ..self.clone()
+        }
     }
 
     pub fn budget_line(&self) -> String {
@@ -343,6 +368,8 @@ impl Member {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Summary {
     pub party: usize,
+    /// The players of the campaign that a fight with some of them does not have.
+    pub missing: usize,
     pub members: Vec<Member>,
     pub facts: Vec<&'static str>,
 }
@@ -358,7 +385,10 @@ impl Summary {
     }
 
     fn line(&self, party: usize, words: fn(&Member) -> String) -> String {
-        let party = (party > 0).then(|| crate::design::count(party, "party", "party"));
+        let party = (party > 0).then(|| match self.missing {
+            0 => crate::design::count(party, "party", "party"),
+            missing => format!("{party} of {} party", party + missing),
+        });
         let members: Vec<_> = self.members.iter().map(words).collect();
         let members = (!members.is_empty()).then(|| members.join(", "));
         let facts = self.facts.iter().map(|fact| (*fact).to_owned());
@@ -406,8 +436,11 @@ mod tests {
             (rating.word, rating.budgets),
             (Word::Low, [750, 1125, 2000])
         );
-        assert_eq!(rating.form(false), "XP 750 · Low");
-        assert_eq!(low.form().as_deref(), Some("XP 750 · Low (up to 750)"));
+        assert_eq!(low.form().as_deref(), Some("XP 750 · Low"));
+        assert_eq!(rating.room().as_deref(), Some("0 to Moderate"));
+        let wave = rating.after(100);
+        assert_eq!(wave.form(), "XP 850 · Moderate");
+        assert_eq!(wave.room().as_deref(), Some("275 to High"));
         assert_eq!(
             rating.budget_line(),
             "Budget for 5 at level 3: Low 750 · Moderate 1,125 · High 2,000"
@@ -419,8 +452,8 @@ mod tests {
         assert_eq!(word(&five, &[Some(2000)]), Some(Word::High));
         let above = weigh(&five, &[Some(2400)]).rating.unwrap();
         assert_eq!(
-            (above.word, above.form(true).as_str()),
-            (Word::AboveHigh, "XP 2,400 · Above High")
+            (above.word, above.form().as_str(), above.room()),
+            (Word::AboveHigh, "XP 2,400 · Above High", None)
         );
         let mixed = weigh(&[Some(3), Some(4)], &[Some(50)]).rating.unwrap();
         assert_eq!(mixed.budgets, [400, 600, 900]);

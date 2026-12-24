@@ -432,9 +432,13 @@ fn the_note_shows_its_plan() {
         "Lookup starts at the heading"
     );
     shell.click("Close Lookup");
-    // A scene that links a creature starts its fight from the link.
+    // A scene that links a person starts a fight from the link. With no stat block, the act is in the
+    // menu of the note.
     shell.click(VARRA);
-    shell.expect_unclipped("Start fight");
+    shell.click("id:lookup-world-file-more");
+    let start = Query::menu("Start fight").starting();
+    assert!(start.is_some(), "the menu starts a fight");
+    shell.press("escape");
     shell.click("Close Lookup");
     shell.click("Play session");
     shell.show_page(Page::Sessions);
@@ -454,7 +458,8 @@ fn the_note_shows_its_plan() {
     shell.click("Events");
     shell.expect_contains("Splat reads the plan under “Plan for tonight”");
     shell.capture("session-plan-in-note__no-plan-section__1200x800");
-    shell.click_through(&["Add a fight", "Shrine of Cinders"]);
+    shell.click("Add a fight");
+    shell.click_starting("Shrine of Cinders · ");
     shell.expect_contains("Splat added the section “Plan for tonight”.");
     let link = "[[Encounters/Shrine of Cinders|Shrine of Cinders]]";
     let made = format!("{own}\n## Plan for tonight\n\n- {link}\n");
@@ -497,27 +502,27 @@ fn plan_add_reveals_its_row() {
     assert_eq!(shell.event_count(), before);
 
     expect_fights(&mut shell);
-    shell.click_through(&["Add a fight", "Shrine of Cinders"]);
+    shell.click("Add a fight");
+    shell.click_starting("Shrine of Cinders · ");
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
-    shell.click_through(&["Add a group", "Goblin Wave"]);
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low")));
+    shell.click("Add a group");
+    shell.click_starting("Goblin Wave · ");
     shell.expect_unclipped("More actions for Goblin Wave");
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    let row = |shell: &mut Shell, start: &str, end: &str| {
-        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
-    };
-    assert!(row(
-        &mut shell,
-        "Draft · XP 800 · Low (",
-        ") · 4 × Ember Cultist"
-    ));
+    shell.expect_words("Draft · XP 800 · Low · 4 × Ember Cultist");
+    // The menu says the same as the plan and Start.
+    shell.click("Add a fight");
+    let same = "In the plan · Draft · XP 800 · Low · 4 × Ember Cultist";
+    shell.target_starting(&*format!("Shrine of Cinders · {same}"));
+    shell.press("escape");
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
+    shell.expect_words("XP 400 · Low · 2 × Ember Cultist");
     let page = note_handle(&mut shell);
     let page = shell.inspect(|cx| page.scroll(cx).bounds());
     let rules = probe::find_all("Plan row rule");
@@ -580,17 +585,18 @@ fn plan_add_reveals_its_row() {
     assert_eq!(fs::read_to_string(first).unwrap(), original);
 }
 
-/// `Delete the saved run` deletes the file that the row showed, with Undo, and refuses when a
+/// `Delete the saved fight` deletes the file that the row showed, with Undo, and refuses when a
 /// sync brought a second file of that run.
 #[test]
 fn a_saved_run_is_deleted_from_its_row() {
     use splat_encounters_ui::encounters::ListAction;
     let mut shell = Shell::new("plan-resume-sync", Seed::Campaign);
     plan_open(&mut shell, TITLE);
-    shell.click_through(&["Add a fight", "Bridge Ambush"]);
+    shell.click("Add a fight");
+    shell.click_starting("Bridge Ambush · ");
     shell.click("Resume fight: Bridge Ambush");
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.close_if_asked();
     shell.click("Session");
     if !shell.has_target("Add a fight") {
@@ -601,7 +607,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     let copy = path.with_file_name("sync copy.json");
     shell.click("More actions for Bridge Ambush");
     fs::write(&copy, &original).unwrap();
-    shell.click("Delete the saved run");
+    shell.click("Delete the saved fight");
     assert!(shell.has_text(|words| words.contains("Several files")));
     let why = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
@@ -613,15 +619,15 @@ fn a_saved_run_is_deleted_from_its_row() {
     assert_eq!(files, [&*original; 2]);
 
     fs::remove_file(&copy).unwrap();
-    shell.click_through(&["More actions for Bridge Ambush", "Delete the saved run"]);
+    shell.click_through(&["More actions for Bridge Ambush", "Delete the saved fight"]);
     assert!(!path.exists());
     shell.expect_no_target("Resume fight: Bridge Ambush", "its run is gone");
-    let undo = shell.target_starting("Undo delete run “Bridge Ambush”");
+    let undo = shell.target_starting("Undo delete fight “Bridge Ambush”");
     let mine = shell.selected_session();
     new_session(&mut shell, "The Ford");
     shell.expect_no_target(&undo, "the result of another session");
     shell.update_and_notify(move |root| root.app.sessions.select(mine));
-    shell.click(&undo);
+    shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");
 }
@@ -737,7 +743,7 @@ fn plan_rows_change_their_order() {
     assert!(other.contains("- [[Rival Team]]\n- [[Goblin Wave]]\n"));
     let other_path = session_file(shell);
     jump(shell, first);
-    shell.click(MOVE_DUSK);
+    shell.click_through(&["Recent actions", MOVE_DUSK]);
     assert_eq!(
         (read(), fs::read_to_string(other_path).unwrap()),
         (start.clone(), other)
@@ -766,7 +772,7 @@ fn plan_rows_change_their_order() {
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
         shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
-    shell.click("Undo move Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo move Goblin Wave"]);
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
     let dawn = RowId::Item {
@@ -784,7 +790,7 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     assert_eq!(read(), without);
-    shell.click("Undo remove Goblin Wave");
+    shell.click_through(&["Recent actions", "Undo remove Goblin Wave"]);
     assert_eq!((read(), shell.event_count()), (moved.clone(), events + 1));
 
     // A sync moves another row. Only the move of Goblin Wave goes back.
@@ -823,7 +829,7 @@ fn plan_rows_change_their_order() {
             }
         }
         assert_eq!(read(), moved, "{later}");
-        shell.click(MOVE_DUSK);
+        shell.click_through(&["Recent actions", MOVE_DUSK]);
         assert_eq!(read(), start, "{later}");
     }
     fs::write(&path, &start).unwrap();
@@ -1106,7 +1112,7 @@ fn plan_scene_field() {
     shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
-    shell.click_through(&["Keep editing", field]);
+    shell.click_through(&["id:close-stay", field]);
     let note = shell.expect_unclipped("Note text");
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(4000.)));
     shell.scroll(note.center(), up, Default::default());
@@ -1289,9 +1295,13 @@ fn fight_copy(words: &str, name: &str) -> String {
 
 type FightFile<'a> = (String, &'a dyn Fn(&str) -> String);
 
-/// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`, and
-/// read them.
 fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
+    write_fights(shell, files);
+    read_fights(shell);
+}
+
+/// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`.
+fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     let folder = shell.campaign().path.join("Encounters");
     let words = fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
     for (name, make) in files {
@@ -1299,7 +1309,6 @@ fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, make(&words)).unwrap();
     }
-    read_fights(shell);
 }
 
 fn read_fights(shell: &mut Shell) {
@@ -1310,13 +1319,14 @@ fn read_fights(shell: &mut Shell) {
     });
 }
 
-/// `Fight 1` to `Fight 9`: the Fight menu then has a search.
-fn more_fights(shell: &mut Shell) {
-    for at in 1..=9 {
+/// `Fight 1` to `Fight {last}`. From 9 fights the Fight menu has a search.
+fn more_fights(shell: &mut Shell, last: usize) {
+    for at in 1..=last {
         let name = format!("Fight {at}");
         let make = |words: &str| fight_copy(words, &name);
-        add_fights(shell, &[(format!("{name}.md"), &make)]);
+        write_fights(shell, &[(format!("{name}.md"), &make)]);
     }
+    read_fights(shell);
 }
 
 /// The menus of a short plan open over the draft below it, clear of the splitter and the scroll
@@ -1337,7 +1347,7 @@ fn plan_add_menu_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, TITLE);
-            more_fights(shell);
+            more_fights(shell, 9);
             let words = "## Plan for tonight\n\n- [[Bridge Ambush]]\n\n## What happened\n";
             set_note(shell, &long_note(words));
             shell.click_through(&["Events", "Add a fight"]);
@@ -1346,8 +1356,10 @@ fn plan_add_menu_layout() {
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let note = shell.expect_unclipped("Note text");
-            shell.expect_unclipped("Find a fight");
-            let row = shell.expect_unclipped("Fight 6");
+            shell.expect_unclipped("Find or name a fight");
+            // The last row in view is whole.
+            let name = shell.target_starting("Fight 5 · ");
+            let row = shell.expect_unclipped(&name);
             let menu = clear(shell, super::super::NoteView::Page, row);
             let add = shell.expect_unclipped("Add a fight");
             if size.width >= px(1920.) {
@@ -1371,7 +1383,7 @@ fn plan_add_menu_layout() {
             shell.click("Add a fight");
             shell.capture(&format!("session-plan-add-menu__paired__{dims}"));
             let split = shell.expect_unclipped("Resize sessions column");
-            let row = shell.expect_unclipped("Fight 6");
+            let row = shell.expect_unclipped(&name);
             assert!(row.left() > split.right());
             clear(shell, super::super::NoteView::Page, row);
             shell.press("escape");
@@ -1385,7 +1397,15 @@ fn plan_add_menu_layout() {
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
-            assert!(after.bottom() <= undo.top() && after.top() <= main.top());
+            let line = shell.expect_unclipped("Window results");
+            assert!(
+                undo.right() <= line.right() && line.right() <= after.left(),
+                "{line:?} over {after:?}"
+            );
+            assert!(
+                after.bottom() >= main.bottom() && after.top() <= main.top(),
+                "the result takes no height from the note"
+            );
             main.size
         },
     );
@@ -1405,31 +1425,86 @@ fn plan_fight_picker_search() {
     plan_open(shell, TITLE);
     expect_fights(shell);
     let menu = "id:plan-add-fight-button";
+    let most = 6 * (crate::gui::kit::picker::PAGE + 1);
     let open = |shell: &mut Shell| {
         let start = SEARCHES.get();
         shell.click(menu);
         let rows = ROWS_GIVEN.get();
         shell.update(|_, _, cx| cx.notify());
         assert_eq!(SEARCHES.get(), start + 1, "one search for one open");
-        assert!(ROWS_GIVEN.get() - rows <= 6 * (crate::gui::kit::picker::PAGE + 1));
+        let rows = ROWS_GIVEN.get() - rows;
+        assert!((1..=most).contains(&rows), "{rows} rows");
     };
     open(shell);
-    shell.expect_bounds("Bridge Ambush", "the campaign's fight");
-    shell.expect_no_target("Find a fight", "two fights need no search");
-    shell.press("escape");
-    more_fights(shell);
+    // A row says what the fight holds, and Enter on a new name makes a fight in the plan.
+    shell.target_starting("Shrine of Cinders · XP 400 · Low · 2 × Ember Cultist");
+    let start = saved(shell);
+    shell.type_text("Ash Gate");
+    shell.capture("session-plan__07-new-fight-name__1200x800");
+    shell.press("enter");
+    shell.expect_in_note("- [[Encounters/Ash Gate|Ash Gate]]", "the new fight");
+    let made = shell.campaign().path.join("Encounters/Ash Gate.md");
+    assert!(made.is_file() && shell.page() == Page::Sessions);
+    shell.expect_unclipped("Edit encounter Ash Gate");
+    shell.expect_words("No creatures yet.");
+    shell.capture("session-plan__08-new-fight-row__1200x800");
+    // A fight that the plan has says so. Its name makes no second one.
+    shell.click(menu);
+    shell.target_starting("Ash Gate · In the plan");
+    shell.type_text("ash gate");
+    shell.click("Create encounter “ash gate”");
+    let named = "An encounter or a group is named ash gate.";
+    assert!(shell.has_text(|text| text.starts_with(named)));
+    shell.press("escape escape");
+    // The first Undo takes the line, and the next one the file. Redo puts both back in turn.
+    let planned = saved(shell);
+    let words = fs::read_to_string(&made).unwrap();
+    shell.press("ctrl-z");
+    assert_eq!(saved(shell), start);
+    assert!(made.is_file());
+    shell.press("ctrl-z ctrl-z");
+    assert!(!made.exists());
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(fs::read_to_string(&made).unwrap(), words);
+    assert_eq!(saved(shell), start);
+    shell.press("ctrl-shift-z");
+    assert_eq!(saved(shell), planned);
+    shell.expect_unclipped("Edit encounter Ash Gate");
+    // A sync brings the file back under another path. Redo then makes no second file of one id.
+    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
+    let synced = made.with_file_name("Ash Gate (synced).md");
+    fs::write(&synced, &words).unwrap();
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert!(!made.exists());
+    let why = "did not come back: Encounters/Ash Gate (synced).md has its id now.";
+    assert!(shell.has_text(|text| text.contains(why)));
+    fs::remove_file(&synced).unwrap();
+    read_fights(shell);
+    // Edit opens a new fight also before the campaign is read again.
+    shell.update_app(|app| app.encounters.hold_reads = true);
+    shell.type_in(menu, "Ash Keep");
+    shell.press("enter");
+    shell.click("Edit encounter Ash Keep");
+    let edited = shell.read_app(|app| app.encounters.draft_name());
+    assert_eq!(edited.as_deref(), Some("Ash Keep"));
+    shell.update_app(|app| app.encounters.hold_reads = false);
+    shell.click("Back to session");
+    // More fights than the rows that one open of the menu may ask for.
+    more_fights(shell, 60);
     open(shell);
     shell.press("down tab end");
     let list = shell.expect_bounds("Fights choices", "the list");
-    let last = shell.expect_bounds("Shrine of Cinders", "End shows the last row");
+    let last = shell.target_starting("Shrine of Cinders · ");
+    let last = shell.expect_bounds(&last, "End shows the last row");
     assert!(last.top() >= list.top() && last.bottom() <= list.bottom());
     shell.press("up enter");
     shell.expect_in_note("|Fight 9]]", "Up, then Enter");
     let before = saved(shell);
     shell.type_in(menu, "fight 7");
-    shell.expect_no_target("Fight 1", "the search");
+    assert!(!shell.shows_text("Fight 1"), "the search");
     shell.capture("session-plan__02-plan-fight-picker-search__1200x800");
-    shell.click("Fight 7");
+    shell.click_starting("Fight 7 · ");
     shell.expect_unclipped("More actions for Fight 7");
     shell.click("Undo add Fight 7");
     assert_eq!(saved(shell), before);
@@ -1439,7 +1514,8 @@ fn plan_fight_picker_search() {
     shell.focus_note();
     shell.type_text("Birch ");
     let typed = note_words(shell);
-    shell.click_through(&[menu, "Bridge Ambush"]);
+    shell.click(menu);
+    shell.click_starting("Bridge Ambush · ");
     assert_ne!(note_words(shell), typed);
     shell.focus_note();
     shell.undo_to_note(&typed, "the pick");
@@ -1448,15 +1524,26 @@ fn plan_fight_picker_search() {
     // Two files of one name are two rows. A pick that no link can name is refused in the menu.
     let north = |words: &str| fight_copy(words, "Bridge Ambush");
     let old = |words: &str| words.replace("Bridge Ambush", "Old Bridge");
-    let files: [FightFile<'_>; 2] = [
+    let toll = |words: &str| fight_copy(words, "Toll House");
+    let roads = "The Emberfall Marches/Roads and rivers";
+    let files: [FightFile<'_>; 4] = [
         ("North/Bridge Ambush.md".into(), &north),
         ("Old Bridge.md".into(), &old),
+        (format!("{roads}/North bank/Toll House.md"), &toll),
+        (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
     add_fights(shell, &files);
+    // Each folder is a part of its own in the row. The capture shows that it is cut at its start.
+    shell.type_in(menu, "toll house");
+    for bank in ["North bank", "South bank"] {
+        assert!(shell.has_text(|text| text.ends_with(bank)), "{bank}");
+    }
+    shell.capture("session-plan__09-long-folders__1200x800");
+    shell.press("escape escape");
     shell.type_in(menu, "bridge ambush");
     shell.expect_bounds("Bridge Ambush · Encounters", "the first file");
     shell.capture("session-plan__03-two-fights-of-one-name__1200x800");
-    shell.click("Bridge Ambush · Encounters/North");
+    shell.click_starting("Bridge Ambush · Encounters/North · ");
     shell.expect_in_note(
         "[[Encounters/North/Bridge Ambush|Bridge Ambush]]",
         "its file",
@@ -1469,7 +1556,7 @@ fn plan_fight_picker_search() {
     assert!(says(shell, shared));
     shell.press("backspace");
     assert!(!says(shell, shared), "new words end the reason");
-    shell.expect_bounds("Bridge Ambush · Encounters/North", "the menu stays");
+    shell.target_starting("Bridge Ambush · Encounters/North · In the plan");
     shell.press("escape escape");
     // The pick is decided on the fights as they are at the press.
     shell.type_in(menu, "fight 9");
@@ -1520,7 +1607,9 @@ fn plan_group_assembly() {
     shell.click("Events");
     expect_fights(shell);
     shell.click("id:plan-add-group-button");
-    shell.expect_unclipped(crate::fixtures::GROUP_WATCH);
+    let watch = format!("{} · ", crate::fixtures::GROUP_WATCH);
+    let watch = shell.target_starting(&*watch);
+    shell.expect_unclipped(&watch);
     shell.capture("session-plan__06-group-menu__1200x800");
     shell.click("New group");
     assert!(is_open(shell) && shell.page() == Page::Sessions);
@@ -1581,6 +1670,8 @@ fn plan_group_assembly() {
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");
+    shell.type_in("Add a scene", "The toll bridge");
+    shell.press("escape");
     shell.click("Edit group Ash Pack");
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Back to events");
@@ -1590,11 +1681,29 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
-    shell.click_through(&["Discard", "Back to events"]);
+    // The row names the page that it opens: the plan, while the group is open there.
+    shell.show_page(Page::Timeline);
+    shell.open_draft("Grey Pack · Session");
+    assert!(shell.page() == Page::Sessions && is_open(shell));
+    shell.expect_unclipped("Group name");
+    // The row of the scene opens its field in the place of the group, which waits.
+    shell.open_draft("The toll bridge · Session");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The toll bridge", "the scene is on screen");
+    shell.press("ctrl-a backspace escape");
+    shell.open_draft("Grey Pack · Encounters");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.click("Group name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Grey Pack", "the group waited");
+    shell.click("Discard");
+    shell.show_page(Page::Sessions);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
-    shell.click_through(&["id:plan-add-group-button", group]);
+    shell.click("id:plan-add-group-button");
+    shell.click_starting(&format!("{group} · "));
     crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
     let count = |shell: &mut Shell| shell.read_run(|run| run.state().participants.len());
     let before = count(shell);
@@ -1686,7 +1795,7 @@ fn log_from_play() {
     let id = shell.world_entry("NPCs/Wren.md", "npc", "");
     shell.reload_index(Some(id));
     let hidden = fs::read_to_string(&hobb).unwrap();
-    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n";
+    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n4. [x] [[Rowan]], the guard, fled.\n";
     shell.replace_in_note(
         "## What happened\n",
         &format!("## What happened\n\n{tasks}"),
@@ -1694,8 +1803,9 @@ fn log_from_play() {
     shell.expect_bounds("Add to Log: Saw Wren", "a nested task");
     // The line holds the DM's words, and no mark that Splat drew or keeps in the note.
     for (task, line) in [
-        ("Met the scout at dawn", ": Met at dawn"),
-        ("Told Rowan about", ": Told about Unknown"),
+        ("Met the scout at dawn", ": Met the scout at dawn"),
+        ("Told Rowan about", ": Told Rowan about Unknown"),
+        ("Rowan, the guard", ": Rowan, the guard, fled."),
     ] {
         let add = shell.target_starting(&*format!("Add to Log: {task}"));
         shell.click(&add);
@@ -1919,7 +2029,8 @@ fn prep_to_table() {
     let shell = &mut shell;
     plan_open(shell, TITLE);
     expect_fights(shell);
-    shell.click_through(&["Add a fight", "Shrine of Cinders"]);
+    shell.click("Add a fight");
+    shell.click_starting("Shrine of Cinders · ");
     let state_beside = |shell: &mut Shell, button: &str| {
         use crate::gui::theme::{S, Type};
         let button = shell.expect_unclipped(button);
@@ -1997,12 +2108,17 @@ fn prep_to_table() {
     shell.click("Start round 1");
     let phase = shell.read_run(|run| run.state().phase.clone());
     assert_eq!(phase, crate::encounter_run::Phase::Running);
+    // The rail says that the sync waits for an account, and the menu of the fight connects one.
+    shell.expect_unclipped("id:rail-account");
+    shell.expect_contains("Not connected");
+    shell.click("Fight menu");
     shell.expect_unclipped("Connect D&D Beyond");
+    shell.press("escape");
     shell.capture("prep-to-table__09-first-turn__1200x800");
     shell.click("Session");
     shell.capture("prep-to-table__10-open-fight__1200x800");
     open_fight(shell, "Back to fight: Shrine of Cinders", "Fight · Round 1");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     let back = "Back to results: Shrine of Cinders";
     open_fight(shell, back, "Fight · Round 1");
     assert_eq!(shell.page(), Page::Run);
@@ -2074,8 +2190,8 @@ fn planner_moves_through_the_sections() {
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("id:outline-pin");
         shell.press("enter");
-        shell.click("Undo add “Crossing”");
-        shell.expect_no_target("Undo add “Crossing”", "the pin is gone");
+        shell.click("Undo pin “Crossing”");
+        shell.expect_no_target("Undo pin “Crossing”", "the pin is gone");
 
         shell.click_through(&["Move section down"]);
         let moved = note_words(shell);
@@ -2088,9 +2204,9 @@ fn planner_moves_through_the_sections() {
         shell.expect_in_note("Slow.\n\n## New section\n\n## Tower", "after the subtree");
         shell.undo_to_note(SECTIONS, "a new section is a text step");
 
-        // Lookup closes at a change of section unless the DM keeps it open.
+        // Lookup stays open at a change of section, as at a change of page.
         shell.press("ctrl-k");
-        shell.click_through(&["Keep Lookup open", "Tower"]);
+        shell.click("Tower");
         assert!(shell.lookup_open());
         let up = shell.expect_unclipped("Move section up");
         assert_eq!(
@@ -2098,7 +2214,7 @@ fn planner_moves_through_the_sections() {
             shell.expect_unclipped("Move section down").center().y
         );
         shell.capture(&format!("planner__04-lookup__{dims}"));
-        shell.click_through(&["Keep Lookup open", "Crossing"]);
+        shell.click_through(&["Close Lookup", "Crossing"]);
         assert!(!shell.lookup_open());
 
         // Two sections of one name are told apart, and the outline's row follows a move.
@@ -2163,7 +2279,7 @@ fn planner_and_play_keep_different_places() {
         shell.click("Arrange");
         shell.press("alt-5 delete enter");
         assert!(place(shell).is_none());
-        shell.click("Undo remove tile “Current section”");
+        shell.click_through(&["Recent actions", "Undo remove tile “Current section”"]);
         assert_eq!(place(shell), Some(resized));
 
         // Another section in Prep does not move play. `Show in play` does.

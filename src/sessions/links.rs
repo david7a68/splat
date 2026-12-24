@@ -2,7 +2,7 @@
 //! notes name, the names that changed, and the words that a search reads.
 use super::*;
 use crate::lookup::{Written, WrittenIn};
-use crate::sessions::NoteUndo;
+use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::texts::DraftUse;
 use std::cell::RefCell;
@@ -74,6 +74,16 @@ fn links_for_event(body: &str, book: &Book, at: usize, title: &str) -> (String, 
     (out, count)
 }
 
+/// What the last session depends on: the campaign, the notes and the Timeline, the read of the
+/// folder, how many plays ended, and the play that waits.
+pub(super) type LastKey = (
+    Option<Uuid>,
+    (design::memo::Revision, design::memo::Revision),
+    (u64, u64),
+    usize,
+    Option<Uuid>,
+);
+
 impl Sessions {
     pub(super) fn link_book(&mut self, book: &mut Book) {
         let revision = Some(self.notes.revision());
@@ -90,6 +100,28 @@ impl Sessions {
             Played::Session(played) => self.link_to(played),
             _ => None,
         }
+    }
+
+    /// The last session with a record of its play, while none is in play. A date that is past
+    /// is no record: the DM can skip a session.
+    pub fn last_link(&mut self, book: &Book) -> Option<(Uuid, String)> {
+        use super::play::Stage;
+        if self.played_session() != Played::No {
+            return None;
+        }
+        let read = (self.folder_read.scans(), self.folder_read.words_revision());
+        let waits = self.place().map(|place| place.session);
+        let revisions = (self.notes.revision(), book.shape_revision());
+        let ended = self.ended.len();
+        let now = (self.campaign_id(), revisions, read, ended, waits);
+        if let Some((_, last)) = self.last_played.as_ref().filter(|(seen, _)| *seen == now) {
+            return last.clone();
+        }
+        let played = |id| matches!(self.stage(id, book), Some(Stage::InPlay | Stage::Played));
+        let last = self.notes.iter().map(|note| note.id).find(|&id| played(id));
+        let last = last.and_then(|id| Some((id, self.link_to(id)?)));
+        self.last_played = Some((now, last.clone()));
+        last
     }
 
     pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {
@@ -341,6 +373,13 @@ impl Sessions {
                 ));
             }
         }
+        if let Err(why) = self.move_links(old, NewName::Name(new)) {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Each link to `old` in the session notes goes to its new place.
+    pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
         if let Some(draft) = &mut self.draft {
             let rename = |body: &mut String| crate::sessions::rename_links(body, old, new);
             if draft.body.own(|body| body.edit(rename)) {
@@ -359,10 +398,12 @@ impl Sessions {
             .collect();
         if !kept.is_empty() {
             let kept = kept.join(", ");
-            self.acts.refuse(format!(
+            let (NewName::Name(new) | NewName::File(new)) = new;
+            return Err(format!(
                 "{kept} could not be changed, and still links {old}. Change the link to {new}."
             ));
         }
+        Ok(())
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {

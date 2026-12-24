@@ -39,12 +39,19 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
     let id = crate::hermetic::new_uuid().to_string();
     fields.insert("splat_schema".into(), 2.into());
     fields.insert("splat_id".into(), id.into());
-    fields.insert("splat_kind".into(), kind.into());
+    let option = Section::for_kind(kind) == Section::Characters;
+    let saved = if option { "rule" } else { kind };
+    fields.insert("splat_kind".into(), saved.into());
     fields.insert("splat_name".into(), name.into());
     match (namespace, kind) {
         (Some(namespace), _) => drop(fields.insert("splat_namespace".into(), namespace.into())),
         (None, "world") => drop(fields.insert("splat_type".into(), "other".into())),
         (None, "campaign") => {}
+        (None, _) if option => {
+            let category = [("category".into(), kind.into())];
+            let rule = serde_yaml_ng::Mapping::from_iter(category);
+            fields.insert("splat_rule".into(), rule.into());
+        }
         (None, _) => {
             let empty = serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new());
             fields.insert(format!("splat_{kind}").into(), empty);
@@ -77,6 +84,14 @@ splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {v
         "campaign" => "## Packages\n\n## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n",
         "effect" => "Describe what changes and when it ends.\n",
         "rule" => "Describe when and how this rule applies.\n",
+        "feat" => "Prerequisite: none\n\nDescribe what the character gets.\n",
+        "species" => {
+            "Creature Type: Humanoid\\\nSize: Medium\\\nSpeed: 30 feet\n\nDescribe the traits.\n"
+        }
+        "background" => {
+            "Ability Scores: \\\nFeat: \\\nSkill Proficiencies: \\\nTool Proficiency: \\\nEquipment: \n"
+        }
+        "class_feature" => "Class and level: \n\nDescribe what the character gets.\n",
         "rule_group" => "## Rules\n\nDescribe the rules this group enables.\n",
         _ => "",
     };
@@ -92,6 +107,13 @@ pub fn kind_folder(kind: &str) -> &'static str {
         Section::Items => "Items",
         Section::Rules if kind == "effect" => "Effects",
         Section::Rules | Section::Glossary => "Rules",
+        Section::Characters => match kind {
+            "feat" => "Feats",
+            "species" => "Species",
+            "background" => "Backgrounds",
+            "class_feature" => "Class features",
+            _ => "",
+        },
         _ => "",
     }
 }
@@ -149,14 +171,11 @@ impl Campaigns {
         }
         self.check_package(path, Some(namespace))?;
         let campaign = self.active_id().filter(|_| choose);
-        if campaign.is_some() {
-            self.check_choice()?;
-        }
         let parent = path.parent().ok_or("Choose a parent folder.")?;
         fs::create_dir_all(parent).map_err(file_fault::on_make_folder(parent))?;
         let module = create_module(path, name, namespace)?;
         self.register_module(module.clone()).map_err(|reason| format!(
-            "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
+            "Created {}, but could not add it to your packages. {reason} Then choose Add folder.",
             path.display()
         ))?;
         let choice = campaign.map(|id| self.choose_in_campaign(id, module.id, None));
@@ -197,7 +216,7 @@ pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFaul
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     checked_note_path(root, relative, || {
-        "The package folder was replaced with a symbolic link. Register the actual folder.".into()
+        "The package folder is now a symbolic link. Add the folder that it leads to.".into()
     })
 }
 
@@ -244,7 +263,7 @@ impl ReadOnly {
     fn cause(self) -> &'static str {
         match self {
             Self::File => "This file is read only. Make it writable, then",
-            Self::Folder => "The campaign folder is read only. Make it writable, then",
+            Self::Folder => "The folder of this file is read only. Make it writable, then",
         }
     }
 
@@ -334,8 +353,15 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
         let text = loaded_text(&module.path, folder, &entry.path)?;
         let mut note = Note::from_entry(entry.clone(), text, owner.clone());
         if entry.kind == "package" && entry.id != module.id {
+            let own = |entry: &&Entry| entry.kind == "package" && entry.id == module.id;
             note.entry = None;
-            note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
+            note.error = Some(match folder.entries.iter().find(own) {
+                Some(own) => format!(
+                    "This is a second package file. Splat uses {}. Move this one out of the folder.",
+                    own.path
+                ),
+                None => "This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into(),
+            });
         }
         notes.push(note);
     }

@@ -154,6 +154,34 @@ pub(crate) fn keys(
     }
 }
 
+/// F2 that no list took: rename what the page shows. A side panel keeps its keys.
+pub(crate) fn rename_key(
+    root: &mut SplatRoot,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    // A card of a canvas beside the session has no name here.
+    let on_card = canvas::board_focus(root);
+    if !super::keys::renames(event, cx)
+        || root.modal_open(window, cx)
+        || on_card.is_some_and(|board| board.contains_focused(window, cx))
+        || !root.focus.contains_focused(window, cx)
+    {
+        return;
+    }
+    let taken = match root.app.page {
+        Page::World => world::rename(root),
+        Page::Library => library::rename(root, window, cx),
+        Page::Sessions => sessions::rename(root),
+        _ => false,
+    };
+    if taken {
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
 /// Ctrl+S on the page shown. The root (`SplatRoot::save`) asks the Notes panel and Lookup first.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if root.app.content_page().is_none() {

@@ -15,6 +15,8 @@ pub(crate) use events::relative_note;
 use events::{commented, outside};
 use gpui::{Hsla, Pixels, SharedString};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use splat::content::dice_text;
+use splat_content_ui::markdown_source::highlights;
 use splat_content_ui::note_draft::headings::block_id_start;
 use splat_content_ui::note_editor::{BlockKind, Managed, callout, excess_cells, segments_with};
 use std::collections::HashMap;
@@ -27,15 +29,28 @@ pub(super) const COMMENT_MARK: &str = "\u{22ef}";
 
 pub(crate) type Control = usize;
 
+/// The text of an entry is rules: its dice roll. A campaign note keeps its words as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rules {
+    /// The DM wrote it.
+    Own,
+    /// A book printed it. The names of conditions, and those after `See also`, are links.
+    Printed,
+    /// As `Printed`, for words whose dice roll elsewhere.
+    Names,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub role: Type,
     pub color: Hsla,
-    pub underline: bool,
+    pub underline: Option<Hsla>,
     pub struck: bool,
     pub fill: Option<Hsla>,
     pub slant: bool,
     pub icon: bool,
+    /// A link to a note that is not there.
+    pub missing: bool,
 }
 
 impl Look {
@@ -43,11 +58,12 @@ impl Look {
         Self {
             role,
             color,
-            underline: false,
+            underline: None,
             struck: false,
             fill: None,
             slant: false,
             icon: false,
+            missing: false,
         }
     }
 }
@@ -61,6 +77,12 @@ pub(crate) struct Words {
 }
 
 impl Words {
+    /// The words of links to notes that are not there.
+    pub(super) fn missing(&self) -> Vec<Range<usize>> {
+        let missing = self.looks.iter().filter(|(_, look)| look.missing);
+        missing.map(|(range, _)| range.clone()).collect()
+    }
+
     /// Everything that can change their height.
     pub fn hash_height(&self, key: &mut impl Hasher) {
         (&self.text, self.line).hash(key);
@@ -93,6 +115,34 @@ impl Words {
     fn push(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>, exact: bool) {
         self.style(text, look, line);
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
+    }
+
+    /// Puts the mark colour behind the words between two `==`. The signs stay, and are faint.
+    fn highlight(&mut self) {
+        let c = colors();
+        let code = |at| {
+            let mut looks = self.looks.iter();
+            looks.any(|(range, look)| range.contains(&at) && look.role == Type::Mono)
+        };
+        for part in highlights(&self.text, |at| !code(at)) {
+            let (first, last) = (part.start + 2, part.end - 2);
+            for (range, look) in std::mem::take(&mut self.looks) {
+                let ends = [range.start, part.start, first, last, part.end, range.end];
+                let ends = ends.map(|at| at.clamp(range.start, range.end));
+                for own in ends.windows(2).map(|ends| ends[0]..ends[1]) {
+                    let mut look = look;
+                    if part.contains(&own.start) {
+                        look.fill = look.fill.or(Some(c.highlight));
+                        if own.start < first || own.start >= last {
+                            look.color = c.faint;
+                        }
+                    }
+                    if !own.is_empty() {
+                        self.looks.push((own, look));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -174,6 +224,16 @@ pub(crate) struct FoldMark {
     pub key: FoldOf,
     pub open: bool,
     end: usize,
+}
+
+impl FoldMark {
+    /// A callout that hides its words, and where they end.
+    pub fn closed_callout(&self) -> Option<(FoldKey, usize)> {
+        match self.key {
+            FoldOf::Callout(key) if !self.open => Some((key, self.end)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -360,6 +420,9 @@ pub(crate) struct Inputs<'a> {
     pub previews: Option<&'a super::Previews>,
     /// The empty line that the next words go on.
     pub writing: Option<usize>,
+    pub rules: Option<Rules>,
+    /// The name of the entry, which its dice roll for.
+    pub entry: &'a str,
 }
 
 impl Inputs<'_> {
@@ -427,6 +490,8 @@ struct Reader<'a> {
     strike: usize,
     link: Option<(usize, LinkTarget, Control)>,
     in_figure: bool,
+    /// The link is a name in printed rules: it keeps the colour of the text.
+    quiet: bool,
     /// Bold words that can name an entry: their first shown byte and their source.
     strong_link: Option<(usize, usize)>,
     table: Option<OpenTable>,
@@ -558,16 +623,22 @@ impl Reader<'_> {
         let dense = self.dense();
         let (strong, emphasis) = (self.strong > 0, self.emphasis > 0);
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
-        let linked = self.link.is_some() && !missing;
-        let color = match linked {
+        let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
+        let linked = self.link.is_some() && !missing && !roll;
+        // A name in a table is plain. Its line shows on hover and focus (`Draw::linked_words`).
+        let lined = linked && self.table.is_none();
+        let color = match lined && !self.quiet {
             _ if missing => colors().muted,
             true => colors().accent,
             false => self.plain(Type::Stat).color,
         };
+        let line = if self.quiet { colors().faint } else { color };
         let marked = Look {
-            underline: linked,
+            underline: lined.then_some(line),
+            fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
+            missing,
             ..Look::plain(Type::Stat, color)
         };
         if let Some(table) = &self.table {
@@ -652,6 +723,9 @@ impl Reader<'_> {
             Some(_) if self.page() => page::BELOW - self.line_gap(),
             _ => S,
         };
+        if !to.code_block {
+            to.words.highlight();
+        }
         to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
         true
@@ -743,10 +817,7 @@ impl Reader<'_> {
             Event::Start(tag) => self.start(tag, range, callout),
             Event::End(tag) => self.end(tag, range),
             Event::Text(text) if self.in_figure && &*text == "image" => {}
-            Event::Text(text) => {
-                let (look, line) = self.look(false);
-                self.add(&text, look, line, range);
-            }
+            Event::Text(text) => self.text(&text, range),
             Event::Code(text) => {
                 self.strong_link = None;
                 let (look, line) = self.look(true);
@@ -948,15 +1019,7 @@ impl Reader<'_> {
             }
             TagEnd::Link => {
                 self.in_figure = false;
-                if let Some((start, target, control)) = self.link.take() {
-                    let (words, links) = self.sink();
-                    let range = start..words.text.len();
-                    links.push(Link {
-                        range,
-                        target,
-                        control,
-                    });
-                }
+                self.end_link();
             }
             TagEnd::Strong => {
                 self.strong = self.strong.saturating_sub(1);
@@ -1025,6 +1088,73 @@ impl Reader<'_> {
         }
     }
 
+    fn end_link(&mut self) {
+        if let Some((start, target, control)) = self.link.take() {
+            let (words, links) = self.sink();
+            let range = start..words.text.len();
+            links.push(Link {
+                range,
+                target,
+                control,
+            });
+        }
+    }
+
+    /// Words of a line. In rules, the dice and the names of rules in them are controls.
+    fn text(&mut self, text: &str, range: Range<usize>) {
+        let mut from = 0;
+        for (at, target) in self.rules_in(text, &range) {
+            let byte = |at: usize| range.start + at;
+            if from < at.start {
+                let (look, line) = self.look(false);
+                self.add(
+                    &text[from..at.start],
+                    look,
+                    line,
+                    byte(from)..byte(at.start),
+                );
+            }
+            from = at.end;
+            self.quiet = !matches!(target, LinkTarget::Roll(_));
+            // A bold name with a control in it is not one link.
+            self.strong_link = None;
+            self.link = Some((self.sink().0.text.len(), target, byte(at.start)));
+            let (look, line) = self.look(false);
+            self.add(&text[at.clone()], look, line, byte(at.start)..byte(at.end));
+            self.end_link();
+            self.quiet = false;
+        }
+        if from == 0 || from < text.len() {
+            let (look, line) = self.look(false);
+            self.add(&text[from..], look, line, range.start + from..range.end);
+        }
+    }
+
+    fn rules_in(&self, text: &str, range: &Range<usize>) -> Vec<(Range<usize>, LinkTarget)> {
+        let head = self.table.as_ref().is_some_and(|t| t.rows.len() == 1);
+        let own_line = self.next.heading.is_some() || self.next.to.code_block;
+        let Some(rules) = self.inputs.rules else {
+            return Vec::new();
+        };
+        if self.link.is_some() || head || own_line || self.note.get(range.clone()) != Some(text) {
+            return Vec::new();
+        }
+        let dice = (rules != Rules::Names).then(|| dice_text::loose(text, self.inputs.entry));
+        let dice = dice
+            .into_iter()
+            .flatten()
+            .map(|(at, link)| (at, LinkTarget::Roll(link)));
+        let mut found: Vec<_> = dice.collect();
+        // The bold words that start a paragraph are its title.
+        let printed = rules != Rules::Own && self.strong == 0;
+        if let Some(index) = self.inputs.index.filter(|_| printed) {
+            let names = index.rule_links(text, self.inputs.from).into_iter();
+            found.extend(names.map(|(at, target)| (at, LinkTarget::Note(target))));
+            found.sort_by_key(|(at, _)| at.start);
+        }
+        found
+    }
+
     fn cell(&mut self) {
         if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
             row.push(Cell::default());
@@ -1063,16 +1193,9 @@ impl Reader<'_> {
                 self.in_figure = true;
                 return;
             }
-            if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
-                target = Some(LinkTarget::Missing(name.to_owned()));
-                let look = Look::plain(self.inputs.prose(), colors().result.warning);
-                let line = self.line();
-                let words = &mut self.next.to.words;
-                let at = range.start..range.start;
-                let icon = Look { icon: true, ..look };
-                words.push(icons::WARN, icon, line, at.clone(), false);
-                words.push(" ", look, line, at, false);
-            }
+        }
+        if let Some(name) = url.strip_prefix(crate::lookup::MISSING_LINK) {
+            target = Some(LinkTarget::Missing(name.to_owned()));
         }
         let start = self.sink().0.text.len();
         self.link = target.map(|target| (start, target, range.start));
@@ -1096,7 +1219,7 @@ impl Reader<'_> {
             matches!(go, crate::world::Go::Item(..) | crate::world::Go::Many(..))
         }) {
             for (_, look) in words.looks.iter_mut().filter(|(at, _)| at.start >= start) {
-                (look.color, look.underline) = (color, true);
+                (look.color, look.underline) = (color, Some(color));
             }
             let range = start..words.text.len();
             let target = LinkTarget::Lookup(name);
@@ -1389,13 +1512,8 @@ fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Input
                 if paragraph.lead.is_some() && segment.text.start == source.range.start {
                     paragraph.words_at = segment.mark.as_ref().map(|mark| mark.end);
                 }
-                if let Some(FoldMark {
-                    key: FoldOf::Callout(_),
-                    open: false,
-                    end,
-                    ..
-                }) = paragraph.fold
-                {
+                let closed = paragraph.fold.as_ref().and_then(FoldMark::closed_callout);
+                if let Some((_, end)) = closed {
                     covered = covered.max(lines.line(end.saturating_sub(1)) + 1);
                 }
             }

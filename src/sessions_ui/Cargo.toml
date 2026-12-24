@@ -11,6 +11,7 @@ test-support = ["splat-session-records/test-support", "splat-content-ui/test-sup
 [dependencies]
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
+splat-combat = { path = "../../crates/combat" }
 splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
@@ -30,6 +31,7 @@ libc = "0.2"
 pulldown-cmark = "0.13.6"
 
 [dev-dependencies]
+splat-note-editor = { path = "../note_editor" }
 splat-content = { path = "../../crates/content", features = ["test-support"] }
 splat-session-records = { path = "../session_records", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }

@@ -241,6 +241,13 @@ impl Form {
         self.fields.get(NAME).unwrap_or_default().trim()
     }
 
+    pub fn title(&self) -> &str {
+        match self.name() {
+            "" => "New tracker",
+            name => name,
+        }
+    }
+
     fn changes(&self) -> Result<Vec<(&'static str, Option<Value>)>, String> {
         let text = |key| self.fields.get(key).unwrap_or_default().trim();
         let changed =
@@ -356,9 +363,7 @@ impl Splat {
                 "There is another copy of {path}. Keep one copy first."
             ));
         }
-        if self.world_note_unsaved(note)
-            || self.library.dirty() && self.library.open_note().is_some_and(|n| n.path == path)
-        {
+        if self.world_note_unsaved(note) || self.library.has_draft_at(&path) {
             return Err(format!(
                 "Save or discard the other changes to {path} first."
             ));

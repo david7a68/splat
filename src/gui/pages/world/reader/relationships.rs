@@ -3,7 +3,7 @@
 use super::choices::ValueChoices;
 use super::{Host, SplatRoot, go, kit, new_place_choices, on_note, theme};
 use crate::gui::icons;
-use crate::gui::pages::world::on_words;
+use crate::gui::pages::world::{Handler, on_words};
 use crate::lookup::ContentIndex;
 use crate::world::{self, Creation, FieldCreation, Part};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
@@ -139,11 +139,10 @@ pub(super) fn add_member(
 
 /// The relationships in one line: each has its word and a link to its note.
 pub(super) fn links(
-    host: Host,
-    id: Uuid,
+    ids: &dyn Fn(gpui::ElementId) -> gpui::ElementId,
     all: Vec<world::Related>,
     index: &ContentIndex,
-    cx: &mut Context<SplatRoot>,
+    open: &mut dyn FnMut(Uuid) -> Handler<gpui::ClickEvent>,
 ) -> gpui::Div {
     use theme::Type::Body;
     let c = theme::colors();
@@ -163,11 +162,11 @@ pub(super) fn links(
         };
         let to = index.items[at].entry.id;
         let link = kit::Link::object(
-            host.id(("world-related", n)),
+            ids(("world-related", n).into()),
             one.name,
             index.destination_of(to),
         );
-        let link = link.wrap().on_click(on_note(cx, host, id, go(to)));
+        let link = link.wrap().on_click(open(to));
         let link = kit::h_flex().min_w_0().child(link);
         row.child(link.children((!end.is_empty()).then(|| words(c.text, end.into()))))
     });
@@ -202,7 +201,8 @@ pub(super) fn shown(
         let item = if n == 0 { item.rule_before() } else { item };
         menu = menu.item(item.removal().on_click(remove));
     }
-    let links = links(host, id, all, index, cx);
+    let open = &mut |to| on_note(cx, host, id, go(to));
+    let links = links(&|part| host.id(part), all, index, open);
     let value = kit::h_flex().min_w_0().child(links);
     value.child(menu).into_any_element()
 }

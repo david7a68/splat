@@ -1,27 +1,35 @@
 //! The Party page's words.
 use crate::design::icons;
-use splat_character::character::EntitySnapshot;
+use crate::design::{reader::human_label, signed};
 use splat_character::character::check::{self, FindingKind};
+use splat_character::character::{ABILITIES, EntitySnapshot};
 use splat_content::content::character::{CampaignOptionState, Sheet};
 use splat_content::content::{Entry, adapters};
-use splat_party::party::{Party, calendar_time, record_age, text};
+use splat_party::combat_sync::fraction;
+use splat_party::party::{Party, calendar_time, hit_dice, record_age, sheet_slots, text};
+use splat_party::party_bar::Glance;
 
 /// The connection, the age of the shown sheet and where the party's HP comes from. A sheet's card
-/// and its Sync say the rest.
+/// and its own state say the rest. `Combat sync` is a wish that stays offline, and an open fight
+/// has its own (`apart`: that one is off), so the words name what waits.
 pub fn page_status(
     party: &Party,
-    connected: bool,
-    linked: bool,
+    (connected, linked, apart): (bool, bool, bool),
     showing_sheet: bool,
     hp_from: Option<&str>,
 ) -> (&'static str, String) {
     let reader = &party.reader;
-    let (icon, word) = if !connected {
+    let wishes = party.combat_sync() && linked && !reader.members.is_empty();
+    let (icon, word) = if !connected && wishes {
+        (icons::OFFLINE, "Sync on · Not connected")
+    } else if !connected {
         (icons::OFFLINE, "Not connected")
     } else if !linked {
         (icons::OFFLINE, "Campaign not linked")
     } else if reader.loading() {
         (icons::BUSY, "Reading…")
+    } else if wishes && apart {
+        (icons::SYNC_OFF, "Party sync on. This fight: off")
     } else {
         (icons::ONLINE, "Connected")
     };
@@ -166,4 +174,92 @@ fn options(entry: &Entry) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The members in two tables: what the DM asks the whole party for. The best number of a column
+/// is bold.
+pub fn compare(party: &Party, members: &[Glance]) -> String {
+    let sheets: Vec<_> = members.iter().map(|m| party.sheet(&m.id)).collect();
+    let stat = |key: String| sheets.iter().map(move |r| r.and_then(|r| r.stat(&key)));
+    let best = |numbers: Vec<Option<i64>>, words: fn(i64) -> String| {
+        let known = || numbers.iter().flatten();
+        let best = known().max().filter(|best| known().any(|n| n != *best));
+        let cell = |n: &Option<i64>| match n {
+            Some(n) if Some(n) == best => format!("**{}**", words(*n)),
+            n => n.map_or_else(|| "—".to_owned(), words),
+        };
+        numbers.iter().map(cell).collect::<Vec<_>>()
+    };
+    let passive = [
+        ("Perception", members.iter().map(|m| m.perception).collect()),
+        ("Insight", members.iter().map(|m| m.insight).collect()),
+        (
+            "Investigation",
+            members.iter().map(|m| m.investigation).collect(),
+        ),
+    ];
+    let passive =
+        passive.map(|(name, numbers)| (name.to_owned(), best(numbers, |n| n.to_string())));
+    let saves = ABILITIES.iter().map(|ability| {
+        let numbers = stat(format!("{ability}_save")).collect();
+        (human_label(ability), best(numbers, signed))
+    });
+    let of = |words: &dyn Fn(&EntitySnapshot) -> Vec<String>| {
+        let cells = sheets.iter().map(|record| {
+            let words = record.map(words).filter(|words| !words.is_empty());
+            words.map_or_else(|| "—".to_owned(), |words| words.join(", "))
+        });
+        cells.collect::<Vec<_>>()
+    };
+    let senses = of(&|record| {
+        let senses = record.character.senses.iter();
+        let senses = senses.map(|sense| (text(&sense["name"]), text(&sense["distance"])));
+        senses
+            .map(|(name, far)| format!("{name} {}", far.trim_end_matches('.')))
+            .collect()
+    });
+    let languages = of(&|record| {
+        let groups = record.character.proficiencies.iter();
+        let groups = groups.filter(|group| text(&group["group"]) == "Languages");
+        groups
+            .map(|group| text(&group["values"]).to_owned())
+            .collect()
+    });
+    let dice = of(&|record| {
+        let left = hit_dice(record).map(|(left, level)| fraction(left, level));
+        left.into_iter().collect()
+    });
+    let slots = of(&|record| {
+        let slots = sheet_slots(record).into_iter();
+        slots
+            .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
+            .collect()
+    });
+    let left = [
+        ("Senses", senses),
+        ("Languages", languages),
+        ("Hit Dice", dice),
+        ("Spell slots", slots),
+    ];
+    let names: Vec<_> = members.iter().map(|member| member.name.clone()).collect();
+    let table = |columns: Vec<(String, Vec<String>)>| {
+        let columns = [("Character".to_owned(), names.clone())]
+            .into_iter()
+            .chain(columns);
+        let columns: Vec<_> = columns.collect();
+        let line = |cells: Vec<String>| {
+            let cells = cells.iter().map(|cell| cell.replace('|', "\\|"));
+            format!("| {} |\n", cells.collect::<Vec<_>>().join(" | "))
+        };
+        let head = line(columns.iter().map(|(name, _)| name.clone()).collect());
+        let rule = format!("{}|\n", "| --- ".repeat(columns.len()));
+        let row = |at: usize| line(columns.iter().map(|(_, cells)| cells[at].clone()).collect());
+        head + &rule + &(0..names.len()).map(row).collect::<String>()
+    };
+    let numbers = table(passive.into_iter().chain(saves).collect());
+    let left = left.map(|(name, cells)| (name.to_owned(), cells));
+    format!(
+        "### Passive scores and saves\n\n{numbers}\n### Senses, languages and what is left\n\n{}",
+        table(left.into())
+    )
 }

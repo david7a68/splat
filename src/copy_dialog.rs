@@ -439,27 +439,15 @@ impl CopyDialog {
             && matches!(&self.contents, Loading::Ready(contents) if contents.whole.contains(&to.id))
     }
 
-    pub fn choice_block(&self, to: &Destination, campaigns: &Campaigns) -> Option<&'static str> {
-        let Loading::Ready(contents) = &self.contents else {
-            return None;
-        };
-        contents
-            .whole
-            .blocked(to.owner(), !self.not_used, campaigns)
-    }
-
     /// Write the planned copy. The dialog has the reason when it cannot.
     pub fn create(&mut self, campaigns: &Campaigns) -> Option<Copied> {
         let destinations = destinations(campaigns);
         let to = self.selected(&destinations);
-        if to.is_some_and(|to| self.choice_block(to, campaigns).is_some()) {
-            return None;
-        }
         let (Some(plan), Loading::Ready(contents)) = (self.plan(), &self.contents) else {
             return None;
         };
         let written = to
-            .ok_or_else(|| "Destination is no longer registered.".to_owned())
+            .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
                 check_destination(&to.path, to.id, to.campaign)?;
                 if to.path != plan.root {
@@ -596,10 +584,10 @@ pub fn name_taken_warning(
     let name = name.trim();
     (!name.is_empty() && taken(&name.to_lowercase())).then(|| {
         let effect = if campaign_copy {
-            "Name links in the campaign prefer the copy over the original."
+            "In this campaign, links by name then open the copy."
         } else {
-            "If the campaign uses both, name links ask you to choose."
+            "If a campaign uses both, a link by name asks which one to open."
         };
-        format!("Another entry has this name. {effect} ID links keep their target.")
+        format!("Another entry has this name. {effect} Links with an id do not change.")
     })
 }

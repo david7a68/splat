@@ -33,15 +33,14 @@ pub enum CloseWork {
     Form(Option<Uuid>),
     Note,
     Template,
-    Scene,
+    /// The words of the Scene field of this session.
+    Scene(Uuid),
 }
 
 impl Form {
-    fn of(editing: Option<Note>, number: u32, template: String) -> Self {
-        let (title, date) = editing.as_ref().map_or_else(
-            || (String::new(), crate::hermetic::today()),
-            |note| (note.title.clone(), note.date.clone()),
-        );
+    fn of(editing: Option<Note>, number: u32, date: String, template: String) -> Self {
+        let title = editing.as_ref().map(|note| note.title.clone());
+        let title = title.unwrap_or_default();
         let mut form = Self {
             editing,
             number: number.to_string(),
@@ -192,28 +191,46 @@ impl Sessions {
     pub fn gv_step_date(&mut self, forward: bool, book: &Book) {
         let day = self.form.as_ref();
         let day = day.and_then(|form| self.form_day(form, book));
-        if let (Some(form), Some(day)) = (&mut self.form, day) {
-            form.date = day.stepped(forward);
+        if let Some(day) = day {
+            self.gv_form_set(FormField::Date, &day.stepped(forward));
         }
     }
 
+    /// The first new word in a form ends the Undo of its last discard. To open the form does not.
     pub fn gv_form_set(&mut self, field: FormField, words: &str) {
-        if let Some(form) = &mut self.form {
-            words.clone_into(match field {
-                FormField::Number => &mut form.number,
-                FormField::Title => &mut form.title,
-                FormField::Date => &mut form.date,
-                FormField::Template => &mut form.template,
-            });
+        let Some(form) = &mut self.form else {
+            return;
+        };
+        let old = match field {
+            FormField::Number => &mut form.number,
+            FormField::Title => &mut form.title,
+            FormField::Date => &mut form.date,
+            FormField::Template => &mut form.template,
+        };
+        if old != words {
+            words.clone_into(old);
+            let owner = form.owner();
+            self.acts.changed(form_key(owner));
         }
+    }
+
+    /// Keep the one new session first, so the page need not scan all the detail drafts.
+    pub fn held_new(&self) -> Option<&Form> {
+        self.other_forms
+            .first()
+            .filter(|form| form.owner().is_none())
     }
 
     pub fn leave_form(&mut self) {
-        let form = self.form.take().filter(Form::changed);
-        self.other_forms.extend(form.map(|form| Form {
-            recovered: false,
-            ..form
-        }));
+        if let Some(mut form) = self.form.take().filter(Form::changed) {
+            form.recovered = false;
+            let first = form.owner().is_none();
+            self.other_forms.push(form);
+            if first {
+                let last = self.other_forms.len() - 1;
+                self.other_forms.swap(0, last);
+            }
+        }
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
@@ -225,10 +242,11 @@ impl Sessions {
             self.leave_form();
         }
         if self.form.is_none() {
-            self.acts.changed(form_key(session));
             let mut others = self.other_forms.iter();
             if let Some(at) = others.position(|form| form.owner() == session) {
                 self.form = Some(self.other_forms.swap_remove(at));
+                // The line that leads to a form after a restart ends when the form opens.
+                self.acts.changed(form_key(session));
             }
         }
         self.form.is_some()
@@ -239,15 +257,22 @@ impl Sessions {
             return;
         };
         let owner = form.owner();
-        let name = match &form.editing {
-            Some(note) => format!("details for {}", note.label()),
-            None => "new session".to_owned(),
+        let (name, words) = if let Some(note) = &form.editing {
+            let name = format!("details for {}", note.label());
+            let words = format!("Discarded {name}.");
+            (name, words)
+        } else {
+            let name = match form.title.trim() {
+                "" => "New session",
+                title => title,
+            };
+            (name.to_owned(), crate::design::discarded_draft(name))
         };
-        let words = format!("Discarded {name}.");
         let undo = format!("Undo discard of {name}");
         self.acts
             .done(form_key(owner), words, undo, move |sessions| {
-                if sessions.form.is_some() || sessions.gv_locked() {
+                let typed = sessions.form.as_ref().is_some_and(Form::changed);
+                if typed || sessions.gv_locked() {
                     return Err("Finish the open form or note first.".to_owned());
                 }
                 if owner.is_some_and(|id| sessions.place_of(id).is_none()) {
@@ -274,7 +299,11 @@ impl Sessions {
         let template = last.and_then(named).or_else(|| named(first));
         let template = template.or(self.templates.first());
         let template = template.map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(Form::of(None, number, template));
+        let today = crate::hermetic::today();
+        let days = self.notes.iter().filter_map(|note| Date::parse(&note.date));
+        let date = Date::parse(&today).map(|today| Date::next_likely(days, today));
+        let date = date.map_or(today, |date| date.0.to_string());
+        self.form = Some(Form::of(None, number, date, template));
     }
 
     pub fn gv_edit_details(&mut self) {
@@ -282,7 +311,8 @@ impl Sessions {
         if !self.resume_form(self.selected)
             && let Some(note) = self.gv_selected_note()
         {
-            self.form = Some(Form::of(Some(note.clone()), note.number, String::new()));
+            let (number, date) = (note.number, note.date.clone());
+            self.form = Some(Form::of(Some(note.clone()), number, date, String::new()));
         }
     }
 
@@ -441,6 +471,13 @@ impl Sessions {
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
             self.other_forms = others;
+            if let Some(at) = self
+                .other_forms
+                .iter()
+                .position(|form| form.owner().is_none())
+            {
+                self.other_forms.swap(0, at);
+            }
             if let Some(mut form) = active {
                 form.recovered = true;
                 let owner = form.owner();
@@ -553,7 +590,12 @@ impl Sessions {
     pub fn unsaved_work(&self) -> Vec<(CloseWork, String, String, String)> {
         let forms = self.named_forms().map(|(form, label)| {
             let line = form.close_line(&label);
-            (CloseWork::Form(form.owner()), label, line, String::new())
+            let name = match (&form.editing, form.title.trim()) {
+                (Some(_), _) => format!("{label} · Details"),
+                (None, "") => label,
+                (None, title) => title.to_owned(),
+            };
+            (CloseWork::Form(form.owner()), name, line, String::new())
         });
         let mut items: Vec<_> = forms.collect();
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
@@ -561,10 +603,10 @@ impl Sessions {
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
                 let line = format!("Notes in “{title}” are not saved.");
-                (format!("Notes · {name}"), line)
+                (name, line)
             } else {
                 let line = format!("Template “{name}” is not saved.");
-                (format!("Template · {name}"), line)
+                (name, line)
             };
             let advice = match &draft.state {
                 DraftState::Failed(_) => {
@@ -581,11 +623,13 @@ impl Sessions {
             };
             items.push((item, label, line, advice));
         }
-        if self.scene_drafts.backup().is_some() {
-            let line = "The new scene is not added to the plan yet.".to_owned();
-            let label = "Scene draft".to_owned();
-            items.push((CloseWork::Scene, label, line, String::new()));
-        }
+        items.extend(self.scene_drafts.texts().map(|(id, words)| {
+            let session = self.gv_name_of(id);
+            let session = session.unwrap_or_else(|| format!("Missing session {id}"));
+            let line = format!("The new scene for “{session}” is not added to the plan yet.");
+            let scene = crate::design::short_name(words, "New scene");
+            (CloseWork::Scene(id), scene, line, String::new())
+        }));
         items
     }
 
@@ -639,25 +683,30 @@ impl Sessions {
                 self.view = View::Notes;
                 self.focus_form = Some(FormField::Title);
             }
-            CloseWork::Scene | CloseWork::Note => {
-                self.view = View::Notes;
-                if self.unsent_form().is_none() {
-                    self.form = None;
-                }
-                if item == CloseWork::Note {
-                    self.gv_cancel_note_jump();
-                    self.refocus_note = true;
-                    return;
-                }
-                let mut ids = self.notes.iter().map(|note| note.id);
-                if self.scene_drafts.line().is_none()
-                    && let Some(id) = ids.find(|id| self.scene_drafts.has_parked(*id))
-                {
-                    self.select(Some(id));
-                }
-                self.agenda = Agenda::Open;
-                self.scenes.focus_now = true;
+            CloseWork::Note => {
+                self.uncover_note();
+                self.gv_cancel_note_jump();
+                self.refocus_note = true;
             }
+            CloseWork::Scene(id) => {
+                self.view = View::Notes;
+                self.select(Some(id));
+                // A note that waits for the DM keeps its place, and says why.
+                if self.selected == Some(id) {
+                    self.uncover_note();
+                    self.agenda = Agenda::Open;
+                    self.open_scene_field();
+                }
+            }
+        }
+    }
+
+    /// Show the note of the open session. Only its own details stay with it: another form waits.
+    fn uncover_note(&mut self) {
+        self.view = View::Notes;
+        let owner = self.unsent_form().map(Form::owner);
+        if owner.is_none_or(|owner| owner != self.selected && !self.gv_locked()) {
+            self.leave_form();
         }
     }
 
@@ -694,7 +743,7 @@ impl Sessions {
                 color: colors().document.clean,
                 ..SaveWord::Saved.status()
             },
-            DraftState::Unsaved => SaveWord::Saving.status(),
+            DraftState::Unsaved => SaveWord::Edited.status(),
             DraftState::Conflict { .. } => SaveWord::ChangedOnDisk.status(),
             DraftState::Missing { .. } | DraftState::Failed(_) => SaveWord::NotSaved.status(),
         }

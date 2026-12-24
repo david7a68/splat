@@ -20,11 +20,12 @@ mod viewer;
 mod words;
 
 pub(crate) use card::{CardHits, card};
+pub(super) use draw::missing_mark;
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
 pub(crate) use page::heading_type;
-pub(crate) use parse::relative_note;
+pub(crate) use parse::{Rules, relative_note};
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
@@ -57,7 +58,7 @@ use splat_content_ui::note_draft::headings::LinkHeading;
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -136,6 +137,8 @@ pub struct Options {
     measure: Option<Pixels>,
     wide_tables: bool,
     in_row: bool,
+    keeps_ctrl: bool,
+    still: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -161,6 +164,7 @@ pub struct Options {
     column: Option<ScrollHandle>,
     landing: Option<Landing>,
     entry: Option<SharedString>,
+    rules: Option<Rules>,
     roll_source: Option<(RollSource, Option<usize>)>,
     managed: Option<Managed>,
     find: Option<FindHandle>,
@@ -212,7 +216,13 @@ fn in_hole(range: &Range<usize>, at: usize) -> bool {
 
 /// What the last layout answers about points and source bytes.
 #[derive(Clone, Default)]
-pub struct SourceProbe(Rc<RefCell<Option<Rc<source::Presses>>>>);
+pub struct SourceProbe(
+    Rc<RefCell<Option<Rc<source::Presses>>>>,
+    Rc<RefCell<Option<Drawn>>>,
+);
+
+/// The page of the last layout, and the bytes that the text area showed in it.
+type Drawn = (gpui::WeakEntity<Prepared>, Option<Range<usize>>);
 
 impl SourceProbe {
     fn ask<T>(&self, ask: impl FnOnce(&source::Presses) -> Option<T>) -> Option<T> {
@@ -287,6 +297,37 @@ impl SourceProbe {
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
         self.ask(|presses| presses.row_beside(edge, down, skip))
     }
+
+    /// Opens each callout that hides words of `range`. `true`: there was one.
+    pub(crate) fn open_callouts(&self, range: &Range<usize>, cx: &mut App) -> bool {
+        let Some((page, hole)) = self.1.borrow().clone() else {
+            return false;
+        };
+        let opened = page.update(cx, |page, _| {
+            let (finding, words) = match &page.key {
+                Some(key) => (key.all_open, key.words.clone()),
+                None => return false,
+            };
+            let blocks = page.blocks.iter().zip(page.source.iter());
+            let closed = blocks.filter_map(|(block, source)| {
+                let Block::Paragraph(line) = block else {
+                    return None;
+                };
+                let (key, end) = line.fold.as_ref()?.closed_callout()?;
+                let title = &source.as_ref()?.range;
+                let written = hole.as_ref().is_some_and(|hole| in_hole(hole, title.start));
+                let hides = title.end < range.end && range.start < end;
+                // A callout can have a title and no more words.
+                let word = |c: char| c != '>' && !c.is_whitespace();
+                let hides = hides && words.get(title.end..end)?.contains(word);
+                (hides && !written).then_some((key, (true, finding)))
+            });
+            let closed: Vec<_> = closed.collect();
+            page.pressed.extend(closed.iter().copied());
+            !closed.is_empty()
+        });
+        opened.unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -360,10 +401,13 @@ impl Markdown {
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),
+        /// The host's own handlers read Ctrl, as a pin does to make a new tab.
+        keeps_ctrl,
         /// The empty line that the next words go on.
         writing(usize),
         managed(Managed),
         entry(text),
+        rules(Option<Rules>),
         replace(Replacer),
     }
 
@@ -431,6 +475,11 @@ impl Markdown {
     pub(crate) fn read_note(mut self) -> Self {
         self.view = View::Note;
         self.prose_width(NOTE_MEASURE)
+    }
+
+    pub(super) fn still(mut self) -> Self {
+        self.still = true;
+        self
     }
 
     pub fn written(self) -> Self {
@@ -563,6 +612,7 @@ struct Key {
     start: usize,
     fold_headings: bool,
     file: Option<NoteFile>,
+    rules: Option<(Rules, Option<SharedString>)>,
     chain: Vec<Uuid>,
     index: Option<u64>,
     art: Option<u64>,
@@ -672,6 +722,7 @@ impl Markdown {
             start: self.start,
             fold_headings: self.heading_folds.is_some(),
             file: self.file.clone(),
+            rules: self.rules.map(|rules| (rules, self.entry.clone())),
             chain: self.chain.clone(),
             index: index.as_ref().map(|index| index.generation()),
             art: self.ctx.as_ref().and_then(crate::art::generation),
@@ -703,6 +754,8 @@ impl Markdown {
                 embeds: embeds.then_some(self.chain.as_slice()),
                 previews: key.previews.as_ref(),
                 writing: self.writing,
+                rules: self.rules,
+                entry: self.entry.as_deref().unwrap_or_default(),
             },
         );
         let selectable = self.view.is_reader() && self.mode != Mode::Card;
@@ -843,6 +896,7 @@ impl Markdown {
         words.chain = self.chain.clone();
         words.on_note = self.on_note.clone();
         words.on_named = self.on_named.clone();
+        words.keeps_ctrl = self.keeps_ctrl;
         words.destinations = self.destinations.clone();
         words.column = self.column.clone();
         words.find = self.find.clone();
@@ -1050,6 +1104,8 @@ impl RenderOnce for Markdown {
         .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
             *probe.0.borrow_mut() = presses.clone();
+            let hole = self.hole.as_ref().map(|hole| hole.range.clone());
+            *probe.1.borrow_mut() = Some((kept.downgrade(), hole));
         }
         let measure = self.measure.filter(|_| !self.wide_tables);
         let table_width = width.map(|width| width.min(measure.unwrap_or(width)));

@@ -13,6 +13,25 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
+const SEARCHED: &str = "From the search";
+
+/// One choice of the search in Add to fight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Group(Uuid),
+    /// By its id, as the list can change under the open search.
+    Creature(Uuid),
+}
+
+/// What the search found: the groups near this fight, the creatures, then the other groups. With no
+/// words, the creatures are those that fight now.
+pub struct FoundArrivals {
+    pub rows: Vec<Arrival>,
+    /// How many groups stand before the creatures.
+    pub near: usize,
+    pub again: bool,
+}
+
 #[derive(Default)]
 pub struct ArrivalOffer {
     made: Option<(Option<Revision>, Uuid, Revision)>,
@@ -45,6 +64,16 @@ impl ArrivalOffer {
         self.by_id.len()
     }
 
+    pub fn get(&self, id: &Uuid) -> Option<&Arc<RunGroup>> {
+        self.by_id.get(id)
+    }
+
+    /// The groups of this encounter and of tonight's plan, each with where it is from.
+    pub fn first(&self) -> impl Iterator<Item = (&Arc<RunGroup>, &'static str)> {
+        let near = self.sections.iter().filter(|(from, _)| *from != SEARCHED);
+        near.flat_map(|(from, groups)| groups.iter().map(|group| (group, *from)))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
@@ -65,7 +94,7 @@ impl ArrivalOffer {
         self.sections = vec![
             ("For this encounter", own),
             ("In tonight’s plan", plan),
-            ("From group search", picks),
+            (SEARCHED, picks),
         ];
         self.sections.retain(|(_, groups)| !groups.is_empty());
         self.serial += 1;
@@ -135,6 +164,43 @@ impl Run {
         }
     }
 
+    pub fn find_arrivals(&self, words: &str) -> FoundArrivals {
+        let offer = &self.arrival_offer;
+        let again = words.trim().is_empty();
+        let near = offer.first().map(|(group, _)| group.id);
+        if again {
+            let mut rows = Vec::from_iter(near.map(Arrival::Group));
+            let near = rows.len();
+            rows.extend(self.fighting().into_iter().map(Arrival::Creature));
+            return FoundArrivals { rows, near, again };
+        }
+        let found = offer.choices.find(words, &[]);
+        let places = (0..found.len()).filter_map(|row| found.place(row));
+        let found: Vec<Uuid> = places
+            .filter_map(|at| offer.choices.key_at(at).copied())
+            .collect();
+        let near: std::collections::HashSet<_> = near.collect();
+        let (first, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|id| near.contains(id));
+        let near = first.len();
+        let creatures = self.creatures.find(&words.trim().to_lowercase());
+        let rows = first.into_iter().map(Arrival::Group);
+        let rows = rows.chain(creatures.map(|creature| Arrival::Creature(creature.entry.id)));
+        let rows = rows.chain(others.into_iter().map(Arrival::Group)).collect();
+        FoundArrivals { rows, near, again }
+    }
+
+    /// The creatures of the campaign that fight here, in the order of the rows.
+    fn fighting(&self) -> Vec<Uuid> {
+        let mut rows: Vec<Uuid> = Vec::new();
+        for p in self.rows().iter().filter(|p| p.npc) {
+            let id = p.definition.id;
+            if !rows.contains(&id) && self.creatures.get(id).is_some() {
+                rows.push(id);
+            }
+        }
+        rows
+    }
+
     pub fn pick_group(&mut self, id: Uuid) -> bool {
         let offer = &mut self.arrival_offer;
         if !offer.by_id.contains_key(&id) {
@@ -192,7 +258,7 @@ impl Run {
             Err(reason) => self.error = Some(reason),
             Ok(total) => {
                 let join = Command::Join(group, total, super::command::Joins::Group);
-                if self.arrives("run", join) {
+                if self.arrives(super::ON_RUN, join) {
                     self.take_typed(&id.to_string(), Field::Total);
                 }
             }
@@ -227,7 +293,7 @@ impl Run {
             .and_then(|(fight, _)| fight.missing.as_ref());
         let side = human_label(&group.side);
         let after = known
-            .map(|rating| rating.form(false))
+            .map(|rating| rating.form())
             .or_else(|| missing.map(|missing| missing.words().unwrap_or(missing.short().into())));
         let line = match &after {
             Some(after) => format!("{side} · {} · Fight after: {after}", group.count_label()),
