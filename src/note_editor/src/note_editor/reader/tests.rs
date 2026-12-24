@@ -1,6 +1,6 @@
 use super::*;
 use crate::note_editor::markdown_keys::MarkdownKey::{
-    Emphasis, Enter, Nest, Strong, Unlist, Unmark, Unnest,
+    Emphasis, Enter, Level, Nest, Strong, Unmark, Unnest,
 };
 use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key, numbered};
 
@@ -139,30 +139,43 @@ fn keys_change_only_what_they_say() {
             "- ash\n  - ‸elm\n    - fir",
             Some("- ash\n- ‸elm\n  - fir"),
         ),
-        (Unlist, "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
+        (Level(0), "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
         // `1999.` would put the bullet outside its item.
         (
-            Unlist,
+            Level(0),
             "1. ‸History\n1998. That was the year\n3. Notes\n   - clue",
             Some("‸History\n\n1998. That was the year\n3. Notes\n   - clue"),
         ),
         (
-            Unlist,
+            Level(0),
             "> 3. ‸ash\n>    - elm\n> 4. fir",
             Some("> ‸ash\n> - elm\n>\n> 4. fir"),
         ),
         (
-            Unlist,
+            Level(0),
             "- ash\n  - ‸elm\n    - fir\n\n  tail",
             Some("- ash\n\n  ‸elm\n  - fir\n\n  tail"),
         ),
         (
-            Unlist,
+            Level(0),
             "> - ash\n>   - ‸elm\n>\n>     oak\n> - fir",
             Some("> - ash\n>\n>   ‸elm\n>\n>   oak\n>\n> - fir"),
         ),
+        (Level(0), "> ash\n> e‸lm", Some("‸ash\nelm")),
+        (Level(0), "plain words‸", None),
+        (Level(2), "a‸sh", Some("## ‸ash")),
+        (Level(3), "# a‸sh ##", Some("### ‸ash")),
+        (Level(2), "a‸sh\n===", Some("## ‸ash")),
+        (Level(2), "ash\ne‸lm\nfir", Some("ash\n## ‸elm\nfir")),
+        (Level(2), "> - a‸sh\n> - elm", Some("> - ## ‸ash\n> - elm")),
+        (Level(2), "‸", Some("## ‸")),
+        (Level(2), "a‸sh\nelm\n===", None),
+        (Level(2), "- [ ] a‸sh", None),
+        (Level(2), "> [!note] a‸sh", None),
+        (Level(2), "```\na‸sh\n```", None),
+        (Level(2), "| a‸ | b |\n| --- | --- |", None),
         // Without the mark, the rows would be a table that hides the last cell.
-        (Unlist, "- ‸ash\n| A |\n| --- |\n| a | b |", None),
+        (Level(0), "- ‸ash\n| A |\n| --- |\n| a | b |", None),
         (
             Nest,
             "- one\n- two‸\n  <!-- a\n  b -->",

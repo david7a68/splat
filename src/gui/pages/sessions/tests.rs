@@ -2668,6 +2668,30 @@ fn words_beside_a_page_go_into_the_note() {
         }
         assert!(!saved.contains("kana"));
     }
+    // Words from the page go in place of a selection. The words that it hides show first.
+    for (title, plain) in [("Clue", true), ("Debt", false)] {
+        let words = format!("> [!secret]- {title}\n> The duke pays 50 crowns.\n\nLast.\n");
+        load_note(&mut shell, &words);
+        shell.click(Page::World.name());
+        if !shell.notes_open() {
+            shell.press("ctrl-j");
+        }
+        let blank = page_blank(&mut shell, Corner::BottomLeft);
+        let note = shell.read(panel_note_handle);
+        let range = words.find(" 50").unwrap()..words.find("ast.").unwrap();
+        shell.update(|_, window, cx| note.select_with_direction(range, true, window, cx));
+        shell.click_at(blank);
+        let sum = |text: &str| text.contains("50 crowns");
+        assert!(!shell.has_text(sum));
+        for shown in [true, false] {
+            match plain {
+                true => shell.press("ctrl-shift-v"),
+                false => shell.type_text("Q"),
+            }
+            assert_eq!(note_words(&mut shell).contains("50 crowns"), shown);
+            assert_eq!(shell.has_text(sum), shown);
+        }
+    }
     // A Library entry and a heading in Lookup, dropped on the note, become their links.
     let folder = shell.campaign().path;
     std::fs::write(folder.join("Keep.md"), "# Keep\n\n## Floodgate\n\nRust.\n").unwrap();

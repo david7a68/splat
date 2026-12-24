@@ -11,7 +11,7 @@ use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _,
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
-    div, point, prelude::*, px,
+    div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
 use splat_content_ui::note_editor::history::{
@@ -191,7 +191,7 @@ impl NoteState {
         let _subscriptions = [
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => this.event(window, cx, |ed| ed.text_area(true)),
-                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.holding())),
+                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.dragging())),
                 _ => {}
             }),
             cx.observe_in(&input, window, |this, _, window, cx| {
@@ -310,9 +310,14 @@ impl NoteState {
         (ty, ty.line_px())
     }
 
+    /// The block that the page shows as the text area.
+    pub(super) fn open_seat(&self) -> Option<Seat> {
+        self.model.seat().filter(|_| !self.model.covered())
+    }
+
     fn hole(&self) -> Option<Range<usize>> {
         let (model, source) = (&self.model, self.model.source());
-        let seat = model.seat()?.range();
+        let seat = self.open_seat()?.range();
         let Range { start, end } = model.active_table().unwrap_or(seat);
         let fresh = model
             .fresh_line()
@@ -365,7 +370,7 @@ impl NoteState {
 
     pub(super) fn find_input(&self) -> Option<found::Input> {
         Some(found::Input {
-            range: self.model.seat()?.range(),
+            range: self.open_seat()?.range(),
             cell: self.model.active_cell(),
             projection: self.model.projection().cloned(),
             editor: self.input.clone(),
@@ -398,7 +403,7 @@ impl NoteState {
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        let at = model.shown(self.open_seat()?.seat(model.byte(at))?);
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
@@ -454,6 +459,10 @@ impl NoteState {
     }
 
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        if self.model.covered() {
+            let at = self.probe.point(self.model.selection()?.head.get())?;
+            return Some(Bounds::new(at, size(px(0.), Type::Prose.line_px())));
+        }
         let head = self.model.display()?.selection.head.get();
         self.input.read(cx).range_to_bounds(&(head..head))
     }
@@ -486,7 +495,7 @@ impl NoteState {
         let view = self
             .model
             .display()
-            .filter(|_| !self.shown_links.is_empty());
+            .filter(|_| !self.shown_links.is_empty() && !self.model.covered());
         let (input, column) = (self.input.read(cx), self.scroll.bounds());
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
@@ -572,6 +581,10 @@ impl Ed<'_, '_> {
             self.sync(None);
             return self.type_over(text.get(typed).unwrap_or_default());
         }
+        // Each way to write in the text area ends here: keys, an input method and a page.
+        if replaced.is_some() && self.shows_hidden() {
+            return self.sync(None);
+        }
         let shown = (self.model.revision(), before);
         match self.model.type_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
@@ -600,7 +613,7 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// Words typed in a drag go over all that it selected.
+    /// Words typed over drawn blocks go in place of all that is selected.
     pub(super) fn type_over(&mut self, words: &str) {
         self.settle();
         self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
@@ -634,13 +647,22 @@ impl Ed<'_, '_> {
         }
     }
 
+    /// The same, but a selection at rest stays as the page draws it. For an act that starts from a
+    /// place on the page.
+    pub(super) fn land(&mut self) {
+        if self.model.resting() {
+            self.commit();
+        } else {
+            self.settle();
+        }
+    }
+
     /// Also ends a composition. `true`: a drag went on until now.
     pub(super) fn end_drag(&mut self) -> bool {
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.dm(|_| ());
         if held {
             self.pointer = Pointer::Idle;
-            self.remember_drag_folds();
         }
         held
     }
@@ -667,7 +689,7 @@ impl Ed<'_, '_> {
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
         let before = (self.model.revision(), self.model.selection());
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.model.settle();
         let result = act(&mut self.model);
         let moved = held || self.model.selection() != before.1;
@@ -902,6 +924,9 @@ impl Ed<'_, '_> {
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)
         });
+        if !self.composing() && self.model.rest() {
+            self.sync(None);
+        }
         if self.styled.1 != note_names(self.cx) {
             self.restyle(self.styled.0.clone());
         }
@@ -961,9 +986,7 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn toggle_source(&mut self) {
-        if self.model.holding() {
-            self.settle();
-        }
+        self.land();
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             let at = self.read().caret();

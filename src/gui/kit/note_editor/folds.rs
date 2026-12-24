@@ -18,9 +18,9 @@ pub(super) struct Kept {
     snapshot: Option<Snapshot>,
     hidden: HiddenSections,
     seen: Option<Seen>,
-    /// What a drag selected over folded sections: a copy leaves these out.
-    drag: Option<(Stamped<Selection>, HiddenSections)>,
 }
+
+const HELD_WORDS: &str = "The selection had closed words. They are open now. Press again.";
 
 #[cfg(test)]
 impl Kept {
@@ -30,17 +30,6 @@ impl Kept {
 }
 
 impl NoteState {
-    pub(super) fn remember_drag_folds(&mut self) {
-        let hidden = Some(self.folded.hidden.clone()).filter(|hidden| !hidden.is_empty());
-        let selection = self.model.selection().map(|now| self.model.stamp(now));
-        self.folded.drag = selection.zip(hidden);
-    }
-
-    pub(super) fn drag_folds(&self) -> Option<&HiddenSections> {
-        let (selected, hidden) = self.folded.drag.as_ref()?;
-        (self.model.read(selected).copied() == self.model.selection()).then_some(hidden)
-    }
-
     /// The note the folds are for, while the editor holds the same words.
     fn folded_note(&self) -> Option<&Snapshot> {
         self.folded.snapshot.as_ref().filter(|now| {
@@ -49,8 +38,20 @@ impl NoteState {
         })
     }
 
+    /// The selection that opens the folds over it. A drag opens none, and a selection at rest only
+    /// the one that hides its head.
+    fn folding_selection(&self) -> Option<Selection> {
+        let selection = self.model.selection().filter(|_| !self.model.dragging())?;
+        let resting = self.model.resting();
+        Some(if resting {
+            self.model.caret(selection.head.get())
+        } else {
+            selection
+        })
+    }
+
     fn seen(&self) -> Seen {
-        let selection = self.model.selection().filter(|_| !self.model.holding());
+        let selection = self.folding_selection();
         let folds = self.folded.snapshot.as_ref().map(|now| &now.folds);
         let revision = folds.map_or(0, |folds| folds.read(NoteFolds::revision));
         let known = self.folded_note().is_some();
@@ -88,15 +89,12 @@ impl Ed<'_, '_> {
         let owner = now.folds.clone();
         self.folded.snapshot = Some(now);
         if self.folded.seen != Some(self.seen()) {
-            let selection = self.model.selection().filter(|_| !self.model.holding());
+            let selection = self.folding_selection();
             if let Some(range) = selection.map(Selection::range) {
                 self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
             }
             self.hide();
             self.folded.seen = Some(self.seen());
-        }
-        if self.drag_folds().is_none() {
-            self.folded.drag = None;
         }
         let (presses, opens) = (self.cx.entity(), self.cx.entity());
         HeadingFolds {
@@ -122,6 +120,27 @@ impl Ed<'_, '_> {
                 });
             }),
         }
+    }
+
+    /// For an act that takes the selected words away. `true`: a closed section or a closed callout
+    /// hid some of them. It opens, and the act waits for the next press.
+    pub(super) fn shows_hidden(&mut self) -> bool {
+        let range = self.model.selection().map(Selection::range);
+        let Some(range) = range.filter(|range| !range.is_empty()) else {
+            return false;
+        };
+        let probe = self.probe.clone();
+        let callouts = probe.open_callouts(&range, self.cx);
+        let hides = |body: &Range<usize>| body.start < range.end && range.start < body.end;
+        let sections = self.folded.hidden.iter().any(|(_, body)| hides(body));
+        if sections {
+            self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
+        }
+        if callouts || sections {
+            self.say_at_caret(HELD_WORDS);
+            self.window.refresh();
+        }
+        callouts || sections
     }
 
     fn change_folds(

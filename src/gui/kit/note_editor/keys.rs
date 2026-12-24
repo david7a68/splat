@@ -41,6 +41,7 @@ pub(super) enum Key {
     Menu,
     Table(Insert),
     Native,
+    Line,
     Edge(Toward, Reach, Over),
     Backspace(Reach),
     LineStart,
@@ -63,6 +64,8 @@ pub(super) enum Key {
 }
 
 pub(super) const KEEPS_MARK: &str = "This mark must stay. Other lines would change without it.";
+pub(super) const NO_HEADING: &str =
+    "Choose one line of text. Code, tables and tasks cannot be headings.";
 pub(super) const KEEPS_LEVEL: &str =
     "This item must stay at its level. Other lines would change with it.";
 
@@ -88,8 +91,25 @@ impl Ed<'_, '_> {
             Key::Markdown(_) if self.composing() => return true,
             key => key,
         };
-        self.settle();
+        use Over::Select;
+        match key {
+            Key::Menu | Key::Page(_) | Key::Vertical(..) | Key::Edge(_, _, Select) => self.land(),
+            _ => self.settle(),
+        }
         self.pointer = Pointer::Idle;
+        let takes = matches!(
+            key,
+            Key::Cut
+                | Key::Paste
+                | Key::PastePlain
+                | Key::Backspace(_)
+                | Key::Edge(_, _, Over::Delete)
+                | Key::Line
+                | Key::Markdown(MarkdownKey::Enter)
+        );
+        if takes && self.shows_hidden() {
+            return true;
+        }
         let cell = self.model.active_cell();
         let out = matches!(
             key,
@@ -117,9 +137,14 @@ impl Ed<'_, '_> {
                 self.fold_key(fold);
                 true
             }
-            Key::Native => {
+            Key::Native | Key::Line => {
                 self.dm(NoteModel::stop_waiting);
                 false
+            }
+            Key::Edge(toward, reach, Select) if self.model.resting() => {
+                let to = self.model.step(toward, reach == Reach::Word);
+                self.dm(|model| to.map(|to| model.set_selection(to)));
+                true
             }
             Key::Edge(toward, reach, over) => self.dm(|model| edge(model, toward, reach, over)),
             Key::Backspace(reach) => {
@@ -189,11 +214,7 @@ impl Ed<'_, '_> {
             }
             Key::Swallow => true,
             Key::Copy => {
-                let hidden = self.drag_folds().into_iter().flat_map(|sections| {
-                    let bodies = sections.iter().map(|(_, body)| body.clone());
-                    bodies.collect::<Vec<_>>()
-                });
-                let Some((text, metadata)) = self.model.copy_with_metadata(hidden) else {
+                let Some((text, metadata)) = self.model.copy_with_metadata() else {
                     return false;
                 };
                 let item = ClipboardItem::new_string_with_metadata(text, metadata);
@@ -249,11 +270,12 @@ impl Ed<'_, '_> {
         }
     }
 
-    fn markdown_key(&mut self, key: MarkdownKey) -> bool {
+    pub(super) fn markdown_key(&mut self, key: MarkdownKey) -> bool {
         let made = self.dm(|model| model.markdown_key(key));
         let refused = match key {
             MarkdownKey::Strong | MarkdownKey::Emphasis => Some(NO_STYLE),
-            MarkdownKey::Unmark => Some(KEEPS_MARK),
+            MarkdownKey::Unmark | MarkdownKey::Level(0) => Some(KEEPS_MARK),
+            MarkdownKey::Level(_) => Some(NO_HEADING),
             MarkdownKey::Nest | MarkdownKey::Unnest => Some(KEEPS_LEVEL),
             _ => None,
         };
@@ -496,6 +518,9 @@ impl NoteState {
     ) -> Option<Beside> {
         let (model, input) = (&self.model, self.input.read(cx));
         let (seat, view) = (model.seat()?, model.display()?);
+        if model.covered() {
+            return None;
+        }
         let painted = *model.read(self.painted.as_ref()?)?;
         if painted.0 != Some(seat) {
             return None;
@@ -676,7 +701,8 @@ fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
     }
 }
 
-pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
+/// `in_tile`: the DM screen keeps Ctrl with a digit for its grids.
+pub(super) fn keys(frame: Div, state: &Entity<NoteState>, in_tile: bool) -> Div {
     use Over::{Delete, Move, Select};
     use Reach::{Letter, Line, Word};
     use Toward::{End, Start};
@@ -697,7 +723,6 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             let (key, held) = (&down.keystroke.key, &down.keystroke.modifiers);
             let typed = down.keystroke.key_char.as_ref();
             let typed = typed.filter(|_| inserts.read(cx).model.holding());
-            // In a drag, the text area holds a part of the selected words, or is not there.
             if let Some(typed) = typed.filter(|_| !held.control && !held.alt && !held.platform) {
                 event(&inserts, window, cx, |ed| ed.type_over(typed));
                 return cx.stop_propagation();
@@ -705,6 +730,15 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             let found = key_table::find(super::KEYS, key, *held, held.secondary(cx));
             if let Some(how) = table::insertion(key).filter(|_| found == Some(NoteKeyAct::Insert)) {
                 on_key(&inserts, Key::Table(how), window, cx);
+            }
+            let level = key.parse().ok().filter(|_| !in_tile);
+            if let Some(level) = level.filter(|_| found == Some(NoteKeyAct::Level)) {
+                on_key(
+                    &inserts,
+                    Key::Markdown(MarkdownKey::Level(level)),
+                    window,
+                    cx,
+                );
             }
         })
         .capture_action(move |_: &library::Escape, window, cx| escape(&escapes, window, cx))
@@ -719,7 +753,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         .capture_action(move |action: &library::Enter, window, cx| {
             let key = match action {
                 action if action.secondary => Key::FollowLink,
-                action if action.shift => Key::Native,
+                action if action.shift => Key::Line,
                 _ => Key::Markdown(MarkdownKey::Enter),
             };
             on_key(&enters, key, window, cx);

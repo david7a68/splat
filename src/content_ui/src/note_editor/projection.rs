@@ -257,13 +257,8 @@ impl Projection {
         }
     }
 
-    pub fn copied(
-        &self,
-        source: &str,
-        mut range: Range<usize>,
-        mut omit: Vec<Range<usize>>,
-    ) -> String {
-        omit.extend_from_slice(&self.comments);
+    pub fn copied(&self, source: &str, mut range: Range<usize>) -> String {
+        let mut omit = self.comments.to_vec();
         for pair in &self.pairs {
             if !pair.include_marks(&mut range)
                 && pair.outer.start < range.end

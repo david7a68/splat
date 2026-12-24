@@ -12,7 +12,7 @@ use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Wi
 use gpui_component::input as library;
 use splat_note_editor::markdown_keys::{Declared, MarkdownKey};
 use splat_note_editor::table::Cell;
-use splat_note_editor::{BlockKind, NO_STYLE};
+use splat_note_editor::{BlockKind, NO_STYLE, Selection};
 use std::ops::Range;
 
 /// An open menu. Its items act only while the note still holds `target`.
@@ -22,6 +22,8 @@ pub(super) struct Popup {
     format: Option<Format>,
     link: Option<Link>,
     mark: Option<Mark>,
+    /// The level of the heading, where the line can be another one (`NoteModel::level`).
+    level: Option<Option<u8>>,
     cell: Option<CellMenu>,
 }
 
@@ -119,6 +121,7 @@ impl Ed<'_, '_> {
             format: None,
             link: None,
             mark: None,
+            level: None,
             cell: Some(CellMenu::Paste(cell, words)),
         };
         self.open_menu(popup);
@@ -127,9 +130,18 @@ impl Ed<'_, '_> {
 
     /// Opens the menu at a point, or at the caret or the focused link. `false`: none fits there.
     pub(super) fn context_menu(&mut self, point: Option<Point<Pixels>>) -> bool {
+        use BlockKind::{Code, Html, Managed, Rule, Table};
         // A link that the Reader draws at the point, or that has the keyboard.
         let drawn = self.probe.context_link(point, self.window);
         let drawn = drawn.and_then(|(at, line)| Some((self.now(at)?.get(), line)));
+        let under = point.and_then(|point| self.drop_target(point, self.cx));
+        let selected = self.model.selection().map(Selection::range);
+        let selected = selected.filter(|range| !range.is_empty());
+        let on_selection = selected.as_ref().is_some_and(|range| match point {
+            Some(_) => under.is_some_and(|(at, _)| (range.start..=range.end).contains(&at.get())),
+            None => drawn.is_none(),
+        });
+        let drawn = drawn.filter(|_| !on_selection);
         let open = point.filter(|at| drawn.is_none() && self.in_open_area(*at, self.cx));
         let hit =
             open.and_then(|at| field::character_at_point(&self.s.input, at, self.window, self.cx));
@@ -152,12 +164,6 @@ impl Ed<'_, '_> {
             })
         });
         let input = self.input.read(self.cx);
-        let selected = model.display().map(|view| view.selection.range());
-        let selected = selected.filter(|range| !range.is_empty() && drawn.is_none());
-        let on_selection = selected.is_some_and(|range| {
-            let under = open.map(|at| input.index_for_mouse_position(at).0);
-            point.is_none() || under.is_some_and(|at| (range.start..=range.end).contains(&at))
-        });
         let format = on_selection.then(|| self.format());
         let at = match (drawn, point) {
             (Some((at, _)), _) => Some(at),
@@ -173,7 +179,7 @@ impl Ed<'_, '_> {
         let place = match (point, drawn) {
             (None, Some(place)) => Some(place),
             (Some(point), _) if format.is_none() => {
-                let Some((at, line)) = self.drop_target(point, self.cx) else {
+                let Some((at, line)) = under else {
                     return false;
                 };
                 let in_cell = open.is_some() || self.probe.cell(point).is_some();
@@ -190,6 +196,7 @@ impl Ed<'_, '_> {
             .or(mark.as_ref().map(|mark| mark.bounds))
             .or(place.map(|(_, line)| line))
             .or_else(|| input.range_to_bounds(&(hit?..hit?)))
+            .or(under.map(|(_, line)| line))
             .or_else(|| self.caret_line(self.cx));
         let Some(mut line) = line else { return false };
         if let Some(point) = point {
@@ -211,12 +218,19 @@ impl Ed<'_, '_> {
             let (even, columns) = (table.rectangular(), table.columns());
             Some(CellMenu::Structure(cell, even, columns))
         });
+        let one_line = |at: Range<usize>| !model.source()[at].contains('\n');
+        let words = selected.is_none_or(|range| !on_selection || one_line(range));
+        let other = matches!(
+            model.seat_kind(),
+            Some(Managed | Code | Html | Table | Rule)
+        );
         let popup = Popup {
             target: target(model),
             line,
             format,
             link,
             mark,
+            level: (cell.is_none() && words && !other).then(|| model.level()),
             cell,
         };
         self.open_menu(popup);
@@ -246,6 +260,7 @@ impl Ed<'_, '_> {
 pub(super) fn context_layer(
     state: &Entity<NoteState>,
     tables: &table::Editor,
+    in_tile: bool,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -287,7 +302,7 @@ pub(super) fn context_layer(
             let layer = menu.clipboard(layer);
             table::cell_menu(layer, *cell, tables, *rectangular, *columns)
         }
-        None => menu.clipboard(layer),
+        None => menu.turn_into(menu.clipboard(layer), in_tile),
     };
     let at = popup.line.origin - editor.origin;
     Some(layer.at(at).into_any_element())
@@ -386,6 +401,34 @@ impl Menu<'_> {
         layer.item(self.item(add, move |ed| {
             spelling::change(ed.cx.entity_id(), Some(&word), ed.window, ed.cx);
         }))
+    }
+
+    /// `in_tile`: the keys show the grids of the DM screen there.
+    fn turn_into(&self, mut layer: LayerMenu, in_tile: bool) -> LayerMenu {
+        let Some(now) = self.popup.level else {
+            return layer;
+        };
+        let words = [
+            "Plain text",
+            "Heading 1",
+            "Heading 2",
+            "Heading 3",
+            "Heading 4",
+        ];
+        for (level, words) in (0..).zip(words) {
+            let mut item = MenuItem::new(words).checked(now == Some(level));
+            if !in_tile {
+                item = item.key(format!("Ctrl+{level}"));
+            }
+            if level == 0 {
+                item = item.heading_before("Turn into");
+            }
+            layer = layer.item(self.item(item, move |ed| {
+                ed.keyboard_to_note();
+                ed.markdown_key(MarkdownKey::Level(level));
+            }));
+        }
+        layer
     }
 
     fn clipboard(&self, layer: LayerMenu) -> LayerMenu {

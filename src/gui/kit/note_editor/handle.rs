@@ -59,7 +59,8 @@ impl NoteHandle {
         cx: &App,
     ) -> Option<(gpui::EntityId, Range<usize>, String)> {
         let model = &self.0.read(cx).model;
-        let range = model.selection()?.range();
+        // A selection over several blocks is no phrase to look for.
+        let range = model.selection().filter(|_| !model.holding())?.range();
         let display = model.display()?;
         let words = display.text.get(display.selection.range())?;
         (words.len() <= 512 && !words.contains(['\r', '\n']) && !words.trim().is_empty())
@@ -273,7 +274,9 @@ impl NoteHandle {
                 return;
             }
             note.focus(window, cx);
-            let took = edit(&note.0, window, cx, |ed| ed.paste(&mut item));
+            let took = edit(&note.0, window, cx, |ed| {
+                ed.shows_hidden() || ed.paste(&mut item)
+            });
             if !took && let Some(words) = item.and_then(|item| item.text()) {
                 let words = splat_content_ui::note_editor::normalise_line_endings(&words);
                 note.input_handler(cx)
