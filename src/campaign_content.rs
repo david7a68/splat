@@ -738,6 +738,8 @@ pub struct CampaignContent {
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
+    /// The registered packages of the last reading. Every page can change them.
+    modules: Vec<Module>,
     error: Option<String>,
     refresh_pending: bool,
     undo_apply: Option<(ResultOrder, Applied)>,
@@ -759,7 +761,7 @@ impl CampaignContent {
             (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
             self.reload(ctx, campaigns);
-        } else if self.refresh_pending {
+        } else if self.refresh_pending || self.modules != campaigns.modules() {
             self.reload(ctx, campaigns);
         }
         self.take_load(campaigns);
@@ -779,6 +781,7 @@ impl CampaignContent {
         self.review.checked_at = None;
         self.error = None;
         let modules = campaigns.modules().to_vec();
+        self.modules.clone_from(&modules);
         let unregistered = campaigns.unregistered_modules().to_vec();
         let load = move || load_snapshot(&campaign, &modules, &unregistered);
         self.pending = Some(ctx.background(load));
