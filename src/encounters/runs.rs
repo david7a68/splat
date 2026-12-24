@@ -668,8 +668,7 @@ impl Encounters {
                 reference.link = None;
             }
         }
-        let setup = serde_yaml_ng::to_string(&Plan::setup(&setup).map_err(|e| e.to_string())?);
-        let setup = setup.map_err(|e| e.to_string())?;
+        let setup = splat::content::yaml::words(&Plan::setup(&setup).map_err(|e| e.to_string())?)?;
         let prose = list_formats::prose(entry);
         let mut run = Run::new(
             entry.id,
@@ -917,7 +916,7 @@ fn same_fight(snapshot: &Snapshot, a: &Encounter, b: &Encounter) -> bool {
                 };
                 (
                     row.id_in(&snapshot.catalogue),
-                    serde_yaml_ng::to_string(&plain).ok(),
+                    splat::content::yaml::words(&plain).ok(),
                 )
             })
             .collect();

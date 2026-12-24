@@ -1,9 +1,9 @@
 use super::*;
 use crate::content::{
-    formats::comments,
     layout::{Cell, Flag, content_lines},
     links::{Edit, Inside, with_edits},
     list_formats::machine,
+    yaml,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -121,7 +121,7 @@ impl Field {
 }
 
 fn other_line((key, value): (&serde_yaml_ng::Value, &serde_yaml_ng::Value)) -> Option<String> {
-    let yaml = serde_yaml_ng::to_string(value).unwrap_or_default();
+    let yaml = yaml::words(value).unwrap_or_default();
     let value = match yaml.trim_end() {
         yaml if yaml.contains('\n') => serde_json::to_string(value).unwrap_or_default(),
         yaml => yaml.to_owned(),
@@ -877,7 +877,7 @@ pub fn map_words(
     // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
     // but here it is one link.
     let without_comment = |value: &str| {
-        let comment = comments(value).first().map_or(0, |comment| comment.len());
+        let comment = yaml::comments(value).first().map_or(0, |at| at.len());
         value[..value.len() - comment].trim_end().len()
     };
     let reads_alike = |value: &str, new: &str| {

@@ -43,7 +43,7 @@ fn parse(text: &str) -> Option<Holder> {
     })
 }
 fn text_of(holder: &Holder) -> String {
-    let name = serde_yaml_ng::to_string(&holder.name).unwrap_or_default();
+    let name = splat_content::content::yaml::words(&holder.name).unwrap_or_default();
     format!(
         "---\n{KEY}\n  device: {}\n  name: {}\n  since: {}\n  until: {}\n---\n\n\
          Splat on {} saves the D&D Beyond sheets of this campaign. Splat on other computers \

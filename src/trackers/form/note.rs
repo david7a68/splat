@@ -1,6 +1,6 @@
 //! Replace one tracker in a rule note. Its lines include the blank lines up to the next key.
 use super::*;
-use splat_content::content::{DataFence, formats};
+use splat_content::content::{DataFence, formats, yaml};
 use std::ops::Range;
 
 const UNSAFE: &str = "Splat could not keep the other words around this tracker. Change it in the note. The file is unchanged.";
@@ -36,7 +36,7 @@ pub(super) struct Piece {
 impl Piece {
     pub fn new(key: &str, value: Value, prefix: &str) -> Result<Self, String> {
         let one = mapping([(key, value.clone())]);
-        let yaml = serde_yaml_ng::to_string(&one).map_err(|e| e.to_string())?;
+        let yaml = yaml::words(&one)?;
         let raw = yaml
             .lines()
             .map(|line| format!("{prefix}{line}\n"))
@@ -121,7 +121,7 @@ impl Members {
             block(&lines[group.clone()], key).map(|r| group.start + r.start..group.start + r.end);
         let members = entry.fields.get("splat_members").ok_or(UNSAFE)?;
         let trackers = members.get("trackers").ok_or(UNSAFE)?;
-        let comments = !formats::comments(&fence.code).is_empty();
+        let comments = !yaml::comments(&fence.code).is_empty();
         let trackers = trackers.as_mapping().ok_or(UNSAFE)?;
         let piece = match (&row, trackers.get(key)) {
             (Some(range), Some(value)) => {

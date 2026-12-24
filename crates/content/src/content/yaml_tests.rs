@@ -107,7 +107,7 @@ const TABLE: &[(&str, &[(&str, &str)])] = &[
             ("[x, y, x, z]", "- x # c1\n- y\n- x\n- z # c2\n"),
             ("[z, x, w]", "- z # c2\n- x # c1\n- w\n"),
             ("[y, x, z]", "- y\n- x # c1\n- z # c2\n"),
-            ("[x, y, x, q]", REFUSED),
+            ("[x, y, x, q]", "- x # c1\n- y\n- x\n- q # c2\n"),
             ("[]", REFUSED),
             ("{x: 1}", REFUSED),
         ],
@@ -157,6 +157,29 @@ const TABLE: &[(&str, &[(&str, &str)])] = &[
             "- id: a # c1\n  n: 2\n- {id: b}\n",
         )],
     ),
+    // The lines above a row, of a row that changes and of one that goes.
+    (
+        "# c1\n- Bram\n# c2\n- Kell\n",
+        &[
+            ("[Brum, Kell]", "# c1\n- Brum\n# c2\n- Kell\n"),
+            ("[Kell]", "# c1\n# c2\n- Kell\n"),
+            ("[Bram]", "# c1\n- Bram\n# c2\n"),
+        ],
+    ),
+    (
+        "- key: a # c1\n  n: 1\n- key: b\n",
+        &[(
+            "[{key: b}, {key: a, n: 2}]",
+            "- key: b\n- key: a # c1\n  n: 2\n",
+        )],
+    ),
+    (
+        "a:\t1 # c1\nb: 2\n",
+        &[("{a: 9, b: 2}", "a:\t9 # c1\nb: 2\n")],
+    ),
+    // The comment would be a part of the new value, or the value would go with the rows.
+    ("k: 1\n  # c1\n", &[("{k: \"n\\nm\\n\"}", REFUSED)]),
+    ("- x\n# c1\n", &[("[]", "[]\n# c1\n")]),
     ("{a: 1, b: 2} # c1\n", &[("{a: 1}", REFUSED)]),
     ("# c1\n{a: 1, b: 2}\n", &[("{a: 1}", "a: 1\n# c1\n")]),
 ];
@@ -220,12 +243,29 @@ fn a_block_without_a_comment_is_the_callers_and_a_strange_mark_is_refused() {
     }
     // One mark comes from an escape, and one is in a word that is there two times.
     for old in ["a: \"\\x23\"\nb: 1 # c1\n", "a: &x 'p # q'\nb: *x\n"] {
+        let same = edit("splat_x", old, &value(old)).unwrap().unwrap();
+        assert_eq!(text(old, &same), *old, "the same value again");
         let why = edit("splat_x", old, &value("{a: 2}")).unwrap_err();
         assert!(why.contains("Make this change in the file."), "{why}");
     }
+    // A line end at the end of the block would be a part of the text.
+    let open = "- x # c1\n- |\n  y";
+    assert!(edit("splat_x", open, &value(open)).is_err());
     let beside = edit("splat_x", "a: 1 # mine\n", &value("{}")).unwrap_err();
     assert_eq!(
         beside,
         "splat_x has a comment that Splat cannot keep: “# mine”. Put the comment on a line of its own, then try again. The file is unchanged."
     );
+}
+
+/// A read of the block for each `#` took 13 seconds here.
+#[test]
+fn a_long_block_is_read_a_few_times() {
+    let row = |n: usize| format!("- id: c-{n} # mine {n}\n  why: 'row #{n}'\n");
+    let old: String = (0..3000).map(row).collect();
+    assert_eq!(comments(&old).len(), 3000);
+    let mut new = value(&old);
+    new[7]["why"] = "other".into();
+    let after = text(&old, &edit("splat_x", &old, &new).unwrap().unwrap());
+    assert_eq!(after, old.replacen("'row #7'", "other", 1));
 }

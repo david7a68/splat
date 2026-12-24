@@ -409,6 +409,7 @@ impl Manifest {
             (ROUTES, Some(routes)),
         ];
         crate::content::formats::patch_model(&base, &changes)
+            .map_err(|why| format!("{MANIFEST}: {why}"))
     }
 }
 pub fn package_id(campaign: Uuid) -> Uuid {
@@ -714,7 +715,8 @@ fn package_write(
                 .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let text = crate::content::formats::patch_model(current, &changes)?;
+    let text = crate::content::formats::patch_model(current, &changes)
+        .map_err(|why| format!("{}: {why}", path.display()))?;
     Entry::parse(&path.to_string_lossy(), &text).map_err(|e| format!("{}: {e}", target.name))?;
     Ok(Some(Note {
         path: path.to_owned(),
@@ -1728,11 +1730,16 @@ fn apply_lines(
         }
         let mut written = BTreeSet::new();
         let commit = || {
+            let routes = planned.routes != manifest.routes;
+            // The routes can have a comment with no place. Then no file changes.
+            if routes {
+                planned.text(d.owner(campaign)?)?;
+            }
             for (path, n) in writes.into_iter().chain(local) {
                 replaced(&path, n.publish(lock)?)?;
                 written.insert(path);
             }
-            if planned.routes != manifest.routes {
+            if routes {
                 planned.write(lock, campaign, d.owner(campaign)?)?;
             }
             Ok::<_, String>(())
@@ -1789,6 +1796,11 @@ fn apply_lines(
         let mut remove = || {
             if !fresh.contains(p) {
                 return Err(Outcome::Stale);
+            }
+            if !p.from.is_empty() {
+                let mut next = manifest.clone();
+                next.routes.remove(&p.key);
+                next.text(Uuid::nil()).map_err(Outcome::not_done)?;
             }
             let Some((id, path)) = &p.note else {
                 return Ok(None);
@@ -2180,6 +2192,53 @@ mod tests {
             [Some(rod.clone()), None],
             "the staff added nothing of its own"
         );
+    }
+    #[test]
+    fn a_comment_on_a_route_stays_and_stops_only_the_removal_of_that_route() {
+        let campaign = tempfile::tempdir().unwrap();
+        let (root, destinations) = (campaign.path(), none());
+        let items = [(1, "Rope", "Fifty feet."), (2, "Torch", "One hour.")];
+        save_sheet(root, &destinations, &character(1, "Ana", &items));
+        let manifest = root.join(MANIFEST);
+        let text = fs::read_to_string(&manifest).unwrap();
+        let commented = text.replacen("name: Rope\n", "name: Rope # mine\n", 1);
+        assert_ne!(commented, text);
+        fs::write(&manifest, &commented).unwrap();
+        // A sync adds a route and saves each sheet.
+        save_sheet(
+            root,
+            &destinations,
+            &character(2, "Bo", &[(3, "Lamp", "Six hours.")]),
+        );
+        let synced = fs::read_to_string(&manifest).unwrap();
+        assert!(synced.contains("name: Rope # mine\n") && synced.contains("name: Lamp\n"));
+
+        let bare = [character(1, "Ana", &[]), character(2, "Bo", &[])];
+        bare.iter().for_each(|r| save_sheet(root, &destinations, r));
+        let mut keys = review(root, &destinations, &bare);
+        keys.retain(|p| p.change == Move::Forget && p.kind == "item");
+        assert_eq!(keys.len(), 3);
+        let applied = apply(root, &destinations, &bare, &keys);
+        for (key, outcome) in keys.iter().zip(outcomes(&applied, &keys)) {
+            let gone = !root.join(&key.note.as_ref().unwrap().1).exists();
+            match outcome {
+                Outcome::Removed { .. } => assert!(gone && key.name != "Rope"),
+                Outcome::NotDone {
+                    reason,
+                    archived: None,
+                    ..
+                } => {
+                    assert!(!gone && key.name == "Rope");
+                    assert!(
+                        reason.starts_with(MANIFEST) && reason.contains("“# mine”"),
+                        "{reason}"
+                    );
+                }
+                other => panic!("{}: {other:?}", key.name),
+            }
+        }
+        let after = fs::read_to_string(&manifest).unwrap();
+        assert!(after.contains("name: Rope # mine\n") && !after.contains("name: Lamp\n"));
     }
     #[test]
     fn removals_recheck_the_sheet_and_note_and_undo_keeps_outside_edits() {

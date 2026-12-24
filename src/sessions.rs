@@ -70,7 +70,8 @@ pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let text = splat::content::formats::patch_model(
         &document.text,
         &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
-    )?;
+    )
+    .map_err(|why| format!("{}: {why}", document.path))?;
     #[allow(
         clippy::disallowed_methods,
         reason = "set the session folder in the campaign manifest"

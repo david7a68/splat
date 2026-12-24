@@ -208,7 +208,7 @@ fn ledger_file(shell: &mut Shell) -> std::path::PathBuf {
 
 /// Entries that another session or a sync wrote.
 pub(crate) fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
-    ledger::commit(&ledger_file(shell), |_| Ok(Op::Append(entries))).unwrap();
+    ledger::commit(&ledger_file(shell), None, |_| Ok(Op::Append(entries))).unwrap();
     shell.update_and_notify(|root| root.app.trackers.read_disk());
 }
 
@@ -1359,7 +1359,7 @@ fn a_notice_from_its_mark_to_done() {
         id: format!("c-0b51de{n}"),
         ..other.clone()
     });
-    let sync = || ledger::commit(&file, |_| Ok(Op::Append(synced.collect()))).unwrap();
+    let sync = || ledger::commit(&file, None, |_| Ok(Op::Append(synced.collect()))).unwrap();
     shell.update_then_press(|_, _, _| _ = sync(), "enter");
     shell.settle();
     let mut results = shell.drawn_words();

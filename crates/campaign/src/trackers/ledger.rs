@@ -335,17 +335,17 @@ impl Ledger {
         }
     }
 
+    /// The file with these entries. Each comment in its properties stays, or nothing comes back.
     pub fn render(&self, old: &str) -> Result<String, String> {
-        let body = crate::note::split_note(old).map_or("", |(_, body)| body);
-        let yaml = serde_yaml_ng::to_string(self).map_err(|error| error.to_string())?;
-        let text = format!("---\n{yaml}---\n{body}");
-        if !splat_content::content::formats::keeps_comments(old, &text) {
-            return Err(
-                "Move the comments from the properties of Trackers.md to the note body first."
-                    .into(),
-            );
-        }
-        Ok(text)
+        use splat_content::content::yaml;
+        let (front, body) = crate::note::split_note(old).unwrap_or_default();
+        let front = splat_content::normalise_line_endings(yaml_of(front));
+        let new = serde_yaml_ng::to_value(self).map_err(|error| error.to_string())?;
+        let yaml = match yaml::edit("The property block", &front, &new)? {
+            Some(lines) => yaml::text(&front, &lines),
+            None => yaml::words(self)?,
+        };
+        Ok(format!("---\n{yaml}---\n{body}"))
     }
 
     pub fn apply(&self, op: &Op) -> Result<Self, String> {
@@ -396,13 +396,18 @@ impl Ledger {
     }
 }
 
-/// A ledger's properties have `trackers_version`. A note of the DM's with this name is no ledger,
-/// and is never written over.
-fn properties(front: &str) -> Result<Value, String> {
+fn yaml_of(front: &str) -> &str {
     let inner = front.trim_start_matches('\u{feff}');
     let inner = inner.strip_prefix("---").unwrap_or(front);
     let yaml = inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml);
-    let value: Value = serde_yaml_ng::from_str(yaml).map_err(|error| error.to_string())?;
+    yaml.trim_start_matches(['\r', '\n'])
+}
+
+/// A ledger's properties have `trackers_version`. A note of the DM's with this name is no ledger,
+/// and is never written over.
+fn properties(front: &str) -> Result<Value, String> {
+    let value: Value =
+        serde_yaml_ng::from_str(yaml_of(front)).map_err(|error| error.to_string())?;
     match value.get("trackers_version") {
         Some(_) => Ok(value),
         None => Err(
@@ -431,12 +436,17 @@ pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {
     Ledger::parse(&String::from_utf8_lossy(bytes.unwrap_or_default()))
 }
 
+/// The bytes of the file before a write and after it.
+pub type Swap = (Option<Vec<u8>>, Vec<u8>);
+
 /// Read the file now, build the act from what it holds, and write the result as one atomic save.
-/// Returns the bytes now on disk and the list they hold, or why nothing was written.
+/// Returns the bytes before and after, the list they hold, or why nothing was written. An act that
+/// takes back `undone` gives the exact file of then, while the file is as that write left it.
 pub fn commit(
     path: &Path,
+    undone: Option<&Swap>,
     build: impl FnOnce(&Ledger) -> Result<Op, String>,
-) -> Result<(Vec<u8>, Ledger, Op), String> {
+) -> Result<(Swap, Ledger, Op), String> {
     let not_read = |error| format!("{FILE} cannot be read: {error}");
     let not_saved = |error| format!("{FILE} was not saved: {error}");
     let before = read_bytes(path).map_err(not_read)?;
@@ -447,9 +457,15 @@ pub fn commit(
     }
     let next = ledger.apply(&op)?;
     let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
-    let text = next.render(&old).map_err(not_saved)?;
-    write(path, before.as_deref(), text.as_bytes()).map_err(|why| not_saved(why.words(path)))?;
-    Ok((text.into_bytes(), next, op))
+    let then = undone.filter(|(_, after)| before.as_ref() == Some(after));
+    let then = then.and_then(|(then, _)| then.as_ref());
+    let same = |then: &&Vec<u8>| parse_bytes(Some(then)).is_ok_and(|then| then == next);
+    let bytes = match then.filter(same) {
+        Some(then) => then.clone(),
+        None => next.render(&old).map_err(not_saved)?.into_bytes(),
+    };
+    write(path, before.as_deref(), &bytes).map_err(|why| not_saved(why.words(path)))?;
+    Ok(((before, bytes), next, op))
 }
 
 #[cfg(test)]
@@ -498,6 +514,55 @@ mod tests {
     }
 
     #[test]
+    fn the_comments_in_the_properties_stay_or_stop_the_act() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path(dir.path());
+        let read = || fs::read_to_string(&path).unwrap();
+        let commented = DESIGN
+            .replace("trackers_version: 1", "trackers_version: 1 # mine")
+            .replace("- id: c-5e6f7a8b", "# The potion\n- id: c-5e6f7a8b")
+            .replace("add: 1\n  session", "add: 1 # a seal\n  session");
+        for text in [commented.clone(), commented.replace('\n', "\r\n")] {
+            fs::write(&path, &text).unwrap();
+            let entry = Entry::test_change("c-01", "favor", None, Delta::Add { add: 1 }, None);
+            let append = |_: &Ledger| Ok(Op::Append(vec![entry.clone()]));
+            commit(&path, None, append).unwrap();
+            let row = "- id: c-01\n  tracker: favor\n  add: 1\nnotes:";
+            let added = commented.replace("notes:", row);
+            assert_eq!(read().replace("\r\n", "\n"), added);
+            commit(&path, None, |_| Ok(Op::Remove(vec![entry.clone()]))).unwrap();
+            assert_eq!(read().replace("\r\n", "\n"), commented);
+        }
+        fs::write(&path, &commented).unwrap();
+        // The row goes, its comment stays, and the Undo gives the exact file of before.
+        let ledger = Ledger::parse(&commented).unwrap();
+        let [seal, potion] = [0, 1].map(|at| ledger.changes[at].clone());
+        let (swap, ..) = commit(&path, None, |_| Ok(Op::Remove(vec![potion.clone()]))).unwrap();
+        assert!(
+            read().contains("# The potion\n- id: c-6f7a8b9c"),
+            "{}",
+            read()
+        );
+        let restore = |_: &Ledger| Ok(Op::Restore(vec![(Some(seal.clone()), potion.clone())]));
+        commit(&path, Some(&swap), restore).unwrap();
+        assert_eq!(read(), commented);
+        // Words that came after the act stay with its Undo.
+        commit(&path, None, |_| Ok(Op::Remove(vec![potion.clone()]))).unwrap();
+        fs::write(&path, read() + "Later.\n").unwrap();
+        commit(&path, Some(&swap), restore).unwrap();
+        assert!(read().ends_with("Later.\n"));
+        assert_eq!(Ledger::parse(&read()).unwrap(), ledger);
+
+        fs::write(&path, &commented).unwrap();
+        let why = commit(&path, None, |_| Ok(Op::Remove(vec![seal.clone()]))).unwrap_err();
+        assert!(
+            why.starts_with("Trackers.md was not saved: ") && why.contains("“# a seal”"),
+            "{why}"
+        );
+        assert_eq!(read(), commented);
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_is_never_written_over() {
         let dir = tempfile::tempdir().unwrap();
         let path = path(dir.path());
@@ -514,7 +579,7 @@ mod tests {
             changed("c-5e6f7a8b", "c-1a2b3c4d"),
         ] {
             fs::write(&path, &text).unwrap();
-            let fault = commit(&path, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
+            let fault = commit(&path, None, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
             assert!(fault.contains("Trackers.md"), "{fault}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }

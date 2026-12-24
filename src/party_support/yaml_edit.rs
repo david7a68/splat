@@ -174,7 +174,7 @@ fn change(
         let nested = path.iter().rev().fold(value.clone(), |value, name| {
             Value::Mapping(std::iter::once(((*name).into(), value)).collect())
         });
-        let yaml = serde_yaml_ng::to_string(&nested).ok()?;
+        let yaml = splat::content::yaml::words(&nested).ok()?;
         let lines = yaml.lines();
         let lines = lines.map(|line| format!("{prefix}{:col$}{line}\n", ""));
         Some(lines.collect::<String>())
@@ -196,7 +196,7 @@ fn change(
     let rows = |value: &Value| value.as_sequence().is_some_and(|rows| !rows.is_empty());
     let on_line = !old.is_empty() && !old.starts_with(['|', '>']);
     if let Some(value) = value.filter(|value| on_line && !rows(value)) {
-        let scalar = serde_yaml_ng::to_string(value).ok()?;
+        let scalar = splat::content::yaml::words(value).ok()?;
         if !scalar.trim_end().contains('\n') {
             return Some((key.value.clone(), scalar.trim_end().to_owned()));
         }

@@ -289,8 +289,8 @@ impl Trackers {
         press: Option<&super::Made>,
     ) -> Result<(), String> {
         let own = ids(entries);
-        if let Some(Removed(placed)) = removed {
-            self.commit(|rules, ledger, today| {
+        if let Some(Removed(placed, swap)) = removed {
+            self.commit(Some(swap), |rules, ledger, today| {
                 if ledger.changes.iter().any(|e| own.contains(e.id.as_str())) {
                     return Err(super::LEDGER_CHANGED.into());
                 }
@@ -307,7 +307,8 @@ impl Trackers {
             *removed = None;
         } else {
             let mut placed = Vec::new();
-            self.commit(|rules, ledger, today| {
+            let made = press.map(|press| &press.swap);
+            let (_, swap) = self.commit(made, |rules, ledger, today| {
                 let op = removal(rules, today, ledger, entries, press.is_some())?;
                 let old = &ledger.changes;
                 for (at, entry) in old.iter().enumerate() {
@@ -318,7 +319,7 @@ impl Trackers {
                 }
                 Ok(op)
             })?;
-            *removed = Some(Removed(placed));
+            *removed = Some(Removed(placed, swap));
             self.made.retain(|object, made| {
                 let left = made.entries.iter().any(|e| own.contains(e.id.as_str()));
                 if left {
@@ -331,4 +332,4 @@ impl Trackers {
     }
 }
 
-pub(super) struct Removed(Vec<(Option<Entry>, Entry)>);
+pub(super) struct Removed(Vec<(Option<Entry>, Entry)>, ledger::Swap);

@@ -823,7 +823,7 @@ fn a_group_change_writes_only_its_own_group() {
         (
             "a comment of the DM",
             format!("{header}  - '[[Zarel]]' # Mine.\n"),
-            format!("{header}  - '[[Zarel]]' # Mine.\n"),
+            format!("{header}  - '[[Zarel]]' # Mine.\n  - '[[Guild]]'\n"),
             &add,
         ),
         (
@@ -3286,11 +3286,27 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
                 "['{first}']{comment}\nsplat_mood: can't # Checked."
             ))
         });
+        let marks = |text: &str| text.matches('#').count();
         for comment in &comments {
-            assert!(fields::patch(comment, key, list(&[first, second])).is_err());
-            let other = fields::patch(comment, "status", "alive".into()).unwrap();
-            assert_eq!(other.matches('#').count(), comment.matches('#').count());
+            for (key, value) in [(key, list(&[first, second])), ("status", "alive".into())] {
+                let after = fields::patch(comment, key, value).unwrap();
+                assert_eq!(marks(&after), marks(comment), "{after}");
+            }
         }
+        let tab = with(&format!(
+            "['{first}']\nsplat_status:\talive # as of session 3"
+        ));
+        let dead = fields::patch(&tab, "status", "dead".into()).unwrap();
+        assert_eq!(dead, tab.replace("\talive", "\tdead"));
+        // The value goes, and the comment beside it would go too.
+        let beside = with(&format!("\n- '{second}'\n- '{first}' # keep this"));
+        let why = fields::patch(&beside, key, list(&[second])).unwrap_err();
+        assert!(
+            why.starts_with(flat) && why.contains("“# keep this”"),
+            "{why}"
+        );
+        let kept = fields::patch(&beside, key, list(&[first])).unwrap();
+        assert_eq!(kept, with(&format!("\n- '{first}' # keep this")));
         // A `#` in a value is no comment.
         let hash = original.replace(
             "splat_type: npc",
@@ -3307,8 +3323,8 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
         );
         if key == "aliases" {
             for comment in &comments {
-                let why = fields::keep_alias(comment, second).unwrap_err();
-                assert!(why.contains("has a comment"), "{why}");
+                let renamed = fields::keep_alias(comment, second).unwrap();
+                assert_eq!(marks(&renamed), marks(comment), "{renamed}");
             }
             for input in [original, with(&format!("'{first}'"))] {
                 let renamed = fields::keep_alias(&input, second).unwrap();

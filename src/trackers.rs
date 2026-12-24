@@ -114,6 +114,8 @@ pub struct Made {
     object: String,
     entries: Vec<Entry>,
     label: String,
+    /// The file before the act and after it.
+    swap: ledger::Swap,
     pub session: Option<Uuid>,
     /// The title and the notes of the event that `Add to Timeline` makes.
     pub title: String,
@@ -446,13 +448,14 @@ impl Trackers {
     /// now, and writes nothing when a definition changed since the views drew it.
     fn commit(
         &mut self,
+        undone: Option<&ledger::Swap>,
         build: impl FnOnce(&Rules, &Ledger, &Today) -> Result<Op, String>,
-    ) -> Result<Op, String> {
+    ) -> Result<(Op, ledger::Swap), String> {
         let path = self.ledger_path().ok_or("No campaign is open.")?;
         let rules = self.rules_now();
         let changed = !rules.same_definitions(&self.rules);
         let today = &self.today;
-        let result = ledger::commit(&path, |ledger| {
+        let result = ledger::commit(&path, undone, |ledger| {
             if rules.unreadable.is_some() {
                 return Err("Campaign.md cannot be read.".into());
             }
@@ -462,12 +465,12 @@ impl Trackers {
             build(&rules, ledger, today)
         });
         let why = match result {
-            Ok((bytes, ledger, op)) => {
-                self.baseline = Some(Some(bytes));
+            Ok((swap, ledger, op)) => {
+                self.baseline = Some(Some(swap.1.clone()));
                 self.ledger = ledger;
                 self.unreadable = None;
                 self.settle();
-                return Ok(op);
+                return Ok((op, swap));
             }
             Err(why) => why,
         };
@@ -508,7 +511,7 @@ impl Trackers {
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
         let mut notice = None;
-        let done = self.commit(|rules, ledger, today| match (&seen, today) {
+        let done = self.commit(None, |rules, ledger, today| match (&seen, today) {
             (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
             _ => {
                 let (op, due) = act.build(rules, ledger, today, session, next_id)?;
@@ -516,8 +519,8 @@ impl Trackers {
                 Ok(op)
             }
         });
-        let entries = match done {
-            Ok(Op::Append(entries)) => entries,
+        let (entries, swap) = match done {
+            Ok((Op::Append(entries), swap)) => (entries, swap),
             Ok(_) => return Ok(()),
             Err(why) => return Err(format!("Nothing was recorded for {name}. {why}")),
         };
@@ -531,6 +534,7 @@ impl Trackers {
             object,
             entries,
             label,
+            swap,
             session,
             title,
             words,

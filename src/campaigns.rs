@@ -1431,6 +1431,16 @@ mod tests {
                 "The Reach",
                 "\n- The Reach\n- North\n",
             ),
+            (
+                " The Reach # the first",
+                "The Reach",
+                " # the first\n- The Reach\n- North\n",
+            ),
+            (
+                " [ # the first\n  The Reach\n]",
+                "The Reach",
+                " # the first\n- The Reach\n- North\n",
+            ),
         ] {
             let line = format!("splat_name: North\nsplat_old_names:{by_hand}\n");
             let words = words.replace("splat_name: North\n", &line);
@@ -1447,15 +1457,13 @@ mod tests {
             assert_eq!(read(), format!("{words}\nA storm comes.\n"));
         }
         // A comment that cannot stay in its place stops the rename.
-        for by_hand in [" The Reach # the first", " [ # the first\n  The Reach\n]"] {
-            let line = format!("splat_name: North\nsplat_old_names:{by_hand}\n");
-            let words = words.replace("splat_name: North\n", &line);
-            std::fs::write(&manifest, &words).unwrap();
-            campaigns.reload_from_disk();
-            let why = campaigns.rename(north.id, "North", "Ash").unwrap_err();
-            assert!(why.contains("(splat_old_names) in Campaign.md"), "{why}");
-            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
-        }
+        let list = "splat_name: North\nsplat_old_names: [\n  The Reach # the first\n]\n";
+        let commented = words.replace("splat_name: North\n", list);
+        std::fs::write(&manifest, &commented).unwrap();
+        campaigns.reload_from_disk();
+        let why = campaigns.rename(north.id, "North", "Ash").unwrap_err();
+        assert!(why.contains("(splat_old_names) in Campaign.md"), "{why}");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), commented);
         std::fs::write(&manifest, &words).unwrap();
         campaigns.reload_from_disk();
         campaigns.rename(north.id, "North", "Ash").unwrap();

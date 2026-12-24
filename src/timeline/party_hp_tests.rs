@@ -407,7 +407,7 @@ impl Desk {
         }
         let at = at.min(self.setups.len() - 1);
         self.open = Some(at);
-        let file = serde_yaml_ng::to_string(&self.setups[at].heroes).unwrap();
+        let file = splat::content::yaml::words(&self.setups[at].heroes).unwrap();
         self.setups[at].heroes = serde_yaml_ng::from_str(&file).unwrap();
         self.setups[at].undo.clear();
         let old = self.below(4) == 0 && self.of_an_older_splat(page, at);

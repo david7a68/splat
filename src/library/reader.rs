@@ -62,7 +62,7 @@ pub fn display_value(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(" · "),
         _ => {
-            let words = serde_yaml_ng::to_string(value).unwrap_or_default();
+            let words = splat::content::yaml::words(value).unwrap_or_default();
             let words = words.trim();
             words.strip_suffix(".0").unwrap_or(words).to_owned()
         }

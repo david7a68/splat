@@ -250,6 +250,7 @@ impl CreatureDraft {
             return content::formats::write("new.md", &fields.collect(), now.body.as_str());
         }
         content::formats::patch_model(&text, &changes)
+            .map_err(|why| format!("{}: {why}", self.path))
     }
 
     /// Meet the file as it is after a restart. `None` when it holds the draft already.

@@ -102,6 +102,7 @@ pub fn use_vital(text: &str, entry: &Entry, key: &str, value: i64) -> Result<Str
     let mut stats = entry.fields["splat_stats"].clone();
     stats[key]["value"] = value.into();
     splat::content::formats::patch_model(text, &[("splat_stats", Some(stats))])
+        .map_err(|why| format!("{}: {why}", entry.path))
 }
 
 pub fn section_prose<'a>(

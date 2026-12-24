@@ -2,12 +2,6 @@
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
-fn keep_comments(before: &str, after: &str) -> Result<(), String> {
-    formats::keeps_comments(before, after)
-        .then_some(())
-        .ok_or_else(|| "This value has a comment in its file. Edit it in Obsidian.".into())
-}
-
 /// Adds the old name of a renamed note to its aliases.
 pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     use super::properties::Properties;
@@ -40,7 +34,7 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     names.push(Value::String(old.to_owned()));
     let names = Value::Sequence(names);
     let next = if split.is_some() {
-        splat::content::patch_fields(text, &[(key, Some(names.clone()))]).map_err(|_| UNSAFE)?
+        splat::content::patch_fields(text, &[(key, Some(names.clone()))])?
     } else {
         let name = serde_json::to_string(old).map_err(|e| e.to_string())?;
         let body = text.trim_start_matches('\u{feff}');
@@ -52,7 +46,6 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     if Properties::read(Some(front)) != Properties::Read(fields) {
         return Err(UNSAFE.into());
     }
-    keep_comments(text, &next)?;
     Ok(next)
 }
 
@@ -93,7 +86,6 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
     let stored = (shadows || !value.as_sequence().is_some_and(Vec::is_empty))
         .then(|| formats::flat_reference(&value));
     let output = splat::content::patch_fields(text, &[(flat, stored)])?;
-    keep_comments(text, &output)?;
     let checked = Entry::parse("World.md", &output)?;
     let mut expected = (*entry.fields).clone();
     let (fields, name, after) = if top {

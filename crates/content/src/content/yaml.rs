@@ -1,6 +1,6 @@
 //! The one writer of YAML. A block that the DM can edit goes through `edit`, which keeps each comment.
 use super::{Mapping, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 /// The YAML of a value: for new text or for the screen. Over a block of a file it would take the
@@ -24,25 +24,60 @@ pub fn comments(yaml: &str) -> Vec<Range<usize>> {
 }
 
 fn comments_of(yaml: &str, value: &Value) -> Vec<Range<usize>> {
-    let mut found: Vec<Range<usize>> = Vec::new();
-    // Splat's own form has no comment. This saves a read of the block for each `#`.
+    // Splat's own form has no comment.
     if words(value).is_ok_and(|own| own == yaml) {
-        return found;
+        return Vec::new();
     }
-    for (at, _) in yaml.match_indices('#') {
-        let before = yaml[..at].chars().next_back();
-        if found.last().is_some_and(|last| at < last.end)
-            || before.is_some_and(|before| before.is_alphanumeric() || before == '#')
-        {
-            continue;
+    let starts = |at: &usize| {
+        let before = yaml[..*at].chars().next_back();
+        !before.is_some_and(|before| before.is_alphanumeric() || before == '#')
+    };
+    let marks: Vec<usize> = yaml.match_indices('#').map(|(at, _)| at).collect();
+    let marks: Vec<usize> = marks.into_iter().filter(starts).collect();
+    // Each mark gets its number. The numbers that come back in the value are no comments.
+    let numbered = |of: &[usize]| {
+        let (mut text, mut from) = (String::with_capacity(yaml.len()), 0);
+        for (number, at) in of.iter().enumerate() {
+            text.push_str(&yaml[from..=*at]);
+            text.push_str(&format!("x{number}y"));
+            from = at + 1;
         }
-        let other = format!("{}#x{}", &yaml[..at], &yaml[at + 1..]);
-        if read(&other).as_ref() == Some(value) {
+        text + &yaml[from..]
+    };
+    let mut inside = HashSet::new();
+    if let Some(value) = read(&numbered(&marks)) {
+        numbers_in(&value, &mut inside);
+    }
+    let own: Vec<usize> = (0..marks.len()).filter(|n| !inside.contains(n)).collect();
+    let mut own: Vec<usize> = own.into_iter().map(|number| marks[number]).collect();
+    let same = |of: &[usize]| read(&numbered(of)).as_ref() == Some(value);
+    if !same(&own) {
+        own = marks.into_iter().filter(|at| same(&[*at])).collect();
+    }
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for at in own {
+        if found.last().is_none_or(|last| at >= last.end) {
             let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
             found.push(at..end);
         }
     }
     found
+}
+
+fn numbers_in(value: &Value, found: &mut HashSet<usize>) {
+    match value {
+        Value::String(words) => {
+            let marks = words.split("#x").skip(1);
+            found.extend(marks.filter_map(|mark| mark.split_once('y')?.0.parse::<usize>().ok()));
+        }
+        Value::Sequence(rows) => rows.iter().for_each(|row| numbers_in(row, found)),
+        Value::Mapping(map) => map.iter().for_each(|(key, value)| {
+            numbers_in(key, found);
+            numbers_in(value, found);
+        }),
+        Value::Tagged(tagged) => numbers_in(&tagged.value, found),
+        _ => {}
+    }
 }
 
 fn hashes(words: &str) -> usize {
@@ -59,16 +94,41 @@ fn hashes_in(value: &Value) -> usize {
     }
 }
 
-/// The value of a block and its comments. `None` when a `#` is in no value and in no comment.
-fn explained(yaml: &str) -> Option<(Value, Vec<Range<usize>>)> {
-    let value = read(yaml)?;
-    let count = hashes(yaml);
-    if count == 0 {
-        return Some((value, Vec::new()));
+/// The words of each comment, in one order, and the count of `#` that are in no value and in no
+/// comment. A change of a block keeps both.
+#[derive(PartialEq)]
+struct Marks<'a>(Vec<&'a str>, isize);
+
+fn marks<'a>(yaml: &'a str, value: &Value, comments: &[Range<usize>]) -> Marks<'a> {
+    let own = comments.iter().map(|at| yaml[at.clone()].trim_end());
+    let mut own: Vec<&str> = own.collect();
+    own.sort_unstable();
+    let known = own.iter().map(|words| hashes(words)).sum::<usize>() + hashes_in(value);
+    Marks(own, hashes(yaml) as isize - known as isize)
+}
+
+fn refused(what: &str, comment: &str, way: &str) -> String {
+    let comment =
+        super::formats::quoted_short(comment).unwrap_or_else(|| super::formats::quoted(comment));
+    format!("{what} has a comment that Splat cannot keep: {comment}. {way} The file is unchanged.")
+}
+
+const BY_HAND: &str = "Make this change in the file.";
+
+/// The last check of a change of some YAML: `after` has each comment of `before`.
+pub fn kept(what: &str, before: &str, after: &str) -> Result<(), String> {
+    if !before.contains('#') {
+        return Ok(());
     }
-    let comments = comments_of(yaml, &value);
-    let beside: usize = comments.iter().map(|at| hashes(&yaml[at.clone()])).sum();
-    (count == beside + hashes_in(&value)).then_some((value, comments))
+    let marks = |yaml| read(yaml).map(|value| marks(yaml, &value, &comments_of(yaml, &value)));
+    if marks(before).is_some_and(|had| marks(after) == Some(had)) {
+        return Ok(());
+    }
+    let own = |line: &&str| line.contains('#') && !after.lines().any(|kept| kept == *line);
+    let any = |line: &&str| line.contains('#');
+    let lost = before.lines().find(own).or(before.lines().find(any));
+    let lost = lost.and_then(|line| Some(&line[line.find('#')?..]));
+    Err(refused(what, lost.unwrap_or_default().trim_end(), BY_HAND))
 }
 
 /// A line of a changed block: one of the old lines, or a new one.
@@ -91,26 +151,28 @@ type Step = Result<(), Stop>;
 /// write all of it. A new value of null leaves only the comments. `what` names the block when a
 /// comment has no place, and then nothing is written.
 pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, String> {
-    let refused = |comment: &str, way: &str| {
-        let comment = super::formats::quoted_short(comment)
-            .unwrap_or_else(|| super::formats::quoted(comment));
-        format!(
-            "{what} has a comment that Splat cannot keep: {comment}. {way} The file is unchanged."
-        )
-    };
-    const BY_HAND: &str = "Make this change in the file.";
-    let Some((value, comments)) = explained(old) else {
-        let why = serde_yaml_ng::from_str::<Value>(old).err();
+    if !old.contains('#') {
+        return Ok(None);
+    }
+    let value = read(old);
+    let lines: Vec<&str> = old.lines().collect();
+    let same: Vec<Line> = (0..lines.len()).map(Line::Kept).collect();
+    if read(&text(old, &same)).as_ref() == Some(new) {
+        return Ok(Some(same));
+    }
+    let known = value.map(|value| {
+        let comments = comments_of(old, &value);
+        let had = marks(old, &value, &comments);
+        (value, comments, had)
+    });
+    let Some((value, comments, had)) = known.filter(|(.., had)| had.1 == 0) else {
         let hash = old.find('#').map_or("", |at| &old[at..]);
-        return Err(why.map_or_else(
-            || refused(hash.lines().next().unwrap_or_default(), BY_HAND),
-            |why| why.to_string(),
-        ));
+        let hash = hash.lines().next().unwrap_or_default();
+        return Err(refused(what, hash.trim_end(), BY_HAND));
     };
     if comments.is_empty() {
         return Ok(None);
     }
-    let lines: Vec<&str> = old.lines().collect();
     let mut starts = Vec::with_capacity(lines.len());
     for line in &lines {
         starts.push(line.as_ptr() as usize - old.as_ptr() as usize);
@@ -120,20 +182,10 @@ pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, Str
         let line = starts.partition_point(|start| *start <= at.start) - 1;
         beside[line] = Some(at.start - starts[line]);
     }
-    let mut had: Vec<&str> = comments
-        .iter()
-        .map(|at| old[at.clone()].trim_end())
-        .collect();
-    had.sort_unstable();
     let whole = |out: &[Line]| {
         let after = text(old, out);
-        explained(&after).is_some_and(|(value, comments)| {
-            let mut has: Vec<&str> = comments
-                .into_iter()
-                .map(|at| after[at].trim_end())
-                .collect();
-            has.sort_unstable();
-            has == had && value == *new
+        read(&after).is_some_and(|value| {
+            value == *new && marks(&after, &value, &comments_of(&after, &value)) == had
         })
     };
     let block = || Block {
@@ -157,9 +209,9 @@ pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, Str
         Err(Stop::Comment(at)) => {
             let comment = &lines[at][beside[at].unwrap_or(0)..];
             let way = "Put the comment on a line of its own, then try again.";
-            Err(refused(comment.trim_end(), way))
+            Err(refused(what, comment.trim_end(), way))
         }
-        _ => Err(refused(old[comments[0].clone()].trim_end(), BY_HAND)),
+        _ => Err(refused(what, old[comments[0].clone()].trim_end(), BY_HAND)),
     }
 }
 
@@ -443,7 +495,7 @@ impl Block<'_> {
 }
 
 /// The old row that each new row was: the same value, else the same `id` or `key`. In a list that
-/// keeps its length, a mapping without these is the one at its place.
+/// keeps its length, a row without these is the one at its place.
 fn paired(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
     fn mark(row: &Value) -> Option<&Value> {
         let row = row.as_mapping()?;
@@ -464,7 +516,7 @@ fn paired(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
             from.iter().for_each(|at| free[*at] = false);
         }
     }
-    let plain = |row: &Value| row.is_mapping() && mark(row).is_none();
+    let plain = |row: &Value| mark(row).is_none();
     if old.len() == new.len() {
         for at in 0..old.len() {
             if free[at] && from[at].is_none() && plain(&old[at]) && plain(&new[at]) {
