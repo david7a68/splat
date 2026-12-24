@@ -1126,7 +1126,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     fs::write(&file, read(&file) + "- [ ] More games\n").unwrap();
     assert_eq!(bench.undo("Undo package choice"), None);
     assert_eq!(read(&file), format!("{last}\n- [ ] More games\n"));
-    // The save writes a link of the row above in full, so this row moves in the file.
+    // An act on one package changes no word of another.
     let mut builtin = content::builtin::entries().iter();
     let short = builtin.find(|entry| entry.kind != "package").unwrap().id;
     let rest = format!("- [ ] My rules for Sunday nights ^{id}");
@@ -1139,7 +1139,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.frame();
     bench.open("Package.md");
     bench.choose();
-    assert!(chosen(&bench, id) && !read(&file).contains(&linked));
+    let written = read(&file);
+    assert!(
+        chosen(&bench, id) && written.contains(&linked.replace(&rest, &rest.replace("[ ]", "[x]")))
+    );
     assert_eq!(bench.undo("Undo package choice"), None);
     assert!(read(&file).contains(&format!("\n{rest}\n")));
     fs::write(&file, &before).unwrap();

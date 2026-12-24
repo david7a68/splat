@@ -1232,7 +1232,6 @@ impl Library {
                     "Undo package choice".to_owned(),
                     move |library, campaigns| {
                         campaigns.still_open(&open)?;
-                        campaigns.check_choice()?;
                         choice.undo()?;
                         library.wrote(folder.clone());
                         Ok(())

@@ -88,10 +88,12 @@ Splat leaves the note in place until you move it.
 - Select **New entry…** and check the kind and path before saving. Use **Choose
   for this campaign** to make the entry available from encounter search.
 - In **Campaign → Packages**, choose the whole package or individual entries.
-  A whole package includes the entries that you add later. Required entries appear with the
-  entries that need them. Select **Save selections** to update `Campaign.md`.
-  Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
-  to change your choice. If you untick an entry in a whole package, new entries
+  A whole package includes the entries that you add later. Each change goes into
+  `Campaign.md` at once and has an Undo. To change many entries, pick a kind or
+  search, then select **Choose** or **Clear** with the number of entries. An entry
+  with a lock stays, because other entries need it. Select an entry name to read
+  it in Lookup. Use the checkbox or press Space in the list to change your choice.
+  If you untick an entry in a whole package, new entries
   will no longer be included automatically.
 - **Included automatically** lists requirements you have not chosen directly. Open
   a row’s menu to see which notes need it.

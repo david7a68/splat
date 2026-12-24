@@ -3,7 +3,6 @@ use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsForm {
-    Packages,
     RunSettings,
     SessionFolder,
     CombatFolder(CombatFolder),
@@ -12,8 +11,7 @@ pub(crate) enum SettingsForm {
 }
 
 impl SettingsForm {
-    const ALL: [Self; 8] = [
-        Self::Packages,
+    const ALL: [Self; 7] = [
         Self::RunSettings,
         Self::SessionFolder,
         Self::CombatFolder(CombatFolder::Runs),
@@ -27,12 +25,10 @@ impl SettingsForm {
     /// `{id}-cancel`.
     fn facts(self) -> (&'static str, &'static str, PageTab) {
         let link = PageTab::Campaign(CampaignTab::Link);
-        let packages = PageTab::Campaign(CampaignTab::Packages);
         let rules = PageTab::Campaign(CampaignTab::RunSettings);
         let account = PageTab::Settings(SettingsTab::Account);
         let recording = PageTab::Settings(SettingsTab::Recording);
         match self {
-            Self::Packages => ("content", "Package selections", packages),
             Self::RunSettings => ("run-settings", "Run settings", rules),
             Self::SessionFolder => ("session-folder", "Session folder", link),
             Self::CombatFolder(CombatFolder::Runs) => ("run-folder", "Run folder", link),
@@ -51,7 +47,6 @@ impl SettingsForm {
 
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
         match self {
-            Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
@@ -85,7 +80,6 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         let (id, name, tab) = form.facts();
         // A folder and the details keep no local draft: they are short.
         let (draft, lock) = match form {
-            SettingsForm::Packages => (key::PACKAGE_CHOICES, Lock::Always),
             SettingsForm::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
             SettingsForm::Recording => (key::RECORDING, Lock::Never),
             SettingsForm::CampaignDetails => ("", Lock::Never),

@@ -17,7 +17,6 @@ enum Editor {
     Threads,
     Lookup,
     NoteLinks,
-    Packages,
     RunSettings,
     Encounters,
     Run,
@@ -174,17 +173,6 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.update_app(|app| app.sessions.flush());
             local(key::SLASH_NPCS)
         }
-        Packages => {
-            shell.click("Campaign");
-            let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
-            shell.click(&format!("id:content-use-{first}"));
-            Case {
-                key: key::PACKAGE_CHOICES,
-                lock: Some(CHANGES),
-                close: &["Package selections have unsaved changes."],
-                menu: &["Package selections"],
-            }
-        }
         RunSettings => {
             shell.update_app(|app| app.encounters.set_weigh_for(Some((4, 2))));
             Case {
@@ -279,7 +267,6 @@ fn unfinished_work_follows_its_editor() {
         Threads,
         Lookup,
         NoteLinks,
-        Packages,
         RunSettings,
         Encounters,
         Run,
@@ -528,9 +515,6 @@ fn each_row_opens_its_own_work() {
     shell.click_through(&["Party", "id:party-add"]);
     shell.type_in("Name", "Taryn");
 
-    shell.click_through(&["Campaign", "Packages"]);
-    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
-    shell.click(&format!("id:content-use-{first}"));
     shell.update_app(|app| {
         app.processing.set_input(Some("table.mic".into()));
         app.encounters.set_weigh_for(Some((4, 2)));
@@ -599,7 +583,6 @@ fn each_row_opens_its_own_work() {
             ("Maren · Lookup", "NPC name", "Maren"),
             ("Suspicion · Trackers", "id:tracker-field-Name", "Suspicion"),
             ("Weather · Trackers", "id:tracker-field-Name", "Weather"),
-            ("Package selections · Campaign", "id:content-save", ""),
             ("Session folder · Campaign", "id:session_folder", ""),
             ("Run settings · Campaign", "id:run-settings-save", ""),
             ("Campaign details · Settings", &details, "Harbor at war"),

@@ -55,6 +55,7 @@ pub mod list_formats;
 pub mod loot;
 mod markdown;
 mod model;
+pub mod package_names;
 pub mod spell;
 pub mod spell_list;
 pub mod spell_rolls;
