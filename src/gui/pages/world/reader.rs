@@ -11,6 +11,7 @@ pub(in crate::gui::pages) mod visits;
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
 use crate::design::SaveWord;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
@@ -1519,7 +1520,7 @@ fn faults(
     for (at, flag) in item.entry.flags.iter().enumerate() {
         let whole = SharedString::from(flag.message.to_string());
         let line = div().id(host.id(("world-notice", at)));
-        let line = line.tooltip(kit::tooltip::tip(whole));
+        let line = line.with_tooltip(whole);
         column = column.child(line.child(warning(flag.short_message().to_owned())));
     }
     if let Some(stem) = crate::world::renamed_file(item, index) {

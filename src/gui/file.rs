@@ -1,8 +1,8 @@
 //! File links from every page report to the window that opened them.
 use super::{SplatRoot, icons, kit, theme};
 use crate::world::texts::ExternalEdit;
-use gpui::{Context, InteractiveElement, IntoElement, ParentElement};
-use kit::{IconButton, Message, OpenFile, Tone, WithTooltip};
+use gpui::{Context, IntoElement, ParentElement};
+use kit::{IconButton, Message, OpenFile, Tone};
 use uuid::Uuid;
 
 /// The last file link that needs the DM: it failed, or its note has an unsaved edit here.
@@ -65,9 +65,7 @@ impl SplatRoot {
             return None;
         };
         let path = warning.file.path().display().to_string();
-        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
-            .id("file-warning-path")
-            .with_tooltip(path);
+        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path);
         let close = IconButton::new("file-warning-close", icons::CLOSE, "Dismiss file warning")
             .on_click(kit::clicked(cx, |root| root.file_warning = None));
         let mut message = Message::new(Tone::Warning, words)

@@ -131,7 +131,8 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             }
             let suffix = div().flex_none().child(format!(" ({count})"));
             let suffix = target(suffix, format!("Count for {value}"));
-            let value = div().min_w_0().truncate().child(value.clone());
+            let shown = div().min_w_0().truncate();
+            let value = shown.child(super::markdown::select::label(value.clone()));
             words = words.flex().min_w_0().child(value).child(suffix);
         } else {
             words = words.child(value.clone());

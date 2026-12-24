@@ -101,6 +101,11 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     cards.active.take_if(left);
 }
 
+pub(super) fn is_shown(window: &Window, cx: &App) -> bool {
+    let active = layer::get(window, cx).and_then(|layers| layers.cards.active.as_ref());
+    active.is_some_and(|active| active.shown().is_some() && active.card(cx).is_some())
+}
+
 #[cfg(test)]
 pub(crate) fn shown_card(window: &Window, cx: &App) -> Option<Card> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;

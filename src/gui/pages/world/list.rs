@@ -1,6 +1,7 @@
 //! The list of the World page: notes in their groups, the files to repair, and the checks under them.
 use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
 use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
@@ -11,8 +12,7 @@ use crate::world::reader::can_go_in;
 use crate::world::{Passage, SuggestedPlace};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
-    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
-    div, prelude::*, px,
+    ParentElement, Pixels, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use splat::content::creature_filter::Filter;
 use std::cell::RefCell;
@@ -920,7 +920,7 @@ fn draw(
             let path = index.items[at_note].entry.path.clone();
             let place = div()
                 .id(("world-note-place", id.as_u128() as u64))
-                .tooltip(kit::tooltip::tip(SharedString::from(path)))
+                .with_tooltip(path)
                 .child(row);
             if !SuggestedPlace::eligible(&index, at_note) {
                 return place.into_any_element();
@@ -975,9 +975,7 @@ fn draw(
                 );
             div()
                 .id(id("place"))
-                .when_some(hover.clone(), |place, words| {
-                    place.tooltip(kit::tooltip::tip(SharedString::from(words)))
-                })
+                .when_some(hover.clone(), |place, words| place.with_tooltip(words))
                 .child(row)
                 .into_any_element()
         }

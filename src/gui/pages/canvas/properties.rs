@@ -1,6 +1,5 @@
 //! The type and the place fields of a card's note. World's reader makes each change.
 use super::Subject;
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::world::{self, reader};
 use crate::gui::theme::{Density, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
@@ -8,10 +7,7 @@ use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
 use crate::world::reader::{PickAct, ValueRow, ValueShown};
 use crate::world::{Reader, edit};
-use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    div, px,
-};
+use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -226,10 +222,7 @@ pub(super) fn render(
             let owner = Subject::new(root, card, &campaign, item);
             place_picker(owner, (words, chosen, unset), cx)
         } else {
-            kit::text::one_line(Type::Small, colors().text, words.clone())
-                .id(ElementId::Name(format!("canvas-{card}-{}", row.key).into()))
-                .with_tooltip(words)
-                .into_any_element()
+            kit::text::one_line(Type::Small, colors().text, words).into_any_element()
         };
         let value = div().min_w_0().flex_1().child(value);
         let value = if change {

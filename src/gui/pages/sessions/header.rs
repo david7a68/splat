@@ -1,11 +1,10 @@
 //! The draft picker stays above the panes, even when the left pane is closed.
 use super::{comparison, planner, session};
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, FORM_WIDTH, L, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::sessions::page::{View, play::Stage};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div,
+    AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div,
     prelude::FluentBuilder as _, px,
 };
 use uuid::Uuid;
@@ -188,10 +187,7 @@ pub(super) fn render(
         let words = selected
             .filter(|_| locked)
             .map_or_else(|| form.unwrap_or("Session").to_owned(), |(_, words)| words);
-        kit::text::one_line(Type::Title, colors().text, words.clone())
-            .id("session-title")
-            .with_tooltip(words)
-            .into_any_element()
+        kit::text::one_line(Type::Title, colors().text, words).into_any_element()
     };
     let date = date.filter(|_| acts.is_some()).map(|date| {
         let words = if date.is_empty() {

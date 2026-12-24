@@ -7,6 +7,7 @@ pub(crate) mod measure;
 pub(crate) mod tests;
 
 use crate::design::Tone;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, M, RADIUS_CONTROL, S, Type, TypeFace, XS, colors,
 };
@@ -1091,7 +1092,7 @@ impl View<'_> {
             .cursor_pointer()
             .hover(|button| button.bg(c.hover))
             .aria_description(description.clone())
-            .tooltip(kit::tooltip::tip(format!("{name} · {description}").into()))
+            .with_tooltip(format!("{name} · {description}"))
             .child(kit::text(Type::NumeralLarge, c.text, shown))
             .children(goal.map(|goal| kit::secondary_text(goal).pl(XS)))
             .child(kit::icon(icons::EDIT, Type::Body, c.muted).ml(XS))

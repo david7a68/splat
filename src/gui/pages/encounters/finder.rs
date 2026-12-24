@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::design::memo::Revision;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
-use gpui::{StatefulInteractiveElement as _, px};
+use gpui::px;
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
@@ -529,7 +530,7 @@ fn result(
             if focus.is_focused(window) && window.last_input_was_keyboard() {
                 add = add.child(kit::tooltip::anchored("fight-preview", hint.clone()));
             }
-            add = add.tooltip(kit::tooltip::tip(hint));
+            add = add.with_tooltip(hint);
         }
         let world = row.unavailable.is_some().then(|| {
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")

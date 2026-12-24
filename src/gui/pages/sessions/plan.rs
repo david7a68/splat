@@ -2,6 +2,7 @@
 //! the fights and groups of its plan, in the order of the note.
 use super::with_plan;
 use crate::encounter_run::{SavedRunInfo, Standing};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
 use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -1246,7 +1247,7 @@ fn fight_block(
             .child(small(first))
             .child(kit::text(Type::Small, ink, hp))
             .child(kit::text(Type::Small, c.hp.temp, temp))
-            .tooltip(kit::tooltip::tip(whole.clone().into()));
+            .with_tooltip(whole.clone());
         kit::target(cell, whole)
     });
     let grid = kit::flex_row()
@@ -1273,12 +1274,10 @@ fn fight_block(
     let links = kit::fact::dotted_facts(links);
     // A third of the reader's measure.
     let fits = (theme::READER_MEASURE / 3. / Type::Small.line_px()) as usize;
-    let entries = fight.log.iter().take(fits).enumerate().filter(|_| open);
-    let entries = entries.map(|(at, entry)| {
+    let entries = fight.log.iter().take(fits).filter(|_| open);
+    let entries = entries.map(|entry| {
         let entry = entry.replace(['\n', '\r'], " ");
-        kit::text::one_line(Type::Small, c.muted, entry.clone())
-            .id(id(format!("plan-fight-log-{key}-{at}")))
-            .tooltip(kit::tooltip::tip(entry.into()))
+        kit::text::one_line(Type::Small, c.muted, entry)
     });
     let more = fight.log.len().saturating_sub(fits);
     let more = (open && more > 0).then(|| {

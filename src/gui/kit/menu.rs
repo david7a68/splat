@@ -1,4 +1,4 @@
-use super::{OnClick, button::element_name, target, tooltip::tip};
+use super::{OnClick, button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
@@ -1305,11 +1305,13 @@ impl ChoiceFrame {
             })
             .when(one_line, |text| text.truncate());
         let value = match self.trigger_label {
-            Some(label) => target(value, label.clone()).child(label),
+            Some(label) => {
+                target(value, label.clone()).child(super::markdown::select::label(label))
+            }
             None => {
                 #[cfg(test)]
                 let value = super::shown_text(value, &words);
-                value.child(words.clone())
+                value.child(super::markdown::select::label(words.clone()))
             }
         };
         let glyph = if enabled {

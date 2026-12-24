@@ -406,9 +406,7 @@ fn held_changes(
         let spoken = format!("{} · {reason}", change.name);
         let words = kit::list::two_lines(
             kit::list::title(change.name.clone(), false, &[]),
-            kit::text::one_line(Type::Small, colors().muted, reason.clone())
-                .id(("content-review-reason", at))
-                .with_tooltip(reason),
+            kit::text::one_line(Type::Small, colors().muted, reason),
         );
         let row = Row::new(("content-review-row", at), spoken);
         let words = words.max_w(crate::gui::theme::READER_MEASURE);

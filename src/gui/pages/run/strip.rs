@@ -64,11 +64,7 @@ pub(crate) fn render_strip(
     });
     let next = run.next_words().map(|words| {
         let ink = super::header::next_ink(run);
-        super::cut(
-            "run-strip-next",
-            line(Type::Small, ink, words.clone()),
-            words,
-        )
+        line(Type::Small, ink, words)
     });
     let middle = if tight || stopped || refusal.is_some() || reminders.is_some() {
         div().flex_1().into_any_element()
@@ -78,13 +74,7 @@ pub(crate) fn render_strip(
     let stopped = (stopped && !root.app.party.sync_stopped)
         .then(|| kit::status(&kit::Status::of(&sync_status(SyncState::Stopped))));
     let unsaved = unsaved.map(|_| super::save_status(run));
-    let refusal = refusal.map(|words| {
-        super::cut(
-            "run-strip-not-undone",
-            line(Type::Small, c.result.error, words.clone()),
-            words,
-        )
-    });
+    let refusal = refusal.map(|words| line(Type::Small, c.result.error, words));
     let reminders = reminders.map(|words| {
         div().flex_none().child(super::turn_reminder(
             "run-strip-reminders",
@@ -135,7 +125,7 @@ pub(crate) fn render_strip(
         .px(theme::M)
         .py(theme::XS)
         .bg(c.current_row)
-        .child(super::cut("run-strip-encounter", name, run.name.clone()))
+        .child(name)
         .child(kit::text(Type::Strong, c.text, run.state_words(false)).flex_none())
         .children(turn)
         .children(next)

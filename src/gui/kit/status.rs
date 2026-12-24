@@ -1,4 +1,4 @@
-use super::{button::Press, tooltip::tip};
+use super::button::Press;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors};
 use gpui::{
@@ -83,7 +83,7 @@ fn status_line(status: &Status, underlined: bool) -> Div {
                 .when(underlined, |word| word.underline());
             #[cfg(test)]
             let word = super::shown_text(word, &status.word);
-            word.child(status.word.clone())
+            word.child(super::markdown::select::label(status.word.clone()))
         }))
 }
 

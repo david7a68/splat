@@ -5,10 +5,7 @@ use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::history::{Deletion, Place, Row, in_play, start_words};
-use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    Window, div, prelude::*,
-};
+use gpui::{AnyElement, Bounds, Context, IntoElement, ParentElement, Pixels, Styled, Window, div};
 use splat_content::content::Entry;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -209,20 +206,13 @@ fn history_row(
             }));
         menu = menu.item(item.removal());
     }
-    let session = session.map(|words| {
-        kit::secondary_text(words.clone())
-            .id(id("session"))
-            .truncate()
-            .tooltip(kit::tooltip::tip(words.into()))
-    });
+    let session = session.map(|words| kit::secondary_text(words).truncate());
     let c = colors();
     let stamp_width = measure::width(window, Type::Small, "Missing session").ceil();
     let shown = kit::text(Type::Body, c.text, words.clone())
-        .id(id("words"))
         .flex_1()
         .min_w_0()
-        .truncate()
-        .tooltip(kit::tooltip::tip(words.clone().into()));
+        .truncate();
     let value = value.map(|value| {
         div()
             .flex_none()

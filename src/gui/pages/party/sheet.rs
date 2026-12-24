@@ -447,17 +447,14 @@ fn identity(
     named: bool,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
-    use kit::WithTooltip as _;
     let c = colors();
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
     let line = splat_party_page::class_line(record);
-    let summary = kit::text::one_line(Type::Small, c.muted, line.clone());
-    let summary = summary.id("party-class").with_tooltip(line);
+    let summary = kit::text::one_line(Type::Small, c.muted, line);
     let name = named.then(|| {
         let name = record.definition.splat_name.clone();
-        let line = kit::text::one_line(Type::Strong, c.text, name.clone());
-        let line = line.id("party-sheet-name").min_w_0().with_tooltip(name);
-        kit::target(line, "Selected sheet name")
+        let line = kit::text::one_line(Type::Strong, c.text, name);
+        kit::target(line.min_w_0(), "Selected sheet name")
     });
     let site = Link::new("party-sheet-ddb", "D&D Beyond ↗")
         .small()

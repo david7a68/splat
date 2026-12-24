@@ -427,6 +427,7 @@ pub(crate) struct Label {
     pub(super) fills: Fills,
     /// The words of links to notes that are not there.
     pub(super) missing: Vec<Range<usize>>,
+    still: bool,
 }
 
 pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
@@ -480,7 +481,14 @@ impl Label {
             found: None,
             fills: Default::default(),
             missing: Vec::new(),
+            still: false,
         }
+    }
+
+    /// Cut words give no hint.
+    pub(in crate::gui::kit) fn still(mut self) -> Self {
+        self.still = true;
+        self
     }
 
     /// The boxes of the matches in these words, and if each is of the current one.
@@ -501,6 +509,24 @@ impl Label {
             }
         }
         all
+    }
+
+    /// The whole words, when some of them were cut and `…` stands for these.
+    fn cut(&self, window: &Window) -> Option<SharedString> {
+        window.text_style().text_overflow.as_ref()?;
+        let (drawn, words) = (self.text.layout(), &self.words);
+        if drawn.len() == words.len() {
+            // `…` has three bytes. In their place it draws one sign, so the count of signs changes.
+            let lines = drawn.line_layouts();
+            let runs = lines.iter().flat_map(|line| &line.unwrapped_layout.runs);
+            let signs: usize = runs.map(|run| run.glyphs.len()).sum();
+            let whole = signs == words.chars().count() && words.chars().all(|c| c.len_utf8() < 3);
+            // Joined letters and signs of three bytes: only the words themselves can tell.
+            if whole || drawn.text() == **words {
+                return None;
+            }
+        }
+        Some(kit::text::untracked(words.clone()))
     }
 
     fn reveal_match(&self, window: &mut Window, cx: &mut App) {
@@ -627,8 +653,14 @@ impl Element for Label {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
         ground(layout, &self.fills, window);
-        if self.links.is_empty() {
+        if self.still {
             return None;
+        }
+        if self.links.is_empty() {
+            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds);
+            let room = bounds.size.map(AvailableSpace::Definite);
+            hint.prepaint_as_root(bounds.origin, room, window, cx);
+            return Some(hint);
         }
         let lines = Drawn::of(layout);
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {

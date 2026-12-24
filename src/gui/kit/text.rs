@@ -33,14 +33,8 @@ pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[St
         ..gpui::HighlightStyle::default()
     };
     let marks = crate::matching::marks(&words, terms);
-    let element = div().ty(ty).text_color(color).truncate();
-    #[cfg(test)]
-    let element = element.child(super::probe::text(words.clone()));
-    let text = gpui::StyledText::new(words);
-    let text = text.with_highlights(marks.into_iter().map(|at| (at, mark)));
-    #[cfg(test)]
-    let element = super::drawn_text(element, &text);
-    element.child(text)
+    let marks = marks.into_iter().map(|at| (at, mark));
+    parted(ty, color, words, marks).truncate()
 }
 
 /// Words with parts in their own look: a label, a name that starts its text.
@@ -101,6 +95,14 @@ pub(crate) fn tracked(words: &str) -> String {
         previous = Some(letter);
     }
     out
+}
+
+/// The words that `tracked` took.
+pub(super) fn untracked(words: SharedString) -> SharedString {
+    match words.contains(HAIR_SPACE) {
+        true => words.replace(HAIR_SPACE, "").into(),
+        false => words,
+    }
 }
 
 pub fn icon(glyph: &'static str, ty: Type, color: Hsla) -> Div {
@@ -178,6 +180,15 @@ pub fn lines(ty: Type, color: Hsla, words: impl Into<SharedString>, lines: usize
 
 pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     text(ty, color, words).truncate()
+}
+
+/// One line with no hint while it is cut, for an object that the DM is moving.
+pub fn still_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
+    let words = words.into();
+    let element = div().ty(ty).text_color(color).truncate();
+    #[cfg(test)]
+    let element = element.child(super::probe::text(words.clone()));
+    element.child(super::markdown::select::label(words).still())
 }
 
 pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {

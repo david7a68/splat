@@ -9,6 +9,7 @@ use super::{
 use super::{FOCUSED, child, parse, rows, source, table, viewer};
 use super::{follow, task_name, words};
 use crate::gui::icons;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::focus::{self, Ring};
 use crate::gui::kit::{self, flex_row, fold, link_card, measure, roll_link, v_flex, wrapping_row};
 use crate::gui::theme::{
@@ -930,7 +931,7 @@ impl Draw {
                     }
                     element = link_card::hook(element, link_id.clone(), id, to.clone());
                 } else if let Some(tip) = follow::hint(&target) {
-                    element = element.tooltip(kit::tooltip::tip(tip.into()));
+                    element = element.with_tooltip(tip);
                 }
                 if line > 0 {
                     return element.into_any_element();

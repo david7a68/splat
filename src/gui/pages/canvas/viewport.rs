@@ -10,9 +10,9 @@ use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, point, px,
+    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, point, px,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -899,8 +899,10 @@ fn header(
     });
     let small = drawn.rect.size.width < px(160.);
     let ty = if small { Type::Small } else { Type::Strong };
-    let room = Rc::new(Cell::new(px(0.)));
-    let measured = room.clone();
+    let line = match still {
+        true => kit::text::still_line(ty, c.text, words),
+        false => kit::text::one_line(ty, c.text, words),
+    };
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -914,15 +916,7 @@ fn header(
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
-        .child(
-            kit::text::one_line(ty, c.text, words)
-                .min_w_0()
-                .flex_1()
-                .relative()
-                .child(kit::on_prepaint(move |bounds, _, _| {
-                    measured.set(bounds.size.width)
-                })),
-        )
+        .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
         .on_key_down(card_keys(drag.clone(), cx))
@@ -930,17 +924,8 @@ fn header(
         .on_hover(hover);
     let handle = if connecting {
         handle.with_tooltip(format!("Draw arrow to {title}"))
-    } else if still {
-        handle
     } else {
-        let hint = title.clone();
-        handle.tooltip(move |window, cx| {
-            if kit::measure::width(window, ty, &hint) > room.get() {
-                kit::tooltip::tip(hint.clone().into())(window, cx)
-            } else {
-                cx.new(|_| gpui::EmptyView).into()
-            }
-        })
+        handle
     };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
     let mut handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
