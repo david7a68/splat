@@ -207,6 +207,9 @@ impl Site {
 enum Command {
     Find(bool, Option<Choice>),
     Take(ResultOrder, Option<String>),
+    /// Whether the store has this act, and whether it applies now.
+    #[cfg(test)]
+    Holds(ResultOrder, Option<bool>),
 }
 
 impl Command {
@@ -214,6 +217,8 @@ impl Command {
         match self {
             Self::Find(redo, found) => *found = store(owner).next(*redo),
             Self::Take(id, why) => *why = undo(owner, store, *id),
+            #[cfg(test)]
+            Self::Holds(id, applied) => *applied = store(owner).applied(*id),
         }
     }
 
@@ -227,6 +232,8 @@ impl Command {
                 })
             }
             Self::Take(id, why) => *why = run.take_action(*id),
+            #[cfg(test)]
+            Self::Holds(id, applied) => *applied = run.step_applied(*id),
         }
     }
 }
@@ -283,6 +290,82 @@ pub(crate) struct Keys {
     pub held: bool,
     armed: Option<(ResultOrder, bool)>,
     pub notice: Option<String>,
+    /// The act that the last press took or named.
+    #[cfg(test)]
+    pub answered: Option<ResultOrder>,
+}
+
+/// Where the keyboard is, for Ctrl+Z and Ctrl+Shift+Z. `Keyboard::of` is the one reader of the
+/// window for them, and `Keyboard::taker` the one rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keyboard {
+    /// A dialog is open, or a menu over the run page.
+    Asked,
+    FindBar,
+    /// A note, a document, or a field while an input method composes in it.
+    Editor,
+    /// A field of one line with edits of its own.
+    EditedField,
+    /// A form that takes the place of the page and hides what a step changes.
+    Form,
+    /// Lookup, Trackers or Notes beside a running fight.
+    BesideFight,
+    /// The roster, the dock and Amount of a running fight.
+    Fight,
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taker {
+    /// The place itself, also when it has nothing left to take back.
+    Place,
+    Fight,
+    /// The latest change of all. `asks`: the first press names it, also when the page shows it.
+    Latest {
+        asks: bool,
+    },
+}
+
+impl Keyboard {
+    pub(crate) fn of(root: &SplatRoot, window: &Window, cx: &App) -> Self {
+        let on_run = root.app.page == Run;
+        if on_run && super::menu::any_open(window, cx)
+            || root.app.window_dialog_open()
+            || super::dialog::any_open(window, cx)
+        {
+            return Self::Asked;
+        }
+        if super::find::bar_has_keyboard(window) {
+            return Self::FindBar;
+        }
+        let within = |name| super::field::in_context(name, window);
+        // A field with no edits has nothing to replay. Amount keeps its number for the fight.
+        let passes = super::field::unedited(window) || within("RunAmount");
+        if !passes && super::field::edited(window) {
+            return Self::EditedField;
+        }
+        if !passes && (super::field::typing(window) || within("Input")) {
+            return Self::Editor;
+        }
+        if super::pane_step::in_page_form(window) {
+            return Self::Form;
+        }
+        let run = root.app.encounters.run();
+        match on_run && run.is_some_and(pages::run::is_running) {
+            true if within("Lookup") || within("NotesPanel") => Self::BesideFight,
+            true => Self::Fight,
+            false => Self::Page,
+        }
+    }
+
+    fn taker(self) -> Taker {
+        match self {
+            Self::Asked | Self::FindBar | Self::Editor | Self::EditedField => Taker::Place,
+            Self::Form => Taker::Latest { asks: true },
+            Self::Fight => Taker::Fight,
+            Self::BesideFight | Self::Page => Taker::Latest { asks: false },
+        }
+    }
 }
 
 impl SplatRoot {
@@ -293,21 +376,11 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) {
         let redo = keys::is(keys::AppKey::Redo, event, cx);
-        if !redo && !keys::is(keys::AppKey::Undo, event, cx)
-            || self.app.page == Run && super::menu::any_open(window, cx)
-            || self.app.window_dialog_open()
-            || super::dialog::any_open(window, cx)
-            || super::find::bar_has_keyboard(window)
-        {
+        if !redo && !keys::is(keys::AppKey::Undo, event, cx) {
             return;
         }
-        // GPUI passes on the key only when the field has no edit left to replay. A field with edits
-        // keeps both keys, so one press too many takes back nothing elsewhere.
-        let stack = window.context_stack();
-        let in_field = super::field::typing(window) || stack.iter().any(|k| k.contains("Input"));
-        let passes =
-            super::field::unedited(window) || stack.iter().any(|k| k.contains("RunAmount"));
-        if in_field && !passes {
+        let taker = Keyboard::of(self, window, cx).taker();
+        if taker == Taker::Place {
             return;
         }
         cx.stop_propagation();
@@ -316,29 +389,19 @@ impl SplatRoot {
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
-        // In the panel beside a fight the DM steps through all changes, as on the other pages.
-        let beside = |k: &gpui::KeyContext| k.contains("Lookup") || k.contains("NotesPanel");
-        let fight = self.app.page == Run && !stack.iter().any(beside);
-        // A form over the page hides what the step changes, so there the first press only names it.
-        let covered = super::pane_step::in_page_form(window);
-        self.undo.notice = self.step(redo, covered, fight, prior, cx);
+        self.undo.notice = self.step(redo, taker, prior, cx);
         cx.notify();
     }
 
     fn step(
         &mut self,
         redo: bool,
-        covered: bool,
-        fight: bool,
+        taker: Taker,
         prior: Option<(ResultOrder, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let fight = fight
-            && self
-                .app
-                .encounters
-                .run()
-                .is_some_and(pages::run::is_running);
+        let fight = taker == Taker::Fight;
+        let covered = taker == (Taker::Latest { asks: true });
         if !fight
             && (self.app.party.reader.inventory.writing() || self.app.campaign_content.applying())
         {
@@ -366,6 +429,8 @@ impl SplatRoot {
         let (where_, in_view) = site.location(self, &step);
         let here = in_view && !covered;
         let id = step.id;
+        #[cfg(test)]
+        self.undo.answered.replace(id);
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {} Press again to {verb}.", step.label));
@@ -398,4 +463,17 @@ impl SplatRoot {
         // A visible owner already shows the reason.
         why.filter(|_| covered || !site.location(self, &step).1)
     }
+}
+
+/// Whether a store that the keys reach has this act, and whether it applies now.
+#[cfg(test)]
+pub(crate) fn holds(root: &mut SplatRoot, id: ResultOrder) -> Option<bool> {
+    STORES.iter().find_map(|(_, visit)| {
+        let mut command = Command::Holds(id, None);
+        visit(root, &mut command);
+        match command {
+            Command::Holds(_, applied) => applied,
+            _ => unreachable!(),
+        }
+    })
 }

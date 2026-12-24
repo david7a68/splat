@@ -305,8 +305,12 @@ impl Run {
         }
         let undo = Some(format!("Undo: {}", label.whole));
         step.short = label.short;
-        self.steps
-            .push(RunStep::new(ResultOrder::step(), label.whole, undo, step));
+        self.steps.push(RunStep::new(
+            ResultOrder::step(HasUndo::Now),
+            label.whole,
+            undo,
+            step,
+        ));
         self.count_change();
     }
 
@@ -330,6 +334,13 @@ impl Run {
     pub fn strip_undo(&self) -> Option<ResultOrder> {
         let step = self.next_step(false)?;
         (self.state.phase == Phase::Running && step.words == NEXT_STEP).then_some(step.id)
+    }
+
+    /// False after an Undo of this step, until Redo.
+    #[cfg(feature = "test-support")]
+    pub fn step_applied(&self, id: ResultOrder) -> Option<bool> {
+        let step = self.steps.iter().find(|step| step.id == id);
+        step.map(RunStep::applied)
     }
 
     pub fn next_action(&self, redo: bool) -> Option<crate::design::acts::Choice> {

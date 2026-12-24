@@ -160,7 +160,7 @@ impl Encounters {
         draft.rows.push(made.clone());
         draft.include_sides(&Sides::default());
         let object = format!("{opening}:{}", made.key);
-        let result = design::ResultOrder::step();
+        let result = design::ResultOrder::step(design::HasUndo::Now);
         self.acts
             .done_at(result, object, words, label, move |page| {
                 page.take_back(id, opening, &made)

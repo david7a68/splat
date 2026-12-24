@@ -44,7 +44,7 @@ impl CampaignContent {
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
         self.review.campaign = Some(campaign);
         let (sender, receiver) = mpsc::channel();
-        let writing = Some(ResultOrder::step());
+        let writing = Some(ResultOrder::step(HasUndo::Later));
         self.review.pending = Some(Check { receiver, writing });
         HeldApply(sender)
     }
@@ -649,11 +649,11 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     let warning = Some(design::Tone::Warning);
     let why = campaign_package::NotKnown::Changed;
     let applied = Applied::not_known_for_tests(vec![], &file, why);
-    assert!(!content.show_applied(ResultOrder::step(), applied));
+    assert!(!content.show_applied(ResultOrder::step(HasUndo::Later), applied));
     let words = "Apply did not finish. It has no Undo: a file changed at the same time.";
     assert_eq!(line(&content), (words.to_owned(), warning));
     content.acts.warn(LEFT, "Splat skipped 1 change.");
-    assert!(content.show_applied(ResultOrder::step(), Applied::of_lines(vec![])));
+    assert!(content.show_applied(ResultOrder::step(HasUndo::Later), Applied::of_lines(vec![])));
     assert_eq!(content.acts.refusal(), Some("Nothing was applied."));
     let left = |content: &CampaignContent| content.acts.of(LEFT).is_some();
     assert!(left(&content), "an Apply that wrote nothing leaves it");
@@ -661,10 +661,10 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
         kept,
         faults: vec![],
     };
-    assert!(!content.show_undone(ResultOrder::step(), kept(vec![file.clone()])));
+    assert!(!content.show_undone(ResultOrder::step(HasUndo::Later), kept(vec![file.clone()])));
     assert!(!left(&content), "the Undo ends it");
     let words = "Apply undone. Splat kept Rod.md: it changed since the Apply.";
     assert_eq!(line(&content), (words.to_owned(), warning));
-    assert!(content.show_undone(ResultOrder::step(), kept(vec![])));
+    assert!(content.show_undone(ResultOrder::step(HasUndo::Later), kept(vec![])));
     assert_eq!(line(&content), ("Apply undone.".to_owned(), None));
 }

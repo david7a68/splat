@@ -2,7 +2,7 @@
 use super::file::{self, Screen};
 use super::{Clash, Grid, Kept, Kind, Place, Tab, Tile, new_id};
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, ResultOrder};
+use crate::design::{Acts, HasUndo, ResultOrder};
 use crate::state_context::StateContext;
 use splat_campaign::file_batch::{remove_read, write};
 use std::collections::HashMap;
@@ -725,7 +725,7 @@ impl DmScreen {
             told = self.tell(&start, &order, &made);
         }
         self.replaced(&told.object);
-        let id = ResultOrder::step();
+        let id = ResultOrder::step(HasUndo::Now);
         if by == By::Arrow {
             self.key_run = Some(KeyRun {
                 step: id,

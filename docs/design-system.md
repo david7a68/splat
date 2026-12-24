@@ -1145,6 +1145,11 @@ When the shared history has no step in that direction, `kit::undo_key` shows `No
 or `Nothing more to redo.` The message leaves the keyboard in place. A page with no steps of its
 own still checks the shared history for a change elsewhere.
 
+`Keyboard::of` in `kit::undo_key` is the one reader of where the keyboard is, and `Keyboard::taker` says who
+takes the key there. Add a place to that enum and to its table test, not a condition elsewhere. Each act tells
+`ResultOrder::step` whether it has an Undo (`HasUndo`). In every GUI test, Ctrl+Z straight after an act must take
+or name that act, and a store in the table must have it (`harness/undo.rs`).
+
 Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
 The closure checks and swaps the values on success. Use the same closure in both directions.
 Register each store and its page in `kit::undo_key`. Each keeps up to 100 steps until the campaign

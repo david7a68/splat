@@ -5,7 +5,7 @@ use crate::{
         CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
         PackageSelection, Selection, builtin_manifest, choice_changed, folder_faults,
     },
-    design::{self, ResultOrder, count, reader::human_label},
+    design::{self, HasUndo, ResultOrder, count, reader::human_label},
     library::presentation::Section,
     persistence::{Campaign, Module},
     requests::LibraryRepair,
@@ -1500,7 +1500,7 @@ impl CampaignContent {
     ) {
         let modules = campaigns.modules().to_vec();
         let writing = act.as_ref().map(|act| match act {
-            Act::Apply(_) => ResultOrder::step(),
+            Act::Apply(_) => ResultOrder::step(HasUndo::Later),
             Act::Undo(id, _) => *id,
         });
         let receiver = ctx.background(move || {

@@ -1,5 +1,5 @@
 //! A fight: its participants and turn, its file, its Undo, and what the DM typed for it.
-use crate::design::ResultOrder;
+use crate::design::{HasUndo, ResultOrder};
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
@@ -5004,7 +5004,7 @@ mod tests {
                 }
                 let page = &mut desk.here;
                 page.value = true;
-                let id = ResultOrder::step();
+                let id = ResultOrder::step(HasUndo::Now);
                 let change = move |p: &mut Page| {
                     if late {
                         p.acts.wait(id);
