@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Wisdom |
 | Hit Point Die | D8 per Druid level |
-| Saving Throw | Intelligence and Wisdom |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Intelligence and Wisdom |
 | Skill Proficiencies | Choose 2: Animal Handling, Arcana, Insight, Medicine, Nature, Perception, Religion, or Survival |
 | Weapon Proficiencies | Simple weapons |
 | Tool Proficiencies | Herbalism Kit |

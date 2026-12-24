@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Dexterity and Wisdom |
 | Hit Point Die | D10 per Ranger level |
-| Saving Throw | Strength and Dexterity |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Strength and Dexterity |
 | Skill Proficiencies | Choose 3: Animal Handling, Athletics, Insight, Investigation, Nature, Perception, Stealth, or Survival |
 | Weapon Proficiencies | Simple and Martial weapons |
 | Armor Training | Light and Medium armor and Shields |

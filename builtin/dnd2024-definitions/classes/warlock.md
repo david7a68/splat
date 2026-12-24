@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Charisma |
 | Hit Point Die | D8 per Warlock level |
-| Saving Throw | Wisdom and Charisma |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Wisdom and Charisma |
 | Skill Proficiencies | Choose 2: Arcana, Deception, History, Intimidation, Investigation, Nature, or Religion |
 | Weapon Proficiencies | Simple weapons |
 | Armor Training | Light armor |

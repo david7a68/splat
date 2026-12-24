@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Dexterity and Wisdom |
 | Hit Point Die | D8 per Monk level |
-| Saving Throw | Strength and Dexterity |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Strength and Dexterity |
 | Skill Proficiencies | Choose 2: Acrobatics, Athletics, History, Insight, Religion, or Stealth |
 | Weapon Proficiencies | Simple weapons and Martial weapons that have the Light property |
 | Tool Proficiencies | Choose one type of Artisan’s Tools or Musical Instrument (see “Equipment”) |

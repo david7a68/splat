@@ -408,7 +408,9 @@ def table_markdown(block):
             or (sum(1 for c in row if c) == 1 and len(anchors) > 2
                 and (row[0].startswith('(') or row[0][:1].islower()))
         )
-        if grid and (header_continues or body_continues):
+        # A bold label alone under a row with no header is the rest of the label above it.
+        label_continues = wrapped and semibold and not header_rows and len(cells) == 1 and row[0]
+        if grid and (header_continues or body_continues or label_continues):
             grid[-1] = [joined(a, b) if b else a for a, b in zip(grid[-1], row)]
         else:
             grid.append(row)

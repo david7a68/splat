@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Charisma |
 | Hit Point Die | D6 per Sorcerer level |
-| Saving Throw | Constitution and Charisma |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Constitution and Charisma |
 | Skill Proficiencies | Choose 2: Arcana, Deception, Insight, Intimidation, Persuasion, or Religion |
 | Weapon Proficiencies | Simple weapons |
 | Armor Training | None |

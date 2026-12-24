@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Strength |
 | Hit Point Die | D12 per Barbarian level |
-| Saving Throw | Strength and Constitution |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Strength and Constitution |
 | Skill Proficiencies | Choose 2: Animal Handling, Athletics, Intimidation, Nature, Perception, or Survival |
 | Weapon Proficiencies | Simple and Martial weapons |
 | Armor Training | Light and Medium armor and Shields |

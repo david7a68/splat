@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Wisdom |
 | Hit Point Die | D8 per Cleric level |
-| Saving Throw | Wisdom and Charisma |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Wisdom and Charisma |
 | Skill Proficiencies | Choose 2: History, Insight, Medicine, Persuasion, or Religion |
 | Weapon Proficiencies | Simple weapons |
 | Armor Training | Light and Medium armor and Shields |
