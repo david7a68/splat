@@ -4,7 +4,6 @@ use super::plan::two_files;
 use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
 use splat_content_ui::note_template::Date;
-use splat_content_ui::requests::Ask;
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -61,7 +60,8 @@ pub enum PlayQuestion {
 }
 
 /// The result of End play. It ends when play starts again.
-const PLAY: &str = "play";
+pub(super) const PLAY: &str = "play";
+pub(super) const NOT_OPEN: &str = "Splat could not open this session.";
 pub(super) const NO_FILE: &str = "Splat cannot find this note.";
 
 /// The session that goes in play with a fight, checked by `play_with_fight`.
@@ -106,6 +106,9 @@ impl Sessions {
             Some(resume) => {
                 self.acts.changed(PLAY);
                 self.deleted_play = None;
+                if self.explicit_play() != next {
+                    self.before_play = None;
+                }
                 self.places.insert(campaign.id, SessionPlace { resume })
             }
             None => self.places.remove(&campaign.id),
@@ -384,30 +387,16 @@ impl Sessions {
                 self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            let undo = move |sessions: &mut Self| sessions.play_at(&place);
+            let before = self.before_play.clone();
+            let undo = move |sessions: &mut Self| {
+                sessions.play_at(&place)?;
+                sessions.before_play.clone_from(&before);
+                Ok(())
+            };
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
-            if self.place_of(id).is_some() {
-                let write = move |sessions: &mut Self| sessions.write_what_happened(id);
-                self.acts.offer("Write what happened", write);
-            }
-            if self.place_of(id) == Some(0) {
-                let next = Self::gv_start_new_session;
-                self.acts.offer("Prepare the next session", next);
-            }
         }
         true
-    }
-
-    /// The keyboard goes to a new line at the end of `What happened`, as Ctrl+J does.
-    fn write_what_happened(&mut self, session: Uuid) {
-        let found = self.place_of(session).ok_or(NO_FILE);
-        if let Err(why) = found.and_then(|_| self.gv_go_to_note(session)) {
-            return self.acts.refuse(why);
-        }
-        let opened = self.draft.is_some();
-        self.focus_notes = opened.then_some(super::note::NoteLine::Play);
-        self.asks.push(Ask::SessionsPage);
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
