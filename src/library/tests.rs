@@ -2088,3 +2088,18 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         assert_ne!(folder(&loaded, 0), end);
     }
 }
+
+#[test]
+fn a_new_package_that_is_not_chosen_keeps_its_warning() {
+    let mut bench = Bench::new(&[]);
+    let folder = bench.dir.path().to_owned();
+    bench.library.edit_new_package(|form| {
+        form.name = "Next book".into();
+        form.folder = Some(folder);
+    });
+    fs::remove_file(bench.campaign.path.join("Campaign.md")).unwrap();
+    bench.library.create_package(&mut bench.campaigns);
+    let warning = bench.library.acts.newest_first().next().unwrap();
+    assert!(warning.words.starts_with("Created “Next book” in "));
+    assert!(matches!(warning.attention, Some(design::Tone::Warning)));
+}
