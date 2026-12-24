@@ -131,9 +131,9 @@ impl Sessions {
     pub(super) fn target(&mut self, target: EventTarget) {
         self.events_to = target;
         self.next_event = None;
-        if self.notes_open && self.notes_session() != self.selected {
-            self.notes_open = false;
-        }
+        // After the end of a fight whose play waits, the panel stays with the offer to resume.
+        let moved = self.notes_session() != self.selected && self.resume_offer().is_none();
+        self.notes_open &= !moved;
     }
 
     pub fn play_blocked(&mut self, session: Option<Uuid>) -> Option<&'static str> {
@@ -213,12 +213,13 @@ impl Sessions {
 
     /// The session that the Session page and the DM screen show until the DM opens one: the one
     /// left open, else the session of today or the newest. After the play of today ended, a newer
-    /// session that the DM made for the next evening comes first.
+    /// session that the DM made for the next evening comes first, unless its date is past.
     pub(super) fn opens_with(&self) -> Option<Uuid> {
         self.left_open().or_else(|| {
             let latest = self.latest_destination()?;
             let newest = self.notes.first().map(|note| note.id);
             let next = newest.filter(|id| self.play_ended(latest) && !self.play_ended(*id));
+            let next = next.filter(|_| self.past_date(0) != Some(true));
             next.or(Some(latest))
         })
     }

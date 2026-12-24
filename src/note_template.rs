@@ -402,6 +402,10 @@ mod tests {
         let with = made("---\ntags: [npc] # mine\n---\n# Rook\n").unwrap();
         assert_eq!(with, format!("---\ntags: [npc] # mine\n{name}"));
         assert_eq!(made("# Rook\n").unwrap(), format!("---\n{name}"));
+        let mut guild = own.clone();
+        guild.insert("splat_type".into(), "guild".into());
+        let typed = note_from("---\nsplat_type: faction\n---\n", &guild, "Faction").unwrap();
+        assert_eq!(typed, "---\nsplat_type: guild\nsplat_name: Rook\n---\n");
         let fault = made("---\ntags: [npc\n---\n# Rook\n").unwrap_err();
         assert!(fault.starts_with("The template NPC has properties"));
         // YAML reads `: ` in a value as a second property.

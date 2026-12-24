@@ -70,6 +70,9 @@ pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div 
 
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let owns_save = owns_save(root);
+    let templates = root.app.sessions.templates.iter();
+    let of_world = templates.filter(|template| super::templates::of_world(root, template));
+    let of_world: Vec<_> = of_world.map(|template| template.name.clone()).collect();
     let sessions = &mut root.app.sessions;
     let wanted = sessions.focus_form.take();
     let title_focus = wanted == Some(FormField::Title);
@@ -166,7 +169,11 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         None => (None, None),
     };
     let template = (!templates.is_empty()).then(|| {
-        let names = templates.iter().map(|t| (t.name.clone(), t.name.clone()));
+        let offered = templates.iter().filter(|template| {
+            let kept = [&*form.template, form.opened_template()].contains(&&*template.name);
+            kept || !of_world.contains(&template.name)
+        });
+        let names = offered.map(|t| (t.name.clone(), t.name.clone()));
         let chosen = Some(form.template.clone());
         let choice = kit::Dropdown::keyed("session-template", "Session template", names, chosen)
             .on_select(kit::on_edit(cx, |root, name: &String| {

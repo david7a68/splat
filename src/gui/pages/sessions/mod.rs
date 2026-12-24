@@ -48,6 +48,8 @@ pub struct State {
     found_recording: gpui::ScrollHandle,
     recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     pub(crate) focus_template: bool,
+    /// The World note that `Link a note` of a scene made last. Its result stands here too.
+    pub(crate) made_note: Option<uuid::Uuid>,
     pub(super) plan: plan::State,
     pub(super) list_keys: crate::gui::kit::KeyList,
     /// The list opened from the keyboard: its search takes it, with the open session in view.
@@ -186,12 +188,8 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     if sessions.folder_missing() {
         return sessions.acts.refuse(NO_FOLDER);
     }
-    if sessions.gv_templates_shown() {
-        if !sessions.gv_new_template_open() {
-            sessions.gv_new_template();
-            root.pages.sessions.focus_template = true;
-        }
-    } else if !sessions.gv_locked() && !sessions.gv_form_open() {
+    // On Templates the header has the key, for its menu.
+    if !sessions.gv_templates_shown() && !sessions.gv_locked() && !sessions.gv_form_open() {
         sessions.gv_open_form();
     }
 }
@@ -399,7 +397,10 @@ pub(crate) fn render(
     let room = div().absolute().top_0().h_full().left(column.start);
     let start = kit::layer::scroll_room_start(kit::note_editor::frame_inset());
     // One place for the results, so that no view of the page leaves one out.
-    let results = acts(root, "session-acts", cx);
+    let mut results = acts(root, "session-acts", cx);
+    let made = root.pages.sessions.made_note;
+    let files = super::world::file_acts;
+    results.extend(files(root, "session-made-note", made, false, cx));
     let body = kit::Pane::form("session-page")
         .fixed()
         .child(body)
@@ -418,24 +419,28 @@ pub(crate) fn render(
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.folder_problem();
     let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
-    let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
-    let edit = edit.on_click(kit::clicked(cx, |root| {
-        root.pages.campaigns.focus_session_folder = true;
-        root.app.open_campaign(crate::CampaignTab::Link);
-    }));
-    let message = kit::Message::new(kit::Tone::Warning, words).action(edit);
+    let message = kit::Message::new(kit::Tone::Warning, words).action(edit_folder(cx));
     let column = kit::v_flex().items_start().max_w(theme::READER_MEASURE);
     column.child(message).into_any_element()
 }
 
-/// One line of the old notes: the number, the date, the title and the file.
+fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
+    let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
+    edit.on_click(kit::clicked(cx, |root| {
+        root.pages.campaigns.focus_session_folder = true;
+        root.app.open_campaign(crate::CampaignTab::Link);
+    }))
+}
+
+/// One line of the old notes: the number, the date, the title and the file. The number and the date
+/// have the room of their longest words, and the file has the most of the rest.
 fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) -> gpui::Div {
     row.w_full()
         .gap(theme::S)
-        .child(number.w(gpui::relative(0.16)).flex_none())
-        .child(date.w(gpui::relative(0.18)).flex_none())
+        .child(number.w(theme::L * 5.).flex_none())
+        .child(date.w(theme::L * 5.).flex_none())
         .child(title.flex_1().min_w_0())
-        .child(file.flex_1().min_w_0())
+        .child(file.flex_1().flex_grow(2.).min_w_0())
 }
 
 /// The folder has notes from before Splat. The DM sees what each file name gives before the press.
@@ -443,7 +448,7 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let old = root.app.sessions.old_notes();
     let (rows, count) = (std::sync::Arc::clone(&old.rows), old.count());
     let writing = root.app.sessions.using_old_notes();
-    let folder = std::path::Path::new(root.app.sessions.folder_text());
+    let folder = std::path::Path::new(root.app.sessions.saved_folder());
     let folder = crate::sessions::path_name(folder);
     let ids = |rows: &[OldNote]| {
         rows.iter()
@@ -555,12 +560,25 @@ fn notes_view(
                 .opens_form()
                 .hint(kit::new_key::hint("New session"))
                 .on_click(kit::clicked(cx, new_item));
+            let folder = sessions.saved_folder();
+            let (title, detail) = match sessions.known_empty() {
+                true => (
+                    "No session notes yet",
+                    format!("Splat reads them from {folder}. Start the first one from a template."),
+                ),
+                false => (
+                    "No session notes found",
+                    format!(
+                        "Splat cannot read everything in {folder}, so your notes can be there."
+                    ),
+                ),
+            };
             super::page_empty(
                 crate::Page::Sessions,
                 icons::SESSIONS,
-                "No session notes yet",
-                Some("Start the first one from a template."),
-                button,
+                title,
+                Some(&detail),
+                kit::button::line([button, edit_folder(cx)]),
             )
             .into_any_element()
         } else {

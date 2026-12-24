@@ -1305,7 +1305,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 }
 
-/// The link for a pick of `Notes`. A pick of Create makes the note.
+/// The link for a pick of `Notes`. A pick of Create makes the note, with a result that names it.
 pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<String, String> {
     match pick {
         kit::Pick::Row(NoteKey::File { id, path }) => {
@@ -1317,7 +1317,11 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
         kit::Pick::Row(NoteKey::Event { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
-            make(root, &new, None)?;
+            let made = make(root, &new, None)?;
+            if let Some(campaign) = root.app.campaigns.active_campaign() {
+                let id = root.app.world_page.files.record(&campaign, made, None);
+                root.pages.sessions.made_note = Some(id);
+            }
             Ok(new.link)
         }
         kit::Pick::Clear => Err(String::new()),

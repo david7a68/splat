@@ -66,6 +66,40 @@ pub enum FolderAct {
 /// The owner of a result that each session's page shows: the DM can be on any of them next.
 pub(super) const EACH_PAGE: Uuid = Uuid::nil();
 
+/// The form of a new template.
+#[derive(Clone, Debug, Default)]
+pub struct NewTemplate {
+    pub of_world: bool,
+    /// For World notes, the type.
+    pub name: String,
+}
+
+impl NewTemplate {
+    /// The name and the first words of the file, or why there is no file yet.
+    pub fn file(&self) -> Result<(String, String), String> {
+        use crate::world::{WorldType, type_label};
+        use splat_content_ui::note_template::{SESSION_TITLE, WORLD_TITLE, note_from};
+        let name = crate::sessions::file_safe(&self.name);
+        if name.is_empty() {
+            return Err("Type a name first.".to_owned());
+        }
+        if !self.of_world {
+            return Ok((name, format!("{SESSION_TITLE}\n\n")));
+        }
+        let kind = WorldType::from_words(&self.name);
+        if let Some(why) = kind.problem() {
+            return Err(why);
+        }
+        let own = [("splat_type".into(), kind.as_str().into())];
+        let text = note_from(
+            &format!("{WORLD_TITLE}\n\n"),
+            &own.into_iter().collect(),
+            "",
+        )?;
+        Ok((type_label(&kind), text))
+    }
+}
+
 fn template_key(name: &str) -> String {
     format!("template:{name}")
 }
@@ -469,7 +503,7 @@ impl Sessions {
     /// False when another template is open with words that it cannot save.
     pub(super) fn select_template(&mut self, name: &str) -> bool {
         self.flush();
-        if self.template_draft.as_ref().is_some_and(Draft::locks) {
+        if self.template_locked() {
             return self.template.as_deref() == Some(name);
         }
         self.template = Some(name.to_owned());
@@ -501,40 +535,51 @@ impl Sessions {
 
     pub fn gv_choose_template(&mut self, name: &str) -> bool {
         self.templates_list_only = false;
-        self.new_template = None;
-        self.select_template(name)
+        let chosen = self.select_template(name);
+        // The form waits behind a template that needs a choice, with the name in it.
+        if !self.template_locked() {
+            self.new_template = None;
+        }
+        chosen
     }
 
-    pub fn gv_new_template(&mut self) {
+    fn template_locked(&self) -> bool {
+        self.template_draft.as_ref().is_some_and(Draft::locks)
+    }
+
+    pub fn gv_new_template(&mut self, of_world: bool) {
         self.templates_list_only = false;
-        self.new_template.get_or_insert_default();
+        self.new_template.get_or_insert_default().of_world = of_world;
     }
 
     pub fn gv_new_template_open(&self) -> bool {
         self.gv_new_template_name().is_some()
     }
 
-    /// The name in the form, while the page shows the form.
+    /// The form of a new template, while the page shows it.
+    pub fn new_template_form(&self) -> Option<&NewTemplate> {
+        let form = self.new_template.as_ref();
+        form.filter(|_| !self.template_locked())
+    }
+
     pub fn gv_new_template_name(&self) -> Option<&str> {
-        let locked = self.template_draft.as_ref().is_some_and(Draft::locks);
-        self.new_template.as_deref().filter(|_| !locked)
+        Some(self.new_template_form()?.name.as_str())
     }
 
     pub fn gv_set_new_template_name(&mut self, name: &str) {
-        if let Some(words) = &mut self.new_template {
-            name.clone_into(words);
+        if let Some(form) = &mut self.new_template {
+            name.clone_into(&mut form.name);
         }
     }
 
     pub fn gv_create_template(&mut self) {
-        use splat_content_ui::note_template::{SESSION_TITLE, WORLD_TITLE};
-        let Some(name) = self.new_template.clone() else {
+        let Some(form) = &self.new_template else {
             return;
         };
-        let world = crate::sessions::world_template(&crate::sessions::file_safe(&name));
-        let title = if world { WORLD_TITLE } else { SESSION_TITLE };
-        if self.write_template(&name, &format!("{title}\n\n")) {
-            self.new_template = None;
+        match form.file() {
+            Ok((name, text)) if self.write_template(&name, &text) => self.new_template = None,
+            Ok(_) => {}
+            Err(why) => self.acts.refuse(why),
         }
     }
 
@@ -678,8 +723,14 @@ impl Sessions {
         }
     }
 
-    pub fn folder_text(&self) -> &str {
+    /// The words in the field of the settings, also before the DM saves them.
+    pub fn typed_folder(&self) -> &str {
         &self.folder_text
+    }
+
+    /// The folder that Splat reads, as the DM saved it.
+    pub fn saved_folder(&self) -> &str {
+        &self.saved_folder_text
     }
 
     pub fn set_folder_text(&mut self, words: &str) {

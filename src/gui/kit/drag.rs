@@ -1,15 +1,13 @@
 use crate::gui::theme::{self, Density, Type, colors};
 use gpui::{
-    App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, anchored, point,
 };
 
 #[derive(Clone)]
 pub struct Ghost {
     icon: &'static str,
     name: SharedString,
-    /// Where the press took hold of the source. The window draws the ghost at the source's corner.
-    held: Point<Pixels>,
 }
 
 impl Ghost {
@@ -17,13 +15,12 @@ impl Ghost {
         Self {
             icon,
             name: name.into(),
-            held: Point::default(),
         }
     }
 }
 
 impl gpui::Render for Ghost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = colors();
         let label = super::h_flex()
             .gap(theme::XS)
@@ -35,9 +32,10 @@ impl gpui::Render for Ghost {
             .border_color(c.rule)
             .child(super::icon(self.icon, Type::Body, c.text))
             .child(super::text(Type::Strong, c.text, self.name.clone()).truncate());
-        div()
-            .pl(self.held.x + theme::S)
-            .pt(self.held.y + theme::S)
+        let beside = window.mouse_position() + point(theme::S, theme::S);
+        anchored()
+            .position(beside)
+            .snap_to_window_with_margin(theme::S)
             .child(label)
     }
 }
@@ -50,10 +48,7 @@ where
     match drag {
         Some((payload, ghost)) => element
             .cursor_grab()
-            .on_drag(payload, move |_, held, _, cx| {
-                let ghost = ghost.clone();
-                cx.new(|_| Ghost { held, ..ghost })
-            }),
+            .on_drag(payload, move |_, _, _, cx| cx.new(|_| ghost.clone())),
         None => element,
     }
 }

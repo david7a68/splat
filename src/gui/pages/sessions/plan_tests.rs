@@ -807,6 +807,21 @@ fn plan_rows_change_their_order() {
     let near = px(0.)..px(48.);
     let beside = |at: &gpui::Point<gpui::Pixels>| near.contains(&at.x) && near.contains(&at.y);
     assert!(from_pointer.iter().any(beside), "{from_pointer:?}");
+    // At the edge of the window the whole name stays in it.
+    let window = shell.read_window(|window, _| window.viewport_size());
+    let corner = gpui::point(window.width - px(4.), window.height - px(4.));
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        corner,
+        Default::default(),
+    );
+    let labels = shell.texts().into_iter();
+    let labels = labels.filter(|(words, at)| words == "Rival Team" && at.top() > row.bottom());
+    let labels: Vec<_> = labels.map(|(_, at)| at.bottom_right()).collect();
+    assert!(!labels.is_empty());
+    for end in labels {
+        assert!(end.x < window.width && end.y < window.height, "{end:?}");
+    }
     shell.mouse(
         crate::gui::harness::MouseInput::Move,
         from,
@@ -814,6 +829,9 @@ fn plan_rows_change_their_order() {
     );
     shell.release(from);
     assert_eq!(read(), start);
+    shell.right_click(&format!("id:plan-row-{}", bridge.key(1)));
+    shell.expect_unclipped(Query::menu("Move up"));
+    shell.press("escape");
     let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
@@ -1262,6 +1280,14 @@ fn plan_scene_field() {
     shell.expect_unclipped(field);
     shell.expect_unclipped(line);
     shell.expect_in_note("- [ ] Hunt the [[Cinder Wolf]]", "the pick is a link");
+    // A note that the link makes has a result here, with its Undo.
+    shell.type_in("Link a note", "Bell ringer");
+    shell.press("enter");
+    let made = shell.campaign().path.join("Notes/Bell ringer.md");
+    assert!(made.exists());
+    shell.press("escape");
+    shell.click("Undo create Bell ringer");
+    assert!(!made.exists());
 }
 
 /// An open Travel row rolls its checks as the Timeline does, and a result plans its fight.

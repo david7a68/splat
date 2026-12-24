@@ -63,6 +63,11 @@ impl Form {
         self.words() != self.opened.each_ref().map(String::as_str)
     }
 
+    /// Its choices keep this one while it is open, also when the DM chose another.
+    pub fn opened_template(&self) -> &str {
+        &self.opened[3]
+    }
+
     fn date_changed(&self) -> bool {
         let [_, _, opened, _] = &self.opened;
         self.date != *opened
