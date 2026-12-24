@@ -1972,7 +1972,8 @@ fn ctrl_s_saves_only_the_page_shown() {
             .contains("The ford.")
     };
     assert!(!saved());
-    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    // The roster takes the keyboard for its own scroll. The edge of the page is under it.
+    let blank = page_blank(&mut shell, Corner::BottomLeft) + gpui::point(px(0.), px(12.));
     shell.click_at(blank);
     shell.press("ctrl-s");
     assert!(

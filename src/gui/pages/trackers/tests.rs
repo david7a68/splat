@@ -758,11 +758,13 @@ fn quick_actions_amounts_and_values() {
         |words| words.contains("Added “Crowd loves it” to the Timeline.")
             && words.contains("Timeline.md")
     ));
+    // The refusal takes room in each place that has the event: the plan and the trackers.
+    let refused = || Query::under("lookup-panel", undo_add());
     shell.capture("trackers__08-undo-add-refused__1200x800");
     fs::write(&timeline, &saved).unwrap();
     let folder = timeline.parent().unwrap();
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
-    shell.click(undo_add());
+    shell.click(refused());
     assert!(shell.has_text(|words| words.contains("The timeline was not saved. ")));
     assert_eq!(
         events(&mut shell),
@@ -771,7 +773,7 @@ fn quick_actions_amounts_and_values() {
     );
     assert_eq!(fs::read(&timeline).unwrap(), saved);
     fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
-    shell.click(undo_add());
+    shell.click(refused());
     let left = fs::read_to_string(&timeline).unwrap();
     assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
     shell.click("Recent actions");
@@ -1100,21 +1102,32 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(view.intersect(&answer), answer);
     shell.capture("trackers__second-table__960x640");
 
-    press_in_view(&mut shell, "Cistern or Sands");
-    assert_eq!(shell.due_count(), 2);
-    shell.expect_text(Query::under(
-        "trackers-sign",
-        "Bell at 20 · Elapsed race time is due",
-    ));
+    // Three notices take more room than the panel has. The heading names the first one out of view.
+    for due in [2, 3] {
+        press_in_view(&mut shell, "Cistern or Sands");
+        assert_eq!(shell.due_count(), due);
+        shell.expect_text(Query::under(
+            "trackers-sign",
+            "Bell at 20 · Elapsed race time is due",
+        ));
+    }
+    let in_view = |shell: &mut Shell, words: &str| {
+        let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+        let line = crate::gui::theme::Type::Body.line_px();
+        let at = shell.text_bounds(|text| text.contains(words));
+        at.is_some_and(|at| view.contains(&at.origin) && at.top() + line <= view.bottom())
+    };
     shell.click("id:trackers-show-due");
-    shell.expect_contains("A Brown Bear enters the Pit");
-    shell.expect_text(Query::under(
-        "trackers-sign",
-        "Bell at 40 · Elapsed race time is due",
-    ));
+    assert!(in_view(&mut shell, "A Brown Bear enters the Pit"));
+    let later = [(40, "The Cistern floods"), (60, "The Sands turn to mire")];
+    let mut later = later.into_iter();
+    let hidden = later.find(|(_, words)| !in_view(&mut shell, words));
+    let (at, words) = hidden.expect("a notice is out of view");
+    let sign = format!("Bell at {at} · Elapsed race time is due");
+    shell.expect_text(Query::under("trackers-sign", &sign));
     shell.capture("trackers__second-bell__960x640");
     shell.click("id:trackers-show-due");
-    shell.expect_contains("The Cistern floods");
+    assert!(in_view(&mut shell, words), "Show leads to {words:?}");
 
     // A change that the DM unticked leads back to its notice, with the keyboard on it.
     let note = shell.campaign().path.join("Tournament.md");
@@ -1126,7 +1139,7 @@ fn a_notice_from_its_mark_to_done() {
         root.app.trackers.rules.day_marks.len() == 1
     });
     shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
-    assert_eq!(shell.due_count(), 3);
+    assert_eq!(shell.due_count(), 4);
     let change = shell.update_app(|app| {
         let mut rows = app.trackers.due_rows.iter();
         let (words, tick) = rows.find_map(|row| row.checks.first().cloned()).unwrap();
