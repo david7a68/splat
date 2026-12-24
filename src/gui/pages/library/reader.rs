@@ -6,6 +6,7 @@ use super::{
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
+    encounters::add_to,
     reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, title_with_art},
     screen::placement,
 };
@@ -51,10 +52,15 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let words: SharedString = if let Some(name) = library.waits_for_enter() {
+        let asked = library.view.searching() || !library.view.filter().is_empty();
+        let rows = library.found().map_or(0, |found| found.len());
+        let active = root.pages.library.keys.active(rows);
+        let words: SharedString = if let Some(name) = library.waits_for_enter(active) {
             format!("Press Enter to open “{name}”.").into()
-        } else if library.found().is_some_and(|found| found.is_empty()) {
+        } else if asked && library.found().is_some_and(|found| found.is_empty()) {
             "Change the search or filters to see entries.".into()
+        } else if library.total() == 0 {
+            "Your first entry opens here.".into()
         } else if campaigns.active_id().is_some() || !campaigns.modules().is_empty() {
             "Choose one from the list, or make a new one.".into()
         } else {
@@ -129,9 +135,20 @@ fn tool(
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()
     });
+    let (button, extra) = match root
+        .app
+        .library
+        .open_note()
+        .and_then(|note| note.entry.as_ref())
+    {
+        Some(entry) if act == Act::Fight => {
+            add_to::counted(root, add_to::From::Library, entry.id, button, cx)
+        }
+        _ => (button, px(0.)),
+    };
     Tool {
         button,
-        width,
+        width: width + extra,
         item,
     }
 }
@@ -154,6 +171,7 @@ fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> kit::Segmented {
 /// The tools on one line: what does not fit goes into the menu at its end.
 fn toolbar(
     root: &mut SplatRoot,
+    initial_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -179,7 +197,8 @@ fn toolbar(
     }
     let mode = modes(&root.app.library, cx);
     let reserved = if unread { px(0.) } else { mode.width(window) };
-    let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
+    // On the first draw Enter needs the same Tab stop as the measured toolbar.
+    let width = window.use_keyed_state("library-toolbar-width", cx, move |_, _| initial_width);
     let mut room = *width.read(cx) - reserved;
     let mut line = kit::h_flex()
         .relative()
@@ -459,7 +478,7 @@ fn head(
     } else {
         div()
             .min_h(theme::CONTROL_HEIGHT)
-            .child(toolbar(root, window, cx))
+            .child(toolbar(root, px(width), window, cx))
             .into_any_element()
     };
     let library = &root.app.library;
@@ -496,7 +515,7 @@ fn head(
         let line = kit::wrapping_row().gap_x(S);
         line.child(kit::help(words)).children(add)
     });
-    kit::v_flex()
+    kit::pane_step::reader(kit::v_flex())
         .w_full()
         .flex_none()
         .child(tools)

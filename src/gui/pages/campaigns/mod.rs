@@ -13,7 +13,7 @@ pub(crate) use run_settings::render as render_run_settings;
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
     let form = match root.app.campaign_tab() {
-        CampaignTab::Packages => return packages::save_key(root),
+        CampaignTab::Packages => return,
         CampaignTab::RunSettings => Some(SettingsForm::RunSettings),
         CampaignTab::Link => campaign_list::campaign_save(root),
     };
@@ -22,7 +22,6 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
     };
     match form {
         Some(SettingsForm::RunSettings) => root.app.encounters.save_run_settings(&active),
-        Some(SettingsForm::CampaignDetails) => campaign_list::commit(root),
         Some(SettingsForm::CombatFolder(kind)) => {
             let encounters = &mut root.app.encounters;
             let save = encounters.folder_save(kind, &active);

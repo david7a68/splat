@@ -8,7 +8,7 @@ pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
     let hand = &mut root.app.party.by_hand;
     hand.add();
-    root.pages.party.focus_name = !hand.dirty();
+    root.pages.party.focus_name = hand.form.as_ref().is_some_and(|draft| draft.id().is_none());
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -30,7 +30,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         true => "new".to_owned(),
         false => draft.key(),
     };
-    let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
+    let focus_name = std::mem::take(&mut root.pages.party.focus_name);
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
         .key(root.pages.save.on_page())
         .steady(true)
@@ -105,12 +105,19 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         super::NEW_CHARACTER
     };
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
+    let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
     let conditions = draft.id().map(|id| super::conditions(root, id, None));
     let words = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
-        .child(kit::secondary_text("Made by hand"))
+        .child(
+            kit::h_flex()
+                .gap(M)
+                .children(hp)
+                .child(kit::secondary_text("Made by hand"))
+                .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
+        )
         .children(conditions.into_iter().flatten().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")
@@ -140,7 +147,7 @@ fn fields(
         let id = named(field.label(), place);
         let mut input = kit::TextField::new(id, mine.clone())
             .name(field.label())
-            .focus(focus_name && field == Field::Name)
+            .focus_selected(focus_name && field == Field::Name)
             .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 root.app.party.by_hand.edit(field, words);
@@ -190,7 +197,7 @@ fn fields(
                 .child(guest)
                 .children(on_disk.map(kit::secondary_text))
                 .child(kit::help(
-                    "A guest stays in the party and counts toward encounter budgets until you remove them.",
+                    "Guest is only a label here and in encounters. Delete the character when the player leaves.",
                 )),
         )
 }

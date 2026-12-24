@@ -2,13 +2,13 @@
 //! own actions (`page_body`).
 mod stat_block;
 mod stats;
-use super::sync_editor::LastRead;
+use super::values::Values;
 use crate::design::memo::Revision;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S,
-    SCROLL_BAR_WIDTH, Type, XS, colors,
+    CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET,
+    READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
 use crate::rolls::RollSource;
 use gpui::{
@@ -18,11 +18,11 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot, profile};
 use splat_content::combat::Pool;
-use splat_party::combat_sync::editor::{self, Editor};
+use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, record_age,
+    BACKGROUND_PAGE, CurrentHp, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
     sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
@@ -122,13 +122,6 @@ pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) ->
     kept(slot.or_default(), version(root, record), make)
 }
 
-/// The combat values of the last read.
-fn last_read(root: &SplatRoot, id: &str) -> Option<Arc<Editor>> {
-    let record = root.app.party.reader.sheets.get(id)?;
-    let make = || editor::as_read(record.clone()).map(Arc::new);
-    kept(&root.pages.party.last_read, version(root, record), make)
-}
-
 /// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
 type Place = (SharedString, Uuid);
 
@@ -143,6 +136,21 @@ fn searched<'a>(root: &'a SplatRoot, place: &Place) -> (&'a str, Option<SpellFil
     let search = root.pages.party.search.as_ref();
     let search = search.filter(|(at, ..)| at == place);
     search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
+}
+
+fn search_id(place: &Place) -> gpui::ElementId {
+    id(format!("{}-search-{}", place.0, place.1))
+}
+
+/// The search or the filter of a sheet left nothing.
+fn none_found(root: &SplatRoot, record: &EntitySnapshot, host: &Host, things: &str) -> AnyElement {
+    let place = place(host, record);
+    match searched(root, &place).0 {
+        words if words.trim().is_empty() => {
+            kit::secondary_text(format!("No {things} have this filter.")).into_any_element()
+        }
+        words => kit::NoMatches::new(search_id(&place), things, words).into_any_element(),
+    }
 }
 
 /// The filters that the sheet offers.
@@ -214,7 +222,7 @@ fn search_field(
 ) -> gpui::Div {
     let (words, chosen) = searched(root, &place);
     let field = TextField::search_for(
-        id(format!("{}-search-{}", place.0, place.1)),
+        search_id(&place),
         words.to_owned(),
         "Filter this page",
         hint,
@@ -257,7 +265,7 @@ pub(super) fn view(
     // A page that stands beside the stat block needs no tab. It keeps its tab in a smaller window.
     let page = Some(state.page).filter(|page| !stat_block::beside(*page, columns));
     let page = page.unwrap_or(0);
-    let editing = page == SYNC_PAGE;
+    let values = Values::new(root, cx);
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
@@ -272,17 +280,24 @@ pub(super) fn view(
                 death_saves: root.app.party.death_saves(&state.fight, record),
                 conditions: super::conditions(root, id, Some(record)),
                 rest_note: root.app.party.rest_note(&state.fight, record),
+                values: values.as_ref(),
+                other_pools: root.app.party.other_pools(&selected),
+                hp: separate.then_some((now.hp, now.max, now.temp)),
                 room,
                 compact: window.viewport_size().height <= px(700.),
             };
             stats.panel()
         };
-        let summary = identity(record, &selected, separate);
+        let summary = identity(root, record, &selected, separate, cx);
         if !separate {
             let name = record.definition.splat_name.clone();
             column = column
                 .child(kit::text::one_line(Type::Name, c.text, name))
-                .child(comparisons((now.hp, now.max, now.temp), numbers(record)))
+                .child(comparisons(
+                    (now.hp, now.max, now.temp),
+                    numbers(record),
+                    values.as_ref(),
+                ))
                 .child(summary);
             if page == 0 && asked(root, record, &place(&Host::Party, record)) == ("", None) {
                 body = body.child(panel(room - SCROLL_BAR_WIDTH - S));
@@ -304,30 +319,27 @@ pub(super) fn view(
         .collect();
     let chosen = pages.iter().position(|(at, _)| *at == page);
     let words: Vec<_> = pages.iter().map(|(_, words)| *words).collect();
+    // Everything stands on one page in a large window.
+    let alone = words.len() == 1;
     let tabs = Segmented::new("party-sheet-pages", words, chosen.unwrap_or(0));
     let tabs = tabs.on_select(kit::on_edit(cx, move |root, index: &usize| {
         root.pages.party.page = pages[*index].0;
     }));
-    let tight = tabs.width(window) > room;
+    let state = super::values::state(root, cx).filter(|_| connected);
+    let left = state.as_ref().map_or(room, |_| room - STATE_ROOM);
+    let tight = tabs.width(window) > left;
     let tabs = if tight { tabs.small() } else { tabs };
-    let tabs = kit::pane_step::reader(kit::h_flex().flex_none().child(tabs));
+    let tabs = kit::pane_step::reader(kit::h_flex())
+        .flex_none()
+        .min_h(CONTROL_HEIGHT)
+        .justify_between()
+        .gap(S)
+        .child(kit::h_flex().children((!alone).then_some(tabs)))
+        .children(state);
     column = column.child(tabs).child(kit::rule());
     let owner = root.app.party.selected_owner().filter(|_| connected);
     let sync = root.app.party.combat();
-    if let (true, Some(record)) = (editing, record) {
-        let read = LastRead {
-            editor: last_read(root, &selected),
-            age: record_age(record),
-        };
-        body = body.child(match owner {
-            Some(owner) => {
-                let name = root.app.party.reader.member_name(&selected);
-                let host = super::sync_editor::Host::Party(owner);
-                super::sync_editor::panel(host, sync, name, Some((state, read)), window, cx)
-            }
-            None => read.offline(cx),
-        });
-    } else if let Some(record) = record {
+    if let Some(record) = record {
         let hint = match page {
             0 => format!("Find {}…", stat_block::searches(columns)),
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
@@ -343,12 +355,18 @@ pub(super) fn view(
         } else {
             body = body.child(page_body(root, record, page, None, cx));
         }
-    } else if editing || !root.app.party.reader.loading() {
+    } else if !root.app.party.reader.loading() {
         body = body.child(kit::help(missing_sheet(connected)));
     }
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
         super::sync_editor::result(host, sync, cx)
+    });
+    let form = owner.zip(sync.filter(|sync| sync.enabled));
+    let form = form.and_then(|(owner, sync)| {
+        let host = super::sync_editor::Host::Party(owner);
+        let name = root.app.party.reader.member_name(&selected);
+        super::sync_editor::form(host, sync, name, window, cx)
     });
     let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
         .child(body)
@@ -362,6 +380,7 @@ pub(super) fn view(
                 .child(div().h_full().w(HAIRLINE_WIDTH).mr(M).bg(c.hairline))
         })
         .child(column)
+        .children(form)
         .into_any_element()
 }
 
@@ -374,23 +393,53 @@ fn numbers(record: &EntitySnapshot) -> Numbers {
     [ac, stat("passive_perception"), stat("passive_insight"), dc]
 }
 
-pub(super) fn comparisons(
-    (hp, max, temp): (Option<i64>, Option<i64>, i64),
-    numbers: Numbers,
-) -> gpui::Div {
-    let [ac, pp, insight, dc] = numbers.map(known);
-    let others = format!("PP {pp} · Ins {insight} · DC {dc}");
+/// Current HP, maximum HP and temporary HP.
+type Hp = (Option<i64>, Option<i64>, i64);
+
+/// The HP, which opens in its place where the DM can change it.
+pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
+    numbers_of((now.hp, now.max, now.temp))
+}
+
+fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
     let extra = Some(temp).filter(|temp| *temp > 0);
-    let row = kit::wrapping_row()
-        .gap_x(S)
+    kit::h_flex()
+        .gap(S)
         .child(kit::hp::readout(hp, max))
         .children(extra.map(|temp| kit::hp::temp(temp, true)))
+}
+
+fn life(hp: Hp, values: Option<&Values>) -> AnyElement {
+    let shown = numbers_of(hp);
+    match values {
+        Some(values) => values.on(SheetValue::Life, "Change HP", shown),
+        None => shown.into_any_element(),
+    }
+}
+
+pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> gpui::Div {
+    let ac = known(numbers[0]);
+    let row = kit::wrapping_row()
+        .gap_x(S)
+        .child(life(hp, values))
         .child(kit::secondary_text(format!("AC {ac}")))
-        .child(kit::secondary_text(others));
+        .child(passives(numbers));
     kit::target(row, "Sheet comparisons")
 }
 
-fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
+/// The numbers that the head of a fight's card does not show.
+fn passives(numbers: Numbers) -> gpui::Div {
+    let [_, pp, insight, dc] = numbers.map(known);
+    kit::secondary_text(format!("PP {pp} · Ins {insight} · DC {dc}"))
+}
+
+fn identity(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    selected: &str,
+    named: bool,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
     use kit::WithTooltip as _;
     let c = colors();
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
@@ -413,6 +462,12 @@ fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
         .pr(S)
         .children(name)
         .child(div().flex_1().min_w_0().child(summary))
+        .child(super::notes(
+            root,
+            record.definition.splat_id,
+            &record.definition.splat_name,
+            cx,
+        ))
         .child(site)
 }
 
@@ -449,6 +504,9 @@ pub(crate) fn page_body(
                 .and_then(|saves| overview_death_saves(live.hp, saves)),
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
             rest_note: None,
+            values: None,
+            other_pools: Vec::new(),
+            hp: None,
             room: room.get(),
             compact: false,
         };
@@ -457,10 +515,8 @@ pub(crate) fn page_body(
                 window.refresh();
             }
         });
-        let hp = (live.hp, live.max_hp, live.temporary_hp);
-        let compared = comparisons(hp, numbers(record));
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(compared).child(stats.panel());
+        let page = page.child(passives(numbers(record))).child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or(Host::Party, |_| Host::Run);
@@ -486,7 +542,8 @@ pub(crate) fn page_body(
             // The run's equipment has no search field.
             let search = searched(root, &place(&Host::Party, record)).0;
             let search = if run.is_none() { search } else { "" };
-            equipment(root, record, &host, search, cx).into_any_element()
+            let values = run.is_none().then(|| Values::new(root, cx)).flatten();
+            equipment(root, record, (&host, values.as_ref()), search, cx).into_any_element()
         }
         _ => printed(root, record, page, run, (&host, &owner), cx),
     };
@@ -514,6 +571,9 @@ pub(super) fn below(
         death_saves: party.death_saves(&root.pages.party.fight, record),
         conditions: Vec::new(),
         rest_note: party.rest_note(&root.pages.party.fight, record),
+        values: None,
+        other_pools: Vec::new(),
+        hp: None,
         room,
         compact: false,
     };
@@ -718,7 +778,7 @@ fn holds(entry: &SheetEntry, search: &str) -> bool {
 fn equipment(
     root: &SplatRoot,
     record: &EntitySnapshot,
-    host: &Host,
+    (host, values): (&Host, Option<&Values>),
     search: &str,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
@@ -729,11 +789,18 @@ fn equipment(
     let shown: Vec<_> = shown.collect();
     let coins = profile::coins(&record.source.raw);
     let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
-    let none = shown.is_empty().then(|| {
-        kit::help(match search.is_empty() {
-            true => NONE.to_owned(),
-            false => crate::design::no_matches("entries"),
-        })
+    let coins = match values {
+        Some(values) => {
+            let coins = values.on(SheetValue::Coins, "Change coins", kit::body_text(coins));
+            let label = kit::text(Type::Body, colors().muted, "Coins:");
+            let row = kit::h_flex().gap(XS).child(label).child(coins);
+            row.into_any_element()
+        }
+        None => fact("Coins", [coins]),
+    };
+    let none = shown.is_empty().then(|| match search.is_empty() {
+        true => kit::help(NONE).into_any_element(),
+        false => none_found(root, record, host, "entries"),
     });
     let rows = shown.iter().map(|(at, entry)| {
         let owner = record.definition.splat_id;
@@ -742,12 +809,11 @@ fn equipment(
             host.key(),
             entry.name
         );
-        entry_row(root, key, entry, cx)
+        entry_row(root, key, entry, values, cx)
     });
     kit::v_flex()
         .max_w(LIST_MEASURE)
-        .children(matches!(host, Host::Party).then(|| super::sync_editor::personal(cx)))
-        .child(fact("Coins", [coins]))
+        .child(coins)
         .children(none)
         .children(rows)
 }
@@ -756,13 +822,23 @@ fn entry_row(
     root: &SplatRoot,
     key: String,
     entry: &SheetEntry,
+    values: Option<&Values>,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
     let open = root.pages.party.open.contains(&key);
     let (name, meta) = (&entry.name, &entry.meta);
+    // The quantity stands beside the row's own press, because it has a press too.
+    let (count, meta) = match (values, entry.item, meta.split_once(" · ")) {
+        (Some(values), Some(item), Some((count, rest))) => {
+            let shown = kit::fact::secondary_summary(count.to_owned());
+            let count = values.on(SheetValue::Item(item), format!("Change {name}"), shown);
+            (Some(count), rest)
+        }
+        _ => (None, meta.as_str()),
+    };
     let meta = Some(meta).filter(|meta| !meta.is_empty());
     let words = meta.map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
-    let meta = meta.map(|meta| kit::fact::secondary_summary(meta.clone()).min_w_0());
+    let meta = meta.map(|meta| kit::fact::secondary_summary(meta.to_owned()).min_w_0());
     let line = kit::wrapping_row()
         .gap_x(S)
         .flex_1()
@@ -776,13 +852,17 @@ fn entry_row(
         .on_toggle(toggle(key, None, cx));
     let text = open.then(|| prose(None, entry.body.words()));
     let text = text.map(|text| div().pl(ICON_SLOT).pb(S).child(text));
+    let row = kit::h_flex()
+        .gap(S)
+        .child(div().flex_1().min_w_0().child(row))
+        .children(count);
     kit::v_flex().child(row).children(text).into_any_element()
 }
 
-pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
-const PARTY_PAGES: [(usize, &str); 4] = [
+const PARTY_PAGES: [(usize, &str); 3] = [
     SHEET_PAGES[0],
     SHEET_PAGES[EQUIPMENT_PAGE],
     SHEET_PAGES[BACKGROUND_PAGE],
-    (SYNC_PAGE, "Sync"),
 ];
+/// The words of the longest state of a sheet's sync.
+const STATE_ROOM: Pixels = px(190.);

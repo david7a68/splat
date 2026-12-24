@@ -343,6 +343,22 @@ impl Run {
         self.apply(Command::Join(group, None, joins))
     }
 
+    /// One more of the creature in a row, on the side of that row.
+    pub fn add_one_more(&mut self, index: usize) {
+        let Some(row) = self.rows().get(index) else {
+            return;
+        };
+        let (creature, side) = (Arc::clone(&row.definition), row.side.clone());
+        if let Some(reason) = self.add_to_fight_reason(&creature) {
+            self.error = Some(reason);
+            return;
+        }
+        let name = Base::of(&creature, &side).name;
+        let member = (creature, 1, Overrides::default());
+        let group = one_group(crate::hermetic::new_uuid(), &side, name, member);
+        self.run_command(Command::Join(group, None, Joins::Creature));
+    }
+
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
         (self.page.panel == super::Panel::Groups
@@ -408,7 +424,7 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.arrives("run", Command::Join(group, total, Joins::Creature)) {
+        if self.arrives(super::ON_RUN, Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
     }
@@ -469,7 +485,7 @@ impl Run {
             }
         };
         let left = join.absent.filter(|row| !self.state.has(*row));
-        if self.arrives("run", command) {
+        if self.arrives(super::ON_RUN, command) {
             self.take_typed(&key, Field::Total);
         } else if let Some(row) = left {
             // Edit needs a row for what is missing. The creature comes back absent.

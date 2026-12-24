@@ -439,22 +439,10 @@ impl CopyDialog {
             && matches!(&self.contents, Loading::Ready(contents) if contents.whole.contains(&to.id))
     }
 
-    pub fn choice_block(&self, to: &Destination, campaigns: &Campaigns) -> Option<&'static str> {
-        let Loading::Ready(contents) = &self.contents else {
-            return None;
-        };
-        contents
-            .whole
-            .blocked(to.owner(), !self.not_used, campaigns)
-    }
-
     /// Write the planned copy. The dialog has the reason when it cannot.
     pub fn create(&mut self, campaigns: &Campaigns) -> Option<Copied> {
         let destinations = destinations(campaigns);
         let to = self.selected(&destinations);
-        if to.is_some_and(|to| self.choice_block(to, campaigns).is_some()) {
-            return None;
-        }
         let (Some(plan), Loading::Ready(contents)) = (self.plan(), &self.contents) else {
             return None;
         };

@@ -13,11 +13,11 @@ A draft keeps the work it would take the DM to start again. The number of fields
 | Library and campaign packages | One draft for each entry, repairs, forms, selections and moves excluded from review | Open the entry again to go on with its draft. Save, create, copy or apply. Check a change made outside Splat before replacing it. |
 | Settings | Rules and recording instructions. Credentials stay out of drafts. | Submit the form. |
 | Encounter and group prep | Rosters, overrides, notes, creature edits, loot and rolled previews | Accept the pending choice and save its owner. |
-| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome, each participant’s DM note and the numbers that are not applied | Add, save, apply or take the rest. Recovery sends no actions to a sheet. |
+| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome, each participant’s note and the numbers that are not applied | Add, save, apply or take the rest. Recovery sends no actions to a sheet. |
 | DM screen and Trackers | Pending tile settings and choices in a Due notice | Reopen the same settings to finish. Save the settings or act on the notice. |
 
 Short inputs can reset when the window closes. These include names and folders for a campaign
-or import, a template name, a grid name, a roster tag and an unsubmitted initiative value.
+or import, a template name, a grid name, a short note and an unsubmitted initiative value.
 Keep these values when they are part of a substantial draft. Search terms, dice expressions
 and temporary commands need no recovery.
 
@@ -54,9 +54,17 @@ no editor claims waits for its owner, and no other save touches it. An entry tha
 gives a claim that writes nothing.
 
 `editors` gives one `Work` row for each piece of unsaved work: its name in the drafts menu, the line in the
-close dialog, the place it leads to, the key of its local draft, whether Save can run, and when it locks the
-campaign. The rail, the switcher and `Keep editing` read these rows. Work with no line closes without a
-question while its local copy is safe.
+close dialog, the place it leads to, the key of its local draft, whether Save can run, and what it does to a
+change of the campaign (`Lock`). `Writes` is text that Splat saves by itself: it has no row in the rail or the
+switcher. `Copy` waits in the local draft. The rail, the switcher and `Go back` in the close dialog read these rows. Work with
+no line closes without a question while its local copy is safe.
+
+`Work::new` takes the act that puts this one object on screen, with its key in the act: a run path, a session, a
+source. A page alone is not enough, because the page can show other work. `Recovery::file_of` gives the draft
+file that owns a kind of work. With no campaign open, that is the global file for the Library.
+
+Each act that can change the open campaign calls `leave_campaign` in [the window](../src/gui/recovery.rs)
+first. It writes the text, copies the forms, and says why the campaign must stay when one of them is not safe.
 
 ## How to check recovery
 

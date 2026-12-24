@@ -1,6 +1,7 @@
 //! Builds the content index from the folders, and follows changed files without a full load.
 use super::*;
 use crate::library::{FileId, OwnerKey};
+use crate::matching::shelf::RoaringBitmap;
 use splat::content::{Requirements, links, required_references};
 
 type NameOrder = (Vec<(String, u64)>, String, Uuid);
@@ -16,8 +17,10 @@ pub(super) struct Tables {
     pub creatures: Vec<usize>,
     /// Every name, file name, path and alias, in lower case.
     pub names: BTreeMap<String, Vec<usize>>,
-    pub sections: HashMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
+    pub world_set: RoaringBitmap,
+    /// What a search finds, by section.
+    pub sections: HashMap<presentation::Section, RoaringBitmap>,
 }
 
 impl Tables {
@@ -26,17 +29,20 @@ impl Tables {
         let mut t = Self::default();
         for (at, item) in items.iter().enumerate() {
             let entry = &item.entry;
-            if item.searched() {
-                let section = item.section.label().to_lowercase();
-                t.sections.entry(section).or_default().push(at);
-            }
             match entry.kind.as_str() {
                 "spell" => t.spells.push(at),
                 "creature" => t.creatures.push(at),
                 _ => {}
             }
+            if item.searched() {
+                t.sections
+                    .entry(item.section)
+                    .or_default()
+                    .insert(at as u32);
+            }
             if item.in_world() {
                 t.world.push_back(at);
+                t.world_set.insert(at as u32);
             }
             let add = |files: &mut Vec<usize>| {
                 if !files
@@ -301,6 +307,7 @@ impl ContentIndex {
             duplicate_world,
             errors,
             generation,
+            last_full_read: generation,
             link_generation: generation,
             images: Arc::new(images),
             spelling,
@@ -332,27 +339,25 @@ impl ContentIndex {
         self.name_words = matching::LiteralIndex::new(items.len(), |at, add| {
             name_words(&items[at], add);
         });
-        self.words = matching::SearchIndex::new(items.len(), |at, add| {
-            search_words(&items[at], add);
+        self.facets = items.iter().map(|item| facets_of(item)).collect();
+        let facets = &self.facets;
+        let known = facets.iter().enumerate();
+        self.shelf = Shelf {
+            lines: matching::SearchIndex::new(items.len(), |at, add| {
+                shelf_words(&items[at], facets[at].as_ref(), add);
+            }),
+            facts: creature_filter::FactIndex::new(
+                known.filter_map(|(at, facets)| Some((at as u32, facets.as_ref()?))),
+            ),
+        };
+        self.texts = matching::SearchIndex::new(items.len(), |at, add| {
+            text_words(&items[at], add);
         });
         #[cfg(not(feature = "test-support"))]
         self.link_words();
-        let world = &self.tables.world;
-        self.world_words = matching::LiteralIndex::new(world.len(), |doc, add| {
-            world_words(&items[world[doc]], add)
-        });
-        self.world_facets = world
-            .iter()
-            .map(|&at| world::facets(&items[at].entry))
-            .collect();
-        self.world_facts = Arc::new(creature_filter::FactIndex::new(
-            self.world_facets
-                .iter()
-                .enumerate()
-                .map(|(doc, facets)| (doc as u32, facets)),
-        ));
         let mut counts = creature_filter::Counts::default();
-        for facets in &self.world_facets {
+        let world = self.tables.world.iter();
+        for facets in world.filter_map(|&at| self.facets[at].as_ref()) {
             counts.add(facets, true);
         }
         self.world_choices = Arc::new(counts.choices());
@@ -609,8 +614,9 @@ impl ContentIndex {
                 names.extend([item.lower.clone(), item.entry.id.to_string()]);
                 for name in names.iter().filter(|name| !name.is_empty()) {
                     pages.extend(self.link_words().holding_phrase(name));
-                    let docs = self.world_words.holding_phrase(name);
-                    pages.extend(docs.into_iter().map(|doc| self.tables.world[doc]));
+                    let named = self.shelf.lines.holding_phrase(name).into_iter();
+                    let named = named.chain(self.texts.holding_phrase(name));
+                    pages.extend(named.filter(|&at| self.items[at].in_world()));
                 }
             }
         }
@@ -754,27 +760,26 @@ impl ContentIndex {
             self.errors.retain(|error| !error.starts_with(&prefix));
             self.errors.extend(item.property_fault());
         }
-        self.words.replace(at, |add| search_words(&item, add));
         self.name_words.replace(at, |add| name_words(&item, add));
-        if item.in_world() {
-            let doc = self.tables.world.binary_search(&at);
-            let doc = doc.unwrap_or(self.world_facets.len());
-            self.world_words.replace(doc, |add| world_words(&item, add));
-            let facets = world::facets(&item.entry);
-            let old = self.world_facets.get(doc).cloned();
-            if old.as_ref() != Some(&facets) {
-                Arc::make_mut(&mut self.world_facts).apply(doc as u32, old.as_ref(), Some(&facets));
+        let facets = facets_of(&item);
+        let (lines, new) = (&mut self.shelf.lines, facets.as_ref());
+        lines.replace(at, |add| shelf_words(&item, new, add));
+        self.texts.replace(at, |add| text_words(&item, add));
+        if at == self.facets.len() {
+            self.facets.push_back(None);
+        }
+        let old = std::mem::replace(&mut self.facets[at], facets);
+        let new = self.facets[at].as_ref();
+        if old.as_ref() != new {
+            self.shelf.facts.apply(at as u32, old.as_ref(), new);
+            if item.in_world() {
                 let counts = Arc::make_mut(&mut self.world_counts);
-                if let Some(old) = &old {
-                    counts.add(old, false);
+                for (facets, add) in [(old.as_ref(), false), (new, true)] {
+                    facets
+                        .into_iter()
+                        .for_each(|facets| counts.add(facets, add));
                 }
-                counts.add(&facets, true);
                 self.world_choices = Arc::new(counts.choices());
-                if doc == self.world_facets.len() {
-                    self.world_facets.push_back(facets);
-                } else {
-                    self.world_facets[doc] = facets;
-                }
             }
         }
         if let Some(entry) = item.indexed_body() {

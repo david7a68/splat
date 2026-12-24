@@ -49,15 +49,29 @@ pub struct UiState {
     /// The session choice of each campaign.
     #[serde(deserialize_with = "entries")]
     pub session_places: BTreeMap<Uuid, SessionPlace>,
+    /// Where the DM was in each campaign.
+    #[serde(deserialize_with = "entries")]
+    pub last_places: BTreeMap<Uuid, crate::places::Item>,
     pub column_widths: BTreeMap<String, f32>,
     #[serde(deserialize_with = "or_default")]
     pub touchpad_speed: crate::touchpad::TouchpadSpeed,
+    #[serde(deserialize_with = "or_default")]
+    pub text_size: crate::text_size::TextSize,
     pub party_bar: Option<bool>,
     pub party_sync_off: BTreeSet<Uuid>,
     pub party_member: BTreeMap<Uuid, String>,
+    /// The HP that the DM set on the Party page.
+    #[serde(deserialize_with = "or_default")]
+    pub party_hp: splat_party::party::OwnValues,
     #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
+    /// The open World note of each campaign, and the list around it.
+    #[serde(deserialize_with = "entries")]
+    pub world_places: BTreeMap<Uuid, crate::world::page::Left>,
     pub dm_screen: crate::screen::Kept,
+    /// The entries that Lookup showed last in each campaign.
+    #[serde(deserialize_with = "entries")]
+    pub lookup_recent: crate::lookup::KeptRecent,
     #[serde(deserialize_with = "or_default")]
     pub window: Option<WindowPlace>,
 }
@@ -209,6 +223,7 @@ mod tests {
             }),
             column_widths: BTreeMap::from([("navigation".to_owned(), 240.0)]),
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
+            text_size: crate::text_size::TextSize::Largest,
             party_bar: Some(false),
             party_sync_off: [Uuid::new_v4()].into(),
             party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),
@@ -217,6 +232,12 @@ mod tests {
                 row_height: Some(96),
                 shown: [(Uuid::from_u128(7), "notes".to_owned())].into(),
                 ..Default::default()
+            },
+            lookup_recent: {
+                use crate::lookup::Kept::{Entry, Event, Session};
+                let entry = Entry(session, "NPCs/Rook Ambry.md".to_owned());
+                let recent = vec![entry, Session(session), Event("e1".to_owned())];
+                [(campaign, recent)].into()
             },
             window: Some(WindowPlace {
                 x: 40.0,

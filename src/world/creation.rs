@@ -45,7 +45,7 @@ impl Creation {
         }
         if let Some(place) = *place {
             if place_loops(index, (note, key), new, place) {
-                return Err("This would create a place loop. Choose another place.".into());
+                return Err(PLACE_LOOP.into());
             }
             SuggestedPlace::picked(index, place).ok_or(PLACE_CHANGED)?;
         }
@@ -78,6 +78,8 @@ impl Creation {
         }
     }
 }
+
+pub(super) const PLACE_LOOP: &str = "This would create a place loop. Choose another place.";
 
 /// The links that a value holds: those of its list, or its one link.
 pub(super) fn held<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
@@ -180,7 +182,16 @@ impl PlannedNote {
         campaign: &Campaign,
     ) -> Result<MadeNote, String> {
         let place = self.place.map(|place| ("in", place));
-        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
+        let id = crate::hermetic::new_uuid();
+        let made = create_at(
+            campaign,
+            id,
+            self.relative,
+            place,
+            &self.name,
+            &self.kind,
+            "",
+        )?;
         texts.file_written(&campaign.path.join(&made.relative));
         Ok(made)
     }

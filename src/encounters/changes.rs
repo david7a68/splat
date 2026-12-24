@@ -166,7 +166,12 @@ impl Row {
             let alone = stat.alone(Some(change));
             match alone.resolve(&base) {
                 Err(error) => problems.push(error),
-                Ok(now) if stat.key == "max_hp" => max = now.max_hp,
+                Ok(now) if stat.key == "max_hp" => {
+                    max = now.max_hp;
+                    if let Some(value) = max.filter(|_| max == base.max_hp) {
+                        words.push(format!("Maximum HP fixed at {value}"));
+                    }
+                }
                 Ok(_) if stat.set.is_none() => words.extend(alone.table_bonuses(&base)),
                 Ok(_) => {
                     for row in alone.rows(&base) {
@@ -358,11 +363,11 @@ impl Snapshot {
         }
         let none = Mapping::new();
         let initial = self.starting(row, sync).unwrap_or(&none);
-        let sheet = live
-            .zip(creature)
-            .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
-        if let Some(sheet) = sheet {
-            let line = crate::party::sheet_line(sheet);
+        let line = live.zip(creature).and_then(|(party, creature)| {
+            let sheet = party.sheet(creature.character.as_deref()?)?;
+            Some(party.sheet_line(sheet))
+        });
+        if let Some(line) = line {
             facts.extend(line.split(" · ").map(fact));
         } else if let Some((entry, creature)) = entry.zip(creature) {
             let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());
