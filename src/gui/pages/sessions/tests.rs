@@ -2809,12 +2809,13 @@ fn a_recorder_that_stops_says_why() {
             shell.click("Not now");
             shell.expect_no_target("Record this session", "the form has the header again");
         }
-        for end in ["Not now", "escape", "enter"] {
+        // The keyboard starts on Not now, so Enter is one of the ways out.
+        for end in ["Not now", "escape", "enter", "Start recording"] {
             shell.click(&retry);
             assert!(!is_recording(&mut shell), "it asks each time");
             match end {
-                "Not now" => shell.click(end),
-                _ => shell.press(end),
+                "escape" | "enter" => shell.press(end),
+                _ => shell.click(end),
             }
         }
         assert!(is_recording(&mut shell), "each question starts at its act");
