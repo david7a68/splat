@@ -183,7 +183,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     let left = shell.read_app(|app| app.encounters.saved_names());
     assert_eq!(left, encounters, "Delete takes no other row");
 
-    let mut other = splat_campaign::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
+    let mut other = splat_combat::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
     other.source = uuid::Uuid::from_u128(17);
     other.id = uuid::Uuid::from_u128(18);
     std::fs::write(&copy, serde_json::to_vec(&other).unwrap()).unwrap();
@@ -564,7 +564,17 @@ fn encounter_list() {
     launch.click_starting("Ready to run ");
     launch.type_in("Search encounters, groups and fights by name", "Shrine");
     launch.press("ctrl-enter");
-    assert!(launch.read_app(|app| app.encounters.run().is_some()),);
+    let started = launch.read_run(|run| run.id());
+    // The fight that closes is the row that Enter resumes, not the row from before.
+    launch.click("Roll NPC initiative");
+    launch.show_page(Page::Encounters);
+    launch.replace_in("Search encounters, groups and fights by name", "");
+    launch.click("Select Bridge Ambush");
+    launch.show_page(Page::Run);
+    launch.click("Close fight");
+    assert!(!launch.read_app(|app| app.encounters.has_run()));
+    launch.press("enter");
+    assert_eq!(launch.read_run(|run| run.id()), started);
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.click_starting("Groups");
@@ -772,7 +782,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(runs(&mut shell), saved - 1);
     assert_eq!(active(&mut shell).as_deref(), Some("Ambush at the Ropes"));
     shell.expect_words("Deleted the saved fight of “Bridge Ambush”.");
-    shell.click("Undo delete run “Bridge Ambush”");
+    shell.click("Undo delete fight “Bridge Ambush”");
     assert_eq!(runs(&mut shell), saved);
     assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
 
@@ -1011,7 +1021,7 @@ fn history_opens_a_run_in_place() {
         app.encounters.list_act(ListAction::Delete(target), &active);
     });
     assert!(!path.exists());
-    shell.click(&format!("Undo delete run “{name}”"));
+    shell.click(&format!("Undo delete fight “{name}”"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let unread_run = |shell: &mut Shell| {
         let folder = shell.read_app(|app| {
@@ -2567,7 +2577,7 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
     let campaign = shell.campaign();
     shell.update_app(|app| {
         let page = &mut app.encounters;
-        page.carry = Some(splat_campaign::encounter_run::Carry {
+        page.carry = Some(splat_combat::encounter_run::Carry {
             rest_order: 0,
             full: false,
             from: "the bridge".into(),

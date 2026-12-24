@@ -4,7 +4,7 @@ use crate::matching::{FindOptions, Needle};
 use crate::world::{aliases, edit, lines::Line, lines::SourceLine};
 use gpui::Context;
 use pulldown_cmark::{Event, Tag, TagEnd};
-use splat_content_ui::note_editor::{NoteModel, parse};
+use splat_note_editor::{NoteModel, parse};
 use std::ops::Range;
 use uuid::Uuid;
 

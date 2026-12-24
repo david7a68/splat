@@ -650,6 +650,7 @@ pub struct Keys<V> {
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
     keeps_enter: Option<Keeps<V>>,
+    comparison: Option<fn(&mut V) -> Option<FocusHandle>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -670,6 +671,7 @@ impl<V> Clone for Keys<V> {
             },
             tree: self.tree.clone(),
             keeps_enter: self.keeps_enter.clone(),
+            comparison: self.comparison,
         }
     }
 }
@@ -703,6 +705,7 @@ impl<V: 'static> Keys<V> {
             follow: Follow::Press,
             tree: None,
             keeps_enter: None,
+            comparison: None,
         }
     }
 
@@ -764,6 +767,13 @@ impl<V: 'static> Keys<V> {
         if beside {
             self.follow = Follow::Pause(may_leave);
         }
+        self
+    }
+
+    /// A draft can keep the normal reader. On Enter from the list, use the
+    /// comparison opened by this press instead. Search and Space keep focus.
+    pub fn comparison(mut self, focus: fn(&mut V) -> Option<FocusHandle>) -> Self {
+        self.comparison = Some(focus);
         self
     }
 
@@ -1143,7 +1153,11 @@ impl<V: 'static> Keys<V> {
                         && matches!(self.follow, Follow::Pause(_))
                         && keystroke.key == "enter"
                     {
-                        super::pane_step::enter_reader(window, cx);
+                        if let Some(target) = self.comparison.and_then(|focus| focus(view)) {
+                            window.focus(&target, cx);
+                        } else {
+                            super::pane_step::enter_reader(window, cx);
+                        }
                     }
                 }
             }

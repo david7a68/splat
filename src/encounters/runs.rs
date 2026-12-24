@@ -12,6 +12,7 @@ use splat_session_records::saved_runs::SavedParty;
 pub const START_FIGHT: &str = "Start fight";
 pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
+pub const DELETE_FIGHT: &str = "Delete the saved fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
 
@@ -103,6 +104,9 @@ impl Encounters {
             return;
         };
         let fault = run.remove_untouched_setup(pending_forms);
+        // A fight that can go on is the row that Enter resumes.
+        let row = run.live_info().filter(|_| !run.ended());
+        self.reveal = row.map(|row| Reveal::Row(list::run_row_id(&row.target())));
         drop(run);
         self.read_run_list(active, true);
         if let Some(error) = fault {
@@ -186,7 +190,7 @@ impl Encounters {
 
     /// Resume a saved fight, or show an ended one in History.
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
-        let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
+        let opened = splat_combat::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
                 self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());

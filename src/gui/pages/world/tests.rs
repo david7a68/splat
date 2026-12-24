@@ -5737,22 +5737,19 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
 
     // The link to one of two notes, while its paragraph shows its source.
     let campaign = shell.campaign().id;
-    let at = shell.update(move |root, window, cx| {
+    shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, long, window, cx);
         let at = note.read(cx).words.find("Twin#Vault").unwrap() + 2;
         note.jump_to(at, window, cx);
         note.focus(window, cx);
-        at
     });
     shell.settle();
-    let press = shell.update(move |root, window, cx| {
+    let caret = shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, long, window, cx);
-        note.drawn_point(at, cx)
+        note.drawn_caret(cx)
     });
-    shell.click_at_with(
-        press.expect("the source of the link") + gpui::point(px(1.), px(0.)),
-        ctrl,
-    );
+    let caret = caret.expect("the text cursor in the source of the link");
+    shell.click_at_with(caret.center() + gpui::point(px(1.), px(0.)), ctrl);
     shell.expect_world_note(long, "the choices of the source are beside");
     assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
     shell.click(Query::link("Campaign · Old/Twin.md"));

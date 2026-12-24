@@ -2990,7 +2990,7 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
         (run.path.exists(), desk.page.saved_runs().unfinished_count()),
         (false, 0)
     );
-    let undo = format!("Undo delete run “{}”", run.encounter);
+    let undo = format!("Undo delete fight “{}”", run.encounter);
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
     assert_eq!(desk.page.saved_runs().unfinished_count(), 1);
@@ -3093,7 +3093,7 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     let active = desk.active.clone();
     let source = path.parent().unwrap().to_owned();
     let bytes = fs::read(&path).unwrap();
-    let mut run = splat_campaign::encounter_run::read_saved(&path, active.id).unwrap();
+    let mut run = splat_combat::encounter_run::read_saved(&path, active.id).unwrap();
     run.campaign = Uuid::new_v4();
     let foreign = serde_json::to_vec(&run).unwrap();
     fs::write(source.join("other.json"), &foreign).unwrap();
@@ -3111,7 +3111,7 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     fs::write(&twin, &bytes).unwrap();
     desk.page.note_act(NoteAct::MoveRuns);
     assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
-    assert!(words(&mut desk).contains("Resolve duplicate run IDs"));
+    assert!(words(&mut desk).contains("Resolve duplicate fight IDs"));
     desk.page.read_runs_again(&active);
     assert!(desk.runs()[0].contains("Two files have this fight:"));
     fs::remove_file(&twin).unwrap();

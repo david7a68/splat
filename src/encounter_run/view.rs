@@ -301,7 +301,7 @@ impl Run {
         });
         let tied: Vec<_> = tied.collect();
         let tied: Vec<_> = tied.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&tied);
+        let words = splat_combat::encounter_run::some_names(&tied);
         (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 

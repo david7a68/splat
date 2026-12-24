@@ -690,6 +690,10 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         },
     )
     .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
+    .comparison(|root| {
+        root.app.library.peek_id()?;
+        super::super::lookup::shown_focus(root)
+    })
     .start_at(
         ids.0
             .as_ref()
@@ -743,7 +747,7 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
 }
 
 fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
-    use splat_content_ui::note_editor::LinkContext::Prose;
+    use splat_note_editor::LinkContext::Prose;
     let index = super::link_index(root)?;
     let at = index.at_entry_file(file).ok()?;
     let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;

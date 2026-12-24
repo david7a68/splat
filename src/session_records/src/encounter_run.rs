@@ -1,13 +1,13 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
 use crate::design::Tone;
 use crate::saved_runs::{Observation, SavedRuns};
-use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
 use splat_campaign::file_batch::{self, Print, Refusal};
+use splat_combat::encounter_run::{read_saved, read_saved_bytes};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";
@@ -267,6 +267,11 @@ impl DeletedRun {
             ),
         };
         format!("Deleted the saved fight of “{}”.{unsent}", self.encounter)
+    }
+
+    /// The name of the Undo, the same on each page that deletes a fight.
+    pub fn undo(&self) -> String {
+        format!("Undo delete fight “{}”", self.encounter)
     }
 
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {

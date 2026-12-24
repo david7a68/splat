@@ -683,7 +683,7 @@ impl Draw<'_> {
             .on_click(go(cx, to))
     }
 
-    /// `Start another fight` and `Delete the saved run`.
+    /// `Start another fight` and `Delete the saved fight`.
     fn saved_items(
         &self,
         saved: &SavedRunInfo,
@@ -698,7 +698,7 @@ impl Draw<'_> {
         });
         let delete = saved.id.map(|_| {
             let run = saved.target();
-            kit::MenuItem::new("Delete the saved run")
+            kit::MenuItem::new(crate::encounters::DELETE_FIGHT)
                 .blocked(self.plan.blocked.map(str::to_owned))
                 .removal()
                 .on_click(on(cx, move |sessions, book, plan| {

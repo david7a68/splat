@@ -1686,8 +1686,9 @@ end or a capital letter makes no new words. Down starts from the open entry. The
 after a pause. A row that opens on Enter only (below) waits for Enter. Enter from the list goes into the
 reader. From Search it opens the entry and keeps the keyboard in Search. A form stays open through a pause. An
 unsaved edit keeps its reader through a pause, and the best match is then the active row
-(`Library::leading_row`). A press opens the other entry. Space and Enter from Search keep the keyboard in
-place. An entry that the DM opened stays while the DM changes the section or the filters
+(`Library::leading_row`). A press opens the other entry. While the file of the draft changed, it opens a
+comparison in Lookup, and Enter from the list gives that comparison the keyboard. Space and Enter from Search
+keep the keyboard in place. An entry that the DM opened stays while the DM changes the section or the filters
 and the list holds it. A change outside Splat never moves the reader to a better match. The heading is
 `Results` with a search, `Matches` with filters alone. When only close names match, say so
 (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter. A search starts
@@ -2216,7 +2217,7 @@ to update path links after a move by hand. The help of each folder starts with w
 **Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
 `If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
 with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
-warning below it offers the two choices: `Move files and save` or `Move runs and save`, and
+warning below it offers the two choices: `Move files and save` or `Move fights and save`, and
 `Save without moving`. So a second press where Save was never moves files. A move of runs copies only verified
 runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says
 before the press that it has no Undo.
@@ -3027,8 +3028,8 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
 a due save and a number. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
-note comes after the conditions and their count, with its icon and its first words where they have room, else its
-icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
+note comes after the conditions and their count, with its icon and as many of its first words as have room, else
+its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
 in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
 first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
@@ -3409,7 +3410,8 @@ the list marks the other file `Changed on disk`. Never make a run folder again t
 would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes`, and `Save as a new file` for
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
-with the reason. A close returns to the page that opened the fight.
+with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
+go on is the selected row, so Enter resumes it.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
@@ -3670,7 +3672,7 @@ A key that adds, moves or takes away marks acts only when the note then shows th
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
 that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
 at a quote changes all blocks in that quote.
-`splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
+`splat_note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag
@@ -3831,7 +3833,7 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 `On the Timeline` and `In the plan`.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
-  planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
+  planned fight. A saved fight offers **Resume fight**; **Start another fight** and **Delete the saved fight** are
   in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
   encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has

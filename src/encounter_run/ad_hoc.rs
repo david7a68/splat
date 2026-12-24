@@ -10,7 +10,7 @@ use splat::content::{
     encounter_group::MAX_COUNT,
     overrides::{Base, Change, MAX_NAME, Overrides},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 const DEFAULT_SIDE: &str = "enemies";
@@ -66,15 +66,19 @@ pub struct AdHoc {
 pub struct RunCreatures {
     rows: Revised<Vec<Arc<RunCreature>>>,
     names: LiteralIndex,
+    places: HashMap<uuid::Uuid, usize>,
 }
 
 impl RunCreatures {
     pub(crate) fn new(mut rows: Vec<Arc<RunCreature>>) -> Self {
         rows.sort_by(|a, b| a.lower.cmp(&b.lower));
         let names = LiteralIndex::new(rows.len(), |at, add| add(&rows[at].lower));
+        let places = rows.iter().enumerate();
+        let places = places.map(|(at, row)| (row.entry.id, at)).collect();
         Self {
             rows: Revised::new(rows),
             names,
+            places,
         }
     }
 
@@ -82,14 +86,15 @@ impl RunCreatures {
         &self.rows
     }
 
-    /// Places in the rows: the exact name first, then names that start with the words.
-    pub fn find(&self, words: &str) -> Vec<usize> {
-        if words.is_empty() {
-            return (0..self.rows.len()).collect();
-        }
+    pub fn get(&self, id: uuid::Uuid) -> Option<&Arc<RunCreature>> {
+        self.rows.get(*self.places.get(&id)?)
+    }
+
+    /// The exact name first, then names that start with the words.
+    pub fn find(&self, words: &str) -> impl Iterator<Item = &Arc<RunCreature>> {
         let mut found = self.names.holding_phrase(words);
         found.sort_by_key(|&at| creature_tier(&self.rows[at].lower, words).unwrap_or(u8::MAX));
-        found
+        found.into_iter().map(|at| &self.rows[at])
     }
 }
 
@@ -284,8 +289,8 @@ impl Run {
         self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Hp));
     }
 
-    pub fn pick_creature(&mut self, at: usize) {
-        self.ad_hoc.picked = self.creatures.rows().get(at).cloned();
+    pub fn pick_creature(&mut self, id: uuid::Uuid) {
+        self.ad_hoc.picked = self.creatures.get(id).cloned();
         self.ad_hoc.query.clear();
         self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Hp));
     }
