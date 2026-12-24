@@ -108,7 +108,8 @@ impl ContentIndex {
 
     /// The page of a rule in the chapters of a book. The glossary's rules have none.
     fn page(&self, at: usize) -> Option<u32> {
-        let origin = self.items[at].entry.fields.get("splat_origin")?.as_str()?;
+        let origin = self.items[at].entry.fields.get("splat_origin")?;
+        let origin = origin.get("key")?.as_str()?;
         origin.split_once("/pages/")?.1.parse().ok()
     }
 
