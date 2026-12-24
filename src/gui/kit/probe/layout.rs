@@ -88,7 +88,8 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
     WORDS.with_borrow_mut(|words| {
         let seen = layout.bounds().intersects(&window.content_mask().bounds);
         if let Some(words) = words.as_mut().filter(|_| seen) {
-            words.push((layout.text(), layout.bounds()));
+            let read = super::as_read(layout.text().into());
+            words.push((read.into(), layout.bounds()));
         }
     });
     REVIEW.with_borrow_mut(|review| {
@@ -115,7 +116,10 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
         if bounds.intersects(&room) && left.max(right) > 1. {
             issues.push(Finding {
                 kind: "label",
-                name: layout.text().chars().take(80).collect(),
+                name: super::as_read(layout.text().into())
+                    .chars()
+                    .take(80)
+                    .collect(),
                 bounds: rect(bounds),
                 room: rect(room),
             });

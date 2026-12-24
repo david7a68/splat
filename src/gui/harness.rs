@@ -1069,7 +1069,11 @@ impl Shell {
             let sizes = sizes
                 .iter()
                 .filter(|size| size.line_px() <= last.size.height);
-            let widths = sizes.map(|size| kit::measure::width(window, *size, label));
+            // The words come without the hair spaces that a label in capitals has on the screen.
+            let widths = sizes.map(|size| match size {
+                Type::Label => kit::measure::width(window, *size, &kit::text::tracked(label)),
+                _ => kit::measure::width(window, *size, label),
+            });
             widths.collect::<Vec<_>>()
         });
         // A title is as high as two small lines. Its words fit in one.
@@ -1903,10 +1907,10 @@ pub(crate) fn drew_frame() {
     FRAMES.set(FRAMES.get() + 1);
 }
 
-/// The words as the DM types them: no icon, no hair space, and a plain space.
+/// The words as the DM types them: no icon, and a plain space.
 fn typed(shown: &str) -> String {
-    let drawn = |letter: &char| matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
-    let words: String = shown.chars().filter(|letter| !drawn(letter)).collect();
+    let icon = |letter: &char| ('\u{e000}'..='\u{f8ff}').contains(letter);
+    let words: String = shown.chars().filter(|letter| !icon(letter)).collect();
     words.replace('\u{a0}', " ").trim().to_owned()
 }
 
