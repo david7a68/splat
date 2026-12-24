@@ -638,15 +638,11 @@ pub fn rename_links_with(
 /// The words with each `[[link]]` to `old` at the file `target`. A link with no label keeps the
 /// words that the DM reads.
 pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
-    let to_old = |name: &str| same_name(name, old).then(|| target.to_owned());
+    let to_old = |name: &str, _: Option<&str>, _: &Range<usize>| {
+        same_name(name, old).then(|| (target.to_owned(), None))
+    };
     let marks = Marks::of(words);
-    let mut edits = link_edits(
-        words,
-        &marks.without_links(),
-        Shows::Same,
-        &|_| false,
-        to_old,
-    );
+    let mut edits = link_edits(words, &marks.without_links(), false, &|_| false, to_old);
     for (at, new) in &mut edits {
         // The heading, and the label of a link that has one.
         let rest = words[at.end..].split("]]").next().unwrap_or_default();

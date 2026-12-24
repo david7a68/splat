@@ -1170,7 +1170,7 @@ fn fight_layouts() {
         let short = shell.size().height <= px(800.0);
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
-            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTE));
+            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTES));
         for name in ["Cinder Wolf 9", HERO] {
             let note = format!("Read the note on {name}");
             shell.scroll_into_view(name);
@@ -1179,7 +1179,7 @@ fn fight_layouts() {
             }
             let target = shell.expect_unclipped(&*note);
             let shown = shell.texts().into_iter().find(|(words, at)| {
-                words.starts_with(icons::NOTE) && target.contains(&at.center())
+                words.starts_with(icons::NOTES) && target.contains(&at.center())
             });
             let (_, at) = shown.expect("the icon of the note");
             assert!(

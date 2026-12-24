@@ -195,6 +195,7 @@ impl Places {
                 campaign,
                 item,
                 card,
+                lookup: false,
             };
             if place.title(app).is_some() {
                 app.open_place(&place);

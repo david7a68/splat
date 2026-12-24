@@ -346,7 +346,7 @@ fn encounter_list() {
             .is_some_and(|link| link.contains("Shrine of Cinders"))
     );
     shell.press("f2");
-    shell.expect_focus("Encounter name");
+    shell.expect_focus("New name");
     shell.press("escape");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));

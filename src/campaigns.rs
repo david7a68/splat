@@ -622,7 +622,9 @@ impl Campaigns {
         let campaign = campaign.ok_or("This campaign is not in Splat now.")?;
         if campaign.name != from {
             let now = &campaign.name;
-            return Err(format!("Another program gave this campaign the name “{now}”."));
+            return Err(format!(
+                "Another program gave this campaign the name “{now}”."
+            ));
         }
         campaign.name = to.into();
         self.persist(data)

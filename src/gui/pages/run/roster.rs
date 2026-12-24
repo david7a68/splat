@@ -579,7 +579,7 @@ impl States {
             let part = Part {
                 gives: true,
                 short: Some(String::new()),
-                ..part(words, c.text).icon(icons::NOTE)
+                ..part(words, c.text).icon(icons::NOTES)
             };
             part.act(format!("Read the note on {who}"), |run, index| {
                 run.inspect_record(index, RowFocus::Note);
