@@ -1,7 +1,7 @@
 //! The open entry: its tools, its file, the reader or the editor, and what needs the DM's choice.
 use super::{
     acts::{self, Act, Offer},
-    forms, results,
+    fields, forms, results,
 };
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
@@ -12,7 +12,7 @@ use crate::gui::pages::{
 };
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{self, DiskChange, FileId, Focus, Library, Note, view::NoLinks};
+use crate::library::{self, DiskChange, FileId, Focus, Library, Mode, Note, view::NoLinks};
 use crate::lookup::{ContentIndex, NoteFile, card::Destination};
 use crate::markdown_view::LinkTarget;
 use gpui::{
@@ -153,14 +153,19 @@ fn tool(
     }
 }
 
-fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'static str; 2]) {
-    let labels = ["Read", "Markdown"];
-    let mode = kit::Segmented::new("library-mode", labels, usize::from(library.source)).on_select(
-        kit::on_edit(cx, |root, at: &usize| {
-            root.app.library.set_source(*at == 1);
-        }),
-    );
-    (mode, labels)
+fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> kit::Segmented {
+    let (modes, shown) = (library.modes(), library.mode());
+    let at = modes.iter().position(|(mode, _)| *mode == shown);
+    let labels = modes.iter().map(|(_, label)| *label);
+    kit::Segmented::new("library-mode", labels, at.unwrap_or(0)).on_select(kit::on_edit(
+        cx,
+        |root, at: &usize| {
+            let library = &mut root.app.library;
+            if let Some((mode, _)) = library.modes().get(*at) {
+                library.show_as(*mode);
+            }
+        },
+    ))
 }
 
 /// The tools on one line: what does not fit goes into the menu at its end.
@@ -178,7 +183,7 @@ fn toolbar(
         let target = acts::target(note);
         for offer in acts::offers(root, at) {
             let act = offer.act;
-            // `Read` and `Markdown` stand before the tools.
+            // The ways to show the entry stand before the tools.
             if act == Act::Edit {
                 continue;
             }
@@ -189,8 +194,7 @@ fn toolbar(
             }
         }
     }
-    let (mode, labels) = modes(&root.app.library, cx);
-    let source = root.app.library.source;
+    let mode = modes(&root.app.library, cx);
     let reserved = if unread { px(0.) } else { mode.width(window) };
     // On the first draw Enter needs the same Tab stop as the measured toolbar.
     let width = window.use_keyed_state("library-toolbar-width", cx, move |_, _| initial_width);
@@ -215,9 +219,10 @@ fn toolbar(
         // A file that Splat cannot read has no words to show or edit.
     } else if room < px(0.) {
         mode.in_menu(window, cx);
-        for (at, label) in labels.into_iter().enumerate() {
-            let press = kit::clicked(cx, move |root| root.app.library.set_source(at == 1));
-            let item = kit::MenuItem::new(label).checked(source == (at == 1));
+        let shown = root.app.library.mode();
+        for (mode, label) in root.app.library.modes() {
+            let press = kit::clicked(cx, |root| root.app.library.show_as(*mode));
+            let item = kit::MenuItem::new(*label).checked(shown == *mode);
             items.push(item.on_click(press));
         }
     } else {
@@ -373,6 +378,15 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
         let id = format!("library-line-{line}");
         warn(words, quiet_choice(id, label, None, go, cx));
     }
+    for (label, words) in library.words_outside() {
+        let words = format!("A table cannot hold the words in “{label}”: {words}");
+        let id = format!("library-drop-{label}");
+        let drop = move |root: &mut SplatRoot| root.app.library.drop_words(&label);
+        warn(
+            words,
+            quiet_choice(id, "Discard these words", None, drop, cx),
+        );
+    }
     for (at, line) in library.corrections().into_iter().enumerate() {
         let (words, label) = (line.0.clone(), format!("Use {}", line.1));
         let correct = move |root: &mut SplatRoot| root.app.library.correct(&line);
@@ -455,7 +469,7 @@ fn head(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let tools = if root.pages.library.find.is_open() {
-        modes(&root.app.library, cx).0.in_menu(window, cx);
+        modes(&root.app.library, cx).in_menu(window, cx);
         kit::FindBar::new("library-find", &root.pages.library.find)
             .in_header()
             .placeholder("Find in entry")
@@ -489,7 +503,11 @@ fn head(
     let gaps = gaps.filter(|parsed| !parsed.gaps.is_empty()).map(|parsed| {
         let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
         let add = (!library.source).then(|| {
-            kit::Link::new("library-add-gap", "Add in Markdown")
+            let label = match library.opens_form() {
+                true => "Add",
+                false => "Add in Markdown",
+            };
+            kit::Link::new("library-add-gap", label)
                 .small()
                 .on_click(kit::clicked(cx, |root| root.app.library.edit_gap()))
         });
@@ -528,6 +546,9 @@ fn entry(
     let comparing = library.disk.as_ref().map(|disk| disk.text().is_some());
     let (body, span) = if comparing.is_some() {
         (disk_body(library, &file, cx), LibraryWidth::Full)
+    } else if library.mode() == Mode::Form {
+        let body = fields::form(root, &file, index, px(width), window, cx);
+        (body, LibraryWidth::Full)
     } else if source {
         let body = editor(root, &file, index, window, cx);
         match editable {
@@ -579,6 +600,28 @@ fn entry(
         .into_any_element()
 }
 
+/// The editor of the open entry with its history, and whether it was there before.
+pub(super) fn editor_handle(
+    root: &mut SplatRoot,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (kit::EditorHandle, bool) {
+    let state = &mut root.pages.library;
+    // A new entry can take the path of one that is gone. It gets its own history.
+    let note = root.app.library.open_note();
+    let id = note.and_then(|note| Some(note.entry.as_ref()?.id));
+    let kept = state.editor.take().filter(|((kept, of), _)| {
+        let other = of.zip(id).is_some_and(|(of, id)| of != id);
+        *kept == key && !other
+    });
+    let returning = kept.is_some();
+    let ((_, of), handle) =
+        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new("", window, cx)));
+    state.editor = Some(((key.to_owned(), id.or(of)), handle.clone()));
+    (handle, returning)
+}
+
 fn editor(
     root: &mut SplatRoot,
     file: &FileId,
@@ -587,19 +630,8 @@ fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let key = format!("{:?}-{}", file.0, file.1);
-    let state = &mut root.pages.library;
+    let (handle, returning) = editor_handle(root, &key, window, cx);
     let library = &mut root.app.library;
-    // A new entry can take the path of one that is gone. It gets its own history.
-    let note = library.open_note().and_then(|note| note.entry.as_ref());
-    let id = note.map(|entry| entry.id);
-    let kept = state.editor.take().filter(|((kept, of), _)| {
-        let other = of.zip(id).is_some_and(|(of, id)| of != id);
-        *kept == key && !other
-    });
-    let returning = kept.is_some();
-    let ((_, of), handle) =
-        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new("", window, cx)));
-    state.editor = Some(((key.clone(), id.or(of)), handle.clone()));
     let draft = library.draft.shared();
     if let Some(focus) = library.focus.take() {
         handle.show_words(draft.clone(), window, cx);
@@ -786,7 +818,7 @@ fn destinations(
     }
 }
 
-fn follow_note(
+pub(super) fn follow_note(
     index: Index,
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {

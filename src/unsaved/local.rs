@@ -225,7 +225,7 @@ impl SplatRoot {
             false => "Add the package again in Library to resume this draft.",
         };
         let label = source.label(&self.app.campaigns);
-        let (id, words) = (source.key(), saved.words.clone());
+        let (id, words) = (source.key(), saved.all_words());
         self.review_draft(id, label, reason, words, move |root| {
             let drafts = &mut root.app.recovery.active_or_global_mut()?.drafts;
             if source.registered(&root.app.campaigns) != available

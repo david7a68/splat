@@ -2,6 +2,7 @@
 //! dialog.
 mod acts;
 mod copy;
+mod fields;
 mod forms;
 mod header;
 mod list;

@@ -2,6 +2,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use splat_content::recovery::{Claim, Drafts, Kind};
+use std::collections::BTreeMap;
 
 /// The state that the last checkpoint wrote.
 #[derive(PartialEq)]
@@ -9,6 +10,7 @@ pub(super) struct Stamp {
     file: FileId,
     baseline: SharedText,
     draft: Revision,
+    refused: BTreeMap<String, String>,
 }
 
 /// A draft over the file that it started from.
@@ -18,7 +20,19 @@ pub struct Source {
     unique_id: Option<Uuid>,
     baseline: String,
     manifest_gone: bool,
-    pub words: String,
+    pub(super) words: String,
+    /// The words of each field of the form that its table cannot hold.
+    #[serde(default)]
+    refused: BTreeMap<String, String>,
+}
+
+impl Source {
+    /// All words of the draft, for the DM to read.
+    pub fn all_words(&self) -> String {
+        let refused = self.refused.iter();
+        let refused = refused.map(|(label, words)| format!("\n\n{label}: {words}"));
+        self.words.clone() + &refused.collect::<String>()
+    }
 }
 
 /// A draft that waits for its package.
@@ -128,6 +142,7 @@ impl Library {
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
+            refused: self.fields.refused.clone(),
         })
     }
 
@@ -171,6 +186,7 @@ impl Library {
             file: note.file(),
             baseline: note.text.clone(),
             draft: self.draft.revision(),
+            refused: self.fields.refused.clone(),
         };
         if self.checkpoint.as_ref() == Some(&stamp)
             && let Some(claim) = claim
@@ -240,7 +256,13 @@ impl Library {
             Some(Note {
                 fault: Some(fault), ..
             }) => Some(DiskChange::Unreadable(fault)),
-            Some(note) if !note.manifest_gone && *note.text == *source.words => return Some(()),
+            Some(note)
+                if !note.manifest_gone
+                    && *note.text == *source.words
+                    && source.refused.is_empty() =>
+            {
+                return Some(());
+            }
             Some(note)
                 if note.manifest_gone == source.manifest_gone && *note.text == *source.baseline =>
             {
@@ -274,7 +296,8 @@ impl Library {
         self.open_entry(at);
         self.source = true;
         self.disk = disk;
-        self.draft.replace(source.words);
+        self.start_draft(source.words);
+        self.fields.refused = source.refused;
         Some(())
     }
 }
