@@ -158,7 +158,18 @@ fn row(
         .gap(S)
         .child(linked);
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(lock);
-    let mut menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
+    let popup = id("campaign-menu", campaign_id);
+    let mut menu = MenuButton::icon(popup.clone(), more);
+    if campaigns.editing() != Some(campaign_id) {
+        let edited = campaign.clone();
+        menu = menu.item(
+            MenuItem::new("Rename…").on_click(kit::clicked(cx, move |r| {
+                if list_lock(r).is_none() {
+                    r.app.campaigns.start_edit(&edited, true);
+                }
+            })),
+        );
+    }
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
@@ -183,10 +194,13 @@ fn row(
         .children(open)
         .children(edit)
         .child(menu);
-    kit::v_flex()
+    let row = kit::v_flex()
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
-        .child(status)
-        .into_any_element()
+        .child(status);
+    if lock.is_some() {
+        return row.into_any_element();
+    }
+    kit::menu::row_shortcuts(row, popup).into_any_element()
 }
 
 fn add_section(

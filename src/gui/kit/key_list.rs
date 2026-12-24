@@ -494,7 +494,18 @@ impl<V: 'static> RowCommand<V> {
         Self::new(None, words.into(), act)
     }
 
-    fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
+    /// The same name and key lead to the existing editor on each page.
+    pub fn rename(act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Self {
+        Self::keyed(Rename, "Rename…", act)
+    }
+
+    pub fn copy(id: SharedString, link: String, list: fn(&mut V) -> &mut KeyList) -> Self {
+        Self::keyed(CopyLink, "Copy link", move |view, window, cx| {
+            list(view).copy_link(id.clone(), link.clone(), window, cx);
+        })
+    }
+
+    pub(crate) fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
         let act = self.act;
         let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
             .blocked(self.blocked)

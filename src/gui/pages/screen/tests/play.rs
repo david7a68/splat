@@ -677,6 +677,23 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("ctrl-j");
     shell.type_text("Late.");
     shell.expect_session_words(&format!("{note}\n\nLate."), "the log takes the words");
+    shell.expect_index();
+    shell.press("left ctrl-k");
+    shell.type_text("goblin");
+    assert!(shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("lookup", "the first Escape closes the list");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.type_text(" again");
+    shell.expect_session_words(&format!("{note}\n\nLate again."), "back at the caret");
+    shell.press("ctrl-k ctrl-k enter escape");
+    shell.type_text(" now");
+    shell.expect_session_words(
+        &format!("{note}\n\nLate again now."),
+        "back from the reader",
+    );
+    shell.capture("screen-starter__lookup-return__960x640");
     assert!(!shell.notes_open(), "with no docked panel");
     assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
     click_in(&mut shell, "current-scene", "Add tab");

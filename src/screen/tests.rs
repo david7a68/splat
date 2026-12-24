@@ -80,7 +80,7 @@ fn each_tile_keeps_its_last_undo() {
     let all = [
         "Added “Grid 2”.",
         "Moved “Party” in Table, column 3, row 4.",
-        "Removed tile “Fight” in Table, column 5, row 1.",
+        "Removed “Fight”.",
     ];
     assert_eq!(desk.words(), all);
     assert_eq!(
@@ -126,7 +126,7 @@ fn each_tile_keeps_its_last_undo() {
     let mut desk = Desk::new(None);
     desk.screen.remove_tile(&desk.key("party")).unwrap();
     assert!(desk.disk().is_some());
-    desk.undo("Removed tile “Party” in Table, column 1, row 1.");
+    desk.undo("Removed “Party”.");
     assert_eq!(desk.disk(), None, "no file, as before the first act");
 }
 
