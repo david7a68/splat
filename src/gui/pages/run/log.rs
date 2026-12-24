@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ListAlignment, ListState, ParentElement, SharedString,
     Styled, div, px,
 };
-use splat_campaign::encounter_run::turn_in;
+use splat_combat::encounter_run::turn_in;
 use std::rc::Rc;
 use theme::{Type, colors};
 

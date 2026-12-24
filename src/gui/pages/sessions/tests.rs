@@ -283,7 +283,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn plain_evening_states() {
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
     use crate::gui::theme::Type;
-    let bodies = splat_campaign::encounter_run::body_reads;
+    let bodies = splat_combat::encounter_run::body_reads;
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
@@ -556,7 +556,7 @@ fn dropped_link(
     file: &crate::lookup::EntryFile,
 ) {
     use crate::lookup::card::Destination;
-    use splat_content_ui::note_editor::LinkContext;
+    use splat_note_editor::LinkContext;
     let note = shell.read(|root| {
         super::note::handle(root, super::NoteView::Panel)
             .filter(|_| root.app.sessions.notes_open)

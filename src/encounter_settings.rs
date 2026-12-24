@@ -16,7 +16,7 @@ use std::{
 use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
-pub use splat_campaign::encounter_run::{Grouping, Initiative};
+pub use splat_combat::encounter_run::{Grouping, Initiative};
 pub trait GroupingWords {
     fn label(self) -> &'static str;
     fn arrival_rule(self) -> &'static str;
@@ -587,7 +587,7 @@ pub(crate) fn move_runs(
     let result = (|| {
         for (source, print) in &review.0 {
             let Some(print) = print else {
-                if splat_campaign::encounter_run::read_saved(source, campaign.id).is_ok() {
+                if splat_combat::encounter_run::read_saved(source, campaign.id).is_ok() {
                     return Err(format!(
                         "{} is now a save of this campaign. Review the run folder again.",
                         source.display()
@@ -596,7 +596,7 @@ pub(crate) fn move_runs(
                 continue;
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-            let bytes = splat_campaign::encounter_run::read_saved_bytes(source)?;
+            let bytes = splat_combat::encounter_run::read_saved_bytes(source)?;
             if crate::file_batch::Print::of(&bytes) != *print {
                 return Err(format!(
                     "{} changed. Review the run folder again.",
