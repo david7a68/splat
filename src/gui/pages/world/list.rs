@@ -992,7 +992,8 @@ fn note_row(
         })
     };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
-        .only_words(true)
+        // The button of the row covers words that `…` can cut, and never the status at the end.
+        .only_words(words.status.is_empty())
         .selected(selected)
         .unsaved(root.app.world_note_unsaved(id))
         .drags(index.entry_file(at).map(|file| {
@@ -1003,11 +1004,16 @@ fn note_row(
     let status = Some(words.status).filter(|status| !status.is_empty());
     let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
     let room = room - theme::ICON_SLOT - theme::S;
+    // The DM can write any words as a status. The name keeps the larger part.
+    let most = room * 0.4;
     let room = room
         - status
             .as_deref()
-            .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
-    let status = status.map(|words| kit::secondary_text(words).flex_none());
+            .map_or(gpui::Pixels::ZERO, |words| wide(words).min(most) + theme::S);
+    let status = status.map(|words| {
+        let words = kit::secondary_text(words).truncate();
+        words.flex_none().max_w(most)
+    });
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);

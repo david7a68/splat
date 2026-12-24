@@ -1491,6 +1491,28 @@ impl Reader {
         }
     }
 
+    /// Why the shown note can take no chosen value for `field`: the words that say what to do first.
+    pub fn refuses(&self, field: InlineField) -> Option<String> {
+        let Some((_, index, at)) = self.shown() else {
+            return Some(NOT_SHOWN.into());
+        };
+        details::unread(&index.items[at].entry, field.key())
+    }
+
+    /// Saves a value that the DM did not type. When the file does not take it, no draft stays: its
+    /// words are of no use to the DM.
+    pub fn give_words(&mut self, field: InlineField, words: &str) -> Result<(), String> {
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        self.choose_words(field, words);
+        let Some(left) = self.open_at(field).filter(|_| self.field_unsaved(field)) else {
+            return Ok(());
+        };
+        Err(match self.fields.remove(left).state {
+            FieldState::Failed(why) => why,
+            _ => batch::Refusal::Changed.words(Path::new(&index.items[at].entry.path)),
+        })
+    }
+
     /// Opens the form of a new relationship. Words that wait in the text of the value come first.
     pub fn press_relate(&mut self) {
         if let Some(note) = self.showing() {
