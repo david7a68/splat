@@ -298,14 +298,15 @@ impl Run {
         file.bytes().cloned()
     }
 
-    pub(super) fn push_step(&mut self, label: String, step: Step) {
+    pub(super) fn push_step(&mut self, label: command::StepWords, mut step: Step) {
         self.steps.retain(RunStep::applied);
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
-        let undo = format!("Undo: {label}");
+        let undo = Some(format!("Undo: {}", label.whole));
+        step.short = label.short;
         self.steps
-            .push(RunStep::new(ResultOrder::step(), label, Some(undo), step));
+            .push(RunStep::new(ResultOrder::step(), label.whole, undo, step));
         self.count_change();
     }
 
@@ -536,6 +537,12 @@ impl Run {
         self.next_step(false)
             .and_then(|step| step.undo.clone())
             .unwrap_or_else(|| "Undo".into())
+    }
+
+    /// The act and the creature of [`Self::undo_label`], for a place with little room.
+    pub fn undo_short(&self) -> [&str; 2] {
+        let step = self.next_step(false);
+        step.map_or([""; 2], |step| step.short.each_ref().map(String::as_str))
     }
 
     pub fn redo_label(&self) -> Option<String> {

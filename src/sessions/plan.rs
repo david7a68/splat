@@ -1,13 +1,14 @@
 //! The plan of a session: its rows, read once for each change of the note, and the DM's acts on
 //! them. Each act edits the note's words as typing does and leaves one Undo.
 use super::{
-    Plan, Sessions,
+    OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
+#[cfg(test)]
+use crate::encounters::PlanFight;
 use crate::{
     design::memo::Revision,
-    encounter_run::{DeletedRun, FightSummary, RunTarget},
-    encounters::PlanFight,
+    encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -414,22 +415,34 @@ impl Rows {
     }
 }
 
-pub struct FightWords<'a> {
+/// What the plan and the screen tile show for a line that plans a fight.
+pub struct PlannedFight<'a> {
     pub name: String,
     pub words: String,
     pub strong: Vec<Range<usize>>,
     pub members: std::borrow::Cow<'a, [crate::difficulty::Member]>,
+    /// The open run or the paused run of this line. Without one, the line starts a new fight.
+    pub open: Option<&'a OpenFight>,
+    pub saved: Option<&'a SavedRunInfo>,
 }
 
-/// The plan and the screen tile show the roster Start will use. Resume keeps its own state.
-pub fn fight_words<'a>(
-    plan: &Plan<'_>,
-    fight: &'a PlanFight,
-    name: String,
-    day: Option<&str>,
-    running: bool,
-) -> FightWords<'a> {
+/// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
+/// one line: the first of its encounter, or none when the run has its event.
+pub fn planned_fight<'a>(
+    rows: &Rows,
+    row: &Row,
+    (at, day): (usize, Option<&str>),
+    plan: &'a Plan<'_>,
+) -> PlannedFight<'a> {
     use std::borrow::Cow;
+    let (fight, name) = (&plan.fights[at], row.name.clone());
+    let first = |line: &PlanLink| std::ptr::eq(line, &row.link);
+    let open = plan.open_fight.as_ref().filter(|open| {
+        open.planned == Some(at) && rows.fight_line(open.planned).is_some_and(first)
+    });
+    let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
+    let saved = fight.saved.as_ref();
+    let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
     let draft = (plan.draft_fight)(fight.id);
     let mut words = if draft.is_some() {
         "Draft · ".to_owned()
@@ -437,7 +450,9 @@ pub fn fight_words<'a>(
         String::new()
     };
     let mut strong = Vec::new();
-    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
+    if let Some(open) = open {
+        words = format!("{} · {}", timeline::Kind::Encounter.word(), open.words);
+    } else if let Some(saved) = saved {
         words.push_str(&saved.state_words(true));
     } else {
         let (summary, difficulty) = match &draft {
@@ -463,11 +478,13 @@ pub fn fight_words<'a>(
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
         None => (name, Cow::Borrowed(fight.summary.members.as_slice())),
     };
-    FightWords {
+    PlannedFight {
         name,
         words,
         strong,
         members,
+        open,
+        saved,
     }
 }
 
@@ -651,6 +668,8 @@ pub struct Scenes {
     /// The open event or item link, identified by RowId::key.
     pub open: Option<String>,
     pub reveal: Option<Reveal>,
+    /// Events opens: the page starts at its first row.
+    pub opens: bool,
 }
 
 impl Sessions {

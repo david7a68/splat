@@ -895,9 +895,22 @@ impl Splat {
         self.world_notes.texts().begin_draw();
     }
 
+    fn around_library(&self) -> library::SeenAround {
+        library::SeenAround {
+            on_page: self.page == Page::Library,
+            campaign: self.campaigns.active_id(),
+            in_lookup: self.lookup.current_id(),
+        }
+    }
+
+    pub(crate) fn keep_library_enter(&mut self) -> bool {
+        self.library.keep_enter(self.around_library())
+    }
+
     /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
+        self.library.follow_enter(self.around_library());
         if let Some(link) = ctx.take(requests::PRESSED_LINK) {
             let _ = self.answer(link, ctx);
         }
@@ -934,7 +947,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();

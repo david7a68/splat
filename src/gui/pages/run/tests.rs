@@ -711,7 +711,7 @@ fn unsent_words_stay_with_their_row() {
 fn correct_makes_one_step_of_one_typed_value() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click_through(&[CASTER, "Correct"]);
+    shell.click_through(&[CASTER, "Edit"]);
     assert_eq!(panel(&mut shell), Panel::Record);
     let counts = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.log_len()));
     let (steps, lines) = counts(&mut shell);
@@ -754,7 +754,7 @@ fn correct_makes_one_step_of_one_typed_value() {
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
 
     // Death saves act on their row on any turn.
-    shell.click("Close Correct");
+    shell.click("Close Edit");
     enter(&mut shell, PLAYER, "=0");
     let saves = |shell: &mut Shell| {
         let p = row(shell, PLAYER);
@@ -1275,7 +1275,7 @@ fn a_linked_player_plays_from_the_sheet() {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
     });
-    shell.click_through(&[PLAYER, "Correct"]);
+    shell.click_through(&[PLAYER, "Edit"]);
     let before = hp(&mut shell, PLAYER);
     let at = shell.expect_unclipped("Decrease Current HP");
     let finish = on_run(&mut shell, |run| {
@@ -1299,7 +1299,7 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
 
     // The death saves are the fight's. At 0 HP they show once, above the sheet.
-    shell.click("Close Correct");
+    shell.click("Close Edit");
     on_run(&mut shell, |run| {
         let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
         sheet.initial.death_saves = splat::character::DeathSaves {
@@ -1347,6 +1347,8 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.click("Fire Bolt");
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
+    // Undo keeps the creature, and never shows a part of a number.
+    shell.expect_unclipped("Undo: HP set to… on Iselle Marrowind");
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
@@ -1359,7 +1361,7 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.press("escape");
 
     // A rest waits for its reply: a close and a stop both name it.
-    shell.click("Correct");
+    shell.click("Edit");
     shell.update_app(|app| {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
@@ -1536,7 +1538,7 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert_eq!(count(&mut shell), before);
     shell.press("backspace");
     shell.click("Add Ghost of the Mill");
-    shell.expect_contains("Ghost of the Mill joined");
+    shell.expect_contains("Ghost of the Mill joins. ");
     let ghost = row(&mut shell, "Ghost of the Mill");
     assert_eq!(
         (ghost.hp(), ghost.armor_class, ghost.initiative),
@@ -1678,7 +1680,7 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.expect_contains(&format!("goes down at the end of {CASTER}’s turn"));
 
     // A rule opens beside the fight and gives the hit back; Cast marks the caster.
-    give(&mut shell, CASTER, "Blinded");
+    give(&mut shell, WOLF, "Blinded");
     shell.type_in(HERO, "9");
     let held = aim(&mut shell);
     shell.click("Rule: Blinded");
@@ -1738,7 +1740,7 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     shell.click(HERO);
     assert_eq!(total(&mut shell), was);
     shell.right_click(CASTER);
-    shell.click(Query::menu("Correct"));
+    shell.click(Query::menu("Edit"));
     let current = turn(&mut shell);
     enter(&mut shell, &format!("Initiative for {CASTER}"), "30");
     assert_eq!(row(&mut shell, CASTER).initiative, Some(30));

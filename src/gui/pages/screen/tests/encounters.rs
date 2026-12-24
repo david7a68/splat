@@ -185,11 +185,27 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     assert!(taken.contains(&true) && taken.contains(&false));
 
+    // The open fight has one line. A second plan of its encounter stays a plan to the results.
+    add_to_plan(&mut shell, &[SHRINE]);
+    for step in ["setup", "fight", "results"] {
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            match step {
+                "fight" => begin(run),
+                "results" => run.apply(Command::End(OUTCOME.into())).unwrap(),
+                _ => {}
+            }
+        });
+        let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
+        assert_eq!(back, step == "setup", "{step}");
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", step);
+    }
+
     // With no line left: the empty state.
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
     assert!(rows(&mut shell).is_empty());
     shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
     shell.expect_unclipped(in_table(TILE, "Open Session"));
