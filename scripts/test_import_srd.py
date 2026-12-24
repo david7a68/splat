@@ -101,6 +101,16 @@ class WrappedRowTests(unittest.TestCase):
         self.assertIn('| Attack | Dodge |', text)
         self.assertIn('| Dash | Help |', text)
 
+    def test_a_label_on_two_lines_stays_one_row(self):
+        block = [line(cell(100, 80, 'Primary Ability', True), cell(246, 40, 'Wisdom')),
+                 line(cell(100, 80, 'Saving Throw', True), cell(246, 90, 'Strength and Wisdom')),
+                 line(cell(100, 80, 'Proficiencies', True))]
+        for top, row in zip((10, 32, 48), block):
+            row['top'] = top
+        text = srd.table_markdown(block)
+        self.assertIn('| Primary Ability | Wisdom |', text)
+        self.assertIn('| Saving Throw Proficiencies | Strength and Wisdom |', text)
+
     def test_a_footnote_is_not_a_row(self):
         text = srd.table_markdown([
             line(cell(100, 40, 'Name', True), cell(300, 40, 'Cost', True)),

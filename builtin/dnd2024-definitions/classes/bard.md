@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Charisma |
 | Hit Point Die | D8 per Bard level |
-| Saving Throw | Dexterity and Charisma |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Dexterity and Charisma |
 | Skill Proficiencies | Choose any 3 skills (see “Playing the Game”) |
 | Weapon Proficiencies | Simple weapons |
 | Tool Proficiencies | Choose 3 Musical Instruments (see “Equipment”) |

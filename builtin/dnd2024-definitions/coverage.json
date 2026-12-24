@@ -27726,7 +27726,7 @@
         "first": 2202,
         "count": 15
       },
-      "sha256": "0e4c332564babd703ce51bb3432bc313ece62f6ff983f63d4ef4ad1bb1514c43"
+      "sha256": "c3a1d906ec2821273b9d5cdaf6872992711fac5458d30da5656d3753013a30e5"
     },
     {
       "key": "dnd2024:rules/barbarian_becoming_a_barbarian",
@@ -28498,7 +28498,7 @@
         "first": 2465,
         "count": 17
       },
-      "sha256": "3f69b834949b23d3706f80b8e7190bfbae2f3e0da2a8a10cccce84f63ec5beca"
+      "sha256": "53301910aec8b505b116cf89c8eebdaafecbf23b3fd63c3e6354c8ab12e07487"
     },
     {
       "key": "dnd2024:rules/bard_becoming_a_bard",
@@ -29096,7 +29096,7 @@
         "first": 2864,
         "count": 16
       },
-      "sha256": "776b63646de3c5200cc8a9e43feac8a1824525bd7331bbe098ade2cb518334e9"
+      "sha256": "b01995e02c0d2b9e106e6d86ba4cfcc4cb071386ad86b8185bf77ae5cfa6a093"
     },
     {
       "key": "dnd2024:rules/cleric_becoming_a_cleric",
@@ -29671,7 +29671,7 @@
         "first": 3269,
         "count": 18
       },
-      "sha256": "e80f26614b485d7a7170b64d9279ef6ae350ada8f10b17ba34ae7c150224a074"
+      "sha256": "99fd1f80593fe3c3e851c430e6f969beae65df1b25275051383864830e7d46c1"
     },
     {
       "key": "dnd2024:rules/druid_becoming_a_druid",
@@ -30319,7 +30319,7 @@
         "first": 3781,
         "count": 21
       },
-      "sha256": "bcc142a4901aa4452ef1086aaf6c949922c01ecef375c5a119fe243bee6fe395"
+      "sha256": "8696e7bcb8d428f884e23893c7295edbecad06e7d27ec09fe810e721748dff28"
     },
     {
       "key": "dnd2024:rules/fighter_becoming_a_fighter",
@@ -30991,7 +30991,7 @@
         "first": 3973,
         "count": 22
       },
-      "sha256": "e976cdae175ce6bcfd529316d06081e414d8bf9ee6623c963cf22f5fdab51637"
+      "sha256": "9fea7cd0db7d35560f6c7f520249a179083d6de9c177810f5772d515574e88c1"
     },
     {
       "key": "dnd2024:rules/monk_becoming_a_monk",
@@ -31791,7 +31791,7 @@
         "first": 4261,
         "count": 16
       },
-      "sha256": "be390bc2ade82d06caa97df252d8635be7cfcf8bc2fcf6dded6bf4aa459c77e5"
+      "sha256": "f0077979ae1e6c7a260488bdc0025109ac7297f830469a4789d598197b3a2079"
     },
     {
       "key": "dnd2024:rules/paladin_becoming_a_paladin",
@@ -32516,7 +32516,7 @@
         "first": 4632,
         "count": 19
       },
-      "sha256": "d8af526c458a7d13f3ca74311fab4ce420c1007417d4f333bf07ec290722d6a4"
+      "sha256": "7ee741e9a2fc5dcf3fca67fd79358e8a901274b46b68858fe7d657a05e87f61f"
     },
     {
       "key": "dnd2024:rules/ranger_becoming_a_ranger",
@@ -33240,7 +33240,7 @@
         "first": 4946,
         "count": 21
       },
-      "sha256": "625789a7aa2693584e1d86d25017f399e03392de1edf6acc7f4cfdefbab69a99"
+      "sha256": "1b97d9e5669361708bf034efd04c91e2a569e166b11b9e5928ba5cbaea573755"
     },
     {
       "key": "dnd2024:rules/rogue_becoming_a_rogue",
@@ -33963,7 +33963,7 @@
         "first": 5200,
         "count": 15
       },
-      "sha256": "010830a8371fae5c552afb77c058497be40941d3cd7da7eb03a0c03cd222e68a"
+      "sha256": "98921c13b51a365dc0710ab43f50c2093ad0af7cf7fdc8dd56487694d396f754"
     },
     {
       "key": "dnd2024:rules/sorcerer_becoming_a_sorcerer",
@@ -34790,7 +34790,7 @@
         "first": 5709,
         "count": 16
       },
-      "sha256": "68e5614ee2f2a8f37b44dcf29a78dda9c6f11cb15629688a4df136d0b6bb4ced"
+      "sha256": "1d626d40e31191f848391860770e3284febd7284025f1909add4206d682e3524"
     },
     {
       "key": "dnd2024:rules/warlock_becoming_a_warlock",
@@ -36040,7 +36040,7 @@
         "first": 6283,
         "count": 15
       },
-      "sha256": "4d772971095975702a21d6c22973403a8132286e4894278d80c37b60d17b3513"
+      "sha256": "79aedb3e74ed96d707654d574b8f78964e02f3d2e372a1b5bd5620f655227da8"
     },
     {
       "key": "dnd2024:rules/wizard_becoming_a_wizard",

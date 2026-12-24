@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Strength or Dexterity |
 | Hit Point Die | D10 per Fighter level |
-| Saving Throw | Strength and Constitution |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Strength and Constitution |
 | Skill Proficiencies | Choose 2: Acrobatics, Animal Handling, Athletics, History, Insight, Intimidation, Persuasion, Perception, or Survival |
 | Weapon Proficiencies | Simple and Martial weapons |
 | Armor Training | Light, Medium, and Heavy armor and Shields |

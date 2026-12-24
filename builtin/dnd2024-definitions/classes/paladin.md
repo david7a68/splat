@@ -21,8 +21,7 @@ splat_sources:
 | --- | --- |
 | Primary Ability | Strength and Charisma |
 | Hit Point Die | D10 per Paladin level |
-| Saving Throw | Wisdom and Charisma |
-| Proficiencies |  |
+| Saving Throw Proficiencies | Wisdom and Charisma |
 | Skill Proficiencies | Choose 2: Athletics, Insight, Intimidation, Medicine, Persuasion, or Religion |
 | Weapon Proficiencies | Simple and Martial weapons |
 | Armor Training | Light, Medium, and Heavy armor and Shields |
