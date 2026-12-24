@@ -279,6 +279,7 @@ impl SplatRoot {
             }
             let key = &event.keystroke;
             kit::pane_step::before_key(key, window, cx);
+            kit::results::input(kit::results::Input::Key, window, cx);
             let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
@@ -1451,13 +1452,17 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 /// of the surface gets none. A press can come long after the last frame. The frame clock moves to
 /// it, so a timed result that the press starts is not born old.
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
-    let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
+    let pressed = cx.listener(|root, event: &gpui::MouseDownEvent, window, cx| {
+        kit::results::input(kit::results::Input::Press(event.position), window, cx);
         root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });
     let released = cx.listener(|root, _: &gpui::MouseUpEvent, _, _| pages::trackers::release(root));
-    let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
+    let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, window, cx| {
+        kit::results::input(kit::results::Input::Wheel, window, cx);
+        root.cancel_undo(cx);
+    });
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
         window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {

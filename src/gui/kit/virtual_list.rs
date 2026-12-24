@@ -5,8 +5,9 @@ use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
-    ScrollHandle, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, Bounds, Context, ElementId, InteractiveElement, IntoElement, ListState,
+    ParentElement, Pixels, ScrollHandle, Styled, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -38,18 +39,20 @@ pub fn uniform_column<R: IntoElement + 'static>(
     let list = Roomy {
         id: id.clone(),
         scrolled: move || results::scrolled(&scrolled),
-        empty: bar.empty.clone(),
+        bar: bar.state.clone(),
         list: move |room| list.pb(room).into_any_element(),
     };
     div()
         .id(column_id(&id))
         .size_full()
         .min_h_0()
-        .child(super::on_prepaint(move |_, window, cx| {
+        .child(super::on_prepaint(move |bounds, window, cx| {
             super::scroll::grid_column(&base, window, cx);
             let last = window.use_keyed_state(key.clone(), cx, |_, _| Rc::new(Cell::new(count)));
             let last = last.read(cx).replace(count);
-            stay_under_pointer(&asked, last, window);
+            if !results::pressed_over_page(window, cx) {
+                stay_under_pointer(&asked, last, bounds, window);
+            }
         }))
         .child(ring_room(list))
         .map(|frame| barred(frame, &id, &bar, gpui::Axis::Vertical))
@@ -62,9 +65,15 @@ fn ring_room(list: impl IntoElement) -> impl IntoElement {
 }
 
 /// A press chooses the row under the pointer, and the next press can be for the same row. So the
-/// row stays there, also when the column or the bar of a result covers a part of it.
+/// row stays there, also when the column or the bar of a result covers a part of it. In a list that
+/// moved or got another height the row comes into view.
 /// `count`: the rows of the last layout.
-fn stay_under_pointer(list: &UniformListScrollHandle, count: usize, window: &Window) {
+fn stay_under_pointer(
+    list: &UniformListScrollHandle,
+    count: usize,
+    now: Bounds<Pixels>,
+    window: &Window,
+) {
     let mut list = list.0.borrow_mut();
     let asked = list.deferred_scroll_to_item.zip(list.last_item_size);
     let Some((asked, size)) = asked.filter(|_| count > 0 && !window.last_input_was_keyboard())
@@ -72,6 +81,10 @@ fn stay_under_pointer(list: &UniformListScrollHandle, count: usize, window: &Win
         return;
     };
     let (view, offset) = (list.base_handle.bounds(), list.base_handle.offset());
+    let same = |was: Pixels, now: Pixels| (was - now).abs() < px(1.);
+    if !same(view.top(), now.top()) || !same(view.bottom(), now.bottom()) {
+        return;
+    }
     let row = size.contents.height / count as f32;
     let top = row * asked.item_index as f32;
     let pointer = window.mouse_position();
@@ -114,7 +127,7 @@ pub fn measured_column(
             let most = scrolled.max_offset_for_scrollbar().y;
             (scrolled.viewport_bounds(), from, most)
         },
-        empty: bar.empty.clone(),
+        bar: bar.state.clone(),
         list: move |room| rows.pb(room).into_any_element(),
     };
     div()

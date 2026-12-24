@@ -42,7 +42,9 @@ pub(super) struct Drawn {
 
 impl Drawn {
     pub(super) fn beside(self, scroll: &ScrollHandle) -> Div {
-        let rows = kit::scroll_column("session-plan", self.rows).fit();
+        let rows = kit::scroll_column("session-plan", self.rows)
+            .fit()
+            .on_page();
         let column = kit::v_flex().size_full().child(self.head);
         column.child(rows.tracked(scroll))
     }
@@ -175,6 +177,10 @@ pub(super) fn head(
     });
     let rests = rests.into_iter().flatten().map(|(_, line)| line);
     let rests: Vec<_> = rests.collect();
+    let rests = (!rests.is_empty()).then(|| {
+        let rests = kit::v_flex().relative().children(rests);
+        rests.child(kit::results::keep_messages_clear())
+    });
     kit::v_flex().flex_none().child(strip).children(rests)
 }
 

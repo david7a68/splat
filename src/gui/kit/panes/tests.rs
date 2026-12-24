@@ -50,6 +50,47 @@ fn pane_templates_keep_results_reachable() {
     shell.expect_unclipped("Undo first");
     assert_eq!(body, shell.expect_unclipped("Editor body"));
 
+    // A pane with messages: its last line goes clear of a result, and the result moves nothing.
+    let shown = Rc::new(std::cell::Cell::new((0, None)));
+    let now = shown.clone();
+    let mut shell = harness::Shell::new("kit-pane-result-room", Seed::Empty);
+    shell.show_preview(Rc::new(move |_, window, cx| {
+        let (count, result) = now.get();
+        if let Some(order) = result {
+            let done = || kit::Message::new(kit::Tone::Info, "Done");
+            kit::results::addition(window, cx, order, done);
+        }
+        let pane = kit::Pane::new("words");
+        let pane = pane.footer(kit::Message::new(
+            kit::Tone::Warning,
+            "The bell is cracked.",
+        ));
+        let lines = (1..=count).map(|n| kit::body_text(format!("Line {n}.")));
+        pane.children(lines).into_any_element()
+    }));
+    for count in [3, 60] {
+        shown.set((count, None));
+        shell.update_and_notify(|_| {});
+        shell.settle();
+        let footer = shell.expect_unclipped("The bell is cracked.");
+        shown.set((count, Some(crate::design::ResultOrder::issue())));
+        shell.update_and_notify(|_| {});
+        shell.settle();
+        let bar = shell.expect_unclipped("Window results");
+        assert_eq!(shell.expect_unclipped("The bell is cracked."), footer);
+        let end = ScrollDelta::Pixels(point(gpui::px(0.), gpui::px(-1e6)));
+        shell.scroll(
+            point(gpui::px(500.), gpui::px(300.)),
+            end,
+            Default::default(),
+        );
+        let last = shell.text_bounds(|words| words == format!("Line {count}."));
+        let last = last.expect("the last line");
+        shell.capture(&format!("kit-pane-result-room__{count}-lines"));
+        assert!(last.bottom() <= bar.top(), "{last:?} under {bar:?}");
+        assert_eq!(shell.expect_unclipped("The bell is cracked."), footer);
+    }
+
     let mut shell = harness::Shell::sized("wide-world-list", Seed::Campaign, 960., 640.);
     let id = shell.world_entry("NPCs/Reed.md", "npc", "  status: awake\n");
     shell.show_page(crate::Page::World);

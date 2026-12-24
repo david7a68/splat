@@ -494,7 +494,7 @@ pub(crate) mod probe {
 
     /// The controls before this surface lie below it, and the ones after it lie on it.
     pub(super) fn raised() -> gpui::Canvas<()> {
-        super::on_prepaint(|bounds, _, _| layout::surface(bounds))
+        super::on_prepaint(|at, window, _| layout::surface(at, window.content_mask().bounds))
     }
 
     pub(super) fn text(words: SharedString) -> gpui::Canvas<()> {
