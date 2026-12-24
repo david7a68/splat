@@ -374,9 +374,13 @@ fn place(
         let Some(up) = kit::key_list::move_up(event, cx) else {
             return;
         };
-        root.app
-            .encounters
-            .move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
+        let to = if up { RowMove::Up } else { RowMove::Down };
+        let page = &mut root.app.encounters;
+        let edge = page.move_target(table, at, &to).is_none();
+        match kit::key_list::move_blocked(up, edge) {
+            Some(why) => page.acts.refuse(why),
+            None => page.move_row(&row.key, &to),
+        }
         cx.stop_propagation();
         cx.notify();
     };

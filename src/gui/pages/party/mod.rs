@@ -61,6 +61,8 @@ pub struct State {
     /// The spell whose text the page drew.
     reading: std::cell::RefCell<Option<String>>,
     entries: sheet::Entries,
+    /// The place in the sheet that shows: its member, its page and the scroll.
+    sheet_scroll: std::cell::RefCell<(String, usize, gpui::ScrollHandle)>,
     pub(crate) members: list::Ribbon,
     pub(crate) inventory: inventory::State,
 }
@@ -71,6 +73,15 @@ impl State {
         let here = asked.as_deref() == Some(part);
         self.reveal.set(asked.filter(|_| !here));
         here
+    }
+
+    /// Another member or page starts at the top.
+    fn sheet_scroll(&self, member: &str, page: usize) -> gpui::ScrollHandle {
+        let mut kept = self.sheet_scroll.borrow_mut();
+        if (kept.0.as_str(), kept.1) != (member, page) {
+            *kept = (member.to_owned(), page, Default::default());
+        }
+        kept.2.clone()
     }
 
     /// Closes a spell's text. The keyboard goes back to its tile.

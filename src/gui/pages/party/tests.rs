@@ -770,6 +770,13 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Clear sheet search");
     shell.click_through(&["Ashfall", "Read in Lookup"]);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
+    shell.press("ctrl-k escape");
+    // A very wide sheet is one page with no tabs. Enter goes to its text.
+    shell.resize(3840., 2160.);
+    focus_ribbon(&mut shell);
+    shell.press("home enter");
+    shell.expect_focus("Reading area");
+    shell.resize(960., 640.);
     // A press that the page refuses brings the row of the open member back into view.
     shell.press("ctrl-k escape");
     shell.new_member("Ana Hand", "15", "22");

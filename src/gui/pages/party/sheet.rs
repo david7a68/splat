@@ -329,7 +329,8 @@ pub(super) fn view(
     let left = state.as_ref().map_or(room, |_| room - STATE_ROOM);
     let tight = tabs.width(window) > left;
     let tabs = if tight { tabs.small() } else { tabs };
-    let tabs = kit::pane_step::reader(kit::h_flex())
+    let tabs = kit::h_flex()
+        .when(!alone, kit::pane_step::reader)
         .flex_none()
         .min_h(CONTROL_HEIGHT)
         .justify_between()
@@ -377,9 +378,11 @@ pub(super) fn view(
         super::sync_editor::form(host, sync, name, window, cx)
     });
     let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
+        .scroll(&root.pages.party.sheet_scroll(&selected, page))
         .child(body)
         .messages(results);
-    let pane = div().flex_1().min_h_0().child(pane);
+    // A sheet on one page has no tabs, so Enter in the list goes to its text.
+    let pane = kit::pane_step::reader(div().flex_1().min_h_0()).child(pane);
     let column = column.child(kit::target(pane, "party-sheet-body"));
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()

@@ -1720,6 +1720,9 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         moved,
         "a drop cannot cross the Party fold"
     );
+    shell.click(&menu);
+    shell.expect_words("Already first.");
+    shell.press("escape");
     shell.replace_in(&count, "4");
     let four = roster_difficulty(&mut shell);
     assert!(four.contains("XP"), "{four}");
@@ -1729,8 +1732,8 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         moved,
         "the first enemy stays first"
     );
-    shell.click(&menu);
     shell.expect_words("Already first.");
+    shell.click(&menu);
     shell.expect_unclipped("Change one");
     shell.capture("encounter-undo__split-menu__1200x800");
     shell.click("Change one");
