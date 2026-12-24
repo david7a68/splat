@@ -867,10 +867,13 @@ fn fight_layouts() {
                 state.participants.push(copy);
             }
         });
-        let row = index(shell, "Cinder Wolf 9");
-        play(shell, Command::Note(row, "Carries the brass key".into()));
+        for name in ["Cinder Wolf 3", "Cinder Wolf 9"] {
+            let row = index(shell, name);
+            play(shell, Command::Note(row, "Carries the brass key".into()));
+        }
         for (name, states) in [
-            ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"][..]),
+            ("Cinder Wolf 3", &[long][..]),
+            ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"]),
             ("Cinder Wolf 5", &["Exhaustion (3)"]),
             ("Cinder Wolf 6", &["Hunter’s Mark 1 round"]),
             ("Cinder Wolf 7", &["Poisoned"]),
@@ -997,14 +1000,23 @@ fn fight_layouts() {
         }
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
-        // The note keeps its icon beside a long effect and beside what waits, and a press opens
-        // its field.
+        // The note keeps its icon beside a long effect and beside what waits. A press opens its
+        // field. A narrow row can have no room for the icon beside a count or two states that always
+        // show, and the menu of the row has the note.
+        let width = shell.size().width;
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTE));
-        for name in ["Cinder Wolf 9", HERO] {
+        for (name, may_hide) in [
+            ("Cinder Wolf 3", false),
+            ("Cinder Wolf 9", width <= px(960.0)),
+            (HERO, width <= px(1200.0)),
+        ] {
             let note = format!("Read the note on {name}");
-            shell.scroll_into_view(&*note);
+            shell.scroll_into_view(name);
+            if may_hide && !shell.has_target(&note) {
+                continue;
+            }
             let target = shell.expect_unclipped(&*note);
             let shown = shell.texts().into_iter().find(|(words, at)| {
                 words.starts_with(icons::NOTE) && target.contains(&at.center())
@@ -1015,7 +1027,13 @@ fn fight_layouts() {
                 "{name} cuts the icon: {at:?}"
             );
         }
-        shell.click(&format!("Read the note on {HERO}"));
+        let note = format!("Read the note on {HERO}");
+        if shell.has_target(&note) {
+            shell.click(&note);
+        } else {
+            shell.right_click(HERO);
+            shell.click(Query::menu("Note"));
+        }
         shell.type_text("Not yet");
         let key = shell.read_run(|run| run.rows()[index_in(run, HERO)].key.clone());
         let typed = shell.read_run(|run| run.typed(&key, Field::Note).map(str::to_owned));

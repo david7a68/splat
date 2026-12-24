@@ -2736,17 +2736,17 @@ is armed the column says `HIT` and gives the chance to hit.
 - When the roster does not fit it scrolls apart from the card. Build only the rows near the view. Each turn
   scrolls the current and the next row into view.
 
-**States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a
-conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
-When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
-due save. The DM's note comes after the conditions and their count, with its icon and its first words where they
-have room, else its icon alone. What waits and the count keep their room before that icon.
-The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
-condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without its
-word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has
-its room before that count and before the result of a roll. When there is no room for the result too, the hint
-has it. Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes,
-loot and the sync state. The accessible name holds every word. Each part has its own press:
+**States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
+a due save and a number. Then death saves and concentration, the effects, and the plain conditions. When space is
+short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
+note comes after the conditions and their count, with its icon and its first words where they have room, else its
+icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
+in the hint of the row and in its menu. The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the
+first condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without
+its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
+room before that count and before the result of a roll. When there is no room for the result too, the hint has it.
+Last come the facts that show only when there is room: a side of its own, `as <creature>`, changes, loot and the
+sync state. The accessible name holds every word. Each part has its own press:
 
 | Part | Press |
 | --- | --- |
