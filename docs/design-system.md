@@ -561,7 +561,7 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 - A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows on
   the active or hovered row. A row of words that `…` can cut (`Row::only_words`)
-  keeps room for it only while it is chosen or unsaved. On another row the button covers the end of the words
+  keeps room for it only while it is open, active or unsaved. On another row the button covers the end of the words
   while the pointer is there. A row with columns, a count or a control at its end always keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands
   for the same object. The menu holds Remove and Delete.
 - `kit::KeyList` draws the button. A list with its own rows marks each with `menu::shows_on_hover` and uses

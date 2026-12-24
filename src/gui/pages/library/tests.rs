@@ -115,7 +115,7 @@ fn library_search_layout() {
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
         last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
-        cut: bool,
+        cut: Option<bool>,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -142,7 +142,7 @@ fn library_search_layout() {
             );
             let first = shell.target_starting("Dragon Orb · ");
             let mut results = Results {
-                cut: false,
+                cut: None,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.scroll.bounds()),
@@ -173,10 +173,10 @@ fn library_search_layout() {
                 });
                 let words = words.expect("the closed menu counts its entries");
                 let room = shell.expect_unclipped("Section value").size.width;
-                results.cut = shell.read_window(|window, _| {
+                results.cut = Some(shell.read_window(|window, _| {
                     let small = crate::gui::theme::Type::Small;
                     crate::gui::kit::measure::width(window, small, &words) > room
-                });
+                }));
                 shell.screen_reader();
                 let menu = shell.accessible("ComboBox", "Section");
                 assert_eq!(
@@ -230,8 +230,9 @@ fn library_search_layout() {
             && views.full_4k.rows >= views.tall.rows,
         "a taller Library shows more whole results: {views:?}"
     );
-    assert!(
-        !views.minimum.cut,
+    assert_eq!(
+        views.minimum.cut,
+        Some(false),
         "the longest section fits beside Lookup, with its count"
     );
     assert!(
