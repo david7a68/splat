@@ -1018,7 +1018,9 @@ fn the_results_do_not_cover_the_grid() {
                 let key = crate::screen::TileKey { grid, tile };
                 let mut place = app.screen.tile(&key).unwrap().place;
                 place.row = row;
-                app.screen.place_tile(&key, place).unwrap();
+                app.screen
+                    .place_tile(&key, place, crate::screen::By::Pointer)
+                    .unwrap();
             }
             app.screen.add_grid("Grid 3").unwrap();
             app.screen.remove_grid("notes").unwrap();

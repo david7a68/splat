@@ -3,7 +3,9 @@ use super::settings::{self, Field, SettingsKind};
 use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Grid, Kind, Place, Rect, Seam, ShownGrid, Span, TabKey, Tile, TileKey};
+use crate::screen::{
+    self, By, Grid, Kind, Place, Rect, Seam, ShownGrid, Span, TabKey, Tile, TileKey,
+};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     Point, SharedString, Styled, Window, div, px,
@@ -194,6 +196,7 @@ pub(super) fn set(
     }
     state.form = None;
     state.arranging = on;
+    root.app.screen.arrange(on);
     super::tiles_hidden(root);
     root.place_lookup(window, cx);
     match on {
@@ -203,10 +206,14 @@ pub(super) fn set(
     cx.notify();
 }
 
-/// The arrows move the tile with the keyboard, so one has it from the start: the tile that had it
-/// in play, or the first one in view.
 fn begin(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.pages.screen.arrange.over = None;
+    hold(root, window, cx);
+}
+
+/// The arrows move the tile with the keyboard, so one always has it: the tile that had it before,
+/// or the first one in view. A grid with no tile gives it to `Done`.
+fn hold(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let Some(shown) = super::shown(root) else {
         return;
     };
@@ -221,9 +228,46 @@ fn begin(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
         .or_else(|| titled.next())
         .or_else(|| tiles.iter().find(|tile| now.stays_for(&tile.id, false)))
         .or(tiles.first());
-    if let Some(tile) = tile {
-        tabs::focus(root, &shown.key(&tile.id), window, cx);
+    match tile {
+        Some(tile) => tabs::focus(root, &shown.key(&tile.id), window, cx),
+        None => window.focus(&button_focus(root, cx), cx),
     }
+}
+
+/// Undo and Redo go to the grid and the tile that they changed. The keyboard stays on a tile.
+pub(super) fn turned(
+    root: &mut SplatRoot,
+    turned: &screen::Turned,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    root.pages.screen.arrange.hint = None;
+    let there = root.app.screen.displayed().ok();
+    let there = there.is_some_and(|screen| screen.grid(&turned.grid).is_some());
+    if let Some(campaign) = root.app.campaigns.active_id().filter(|_| there) {
+        super::show_grid(root, campaign, &turned.grid);
+    }
+    let Some(shown) = super::shown(root).filter(|shown| shown.grid.id == turned.grid) else {
+        return hold(root, window, cx);
+    };
+    let active = root.pages.screen.grid(&turned.grid).active.clone();
+    let tiles = turned.tiles.iter();
+    let mut tiles = tiles.filter(|tile| shown.grid.tile(tile).is_some());
+    let had = tiles.clone().find(|tile| Some(*tile) == active.as_ref());
+    match had.or_else(|| tiles.next()) {
+        Some(tile) => focus(root, &shown.key(tile), window, cx),
+        None => hold(root, window, cx),
+    }
+}
+
+/// `Put the layout back`: every grid is as it was when Arrange began.
+fn put_back(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.pages.screen.arrange.hint = None;
+    let done = root.app.screen.put_layout_back();
+    if super::taken(root, done).is_some() {
+        hold(root, window, cx);
+    }
+    cx.notify();
 }
 
 /// Give back the view from before Arrange, and the keyboard to the tile that had it last.
@@ -364,12 +408,18 @@ pub(super) fn band(
         done = done.key("Enter");
     }
     let done = done.on_click(cx.listener(|root, _, window, cx| set(root, false, window, cx)));
+    let back = kit::Button::quiet("screen-arrange-back", "Put the layout back")
+        .hint("Every grid as it was when you chose Arrange")
+        .density(Density::Read)
+        .blocked(root.app.screen.layout_waits())
+        .on_click(cx.listener(|root, _, window, cx| put_back(root, window, cx)));
     let fixed = add_grid.width(window)
         + add_width
         + heights_width
+        + back.width(window)
         + done.width(window)
         + kit::IconButton::SIZE
-        + S * 5.0;
+        + S * 6.0;
     let split = grid_width < fixed + theme::MIN_TARGET * 4.0;
     let name_room = if split {
         grid_width - add_grid.width(window) - kit::IconButton::SIZE - S * 2.0
@@ -391,7 +441,7 @@ pub(super) fn band(
         .child(add_grid)
         .child(more);
     let right = row().flex_none().child(add_tile).child(row_height);
-    let right = right.child(done);
+    let right = right.child(back).child(done);
     (left.into_any_element(), right.into_any_element(), split)
 }
 
@@ -470,6 +520,7 @@ fn place(
     root: &mut SplatRoot,
     key: &TileKey,
     to: Option<Place>,
+    by: By,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
@@ -494,7 +545,7 @@ fn place(
     match to {
         Err(why) => root.pages.screen.arrange.hint = Some(Hint::Layout(why)),
         Ok(to) => {
-            let result = root.app.screen.place_tile(key, to);
+            let result = root.app.screen.place_tile(key, to, by);
             if super::taken(root, result).is_some() {
                 focus(root, key, window, cx);
             }
@@ -504,10 +555,11 @@ fn place(
 }
 
 /// Move the line between tiles, and with it the size of each.
-fn slide(root: &mut SplatRoot, shown: &ShownGrid, places: Vec<(String, Place)>) {
+fn slide(root: &mut SplatRoot, shown: &ShownGrid, places: Vec<(String, Place)>, by: By) {
     let titles = super::destinations(root, &shown.grid);
     let words = named(&titles, places.iter().map(|(id, _)| id));
-    let done = root.app.screen.resize_tiles(&shown.grid.id, places, words);
+    let screen = &mut root.app.screen;
+    let done = screen.resize_tiles(&shown.grid.id, places, words, by);
     super::taken(root, done);
 }
 
@@ -537,7 +589,7 @@ pub(super) fn remove(
         tiles.retain(|tile| tile != key);
         match tiles.get(at).or(tiles.last()) {
             Some(next) => focus(root, next, window, cx),
-            None => window.focus(&root.focus, cx),
+            None => window.focus(&button_focus(root, cx), cx),
         }
     }
     cx.notify();
@@ -869,7 +921,7 @@ fn release(
     };
     let drag = match drag {
         Drag::Edge(drag) if drag.to.is_empty() => return,
-        Drag::Edge(drag) => return slide(root, &shown, drag.to),
+        Drag::Edge(drag) => return slide(root, &shown, drag.to, By::Pointer),
         Drag::Tile(drag) => drag,
     };
     if drag.to == drag.from {
@@ -883,7 +935,7 @@ fn release(
     }
     match drag.swaps(&shown.grid) {
         Some(other) => swap(root, &shown, &drag.key.tile, &other.id),
-        None => place(root, &drag.key, Some(drag.to), window, cx),
+        None => place(root, &drag.key, Some(drag.to), By::Pointer, window, cx),
     }
 }
 
@@ -1219,12 +1271,12 @@ pub(super) fn key(
                 let places = seam.map(|seam| shown.grid.slide(&seam, seam.at + 1));
                 if let Some(places) = places.filter(|places| !places.is_empty()) {
                     root.pages.screen.arrange.hint = None;
-                    slide(root, &shown, places);
+                    slide(root, &shown, places, By::Arrow);
                     cx.notify();
                     return true;
                 }
             }
-            place(root, key_of, to, window, cx);
+            place(root, key_of, to, By::Arrow, window, cx);
         }
     }
     true

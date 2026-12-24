@@ -48,8 +48,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   a preview of their contents. Drag a tile to move it or drag its corner to
   resize it. With the keyboard, use the arrow keys to move, Shift with an
   arrow to resize, or Delete to remove. **Add tile**, **Add grid**,
-  **Row height** and the grid’s menu are in the band at the bottom. Each change has
-  **Undo**. Escape cancels a drag. Choose **Done** to go back to play.
+  **Row height** and the grid’s menu are in the band at the bottom. Ctrl+Z
+  takes back your changes one at a time, and Ctrl+Shift+Z makes them again. **Put the
+  layout back** gives you the grids from before you chose **Arrange**. Escape cancels a
+  drag. Choose **Done** to go back to play.
 
 ## Plan a session
 

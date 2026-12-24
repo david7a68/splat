@@ -1,8 +1,8 @@
 //! The campaign's DM screen as its file holds it now, and the acts that change it.
 use super::file::{self, Screen};
 use super::{Clash, Grid, Kept, Kind, Place, Tab, Tile, new_id};
-use crate::design::Acts;
 use crate::design::memo::{Changed, Revised, Revision};
+use crate::design::{Acts, ResultOrder};
 use crate::state_context::StateContext;
 use splat_campaign::file_batch::{remove_read, write};
 use std::collections::HashMap;
@@ -15,6 +15,9 @@ pub const FILE: &str = "DM screen.json";
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const NOT_SAVED: &str = "Could not save DM screen.json.";
 const CHANGED: &str = "DM screen.json changed outside Splat. Your last change was not saved.";
+const PUT_BACK: &str = "put back";
+/// The object of a step that changes every grid.
+const ALL: &str = "*";
 
 #[cfg(test)]
 pub(crate) const ASKS_FOR_ITS_WAKE: &str = file!();
@@ -200,6 +203,10 @@ impl Screen {
         grid.map(Arc::make_mut).ok_or_else(gone)
     }
 
+    fn tile(&self, key: &TileKey) -> Option<&Tile> {
+        self.grid(&key.grid)?.tile(&key.tile)
+    }
+
     fn tile_mut(&mut self, key: &TileKey) -> Result<&mut Tile, String> {
         let mut tiles = self.grid_mut(&key.grid)?.tiles.iter_mut();
         tiles.find(|tile| tile.id == key.tile).ok_or_else(gone)
@@ -274,23 +281,94 @@ fn gone() -> String {
     "It is no longer in DM screen.json.".to_owned()
 }
 
-/// What an act makes of the file, before the write.
+/// What an act makes of the file, before the write, with its verb and its object.
 struct Made {
     next: Screen,
-    grid: String,
-    was: Was,
+    verb: &'static str,
+    object: String,
+}
+
+/// The words of an act, and what it changed.
+struct Told {
     words: String,
     label: String,
     /// The object of the result: a grid and the tiles that changed, its name, or all of it.
     object: String,
+    grid: String,
+    before: Part,
+    after: Part,
 }
 
-enum Was {
+/// The part of the layout that a step changes, as it is on one side of the step.
+enum Part {
     Name(String),
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
-    Removed(Arc<Grid>),
-    Added,
+    Grid(Option<Arc<Grid>>),
+    /// Every grid in its place, the removed ones too.
     Order(Vec<String>),
+    All(Screen, Vec<String>),
+}
+
+impl Part {
+    /// The file still has this part as the step left it.
+    fn stands(&self, screen: &Screen, id: &str) -> bool {
+        let grid = screen.grid(id);
+        match self {
+            Self::Name(name) => grid.is_some_and(|grid| grid.name == *name),
+            Self::Tiles(tiles) => grid.is_some_and(|grid| {
+                let mut tiles = tiles.iter();
+                tiles.all(|(id, was)| grid.tile(id) == was.as_ref().map(|(_, tile)| tile))
+            }),
+            Self::Grid(was) => grid == was.as_ref(),
+            Self::Order(order) => {
+                let now = screen.grids.iter().map(|grid| &grid.id);
+                let was = order.iter().filter(|id| screen.grid(id).is_some());
+                now.filter(|id| order.contains(id)).eq(was)
+            }
+            Self::All(all, _) => screen.same_as(all),
+        }
+    }
+}
+
+/// One act of the DM on the layout. Undo and Redo change its two sides over.
+struct Step {
+    id: ResultOrder,
+    object: String,
+    grid: String,
+    now: Part,
+    other: Part,
+    undone: bool,
+    /// The tab that an Undo shows again.
+    shows: Option<Selection>,
+    /// Another page made it while the DM arranged.
+    elsewhere: bool,
+}
+
+/// What moved a tile. A run of arrow keys on the same tiles is one step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Pointer,
+    Arrow,
+}
+
+struct KeyRun {
+    step: ResultOrder,
+    verb: &'static str,
+    object: String,
+    /// The layout before the first key.
+    start: Screen,
+}
+
+/// The layout when Arrange began, and as the last step of Arrange left it.
+struct Visit {
+    start: Screen,
+    left: Screen,
+}
+
+/// The grid and the tiles that Undo or Redo changed.
+pub struct Turned {
+    pub grid: String,
+    pub tiles: Vec<String>,
 }
 
 pub type Selection = (TileKey, Option<String>);
@@ -305,6 +383,12 @@ pub struct DmScreen {
     /// Every grid since the first act, in the file's order. A removed one keeps its place.
     order: Vec<String>,
     follow: Follow,
+    /// The page is on screen.
+    here: bool,
+    /// The last change that Splat did not make. No step from before it can go back.
+    outside: ResultOrder,
+    key_run: Option<KeyRun>,
+    visit: Option<Visit>,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
     /// The screens of the campaigns that were open before, with their results.
@@ -312,6 +396,8 @@ pub struct DmScreen {
     pub select: Option<(TileKey, Option<String>, bool)>,
     /// The page goes to this tile. `Show` in the result of a pin asks for it.
     pub show: Option<TileKey>,
+    /// Arrange goes to what the last Undo or Redo changed.
+    pub turned: Option<Turned>,
 }
 
 impl Default for DmScreen {
@@ -324,11 +410,16 @@ impl Default for DmScreen {
             original: None,
             order: Vec::new(),
             follow: Follow::default(),
+            here: false,
+            outside: ResultOrder::default(),
+            key_run: None,
+            visit: None,
             revision: Revised::new(0),
             acts: Acts::default(),
             others: HashMap::new(),
             select: None,
             show: None,
+            turned: None,
         }
     }
 }
@@ -338,6 +429,7 @@ impl DmScreen {
         if root != self.root.as_deref() {
             let mut old = std::mem::take(self);
             old.acts.clear();
+            (old.key_run, old.visit) = (None, None);
             let mut others = std::mem::take(&mut old.others);
             if let Some(root) = old.root.clone() {
                 others.insert(root, old);
@@ -348,9 +440,11 @@ impl DmScreen {
         } else if root.is_some() && self.follow.due(shown, look, ctx) {
             self.read_file();
         }
+        self.here = shown;
     }
 
-    /// Take the file as it is now. A change that Splat did not make ends every result.
+    /// Take the file as it is now. A change that Splat did not make ends every result. The keys
+    /// still find the older steps, and say why they cannot go back.
     fn read_file(&mut self) {
         let Some(path) = self.file() else { return };
         let bytes = match std::fs::read(path) {
@@ -366,7 +460,9 @@ impl DmScreen {
             }
         };
         if self.bytes != bytes {
-            self.acts.clear();
+            self.outside = ResultOrder::issue();
+            self.acts.all_changed();
+            self.key_run = None;
             self.original = None;
             self.order.clear();
             self.take(bytes);
@@ -455,7 +551,7 @@ impl DmScreen {
     }
 
     pub fn tile(&self, key: &TileKey) -> Option<&Tile> {
-        self.displayed().ok()?.grid(&key.grid)?.tile(&key.tile)
+        self.displayed().ok()?.tile(key)
     }
 
     pub fn tab(&self, key: &TabKey) -> Option<&Tab> {
@@ -504,7 +600,21 @@ impl DmScreen {
             return Ok(None);
         }
         next.check(false)?;
-        let (grid, was, place) = between(before, &next);
+        Ok(Some(Made { next, verb, object }))
+    }
+
+    /// `order` has the places of the grids before the act.
+    fn tell(&self, from: &Screen, order: &[String], made: &Made) -> Told {
+        let Made { next, verb, object } = made;
+        let (verb, all) = (*verb, *verb == PUT_BACK);
+        let (grid, before, after, place) = match all {
+            true => {
+                let before = Part::All(from.clone(), order.to_vec());
+                let after = Part::All(next.clone(), self.order.clone());
+                (String::new(), before, after, None)
+            }
+            false => between(from, next, [order, &self.order]),
+        };
         let place = place.map_or_else(String::new, |(tile, grid)| match verb {
             "pin" => {
                 let mut tabs = tile.tabs.iter().rev().skip(1).rev();
@@ -519,10 +629,10 @@ impl DmScreen {
                 format!(" in {grid}, column {}, row {}", col + 1, row + 1)
             }
         });
-        let parts = match &was {
-            Was::Name(_) => "\nname".to_owned(),
-            Was::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
-            Was::Added | Was::Removed(..) | Was::Order(_) => "\n*".to_owned(),
+        let parts = match &before {
+            Part::Name(_) => "\nname".to_owned(),
+            Part::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
+            Part::Grid(_) | Part::Order(_) | Part::All(..) => "\n*".to_owned(),
         };
         let label = match verb {
             "change" => format!("Undo change to {object}"),
@@ -535,19 +645,31 @@ impl DmScreen {
             } else {
                 format!("{} {object}{place}.", past(verb))
             };
-        Ok(Some(Made {
-            object: format!("{grid}{parts}"),
+        Told {
+            object: match all {
+                true => ALL.to_owned(),
+                false => format!("{grid}{parts}"),
+            },
             words,
-            next,
-            grid,
-            was,
             label,
-        }))
+            grid,
+            before,
+            after,
+        }
     }
 
     /// Make a change and keep its result. An Undo shows the tab in `shows` again.
     fn act(
         &mut self,
+        shows: Option<Selection>,
+        change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
+    ) -> Result<(), String> {
+        self.act_by(By::Pointer, shows, change)
+    }
+
+    fn act_by(
+        &mut self,
+        by: By,
         shows: Option<Selection>,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
@@ -557,83 +679,213 @@ impl DmScreen {
         };
         let before = self.read.clone().map_err(|why| why.headline())?;
         let original = self.bytes.clone();
-        self.save(Some(file::write(&made.next)))?;
+        self.save(self.bytes_of(&made.next))?;
         self.original.get_or_insert(original);
         for grid in before.grids.iter().chain(&made.next.grids) {
             if !self.order.contains(&grid.id) {
                 self.order.push(grid.id.clone());
             }
         }
+        let order = self.order.clone();
         self.follow_order(&made.next);
-        let stale = self.acts.newest_first();
-        let stale = stale.filter(|act| overlap(&act.object, &made.object));
-        for object in stale.map(|act| act.object.clone()).collect::<Vec<_>>() {
-            self.acts.changed(object);
+        let elsewhere = !self.here;
+        self.visited(&before, elsewhere);
+
+        let mut told = self.tell(&before, &order, &made);
+        let mut start = before;
+        let last = self.key_run.take().filter(|last| {
+            by == By::Arrow
+                && (last.verb, &last.object) == (made.verb, &told.object)
+                && last.step == ResultOrder::latest()
+        });
+        if let Some(last) = last.filter(|last| self.acts.retract(last.step)) {
+            start = last.start;
+            if start == made.next {
+                return Ok(());
+            }
+            told = self.tell(&start, &order, &made);
         }
-        let Made { grid, was, .. } = made;
+        self.replaced(&told.object);
+        let id = ResultOrder::step();
+        if by == By::Arrow {
+            self.key_run = Some(KeyRun {
+                step: id,
+                verb: made.verb,
+                object: told.object.clone(),
+                start,
+            });
+        }
+        let mut step = Step {
+            id,
+            object: told.object.clone(),
+            grid: told.grid,
+            now: told.after,
+            other: told.before,
+            undone: false,
+            shows,
+            elsewhere,
+        };
         self.acts
-            .done(made.object, made.words, made.label, move |screen| {
-                screen.put_back(&grid, &was, shows.clone())
+            .swap_at(id, told.object, told.words, told.label, move |screen| {
+                screen.turn(&mut step)
             });
         Ok(())
     }
 
-    fn put_back(&mut self, id: &str, was: &Was, shows: Option<Selection>) -> Result<(), String> {
-        let nothing = |screen: &mut Self| {
-            screen.acts.clear();
+    /// The older results of the same tiles end. Their steps stay for the keys.
+    fn replaced(&mut self, object: &str) {
+        let stale = self.acts.newest_first();
+        let stale = stale.filter(|act| overlap(&act.object, object));
+        for object in stale.map(|act| act.object.clone()).collect::<Vec<_>>() {
+            self.acts.changed(object);
+        }
+    }
+
+    /// The DM's own bytes when all is as before the first act.
+    fn bytes_of(&self, next: &Screen) -> Option<Vec<u8>> {
+        let original = self.original.clone();
+        let original = original
+            .filter(|bytes| read_or_built_in(bytes.as_deref()).is_ok_and(|was| was.same_as(next)));
+        original.unwrap_or_else(|| Some(file::write(next)))
+    }
+
+    /// Undo or Redo of one step.
+    fn turn(&mut self, step: &mut Step) -> Result<(), String> {
+        let ended = |screen: &mut Self| {
+            screen.acts.forget_before(screen.outside);
             Err("Nothing was put back. DM screen.json changed since.".to_owned())
         };
         match self.fresh() {
-            Err(why) if why == CHANGED => return nothing(self),
-            Err(why) => return Err(format!("Splat could not put DM screen.json back. {why}")),
+            Err(why) if why != CHANGED => {
+                return Err(format!("Splat could not put DM screen.json back. {why}"));
+            }
+            _ if step.id < self.outside => return ended(self),
+            Err(why) => return Err(why),
             Ok(()) => {}
         }
-        let shows = shows.map(|(key, tab)| {
-            let shown = tab.as_ref().map(|tab| key.with(tab));
-            let restored = shown.is_some_and(|key| self.tab(&key).is_none());
-            (key, tab, restored)
-        });
-        let mut next = self.read.clone().map_err(|why| why.headline())?;
-        match was {
-            Was::Name(name) => next.grid_mut(id)?.name.clone_from(name),
-            Was::Added if next.grids.len() == 1 => {
+        let id = &*step.grid;
+        let now = self.read.clone().map_err(|why| why.headline())?;
+        if !step.now.stands(&now, id) {
+            return Err("Nothing was put back. A later change replaced this one.".to_owned());
+        }
+        let mut next = now.clone();
+        let mut tiles = Vec::new();
+        match &step.other {
+            Part::Name(name) => next.grid_mut(id)?.name.clone_from(name),
+            Part::Grid(None) if next.grids.len() == 1 => {
                 return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
             }
-            Was::Added => next.grids.retain(|grid| grid.id != id),
-            Was::Order(order) => {
+            Part::Grid(None) => next.grids.retain(|grid| grid.id != id),
+            Part::Order(order) => {
                 let place = |grid: &Arc<Grid>| order.iter().position(|id| *id == grid.id);
                 next.grids
                     .sort_by_key(|grid| place(grid).unwrap_or(order.len()));
             }
-            Was::Removed(grid) => {
+            Part::Grid(Some(grid)) => {
                 let place = |id: &str| self.order.iter().position(|other| other == id);
                 let before = |other: &Arc<Grid>| place(&other.id) < place(id);
                 let at = next.grids.partition_point(before);
                 next.grids.insert(at, Arc::clone(grid));
             }
-            Was::Tiles(tiles) => {
+            Part::Tiles(was) => {
+                tiles = was.iter().map(|(id, _)| id.clone()).collect();
                 let now = &mut next.grid_mut(id)?.tiles;
-                now.retain(|tile| tiles.iter().all(|(id, _)| *id != tile.id));
-                for (at, tile) in tiles.iter().filter_map(|(_, was)| was.as_ref()) {
+                now.retain(|tile| !tiles.contains(&tile.id));
+                for (at, tile) in was.iter().filter_map(|(_, was)| was.as_ref()) {
                     now.insert((*at).min(now.len()), tile.clone());
                 }
             }
+            Part::All(all, _) => next.clone_from(all),
         }
-        next.check(true)?;
-        let original = self
-            .original
-            .clone()
-            .filter(|bytes| read_or_built_in(bytes.as_deref()).is_ok_and(|was| was.same_as(&next)));
-        let bytes = original.unwrap_or_else(|| Some(file::write(&next)));
-        match self.save(bytes) {
-            Err(why) if why == CHANGED => nothing(self),
-            Err(why) => Err(why.replace(NOT_SAVED, "Splat could not put DM screen.json back.")),
-            Ok(()) => {
-                self.follow_order(&next);
-                self.select = shows;
-                Ok(())
+        next.check(!step.undone)?;
+        let shows = step.shows.as_ref().and_then(|(key, tab)| {
+            // Redo shows the tab that it brings.
+            let new = |tab: &&Tab| self.tab(&key.with(&tab.id)).is_none();
+            let tab = match step.undone {
+                true => Some(next.tile(key)?.tabs.iter().find(new)?.id.clone()),
+                false => tab.clone(),
+            };
+            let shown = tab.as_ref().map(|tab| key.with(tab));
+            let restored = shown.is_some_and(|key| self.tab(&key).is_none());
+            Some((key.clone(), tab, restored))
+        });
+        match self.save(self.bytes_of(&next)) {
+            Err(why) if why == CHANGED => return ended(self),
+            Err(why) => {
+                return Err(why.replace(NOT_SAVED, "Splat could not put DM screen.json back."));
             }
+            Ok(()) => {}
         }
+        if let Part::Order(order) | Part::All(_, order) = &step.other {
+            self.order_back(order);
+        }
+        self.follow_order(&next);
+        self.visited(&now, step.elsewhere);
+        self.key_run = None;
+        self.select = shows;
+        self.turned = Some(Turned {
+            grid: step.grid.clone(),
+            tiles,
+        });
+        if step.undone {
+            self.replaced(&step.object);
+            self.acts.show_result(step.id);
+        }
+        std::mem::swap(&mut step.now, &mut step.other);
+        step.undone = !step.undone;
+        Ok(())
+    }
+
+    /// A step of Arrange was written. A step of another page is not in the visit.
+    fn visited(&mut self, before: &Screen, elsewhere: bool) {
+        if let (Some(visit), Ok(now)) = (&mut self.visit, &self.read)
+            && !elsewhere
+            && visit.left == *before
+        {
+            visit.left.clone_from(now);
+        }
+    }
+
+    /// Arrange begins or ends.
+    pub fn arrange(&mut self, on: bool) {
+        self.key_run = None;
+        let start = self.read.as_ref().ok().filter(|_| on);
+        self.visit = start.map(|start| Visit {
+            start: start.clone(),
+            left: start.clone(),
+        });
+    }
+
+    /// Why the layout from before Arrange cannot come back now.
+    pub fn layout_waits(&self) -> Option<&'static str> {
+        let Some((visit, now)) = self.visit.as_ref().zip(self.read.as_ref().ok()) else {
+            return Some("The DM screen is not in Arrange.");
+        };
+        if visit.start == *now {
+            return Some("The layout is as it was.");
+        }
+        (visit.left != *now).then_some(
+            "The layout also changed outside Arrange. Take back your own steps with Ctrl+Z.",
+        )
+    }
+
+    /// Every grid is again as it was when Arrange began. This is one step too.
+    pub fn put_layout_back(&mut self) -> Result<(), String> {
+        self.fresh()?;
+        if let Some(why) = self.layout_waits() {
+            return Err(why.to_owned());
+        }
+        let start = self.visit.as_ref().map(|visit| visit.start.clone());
+        self.act(None, |screen| {
+            *screen = start.ok_or_else(gone)?;
+            Ok((PUT_BACK, "the layout".to_owned()))
+        })
+    }
+
+    /// These grids are again in the order of a step, the removed ones too.
+    fn order_back(&mut self, step: &[String]) {
+        let places = self.order.iter_mut().filter(|id| step.contains(id));
+        places.zip(step).for_each(|(id, was)| id.clone_from(was));
     }
 
     /// The removed grids keep their places among the others, in the order that the DM made. An Undo
@@ -735,8 +987,8 @@ impl DmScreen {
         })
     }
 
-    pub fn place_tile(&mut self, key: &TileKey, to: Place) -> Result<(), String> {
-        self.act(None, |screen| {
+    pub fn place_tile(&mut self, key: &TileKey, to: Place, by: By) -> Result<(), String> {
+        self.act_by(by, None, |screen| {
             let tile = screen.tile_mut(key)?;
             let resized = tile.place.span != to.span;
             tile.place = to;
@@ -751,8 +1003,9 @@ impl DmScreen {
         grid: &str,
         places: Vec<(String, Place)>,
         titles: String,
+        by: By,
     ) -> Result<(), String> {
-        self.act(None, |screen| {
+        self.act_by(by, None, |screen| {
             for (tile, place) in places {
                 let grid = grid.to_owned();
                 screen.tile_mut(&TileKey { grid, tile })?.place = place;
@@ -855,6 +1108,7 @@ fn past(verb: &str) -> &'static str {
         "add" => "Added",
         "move" => "Moved",
         "pin" => "Pinned",
+        PUT_BACK => "Put back",
         "remove" | "remove tile" => "Removed",
         "rename" => "Renamed",
         "replace" => "Replaced",
@@ -865,43 +1119,63 @@ fn past(verb: &str) -> &'static str {
 }
 
 fn overlap(a: &str, b: &str) -> bool {
+    if a == ALL || b == ALL {
+        return true;
+    }
     let (mut a, mut b) = (a.lines(), b.lines());
     let same_grid = a.next() == b.next();
     let b: Vec<_> = b.collect();
     same_grid && (b.contains(&"*") || a.any(|part| part == "*" || b.contains(&part)))
 }
 
-/// What an Undo of the change puts back, and where a tile's change was made.
-fn between<'a>(before: &'a Screen, after: &'a Screen) -> (String, Was, Option<(&'a Tile, String)>) {
-    if after.grids.len() > before.grids.len() {
-        let grid = &after.grids[before.grids.len()];
-        return (grid.id.clone(), Was::Added, None);
+/// The grid that changed, its part before and after, and where a tile's change was made.
+/// `orders` has the places of the grids on both sides.
+fn between<'a>(
+    before: &'a Screen,
+    after: &'a Screen,
+    orders: [&[String]; 2],
+) -> (String, Part, Part, Option<(&'a Tile, String)>) {
+    let only = |screen: &'a Screen, other: &Screen| {
+        let mut grids = screen.grids.iter();
+        grids.find(|grid| other.grid(&grid.id).is_none())
+    };
+    if let Some(grid) = only(after, before) {
+        let new = Part::Grid(Some(Arc::clone(grid)));
+        return (grid.id.clone(), Part::Grid(None), new, None);
     }
-    let pairs = before.grids.iter().enumerate();
-    let mut changed = pairs.filter(|(at, grid)| after.grids.get(*at) != Some(*grid));
-    let (at, old) = changed.next().expect("a change");
-    if before.grids.len() > after.grids.len() {
-        return (old.id.clone(), Was::Removed(Arc::clone(old)), None);
+    if let Some(grid) = only(before, after) {
+        let old = Part::Grid(Some(Arc::clone(grid)));
+        return (grid.id.clone(), old, Part::Grid(None), None);
     }
-    let new = &after.grids[at];
+    let mut pairs = before.grids.iter().zip(&after.grids);
+    let (old, new) = pairs.find(|(old, new)| old != new).expect("a change");
     if old.id != new.id {
-        let order = before.grids.iter().map(|grid| grid.id.clone()).collect();
-        return ("the order of the grids".to_owned(), Was::Order(order), None);
+        let [before, after] = orders.map(|order| Part::Order(order.to_vec()));
+        return ("the order of the grids".to_owned(), before, after, None);
     }
     if old.name != new.name {
-        let was = Was::Name(old.name.clone());
-        return (old.id.clone(), was, None);
+        let [was, now] = [old, new].map(|grid| Part::Name(grid.name.clone()));
+        return (old.id.clone(), was, now, None);
     }
-    let mut tiles: Vec<_> = (old.tiles.iter().enumerate())
-        .filter(|(_, tile)| new.tile(&tile.id) != Some(*tile))
-        .map(|(at, tile)| (tile.id.clone(), Some((at, tile.clone()))))
-        .collect();
-    let added = new.tiles.iter().filter(|tile| old.tile(&tile.id).is_none());
-    tiles.extend(added.map(|tile| (tile.id.clone(), None)));
-    let added = tiles.iter().find(|(_, was)| was.is_none());
-    let (shown, _) = added.unwrap_or(&tiles[0]);
-    let tile = new.tile(shown).or(old.tile(shown));
-    let tile = tile.expect("the changed tile");
+    let changed = old.tiles.iter();
+    let changed = changed.filter(|tile| new.tile(&tile.id) != Some(*tile));
+    let added = new.tiles.iter();
+    let mut added = added.filter(|tile| old.tile(&tile.id).is_none());
+    let shown = added.clone().next().or(changed.clone().next());
+    let shown = shown.expect("the changed tile");
+    let ids: Vec<_> = changed.chain(added.by_ref()).map(|tile| &tile.id).collect();
+    let part = |grid: &Grid| {
+        let tiles = ids.iter().map(|id| {
+            let at = grid.tiles.iter().position(|tile| tile.id == **id);
+            ((*id).clone(), at.map(|at| (at, grid.tiles[at].clone())))
+        });
+        let mut tiles: Vec<_> = tiles.collect();
+        // A tile goes in after the ones before it.
+        tiles.sort_by_key(|(_, tile)| tile.as_ref().map(|(at, _)| *at));
+        Part::Tiles(tiles)
+    };
+    let (was, now) = (part(old), part(new));
+    let tile = new.tile(&shown.id).unwrap_or(shown);
     let grid = after.label(&old.id).unwrap_or_default();
-    (old.id.clone(), Was::Tiles(tiles), Some((tile, grid)))
+    (old.id.clone(), was, now, Some((tile, grid)))
 }
