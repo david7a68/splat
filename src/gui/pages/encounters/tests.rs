@@ -53,7 +53,16 @@ fn two_drafts_survive_a_third_fight_and_quit() {
     ];
     for (name, words) in drafts {
         shell.type_in("New encounter", name);
-        shell.click("Add item to the encounter");
+        let hint = "Read this to the table. Then your tactics.";
+        shell.scroll_into_view("Read-aloud and notes");
+        shell.expect_words(hint);
+        shell.click("Read-aloud and notes");
+        shell.expect_words(hint);
+        if name == "At the bridge" {
+            shell.capture("encounter-drafts__empty-hint__1200x800");
+        }
+        shell.scroll_into_view("All items for the encounter");
+        shell.click("All items for the encounter");
         shell.type_in("Add loot to the encounter", words);
         shell.click("Back to encounters");
         assert!(
@@ -558,6 +567,9 @@ fn encounter_list() {
     assert!(launch.read_app(|app| app.encounters.run().is_some()),);
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
+    shell.click_starting("Groups");
+    shell.expect_unclipped("Show 1 fight in progress");
+    shell.click("Show 1 fight in progress");
     shell.update_app(|app| {
         app.encounters.simulate_scale(12, 10);
     });
@@ -2285,7 +2297,7 @@ fn a_members_changes_and_its_replacement() {
     shell.type_in("Find a creature or party member", "Wolf");
     shell.click("Add Wolf");
     let wolf = shell.roster_lines().pop().unwrap().key;
-    shell.click_through(&["id:participant-groups", "Copy Rival Team for later"]);
+    shell.click_through(&["id:participant-groups", "Keep Rival Team as a later wave"]);
     shell.click(&format!("id:roster-edit:{wolf}"));
     shell.click(&format!("id:roster-side:{wolf}"));
     shell.click(Query::menu("Watch"));
@@ -2391,7 +2403,7 @@ fn group_finder_with_eligibility_and_members() {
         },
         |shell| {
             shell.expect_unclipped("Add Lost Patrol");
-            shell.expect_unclipped("Copy Lost Patrol for later");
+            shell.expect_unclipped("Keep Lost Patrol as a later wave");
             shell.expect_unclipped("Matching groups").size
         },
     );
@@ -2637,7 +2649,7 @@ fn an_encounters_own_groups() {
     let starting = roster_lines(&mut shell);
     let file = shell.note("Encounter Groups/Rival Team.md");
     let original = std::fs::read(&file).unwrap();
-    shell.click("Copy Rival Team for later");
+    shell.click("Keep Rival Team as a later wave");
     assert_eq!(roster_lines(&mut shell), starting);
     let copied = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -2663,7 +2675,7 @@ fn an_encounters_own_groups() {
     open_encounter(&mut shell, "Shrine of Cinders");
     shell.click("id:participant-groups");
     shell.type_in("Find a group", "rival");
-    shell.click("Copy Rival Team for later");
+    shell.click("Keep Rival Team as a later wave");
     let member = shell.read_app(|app| {
         let mut groups = app.encounters.all_groups();
         let group = groups.find(|group| group.name == "Rival Team").unwrap();
@@ -2822,7 +2834,7 @@ fn the_encounters_loot_list() {
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
     let before = loot(&mut shell);
-    shell.click_through(&["Add item to the encounter", "Increase loot quantity"]);
+    shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
@@ -2845,7 +2857,7 @@ fn the_encounters_loot_list() {
         shell.press("e enter ctrl-a backspace");
         shell.type_text(replacement);
         shell.press("escape");
-        shell.expect_focus("Add item to the encounter");
+        shell.expect_focus("All items for the encounter");
         if !replacement.is_empty() {
             assert_eq!(loot(&mut shell).last().unwrap(), replacement);
             shell.click(&format!("Remove the encounter loot line {line}"));
@@ -2853,13 +2865,29 @@ fn the_encounters_loot_list() {
         assert_eq!(loot(&mut shell), before);
     }
     let words = "a key wrapped in blue thread";
-    shell.type_in("Add loot to the encounter", words);
-    shell.click("Add item to the encounter");
+    let field = "Add loot to the encounter";
+    // Adding a link leaves All items open for the next choice.
+    shell.expect_unclipped("Back to participants");
+    let place = shell.expect_unclipped(field);
+    shell.type_in(field, words);
+    assert_eq!(
+        shell.expect_unclipped(field),
+        place,
+        "typing loot moves no field"
+    );
+    shell.expect_words(crate::design::SaveWord::Unsaved.words());
+    shell.expect_focus(field);
+    shell.press("escape");
+    shell.expect_no_target("Back to participants", "Escape closes All items");
+    shell.expect_unclipped("Clear item");
     shell = shell.reopen("run-loot");
     ready(&mut shell);
     reads_done(&mut shell);
-    // Recovery does not submit the description.
+    // Escape leaves the description intact. Recovery does not submit it.
     assert_eq!(loot(&mut shell), before);
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard(words, "Escape and a restart keep the exact reward");
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
     shell.press("ctrl-z");
@@ -3031,7 +3059,7 @@ fn the_encounters_loot_list() {
     shell.click("Back to participants");
     let line = format!("the encounter loot line {}", left.len() + 1);
     for picker in [
-        "Add item to the encounter",
+        "All items for the encounter",
         "Roll on a table for the encounter",
     ] {
         shell.click(picker);
@@ -3076,7 +3104,7 @@ fn the_encounters_loot_list() {
         !shell.encounter_dirty(),
         "no empty description left to correct"
     );
-    shell.click("Add item to the encounter");
+    shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
     let prose = std::fs::read_to_string(&path)
         .unwrap()
@@ -3116,16 +3144,101 @@ fn browse_loot_sources() {
             ready(shell);
             reads_done(shell);
             open_encounter(shell, crate::fixtures::RUN);
-            shell.click("Add item to the encounter");
+            let field = "Add loot to the encounter";
+            shell.scroll_into_view("All items for the encounter");
+            let place = shell.expect_unclipped(field);
+            shell.capture_layout("encounter-loot-field");
+            shell.click("All items for the encounter");
+            assert_eq!(
+                shell.expect_unclipped(field),
+                place,
+                "the loot field stays in the roster"
+            );
         },
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
             let rows = shell.whole_rows("loot-suggest-item:");
+            if shell.size().width == px(1200.) {
+                let [item, second] = shell.read(|root| {
+                    use splat_encounters_ui::loot_editor::{self, Mode, Search};
+                    let catalogue = loot_editor::catalogue(&root.ctx).unwrap();
+                    let all =
+                        Search::default().find(&catalogue, Mode::Items, "", &Default::default());
+                    [20, 1].map(|i| catalogue.sources.items[all.items[i]].clone())
+                });
+                let add = format!("Add {} to loot", item.name);
+                shell.expect_no_target(&add, "distant items are not drawn");
+                shell.click("Add loot to the encounter");
+                for _ in 0..20 {
+                    shell.press("down");
+                }
+                shell.expect_unclipped(&add);
+                shell.press("enter");
+                assert_eq!(loot(shell).last(), Some(&item.link));
+                // Save refreshes the campaign while a different item has the mark.
+                shell.click("Add loot to the encounter");
+                shell.press("down");
+                shell.click("Save encounter");
+                reads_done(shell);
+                shell.click("Add loot to the encounter");
+                shell.press("enter");
+                assert_eq!(loot(shell).last(), Some(&second.link));
+
+                // A changed source invalidates the mark, even when its row still fits.
+                shell.press("down");
+                let path = shell.read_app(|app| {
+                    app.campaigns.modules()[0]
+                        .path
+                        .join("Items/Veilglass Lantern.md")
+                });
+                let text = std::fs::read_to_string(&path).unwrap();
+                let changed = text.replace("Veilglass Lantern", "Amber Lantern");
+                splat_campaign::file_batch::outside::write(&path, changed.as_bytes()).unwrap();
+                shell.reload_index(None);
+                shell.expect_words("The items changed. Choose an item again.");
+                let before = loot(shell);
+                shell.click("Add loot to the encounter");
+                shell.press("enter");
+                assert_eq!(loot(shell), before);
+                shell.press("down enter");
+                assert_eq!(loot(shell).len(), before.len() + 1);
+            }
             if shell.size().width == px(960.) {
                 shell.click("Filter loot by rarity");
                 shell.click_starting("Uncommon (");
                 shell.capture_layout("encounter-item-filtered");
+                let item = shell.read(|root| {
+                    let catalogue = splat_encounters_ui::loot_editor::catalogue(&root.ctx).unwrap();
+                    let mut filter = splat_content::content::creature_filter::Filter::default();
+                    filter.toggle(
+                        splat_content::content::creature_filter::Facet::Rarity,
+                        "Uncommon",
+                    );
+                    catalogue
+                        .sources
+                        .items
+                        .iter()
+                        .filter(|item| filter.matches(&item.facts))
+                        .min_by_key(|item| &item.lower)
+                        .unwrap()
+                        .clone()
+                });
+                shell.expect_unclipped(&format!("Add {} to loot", item.name));
+                shell.click("Add loot to the encounter");
+                shell.press("enter");
+                assert_eq!(loot(shell).last(), Some(&item.link));
             }
+            shell.click("Back to participants");
+            let key = shell.roster_lines().pop().unwrap().key;
+            shell.click(&format!("id:roster-edit:{key}"));
+            shell.click_starting("More changes");
+            shell.click(&format!("id:loot-items:{key}"));
+            shell.scroll_into_view("Loot items");
+            shell.capture_layout("creature-item-browser");
+            assert!(
+                shell.whole_rows("loot-suggest-item:") > 0,
+                "items in a creature row"
+            );
             rows
         },
     );
@@ -3148,7 +3261,7 @@ fn browse_loot_sources() {
         shell.capture(&format!("loot-sources__00-preview__{width}x{height}"));
         shell.click_through(&[
             "Clear roll",
-            "Add item to the encounter",
+            "All items for the encounter",
             "Filter loot by rarity",
         ]);
         shell.click_starting("Uncommon (");
@@ -3178,6 +3291,7 @@ fn browse_loot_sources() {
         );
         shell.click("Open Veilglass Lantern in Lookup");
         shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        assert!(!shell.has_text(|text| text.contains("The items changed")));
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern"),
@@ -3568,6 +3682,32 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     shell.capture("encounter-conflict__04-kept-both__1200x800");
 
+    // An outside paragraph takes over Loot while a reward is still in the field.
+    let mut shell = Shell::new("copy-pending-loot", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    shell.type_in("Add loot to the encounter", "An ivory token");
+    shell.click("Increase loot quantity");
+    shell.click("Back to encounters");
+    let outside = saved + "\n## Loot\n\nIn the chest:\n- 30 gp\n";
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click("Resume Shrine of Cinders");
+    shell.expect_no_target("Overwrite with my draft", "finish the pending reward first");
+    shell.expect_unclipped("Edit my draft");
+    shell.click("Copy my draft");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        copied.contains("Loot, not added — An ivory token"),
+        "{copied}"
+    );
+    assert!(copied.contains("Loot quantity — 2"), "{copied}");
+    assert!(copied.contains("Row 1:") && !copied.contains("In the chest:"));
+    shell.click("Use disk version");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(!shell.encounter_dirty());
+
     // The unfinished effect and its member stay together through a change of count.
     let mut shell = Shell::new("group-outside-count", Seed::Groups);
     ready(&mut shell);
@@ -3587,6 +3727,12 @@ fn a_changed_file_shows_the_draft_beside_it() {
     assert_ne!(outside, original);
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
     shell.click("Show Rival Team");
+    shell.click("Copy my draft");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        copied.contains("Row 1") && copied.contains("Other effect — A silver mark"),
+        "{copied}"
+    );
     shell.click("Edit my draft");
     assert_eq!(
         shell
@@ -3732,7 +3878,7 @@ fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
             "encounter",
             "A folded map",
             "The bells ring.",
-            "Finish or clear the pending loot first.",
+            "Add the loot or clear the field before saving.",
         ),
         (
             "creature",
@@ -4433,7 +4579,17 @@ fn unfinished_roster_numbers_wait_for_correction() {
     let before = roster_difficulty(&mut shell);
     shell.replace_in(count, "10");
     assert_ne!(roster_difficulty(&mut shell), before, "typing updates XP");
+    let place = shell.expect_unclipped(count);
     shell.type_then_press_unsettled("1", "ctrl-s");
+    shell.settle();
+    assert_eq!(
+        shell.expect_unclipped(count),
+        place,
+        "the bad count stays put"
+    );
+    shell.expect_unclipped("Show the row");
+    shell.capture("roster-numbers__count-error__1200x800");
+    assert!(shell.read_app(|app| app.encounters.start_button().unwrap().blocked().is_some()));
     assert!(text() == original, "roster saved a prefix");
     shell.click("id:encounter-start");
     assert!(

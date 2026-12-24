@@ -70,8 +70,7 @@ pub(super) struct Frame {
 pub struct NoteState {
     pub(super) model: NoteModel,
     pub(super) input: Entity<TextareaState>,
-    placeholder: SharedString,
-    placeholder_shown: bool,
+    pub(super) placeholder: SharedString,
     composed: bool,
     seated: Option<(Seat, Revision)>,
     /// The words with their styles, and the notes that their links could lead to.
@@ -219,7 +218,6 @@ impl NoteState {
             model,
             input,
             placeholder,
-            placeholder_shown: false,
             composed: false,
             seated: None,
             styled: Default::default(),
@@ -726,13 +724,6 @@ impl Ed<'_, '_> {
             return;
         };
         let (wanted, shown) = (view.selection, SharedString::from(view.text.to_owned()));
-        let empty = self.model.source().is_empty();
-        if empty != self.placeholder_shown {
-            self.placeholder_shown = empty;
-            let words = empty.then(|| self.placeholder.clone());
-            let words = words.unwrap_or_default();
-            self.area(|input, window, cx| input.set_placeholder(words, window, cx));
-        }
         let (text, selection) = self.in_text_area(self.cx);
         let key = self.model.seat().map(|seat| (seat, self.model.revision()));
         let reseat = text != shown || self.seated != key;

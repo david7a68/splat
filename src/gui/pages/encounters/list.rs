@@ -123,7 +123,7 @@ impl Column {
             section = found.unwrap_or(section);
         }
         let mut paused = None;
-        if section != Section::Ready && runs.len() > 1 {
+        if section != Section::Ready && !runs.is_empty() {
             paused = Some((runs.len(), ledger.rows[runs[0]].id.clone()));
             runs.clear();
         }
@@ -733,7 +733,8 @@ fn ledger_body(
             select(root, Section::Ready);
             root.pages.encounters.list.chosen[0] = Some(first.clone());
         });
-        let button = kit::Button::quiet("show-paused", format!("Show {count} fights in progress"));
+        let fights = crate::design::count(count, "fight", "fights");
+        let button = kit::Button::quiet("show-paused", format!("Show {fights} in progress"));
         let button = button.density(Density::Read).icon(icons::RUN);
         kit::button::flush_toolbar(button.on_click(show))
     });
