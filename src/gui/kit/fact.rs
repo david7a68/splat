@@ -1,4 +1,4 @@
-use crate::gui::theme::{S, Type, colors};
+use crate::gui::theme::{S, Type, XS, colors};
 use gpui::{Div, HighlightStyle, IntoElement, ParentElement, Styled};
 use std::fmt::Display;
 
@@ -58,4 +58,11 @@ pub fn dotted_line(facts: impl IntoIterator<Item = impl IntoElement>) -> Div {
     });
     let line = super::wrapping_row().ml(-S).children(dotted);
     gpui::div().flex_none().overflow_x_hidden().child(line)
+}
+
+/// A [`dotted_line`] that gives each fact its room and shrinks with its row.
+pub fn dotted_facts(facts: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    let facts = facts.into_iter();
+    let facts = facts.map(|fact| gpui::div().min_w_0().pr(XS).child(fact));
+    dotted_line(facts).flex_shrink(1.).min_w_0()
 }
