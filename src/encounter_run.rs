@@ -925,7 +925,7 @@ impl Run {
 
     fn follow_turn(&mut self) {
         self.leave_amount();
-        self.waiting = None;
+        self.end_waiting();
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }

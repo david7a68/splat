@@ -198,14 +198,14 @@ fn take_key(
             super::roster::row_menu_id(key)
         };
         kit::menu::open_popup(id, window, cx);
-    } else if !take(run, action, key, place, free) {
+    } else if !take(run, action, key, place, (free, modifiers.alt)) {
         return;
     }
     cx.stop_propagation();
     cx.notify();
 }
 
-fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
+fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bool, bool)) -> bool {
     let setup = run.state().phase == Phase::Setup;
     if setup && action == RunKey::RollNpcs {
         run.roll_npcs(run.initiative().grouping);
@@ -224,7 +224,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         return false;
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if letter && free {
+    // With Alt a letter is a key of the fight, not a word of the DM.
+    if letter && free && !alt {
         match run.page.notes {
             NotesBeside::Closed => {}
             NotesBeside::TakesWords => return false,

@@ -182,6 +182,8 @@ pub struct Cast {
     pub(super) dock: Dock,
     selected: usize,
     also: BTreeSet<usize>,
+    /// Its number as Undo gave it back, on the rows that it waits on. Empty when the DM changed it.
+    returned: Vec<Number>,
 }
 
 impl Cast {
@@ -1659,6 +1661,7 @@ impl Run {
             },
             selected: self.page.selected,
             also: self.page.also.clone(),
+            returned: Vec::new(),
         }
     }
 
@@ -1837,20 +1840,45 @@ impl Run {
     pub fn resume_action(&mut self) {
         if let Some(mut cast) = self.waiting.take() {
             let number = cast.dock.held.take();
+            let returned = self.as_undo_left_it(&cast);
             self.resume_cast(cast);
             number.into_iter().for_each(|id| self.take_back(id));
+            self.returned = self.field_now().filter(|_| returned);
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
     }
 
+    /// The number of an action that waits is still as Undo gave it back.
+    fn as_undo_left_it(&self, cast: &Cast) -> bool {
+        let own = self.numbers.iter().filter(|number| cast.is_of(number.id));
+        !cast.returned.is_empty() && own.eq(&cast.returned)
+    }
+
+    /// The DM goes on without the action that waits. A number that Undo gave it back goes with it.
+    pub(super) fn end_waiting(&mut self) {
+        if let Some(cast) = self.waiting.take()
+            && self.as_undo_left_it(&cast)
+        {
+            self.numbers.retain(|number| !cast.is_of(number.id));
+        }
+    }
+
     pub(super) fn put_action_aside(&mut self) {
+        let own = self.own_number().map(|number| number.id);
+        let own = own.filter(|id| self.dock.held == Some(*id));
+        // The action comes back with its number, so this does not end what Undo gave back.
+        let returned = self.returned.take_if(|_| own.is_some());
+        let returned = returned.is_some() && returned == self.field_now();
         if self.armed().is_some() {
+            self.end_waiting();
             self.waiting = Some(self.cast_now());
         }
-        // The action comes back with its number, so this does not end what Undo gave back.
-        self.returned = None;
         self.leave_amount();
+        if let Some(cast) = self.waiting.as_mut().filter(|_| returned) {
+            let left = self.numbers.iter().filter(|number| Some(number.id) == own);
+            cast.returned = left.cloned().collect();
+        }
         self.dock = Dock::default();
         self.clear_targets();
     }
@@ -3064,6 +3092,44 @@ mod tests {
         assert_eq!(run.hps(), before);
     }
 
+    /// Undo of a save's damage, then of an older number, puts the save aside. It can come back, and
+    /// when the DM goes on without it, its number does not wait. A number that the DM changed does.
+    #[test]
+    fn undo_ends_the_number_of_a_save_that_is_put_aside() {
+        type Act = fn(&mut Run);
+        let cases: [(&str, Act, bool); 4] = [
+            ("no change", |_| {}, false),
+            ("back and on", Run::resume_action, false),
+            ("another undo", Run::undo, false),
+            (
+                "another number",
+                |run| {
+                    run.resume_action();
+                    run.edit_amount("14".into());
+                },
+                true,
+            ),
+        ];
+        for (why, act, waits) in cases {
+            let mut run = started();
+            run.play(Command::Damage(2, 1));
+            run.select(1);
+            run.edit_amount("5".into());
+            run.use_amount(None);
+            let before = run.hps();
+            run.saves(breath(), &[(1, 1), (2, 20)], &[1, 2, 3, 5]);
+            run.use_amount(None);
+            assert_ne!(run.hps(), before, "{why}");
+            run.undo();
+            run.undo();
+            assert_eq!(run.amount(), "5", "{why}");
+            assert!(run.unapplied(2).is_some(), "{why}: the save can come back");
+            act(&mut run);
+            run.next_turn();
+            assert_eq!(run.unapplied_note().is_some(), waits, "{why}");
+        }
+    }
+
     #[test]
     fn a_result_stays_with_its_participant_when_rows_move_or_go() {
         let mut run = started();
@@ -3578,11 +3644,17 @@ mod tests {
                     // A roll with no target goes with its action. The Log keeps it.
                     let waits = run.numbers.iter().filter(|it| it.typed || it.row.is_some());
                     // The number that is still as Undo gave it back goes at the next Undo: Undo
-                    // ended it, and the DM did nothing with it.
+                    // ended it, and the DM did nothing with it. It can be of an action put aside.
                     let same = run.returned.is_some() && run.returned == run.field_now();
                     let given_back = held.filter(|_| same);
+                    let aside = run
+                        .waiting
+                        .as_ref()
+                        .filter(|cast| run.as_undo_left_it(cast));
+                    let aside = |id: u64| aside.is_some_and(|cast| cast.is_of(id));
                     let waits = waits.map(|number| number.id);
-                    let waits: Vec<_> = waits.filter(|id| Some(*id) != given_back).collect();
+                    let waits = waits.filter(|id| Some(*id) != given_back && !aside(*id));
+                    let waits: Vec<_> = waits.collect();
                     self.run.undo();
                     self.lost = waits.iter().any(|id| self.run.number_of(*id).is_none());
                 }
