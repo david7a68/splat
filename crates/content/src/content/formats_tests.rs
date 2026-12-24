@@ -512,11 +512,28 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
     }
     // The page reads no choice in a name beside the line with the ID, and an act changes only that line.
     let named = "- [ ] [[Marches]]\n";
-    let beside = campaign(&whole, named);
-    let taken = take_package(&beside, package, Take::Nothing, &entries, &names).unwrap();
     let off = format!("- [ ] {task}\n");
-    assert_eq!(taken.text, campaign(&off, named));
-    assert_eq!(swap(&taken.text, [&off, &whole]), Some(beside));
+    let acts = [
+        (whole.clone(), Take::Nothing, off.clone()),
+        (
+            ticked("[[Ash]]"),
+            Take::Also(wolf),
+            ticked(&format!("[[Ash]], {new_wolf}")),
+        ),
+        (
+            ticked("[[Ash]], [[Wolf]]"),
+            only(&other),
+            ticked("[[Wolf]]"),
+        ),
+    ];
+    let orders = |row: &str| [campaign(row, named), campaign(named, row)];
+    for (row, take, wanted) in &acts {
+        for (beside, changed) in orders(row).into_iter().zip(orders(wanted)) {
+            let taken = take_package(&beside, package, *take, &entries, &names).unwrap();
+            assert_eq!(taken.text, changed);
+            assert_eq!(swap(&taken.text, [wanted, row]), Some(beside));
+        }
+    }
     // Two lines with the ID, or two with the name, are for the DM to sort out.
     for (first, second) in [(&*whole, &*off), ("- [x] Marches\n", named)] {
         let two = campaign(first, second);
