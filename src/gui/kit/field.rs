@@ -156,7 +156,12 @@ impl<M: InputModeKind> FieldState<M> {
             true => self.edits.changed(words, None),
             false => self.edits = Edits::default(),
         }
+        use gpui::EntityInputHandler as _;
         self.input.update(cx, |input, cx| match own {
+            // One letter in an empty field is typing, so the next letters join its Undo.
+            true if input.value().is_empty() && words.chars().nth(1).is_none() => {
+                input.replace_text_in_range(None, words, window, cx);
+            }
             true => {
                 input.replace_all(words.clone(), window, cx);
                 // A field with several lines goes back to its start.
@@ -892,7 +897,10 @@ impl RenderOnce for TextEditor {
         if set.focus {
             input.update(cx, |input, cx| {
                 input.focus(window, cx);
-                input.set_selected_range(self.value.len()..self.value.len(), cx);
+                // The words that the page sent have the caret at their end already.
+                if !set.typed {
+                    input.set_selected_range(self.value.len()..self.value.len(), cx);
+                }
             });
         }
         let keyboard = keyboard(&self.id, &input, window, cx);

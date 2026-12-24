@@ -329,6 +329,13 @@ impl Draw {
             && matches!(self.blocks.get(at + 2), Some(Block::Table(_)))
     }
 
+    /// Only the ends of quotes come after this block.
+    fn ends(&self, at: usize) -> bool {
+        let mut rest = self.blocks[at + 1..].iter();
+        let flush = self.doc.ends_flush;
+        rest.all(|block| flush && matches!(block, Block::QuoteEnd | Block::Gap(_)))
+    }
+
     fn block(self: &Rc<Self>, at: usize, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let block = &self.blocks[at];
         let source = self.source[at].as_ref();
@@ -337,6 +344,9 @@ impl Draw {
         let line = self.doc.size.line(Type::Prose);
         let muted = |words: String| div().w_full().h(line).child(kit::secondary_text(words));
         Some(match block {
+            Block::Gap(_) if self.doc.ends_flush && self.ends(at) => {
+                kit::gap(px(0.)).into_any_element()
+            }
             Block::Gap(gap) => kit::gap(*gap).into_any_element(),
             Block::Blank(_) | Block::Managed(_) if self.roll_mark(at) => return None,
             Block::Blank(height) => self.source_block(at, div().w_full().h(*height)),
@@ -366,7 +376,7 @@ impl Draw {
             }
             Block::Paragraph(p) => {
                 let flush = self.doc.mode == Mode::Dense || self.doc.ends_flush;
-                let spaced = !written && !(flush && at + 1 == self.blocks.len());
+                let spaced = !written && !(flush && self.ends(at));
                 self.measured(v_flex())
                     .child(match p.code_block {
                         true => self

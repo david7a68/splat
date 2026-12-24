@@ -441,10 +441,10 @@ impl State {
         {
             *ends = Ends::of(edge);
         }
-        let error = form.field.label(&tab.board).err();
+        let here = form.field.label(&tab.board).is_ok();
         if let Some((ends, id)) = form.field.arrow() {
             tab.selection = match id {
-                Some(id) if error.is_none() => Some(Selection {
+                Some(id) if here => Some(Selection {
                     id: id.to_owned(),
                     mode: Selected::Arrow(ends.clone()),
                 }),
@@ -454,8 +454,14 @@ impl State {
                 _ => None,
             };
         }
-        self.error = error;
+        self.error = None;
         self.mode = Mode::Label;
+    }
+
+    /// Why the open label has no arrow on the board as it is now.
+    fn label_fault(&self) -> Option<String> {
+        let tab = self.tab().filter(|_| matches!(self.mode, Mode::Label))?;
+        tab.labels.last()?.field.label(&tab.board).err()
     }
 
     pub(crate) fn property_reader(&mut self) -> Option<&mut crate::world::Reader> {
@@ -868,7 +874,11 @@ impl State {
                     return Err(why);
                 }
                 let form = tab.labels.last_mut().unwrap();
-                if let (Some(id), Some(now)) = (&edge, form.field.label(&tab.board)?) {
+                let Ok(now) = form.field.label(&tab.board) else {
+                    // The footer says why.
+                    return Ok(None);
+                };
+                if let (Some(id), Some(now)) = (&edge, now) {
                     if now != form.was && now != words {
                         now.clone_into(&mut form.was);
                         let why = "Save again to use your words.";
@@ -887,7 +897,6 @@ impl State {
     }
 
     fn refresh(&mut self, outside: bool) -> bool {
-        let editing_label = matches!(self.mode, Mode::Label);
         let Some(tab) = self.tab_mut() else {
             return false;
         };
@@ -899,13 +908,6 @@ impl State {
             return false;
         }
         let lost = selected && tab.selection.is_none();
-        if changed
-            && editing_label
-            && let Some(form) = tab.labels.last()
-            && let Err(why) = form.field.label(&tab.board)
-        {
-            self.error = Some(why);
-        }
         if lost && matches!(self.mode, Mode::Target) {
             self.reset();
             self.error = Some("The starting card is no longer on this canvas.".into());
@@ -1327,7 +1329,7 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
         Some(Placement::Add { site, from })
             if site.pan.is_some()
                 && height > viewport::CARD_HEIGHT
-                && covers(&tab.board, site.at, height) =>
+                && covered(&tab.board, site.at, height).next().is_some() =>
         {
             let site = suggest(tab);
             Placement::Add { site, from }
@@ -1349,14 +1351,14 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
     }
 }
 
-/// A new card of this height at `at` would lie on another card, or stand against it.
-fn covers(board: &Board, at: (i32, i32), height: i32) -> bool {
+/// The cards that a new card of this height at `at` would lie on or stand against.
+fn covered(board: &Board, at: (i32, i32), height: i32) -> impl Iterator<Item = &canvas::Card> {
     let apart = |start: i32, length: i32, other: i32, others: i32| {
         let gap = f32::from(theme::S) as i32;
         start.saturating_add(length).saturating_add(gap) <= other
             || other.saturating_add(others).saturating_add(gap) <= start
     };
-    board.cards().iter().any(|card| {
+    board.cards().iter().filter(move |card| {
         !apart(at.0, viewport::CARD_WIDTH, card.x, card.width)
             && !apart(at.1, height, card.y, card.height)
     })

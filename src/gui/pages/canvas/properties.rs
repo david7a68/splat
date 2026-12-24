@@ -127,13 +127,13 @@ fn place_picker(
     let choices = reader::place_choices(id);
     let id = ElementId::Name(name.into());
     let picker = kit::Picker::new(id.clone(), "Change Place", choices, cx);
-    let picker = if unset {
-        let set = kit::Button::quiet((id, "set"), words.clone()).density(Density::Read);
-        picker.on_value(div(), set)
-    } else {
-        picker.one_line().density(Density::Read)
+    let set = (id, "set");
+    let set = match unset {
+        true => kit::Button::quiet(set, words.clone()),
+        false => kit::Button::value(set, words.clone()).name("Change Place"),
     };
     picker
+        .on_value(div(), set.density(Density::Read))
         .chosen(words, chosen)
         .search_name("Find a location")
         .removal((!unset).then_some("Clear value"))

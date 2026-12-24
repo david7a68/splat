@@ -2463,7 +2463,8 @@ The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
 
-**Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V on the board. With no card
+**Text cards.** Double-click empty space, type, or paste plain text with Ctrl+V on the board. When a new card at
+the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Paste** and **Fit**.

@@ -972,19 +972,21 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             fixed => format!("{fixed:?}").to_lowercase(),
         };
         let checked = self.choices.start.as_ref() == Some(&choice);
-        let mut title = super::text::one_line(Type::Body, c.text, words.clone());
-        if let Some(Detail::Suffix(end, _)) = &row.detail {
-            title = flex_row()
-                .items_baseline()
-                .min_w_0()
-                .gap(XS)
-                .child(title.min_w_0())
-                .child(
-                    super::text::path_line(Type::Body, c.text, end.clone())
-                        .flex_none()
-                        .max_w(gpui::relative(0.75)),
-                );
-        }
+        let two_lines = self.choices.form == RowForm::TwoLines;
+        let title = super::text::one_line(Type::Body, c.text, words.clone());
+        let suffix = row.detail.as_ref().and_then(|detail| {
+            let Detail::Suffix(end, facts) = detail else {
+                return None;
+            };
+            // A share of the whole row. A share of the title would cut a suffix that has room.
+            let most = if facts.is_some() && !two_lines {
+                0.5
+            } else {
+                0.75
+            };
+            let end = super::text::path_line(Type::Body, c.text, end.clone());
+            Some(end.flex_none().max_w(gpui::relative(most)))
+        });
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
             let line = match detail {
@@ -1002,14 +1004,27 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         .child(facts.min_w_0())
                 }
             };
-            Some((shown, line.min_w_0()))
+            // Beside a suffix only the title gives way.
+            let line = match suffix.is_some() && !two_lines {
+                true => line.flex_none().max_w(gpui::relative(0.25)),
+                false => line.min_w_0(),
+            };
+            Some((shown, line))
         });
         for fact in detail.iter().map(|(shown, _)| shown).chain(&sides.facts) {
             name.push_str(&format!(" · {fact}"));
         }
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
-        let layout = if self.choices.form == RowForm::TwoLines {
+        let line = flex_row().items_baseline().gap(XS);
+        let layout = if let Some(suffix) = suffix {
+            let line = line.child(title.min_w_0()).child(suffix);
+            if two_lines {
+                v_flex().child(line)
+            } else {
+                line
+            }
+        } else if two_lines {
             v_flex().child(title)
         } else {
             let title = title.when(detail.is_some(), |title| {
@@ -1018,7 +1033,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             // The details of the commands stand in one column.
             let command = self.choices.form == RowForm::Command;
             let title = title.when(command, |title| title.min_w(COMMAND_WIDTH));
-            flex_row().items_baseline().gap(XS).child(title)
+            line.child(title)
         };
         let press = self.clone();
         let item = Row::new(child(&self.choices.id, &id), name.clone())
