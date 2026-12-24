@@ -9,7 +9,9 @@ use crate::gui::theme::{
 };
 use crate::state_context::Slot;
 use gpui::px;
-use splat_encounters_ui::encounters::{Fault, ListAction, Rating, RowLine, Start, Table, Word};
+use splat_encounters_ui::encounters::{
+    EditorFocus, Fault, ListAction, Rating, RowLine, Start, Table, Word,
+};
 
 pub(super) const NARROW: Pixels = px(760.0);
 const COLUMN_MOST: Pixels = px(640.0);
@@ -178,10 +180,12 @@ pub(super) fn render(
             .messages(results(acts, root, cx));
         return editor.child(pane).into_any_element();
     }
+    let busy = kit::field::typing(window) || super::super::lookup::has_keyboard(root, window, cx);
+    root.app.encounters.place_recovered(busy);
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);
     let form = root.app.encounters.creature_form().is_some();
-    if root.app.encounters.focus_search {
+    if root.app.encounters.open.focus == Some(EditorFocus::Search) {
         root.pages
             .encounters
             .loot
@@ -234,6 +238,7 @@ pub(super) fn render(
             ))
             .into_any_element()
     };
+    root.app.encounters.open.take_focus(EditorFocus::Name);
     let page = &root.app.encounters;
     let mut lines = Vec::new();
     if let Some(error) = page.save_error() {
@@ -276,10 +281,7 @@ fn head(
     fault: Option<&Fault>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let focus = std::mem::take(&mut root.app.encounters.focus_name);
-    if focus {
-        root.app.encounters.focus_search = false;
-    }
+    let focus = root.app.encounters.open.focus == Some(EditorFocus::Name);
     let group = which == Roster::Group;
     let plan = (!group).then(|| list::with_story(root, |page, story| page.plan_offer(story)));
     let page = &root.app.encounters;
@@ -445,7 +447,7 @@ fn body(
     let adding = narrow && page.pane == NarrowPane::Add;
     // Without the search on screen, a late answer would take the keyboard from another control.
     if form || picker.is_some() || narrow && !adding {
-        root.app.encounters.focus_search = false;
+        root.app.encounters.open.take_focus(EditorFocus::Search);
     }
     let rows = (!adding).then(|| {
         let column = match table {

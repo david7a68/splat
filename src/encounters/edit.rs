@@ -666,7 +666,7 @@ impl Encounters {
             self.recent.insert(0, id);
             self.recent.truncate(12);
         }
-        self.focus_search = true;
+        self.ask_search();
         None
     }
 
@@ -730,7 +730,7 @@ impl Encounters {
             .collect();
         let said = ("Added the party.".into(), "Undo add party".into());
         self.append(Table::Roster, rows, &Sides::default(), said);
-        self.focus_search = true;
+        self.ask_search();
     }
 
     pub fn set_party_member(&mut self, id: Uuid, include: bool) {

@@ -171,7 +171,12 @@ fn navigate(
     if !root.places.go(step, choice, &mut root.app) {
         return;
     }
-    if from != root.app.page || matches!(root.app.page, Page::World | Page::Sessions) {
+    if from != root.app.page
+        || matches!(
+            root.app.page,
+            Page::World | Page::Sessions | Page::Encounters
+        )
+    {
         window.focus(&root.focus, cx);
     }
     if let Some(card) = root.places.card().cloned() {

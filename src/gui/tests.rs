@@ -1510,6 +1510,74 @@ fn a_long_campaign_menu_layout() {
     assert_eq!(rows.tall, rows.full_4k);
 }
 
+/// Each way back to a new encounter, by what the DM did there before.
+fn the_keyboard_comes_back_to_its_encounter(mut shell: Shell) -> Shell {
+    use super::pages::encounters::tests::ready;
+    const NAME: &str = "Encounter name";
+    const SEARCH: &str = "Find a creature or party member";
+    let size = shell.size();
+    shell.resize(1920., 1080.);
+    super::pages::sessions::tests::new_session_on_page(&mut shell, "The river road");
+    shell.click_through(&["Events", "Add a fight"]);
+    shell.click_starting("Shrine of Cinders · ");
+    for way in ["rail", "keys", "show", "campaign", "restart"] {
+        for (before, control) in [("name", NAME), ("search", SEARCH), ("other", SEARCH)] {
+            let other = before == "other";
+            ready(&mut shell);
+            shell.type_in("New encounter", "The ford");
+            if before == "search" {
+                shell.click(SEARCH);
+            }
+            if other && ["campaign", "restart"].contains(&way) {
+                shell.click("Session");
+            }
+            match way {
+                "rail" => shell.click_through(&["Library", "Encounters"]),
+                "keys" => shell.press("alt-left alt-right"),
+                "show" => shell.click_through(&["Back to encounters", "Show The ford"]),
+                "campaign" => {
+                    switch(&mut shell, HARBOR);
+                    switch(&mut shell, EMBERFALL);
+                }
+                _ => shell = shell.restart("gpui-switcher", Exit::Quit),
+            }
+            if other {
+                // The request of the new encounter reaches no saved one.
+                shell.show_page(Page::Sessions);
+                if !shell.has_target("More actions for Shrine of Cinders") {
+                    shell.click("Events");
+                }
+                shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
+            } else {
+                ready(&mut shell);
+            }
+            let open = ["The ford", "Shrine of Cinders"][usize::from(other)];
+            assert_eq!(shell.draft_name().as_deref(), Some(open), "{way}, {before}");
+            let at = shell.bounds(control);
+            let focused = kit::probe::focused().map(|(bounds, _)| bounds);
+            assert_eq!(focused, at, "{way}, {before}: the keyboard is at {control}");
+            shell.open_draft("The ford · Encounters");
+            shell.click("Discard");
+        }
+    }
+    // The campaign is read while the DM types in Lookup. The keyboard stays there.
+    ready(&mut shell);
+    shell.type_in("New encounter", "The ford");
+    switch(&mut shell, HARBOR);
+    shell.update_app(|app| app.encounters.hold_reads = true);
+    switch(&mut shell, EMBERFALL);
+    shell.press("ctrl-k");
+    shell.type_text("gob");
+    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+    ready(&mut shell);
+    shell.type_text("lin");
+    assert_eq!(shell.draft_name().as_deref(), Some("The ford"));
+    shell.press("escape");
+    shell.click("Discard");
+    shell.resize(size.width.into(), size.height.into());
+    shell
+}
+
 /// Unsent forms belong to their campaign. They wait for its return and do not hold it.
 #[test]
 fn each_campaign_keeps_its_own_drafts() {
@@ -1570,7 +1638,10 @@ fn each_campaign_keeps_its_own_drafts() {
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     super::pages::encounters::tests::ready(&mut shell);
     assert_eq!(encounter(&mut shell).as_deref(), Some("The bridge"));
+    // With nothing but its name, it goes on at the name.
+    shell.expect_focus("Encounter name");
     shell.click("Discard");
+    let mut shell = the_keyboard_comes_back_to_its_encounter(shell);
     assert_eq!(switch(&mut shell, HARBOR), harbor);
     shell.click_through(&["Session", "New session"]);
     assert!(!locked(&mut shell), "an empty form holds nothing");

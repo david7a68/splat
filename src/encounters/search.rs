@@ -340,7 +340,14 @@ impl Encounters {
 
     pub fn ask_focus_search(&mut self) {
         self.pane = NarrowPane::Add;
-        self.focus_search = true;
+        self.ask_search();
+    }
+
+    /// The search takes the keyboard, unless the name asks too.
+    pub(super) fn ask_search(&mut self) {
+        if self.open.focus != Some(EditorFocus::Name) {
+            self.open.focus = Some(EditorFocus::Search);
+        }
     }
 
     /// The highest rating of a creature that is not above High when it fights the party alone.

@@ -9,7 +9,7 @@ use crate::state_context::Slot;
 use gpui::px;
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
-use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
+use splat_encounters_ui::encounters::{EditorFocus, Found, ResultRow, ResultSort};
 use std::sync::Arc;
 
 pub(super) const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
@@ -78,7 +78,9 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let focus = std::mem::take(&mut root.app.encounters.focus_search);
+    let open = &mut root.app.encounters.open;
+    let focus = open.take_focus(EditorFocus::Search);
+    open.past_name |= focus;
     let state = &mut root.pages.encounters.finder;
     let widened = beside && matches!(state.reading, Some((Reading::Result(_), _)));
     let focus = focus
@@ -217,6 +219,9 @@ fn search(
     // Each frame asks, or the field gets another state and loses its edits.
     let edit = field.search_edit(window, cx);
     let typing = focus || edit.focused(window, cx);
+    let open = &mut root.app.encounters.open;
+    // A new encounter shows while the search of the last one still has the keyboard.
+    open.past_name |= typing && open.focus.is_none();
     let state = &mut root.pages.encounters.finder;
     state.listens = typing || state.keys.focused(window);
     let field = result_keys(roster, found.rows.len()).field(field, cx);
