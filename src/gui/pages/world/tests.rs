@@ -5667,12 +5667,26 @@ fn world_file_commands() {
     let row = |id: Uuid| format!("id:world-note-{}", id.as_u128() as u64);
     let shell = &mut Shell::with_size("world-files", Seed::Campaign, default_size());
     let id = shell.world_entry("NPCs/Aryn.md", "npc", "");
-    for n in 1..=3 {
+    let guards = [1, 2, 3].map(|n| {
         let name = format!("Guard {n:02}");
-        shell.world_entry(&format!("NPCs/{name}.md"), "npc", "");
-    }
+        shell.world_entry(&format!("NPCs/{name}.md"), "npc", "")
+    });
     shell.show_page(Page::World);
     shell.reload_index(Some(id));
+    // Enter goes to the text, also of a short note and before a pause. Escape comes back.
+    shell.click(&row(id));
+    shell.press("down enter");
+    shell.expect_focus("Reading area");
+    shell.press("escape");
+    let ring = shell.expect_unclipped("Keyboard row");
+    let next = shell.expect_unclipped(&row(guards[0]));
+    assert!(
+        ring.contains(&next.center()),
+        "Escape goes back to the open row"
+    );
+    shell.press("tab");
+    shell.press("escape");
+    assert_eq!(shell.expect_unclipped("Keyboard row"), ring);
     shell.click(&row(id));
     shell.press("f2");
     shell.replace_in("New name", "Arin");

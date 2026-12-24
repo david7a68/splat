@@ -224,7 +224,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
+    kit::pane_step::list_home(root.pages.library.keys.focus_handle(cx), window, cx);
     let pending = root.pages.library.keys.pending_reader(window);
     root.app
         .library

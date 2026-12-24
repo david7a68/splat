@@ -1400,17 +1400,25 @@ impl SplatRoot {
                     }
                 })
             })
-            // A field with no Escape of its own gives the keyboard to the page. The next Escape
-            // can then close the panel.
+            // An Escape that nothing took goes to the list of the page. On a page without a list,
+            // a field beside a panel gives the keyboard to the page, so that the next Escape can
+            // close the panel.
             .on_key_down(cx.listener(|root, event, window, cx| {
                 let note = |ctx: &gpui::KeyContext| ctx.contains("NoteEditor");
-                if keys::is(keys::AppKey::Escape, event, cx)
-                    && root.page_field_beside_panel(window, cx)
-                    && !window.context_stack().iter().any(note)
+                if !keys::is(keys::AppKey::Escape, event, cx)
+                    || root.modal_open(window, cx)
+                    || window.context_stack().iter().any(note)
                 {
-                    window.focus(&root.focus, cx);
-                    cx.stop_propagation();
+                    return;
                 }
+                let field = root.page_field_beside_panel(window, cx);
+                if !kit::pane_step::to_list(&root.focus, window, cx) {
+                    if !field {
+                        return;
+                    }
+                    window.focus(&root.focus, cx);
+                }
+                cx.stop_propagation();
             }))
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             .on_key_down(cx.listener(Self::undo_key))

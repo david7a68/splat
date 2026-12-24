@@ -1503,6 +1503,10 @@ fn moving_and_adding_follow_the_event_on_disk() {
             key => {
                 shell.click(&name);
                 shell.press(key);
+                if at == 0 {
+                    shell.expect_words("Already first.");
+                    shell.capture_step("timeline-move__already-first");
+                }
             }
         }
         assert_eq!(ids(&mut shell), moved, "{action} on row {at}");

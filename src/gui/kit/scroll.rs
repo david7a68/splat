@@ -128,10 +128,12 @@ fn keys(
             super::refresh_next_frame(window);
         }
     }));
-    if !needed {
+    let focus = super::focus::own_stop(id, window, cx);
+    let entered = area == Area::Reading
+        && (focus.is_focused(window) || super::pane_step::entering(window, cx));
+    if !needed && !entered {
         return frame;
     }
-    let focus = super::focus::own_stop(id, window, cx);
     let handle = handle.clone();
     let (frame, focus, name) = match area {
         Area::Table => (frame, focus, "Table columns"),

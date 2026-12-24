@@ -3892,6 +3892,12 @@ fn an_entry_of_the_campaign_gets_a_new_name() {
     shell.press("tab f2");
     shell.expect_unclipped("New name");
     shell.press("escape");
+    // Escape goes back to the row that Enter opened.
+    shell.tab_to_active_row("id:library-search");
+    shell.press("enter");
+    shell.expect_focus("Read");
+    shell.press("escape");
+    shell.expect_unclipped("Keyboard row");
     reader_action(&mut shell, "Rename…");
     shell.expect_contains("Type a new name.");
     shell.replace_in("New name", "Marshal Varra");

@@ -492,7 +492,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    kit::pane_step::list_home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
     let body = with_story(root, |page, story| page.list_body(story));
     let reading = matches!(body, Body::Reading);
     let mut header = kit::Header::new("Encounters").count(reading.then_some("Reading encounters…"));
