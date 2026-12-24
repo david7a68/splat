@@ -412,9 +412,9 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
-    /// Take the button off the result of `object`.
+    /// Take the button off each result of `object`.
     pub fn withdraw(&mut self, object: &str, label: &str) {
-        if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
+        for act in self.here.iter_mut().filter(|act| act.object == object) {
             act.offers.retain(|(other, _)| other != label);
         }
     }

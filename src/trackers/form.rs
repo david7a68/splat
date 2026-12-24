@@ -510,7 +510,7 @@ impl Splat {
         key: &str,
         before: Option<Piece>,
         after: Option<Piece>,
-        made: Option<file_batch::FileAct>,
+        mut made: Option<file_batch::FileAct>,
         message: String,
     ) {
         let key = key.to_owned();
@@ -519,51 +519,75 @@ impl Splat {
             (_, None) => "Undo delete tracker",
             _ => "Undo edit tracker",
         };
-        self.tracker_forms
-            .acts
-            .done(format!("{note}/{key}"), message, undo, move |app| {
-                app.offer_tracker_note(format!("{note}/{key}"), note);
-                app.tracker_forms.require_no_draft(note, &key)?;
-                let members = app.members(note, &key)?;
-                members.editable()?;
-                if members.piece.as_ref().map(|p| &p.raw) != after.as_ref().map(|p| &p.raw) {
-                    return Err(format!(
-                        "{} changed. The tracker stayed as it is.",
-                        members.entry.path
-                    ));
-                }
-                let rules = app.checked_rules()?;
-                if before.is_none()
-                    && rules
-                        .trackers
-                        .iter()
-                        .any(|t| t.note == note && t.key == key)
-                {
-                    check_removal(rules, &key)?;
-                } else if after.is_none()
-                    && (super::history::in_play(&rules, note)
-                        || rules.empty_notes.iter().any(|(id, _)| *id == note))
-                    && (rules.trackers.iter().any(|t| t.key == key)
-                        || rules.day_marks.iter().any(|d| d.key == key))
-                {
-                    return Err("Another rule now uses that tracker’s key.".into());
-                }
-                if let Some(made) = &made
-                    && made
-                        .files()
-                        .iter()
-                        .any(|file| file.before.is_none() && file.path == members.file)
-                    && !made.superseded()
-                    && made.verify().is_ok()
-                {
-                    made.undo()?;
-                } else {
-                    members.write(&key, before.as_ref())?;
-                }
-                app.tracker_changed();
-                Ok(())
-            });
+        let object = format!("{note}/{key}");
+        let (mut from, mut to) = (after, before);
+        let acts = &mut self.tracker_forms.acts;
+        acts.swap(object.clone(), message, undo, move |app| {
+            app.offer_tracker_note(object.clone(), note);
+            app.tracker_forms.require_no_draft(note, &key)?;
+            app.tracker_swap(note, &key, (&from, &to), &mut made)?;
+            std::mem::swap(&mut from, &mut to);
+            app.tracker_changed();
+            Ok(())
+        });
         self.tracker_changed();
+    }
+
+    /// Undo and Redo put the exact words of one side in the place of the other. The note that Splat
+    /// made for the tracker goes and comes back with it.
+    fn tracker_swap(
+        &mut self,
+        note: Uuid,
+        key: &str,
+        (from, to): (&Option<Piece>, &Option<Piece>),
+        made: &mut Option<file_batch::FileAct>,
+    ) -> Result<(), String> {
+        let used = |rules: &Rules| {
+            rules.trackers.iter().any(|t| t.key == key)
+                || rules.day_marks.iter().any(|d| d.key == key)
+        };
+        const USED: &str = "Another rule now uses that tracker’s key.";
+        // The Undo took the whole note away, so there are no members to read.
+        let away = |made: &&mut file_batch::FileAct| made.files().iter().any(|f| f.after.is_none());
+        if let Some(made) = made.as_mut().filter(away) {
+            let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
+            let mut files = made.files().iter();
+            if !files.all(|file| file.path.starts_with(&campaign.path)) {
+                return Err(CHANGED.into());
+            }
+            if used(&self.checked_rules()?) {
+                return Err(USED.into());
+            }
+            return made.swap();
+        }
+        let members = self.members(note, key)?;
+        members.editable()?;
+        if members.piece.as_ref().map(|p| &p.raw) != from.as_ref().map(|p| &p.raw) {
+            return Err(format!(
+                "{} changed. The tracker stayed as it is.",
+                members.entry.path
+            ));
+        }
+        let rules = self.checked_rules()?;
+        let mut trackers = rules.trackers.iter();
+        if to.is_none() && trackers.any(|t| t.note == note && t.key == key) {
+            check_removal(rules, key)?;
+        } else if from.is_none()
+            && (super::history::in_play(&rules, note)
+                || rules.empty_notes.iter().any(|(id, _)| *id == note))
+            && used(&rules)
+        {
+            return Err(USED.into());
+        }
+        match made {
+            Some(made)
+                if made.files().iter().any(|file| file.path == members.file)
+                    && made.verify().is_ok() =>
+            {
+                made.swap()
+            }
+            _ => members.write(key, to.as_ref()),
+        }
     }
 
     fn offer_tracker_note(&mut self, result: String, note: Uuid) {
