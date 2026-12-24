@@ -20,12 +20,23 @@ pub const CONDITIONS: [(u64, &str); 15] = [
     (15, "Unconscious"),
 ];
 
+/// The number after the word `Exhaustion`, and the words after that.
+fn exhaustion_parts(condition: &str) -> Option<(&str, &str)> {
+    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
+    let rest = rest.trim_start().trim_start_matches('(').trim_start();
+    let end = rest.find(|c: char| !c.is_ascii_digit());
+    word.eq_ignore_ascii_case("Exhaustion")
+        .then(|| rest.split_at(end.unwrap_or(rest.len())))
+}
+
 /// The level of exhaustion that a condition's name says. The bare word is level 1.
 pub fn exhaustion(condition: &str) -> Option<u8> {
-    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
-    let level = rest.trim().trim_start_matches('(').trim_end_matches(')');
-    word.eq_ignore_ascii_case("Exhaustion")
-        .then(|| level.trim().parse().unwrap_or(1))
+    exhaustion_parts(condition).map(|(level, _)| level.parse().unwrap_or(1))
+}
+
+/// Whether the name says more than its level, as `Exhaustion (2) from the march` does.
+pub fn exhaustion_says_more(condition: &str) -> bool {
+    exhaustion_parts(condition).is_some_and(|(_, words)| !words.trim_matches([' ', ')']).is_empty())
 }
 
 pub const ABILITIES: [&str; 6] = [

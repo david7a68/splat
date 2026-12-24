@@ -3,25 +3,30 @@ use super::{Entry, Mapping, Value};
 use splat::content::DataFence;
 use std::ops::Range;
 
-/// A path of keys (`0` is the first row of a list), and its new value (`None` removes it).
-pub type Change = (Vec<&'static str>, Option<Value>);
+/// What the DM changed, its path of keys (`0` is the first row of a list), and its new value
+/// (`None` removes it).
+pub type Change = (&'static str, Vec<&'static str>, Option<Value>);
 
-const CANNOT: &str =
-    "Splat cannot change this note without changing other words in it. Edit it in the note.";
-
-/// The note must read back as its old values with the changes, or nothing comes back.
+/// The note must read back as its old values with each change, or nothing comes back.
 pub fn patch(text: &str, original: &Entry, changes: &[Change]) -> Result<String, String> {
     let mut after = text.to_owned();
     let mut expected = Value::Mapping((*original.fields).clone());
-    for (path, value) in changes {
-        let (range, words) = change(&after, path, value.as_ref()).ok_or(CANNOT)?;
-        after.replace_range(range, &words);
-        set(&mut expected, path, value.as_ref()).ok_or(CANNOT)?;
+    for (what, path, value) in changes {
+        let mut step = || {
+            let (range, words) = change(&after, path, value.as_ref())?;
+            after.replace_range(range, &words);
+            set(&mut expected, path, value.as_ref())?;
+            let read = Entry::parse(&original.path, &after).ok()?;
+            (Value::Mapping((*read.fields).clone()) == expected).then_some(())
+        };
+        step().ok_or_else(|| {
+            let what = super::in_a_sentence(what);
+            format!(
+                "Splat cannot change the {what} without changing other words in the note. Make this change in the note."
+            )
+        })?;
     }
-    let read = Entry::parse(&original.path, &after).map_err(|_| CANNOT)?;
-    (Value::Mapping((*read.fields).clone()) == expected)
-        .then_some(after)
-        .ok_or_else(|| CANNOT.to_owned())
+    Ok(after)
 }
 
 fn set(at: &mut Value, path: &[&str], value: Option<&Value>) -> Option<()> {
@@ -31,8 +36,12 @@ fn set(at: &mut Value, path: &[&str], value: Option<&Value>) -> Option<()> {
     }
     let map = at.as_mapping_mut()?;
     if !rest.is_empty() {
-        let next = map.entry((*key).into());
-        return set(next.or_insert_with(|| Mapping::new().into()), rest, value);
+        let next = map.entry((*key).into()).or_insert(Value::Null);
+        // A key with nothing after it takes values as a key that is not there.
+        if next.is_null() {
+            *next = Mapping::new().into();
+        }
+        return set(next, rest, value);
     }
     match value {
         Some(value) => drop(map.insert((*key).into(), value.clone())),
@@ -62,6 +71,16 @@ fn comments(line: &str) -> impl Iterator<Item = usize> {
     })
 }
 
+fn whole(value: &str) -> bool {
+    serde_yaml_ng::from_str::<Value>(value).is_ok()
+}
+
+/// Whether the line has a comment. A `#` in quotation marks is a part of its value.
+fn noted(line: &str) -> bool {
+    let line = line.strip_prefix('>').unwrap_or(line).trim();
+    comments(line).any(|at| whole(&line[..at]) || !whole(line))
+}
+
 fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
     let mut start = span.start;
     let read = |whole: &'_ str| {
@@ -86,8 +105,7 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
         let raw = &rest[colon.map_or(rest.len(), |at| at + 1)..];
         // The comment starts at the first `#` that is not inside a quoted value.
         let mut cuts = comments(raw).map(|at| raw[..at].trim());
-        let whole = |value: &&str| serde_yaml_ng::from_str::<Value>(value).is_ok();
-        let value = cuts.find(whole).unwrap_or(raw).trim();
+        let value = cuts.find(|value| whole(value)).unwrap_or(raw).trim();
         let at = start + bare.len() - raw.trim_start().len();
         Some(Line {
             span: start..start + len,
@@ -183,13 +201,11 @@ fn change(
             return Some((key.value.clone(), scalar.trim_end().to_owned()));
         }
     }
-    let noted = |line: &str| {
-        let line = line.strip_prefix('>').unwrap_or(line);
-        comments(line).next().is_some()
-    };
+    // The lines that go have a comment of the DM.
+    if text[key.span.start..end].lines().any(noted) {
+        return None;
+    }
     let words = match value {
-        // The rows that go have a comment of the DM.
-        Some(_) if text[key.span.start..end].lines().any(noted) => return None,
         Some(value) => write(&[key.key], value, key.col, key.prefix)?,
         None => String::new(),
     };

@@ -75,9 +75,11 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
     poisoned.conditions.truncate(1);
     let line = "splat_initial:\n>   conditions: [Prone]\n> splat_party:";
     let written = after.replacen("splat_party:", line, 1);
-    for list in [none, written] {
-        let read = Form::of(&Entry::parse(&path, &list).unwrap());
-        let one = edited_note(&list, &read, &poisoned).unwrap();
+    let empty = written.replacen(" [Prone]", "", 1);
+    let bare = empty.replacen(">   conditions:\n", "", 1);
+    for list in [&none, &written, &empty, &bare] {
+        let read = Form::of(&Entry::parse(&path, list).unwrap());
+        let one = edited_note(list, &read, &poisoned).unwrap();
         let read = Form::of(&Entry::parse(&path, &one).unwrap());
         assert_eq!(read, poisoned, "{one}");
     }
@@ -86,12 +88,37 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
         "Poisoned # by the well",
         "Poisoned\t# by the well",
         "Poisoned\n>#  - Stunned",
+        "'Poisoned #2' # by the well",
         "{name: Poisoned, from: the well}",
     ] {
         let mine = tired.replacen("Poisoned", mine, 1);
         let read = Form::of(&Entry::parse(&path, &mine).unwrap());
         assert!(edited_note(&mine, &read, &old).is_err(), "{mine}");
     }
+    let march = "Exhaustion (2) from the march";
+    let why = "The conditions of Mira Vey have more details. Change them in the note.";
+    let cases: [(&str, &[&str], Option<&str>); 4] = [
+        (march, &["Poisoned", "Exhaustion (3)"], Some(why)),
+        (march, &["Poisoned"], Some(why)),
+        (march, &["Poisoned", march, "Prone"], None),
+        ("Exhaustion 2", &["Poisoned", "Exhaustion (3)"], None),
+    ];
+    for (row, conditions, refused) in cases {
+        let mine = tired.replacen("Exhaustion (2)", row, 1);
+        let read = Form::of(&Entry::parse(&path, &mine).unwrap());
+        let mut changed = read.clone();
+        changed.conditions = conditions.iter().map(|name| (*name).into()).collect();
+        let after = edited_note(&mine, &read, &changed);
+        assert_eq!(after.as_ref().err().map(String::as_str), refused, "{mine}");
+    }
+    // A `#` in quotation marks is a part of the name. A list over two lines can have a comment.
+    let quoted = tired.replacen("Poisoned", "'Poisoned #2'", 1);
+    let read = Form::of(&Entry::parse(&path, &quoted).unwrap());
+    let none = edited_note(&quoted, &read, &old).unwrap();
+    assert_eq!(Form::of(&Entry::parse(&path, &none).unwrap()), old);
+    let two = written.replacen("[Prone]", "[Prone, # by the well\n>     Stunned]", 1);
+    let read = Form::of(&Entry::parse(&path, &two).unwrap());
+    assert!(edited_note(&two, &read, &poisoned).is_err(), "{two}");
     assert_eq!(
         new_note(&now).map(|(_, text)| text.contains(rows)),
         Ok(true)
@@ -162,6 +189,26 @@ fn a_save_changes_only_what_the_dm_changed() {
         assert_eq!(
             edited_note(&below, &saved, &passive).as_deref(),
             Ok(below.replacen("value: 13 #", "value: 15 #", 1).as_str())
+        );
+    }
+    // A score with more than its value does not go: the DM's words would go with it.
+    let bare = rich.replacen(" # with the feat", "", 1);
+    let noted = rich.replacen("\n>     unit: points", "", 1);
+    passive.perception.clear();
+    for (note, why) in [
+        (
+            &bare,
+            "The passive perception of Ana has more details. Remove it in the note.",
+        ),
+        (
+            &noted,
+            "Splat cannot change the passive perception without changing other words in the note. Make this change in the note.",
+        ),
+    ] {
+        assert_eq!(
+            edited_note(note, &saved, &passive),
+            Err(why.to_owned()),
+            "{note}"
         );
     }
     // A passive the note does not have yet is added; one the DM cleared goes. The other

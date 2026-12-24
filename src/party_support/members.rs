@@ -7,7 +7,7 @@ use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
-use splat_content::combat::exhaustion;
+use splat_content::combat::{exhaustion, exhaustion_says_more};
 use splat_content::content::overrides::{condition_names, same_condition};
 use splat_content::recovery;
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,10 +220,7 @@ impl Form {
         let missing = needed
             .into_iter()
             .filter(|field| self.value(*field).trim().is_empty());
-        let names = missing.map(|field| {
-            let label = field.label();
-            format!("{}{}", label[..1].to_lowercase(), &label[1..])
-        });
+        let names = missing.map(|field| in_a_sentence(field.label()));
         format!("Still needed: {}.", names.collect::<Vec<_>>().join(", "))
     }
 
@@ -249,6 +246,10 @@ impl Form {
             conditions: self.conditions.clone(),
         })
     }
+}
+
+fn in_a_sentence(label: &str) -> String {
+    format!("{}{}", label[..1].to_lowercase(), &label[1..])
 }
 
 /// Whether a condition of a note has this name. Exhaustion can have its level after it.
@@ -354,52 +355,68 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
     let changed = |field| saved.value(field).trim() != form.value(field).trim();
     let mut changes: Vec<yaml_edit::Change> = Vec::new();
     if changed(Field::Name) {
-        changes.push((vec!["splat_name"], Some(facts.name.as_str().into())));
+        let name = Some(facts.name.as_str().into());
+        changes.push((Field::Name.label(), vec!["splat_name"], name));
     }
     if (changed(Field::Class) || changed(Field::Level))
         && let Some(reason) = locked(&original)
     {
         return Err(reason);
     }
-    let more = |class: &Value| {
-        let mut keys = class.as_mapping().into_iter().flat_map(Mapping::keys);
-        keys.any(|key| key != "name" && key != "level")
+    // What the form removes whole has only the keys that the form shows.
+    let removes = |field: Field, held: &[Value], shown: &[&str]| {
+        let mut keys = held
+            .iter()
+            .filter_map(Value::as_mapping)
+            .flat_map(Mapping::keys);
+        let more = keys.any(|key| !shown.iter().any(|shown| key == *shown));
+        let (what, name) = (in_a_sentence(field.label()), &original.name);
+        (!more)
+            .then_some(())
+            .ok_or_else(|| format!("The {what} of {name} has more details. Remove it in the note."))
     };
-    if changed(Field::Class) && facts.class.is_empty() && classes(&original).iter().any(more) {
-        let name = &original.name;
-        return Err(format!(
-            "The class of {name} has more details. Remove it in the note."
-        ));
+    if changed(Field::Class) && facts.class.is_empty() {
+        removes(Field::Class, classes(&original), &["name", "level"])?;
     }
     let one_class = classes(&original).len() == 1;
     if changed(Field::Level) {
-        changes.push((vec!["splat_character", "level"], Some(facts.level())));
+        let level = Field::Level.label();
+        let path = vec!["splat_character", "level"];
+        changes.push((level, path, Some(facts.level())));
         if one_class {
             let path = vec!["splat_character", "classes", "0", "level"];
-            changes.push((path, Some(facts.level())));
+            changes.push((level, path, Some(facts.level())));
         }
     }
     if changed(Field::Class) {
-        changes.push(if one_class && !facts.class.is_empty() {
+        let (path, class) = if one_class && !facts.class.is_empty() {
             let path = vec!["splat_character", "classes", "0", "name"];
-            (path, Some(facts.class.as_str().into()))
+            (path, facts.class.as_str().into())
         } else {
-            (vec!["splat_character", "classes"], Some(facts.classes()))
-        });
+            (vec!["splat_character", "classes"], facts.classes())
+        };
+        changes.push((Field::Class.label(), path, Some(class)));
     }
-    for (field, _, key, ..) in &FIELDS {
+    let stats = original.fields.get("splat_stats");
+    for (field, label, key, ..) in &FIELDS {
         if !key.is_empty() && changed(*field) {
             changes.push(match form.number(*field).ok().flatten() {
-                Some(n) => (vec!["splat_stats", key, "value"], Some(n.into())),
-                None => (vec!["splat_stats", key], None),
+                Some(n) => (*label, vec!["splat_stats", key, "value"], Some(n.into())),
+                None => {
+                    let held = stats.and_then(|stats| stats.get(key));
+                    removes(*field, held.map_or(&[], std::slice::from_ref), &["value"])?;
+                    (*label, vec!["splat_stats", key], None)
+                }
             });
         }
     }
     if saved.guest != form.guest {
-        changes.push((vec!["splat_party", "guest"], Some(form.guest.into())));
+        let path = vec!["splat_party", "guest"];
+        changes.push(("Guest mark", path, Some(form.guest.into())));
     }
     if saved.conditions != form.conditions {
-        let rows = conditions(&original).map(Value::as_sequence);
+        let list = conditions(&original).filter(|list| !list.is_null());
+        let rows = list.map(Value::as_sequence);
         let names =
             |rows: Option<&Vec<Value>>| rows.is_some_and(|r| r.iter().all(Value::is_string));
         if !rows.is_none_or(names) {
@@ -408,8 +425,20 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
                 "The conditions of {name} are not a list of names. Edit them in the note."
             ));
         }
+        let gone = |row: &String| !form.conditions.contains(row);
+        let rows = list.map_or_else(Vec::new, condition_names);
+        if rows
+            .iter()
+            .any(|row| gone(row) && exhaustion_says_more(row))
+        {
+            let name = &original.name;
+            return Err(format!(
+                "The conditions of {name} have more details. Change them in the note."
+            ));
+        }
         let names = facts.conditions.clone().into();
-        changes.push((vec!["splat_initial", "conditions"], Some(names)));
+        let path = vec!["splat_initial", "conditions"];
+        changes.push(("Conditions", path, Some(names)));
     }
     if changes.is_empty() {
         return Ok(baseline.to_owned());

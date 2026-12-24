@@ -283,10 +283,13 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     let Form {
         field,
         words,
+        was,
         focus,
         ..
     } = root.pages.canvas.form_mut()?;
     let (field, words, focus) = (field.clone(), words.clone(), std::mem::take(focus));
+    // Words that the DM typed stay when the keyboard comes back.
+    let select = focus && words == *was;
     let (heading, commit) = match &field {
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
@@ -315,7 +318,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .name(label)
         .placeholder(label)
         .focus(focus)
-        .focus_selected(focus)
+        .focus_selected(select)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
             let state = &mut root.pages.canvas;
             if let Some(form) = state.form_mut() {

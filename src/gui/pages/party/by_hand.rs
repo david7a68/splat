@@ -1,5 +1,5 @@
 //! The form of a party member made by hand.
-use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
@@ -195,9 +195,11 @@ fn conditions(
         true => "On disk: no conditions".to_owned(),
         false => format!("On disk: {}", disk.join(", ")),
     });
-    let section = kit::Section::new(named("conditions", place), "Conditions", !saved.is_empty());
+    let open = !saved.is_empty() || !held.is_empty();
+    let section = kit::Section::new(named("conditions", place), "Conditions", open);
     // A closed section does not hide what is on disk.
     kit::v_flex()
+        .pt(L)
         .gap(XS)
         .child(section.child(kit::v_flex().gap(XS).child(boxes).children(level)))
         .children(on_disk.map(kit::secondary_text))
