@@ -1538,6 +1538,34 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     };
     let fireball = || ("Fireball".to_owned(), true);
 
+    // While the search is running, choose the top row, then walk to the next.
+    // The new search moves the second file before the preview timer runs.
+    ask(shell, "wolf", "w");
+    let (row, chosen, file) = shell.read_app(|app| {
+        let lib = &app.library;
+        let rows = lib.rows().unwrap();
+        let first = lib.found().unwrap().note(0).unwrap();
+        let second = lib.found().unwrap().note(1).unwrap();
+        (
+            first,
+            rows.id(1).unwrap(),
+            lib.note_file(second).unwrap().id,
+        )
+    });
+    shell.click(&format!("id:library-row-{row}"));
+    shell.press("down");
+    answer(shell);
+    let moved = shell
+        .read_app(|app| app.library.rows().unwrap().row_of(&chosen))
+        .unwrap();
+    assert_ne!(moved, 1, "the selected file changed row");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(
+        shell.read_app(|app| app.library.open_note().unwrap().entry.as_ref().unwrap().id),
+        file,
+        "the preview follows the chosen file across a late answer"
+    );
+
     let wolves = ask(shell, "wolf", "fireball");
     assert!(
         wolves.len() > 2 && !wolves[0].contains("Fireball"),
@@ -1648,6 +1676,16 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
     assert_eq!(beside(shell).as_ref(), Some(&wolves[2]));
     answer(shell);
     assert_eq!(beside(shell).as_ref(), Some(&wolves[2]), "the wolf stays");
+    shell.click("Close Lookup");
+    search(shell, "wolf");
+    shell.tab_to_active_row("id:library-search");
+    shell.press("home down enter");
+    assert_eq!(beside(shell).as_ref(), Some(&wolves[1]));
+    assert!(
+        shell.read_root_window(super::super::lookup::has_keyboard),
+        "Enter puts the keyboard on the comparison"
+    );
+    assert!(shell.library_draft().ends_with("Unsaved."));
     shell.click("Close Lookup");
     shell.update_and_notify(|root| root.app.library.discard());
     shell.click("id:library-search");

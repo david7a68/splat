@@ -188,6 +188,14 @@ impl Places {
         if self.here.as_ref().is_some_and(same) {
             return;
         }
+        // Revealing another row can update the stored scroll position before a pause
+        // opens that row. It is still part of the same walk through the list.
+        if matches!(self.arrival, Arrival::Preview(_))
+            && self.here.as_ref().is_some_and(|here| here.holds(&now))
+        {
+            self.here = Some(now);
+            return;
+        }
         let next = preview.map_or(Arrival::Visit, Arrival::Preview);
         let walking = matches!(next, Arrival::Preview(_)) && self.arrival == next;
         if self.arrival != Arrival::History {

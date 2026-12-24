@@ -632,6 +632,7 @@ pub struct Keys<V> {
     follow: Follow<V>,
     tree: Option<Rc<Tree<V>>>,
     keeps_enter: Option<Keeps<V>>,
+    comparison: Option<fn(&mut V) -> Option<FocusHandle>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -652,6 +653,7 @@ impl<V> Clone for Keys<V> {
             },
             tree: self.tree.clone(),
             keeps_enter: self.keeps_enter.clone(),
+            comparison: self.comparison,
         }
     }
 }
@@ -685,6 +687,7 @@ impl<V: 'static> Keys<V> {
             follow: Follow::Press,
             tree: None,
             keeps_enter: None,
+            comparison: None,
         }
     }
 
@@ -749,23 +752,36 @@ impl<V: 'static> Keys<V> {
         self
     }
 
+    /// A draft can keep the normal reader. On Enter from the list, use the
+    /// comparison opened by this press instead. Search and Space keep focus.
+    pub fn comparison(mut self, focus: fn(&mut V) -> Option<FocusHandle>) -> Self {
+        self.comparison = Some(focus);
+        self
+    }
+
     fn after_move(&self, view: &mut V, window: &mut Window, cx: &mut Context<V>) {
         let Follow::Pause(may_leave) = self.follow else {
             return;
         };
         let list = (self.owner)(view);
-        if list.active_id == list.open {
+        let Some(chosen) = list
+            .active_id
+            .clone()
+            .filter(|id| Some(id) != list.open.as_ref())
+        else {
             return;
-        }
+        };
         let keys = self.clone();
         let read = move |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
             let list = (keys.owner)(view);
-            let id = list.active_id.clone()?;
             list.keyboard_row(window)?;
+            if list.active_id.as_ref()? != &chosen {
+                return None;
+            }
             if !list.focus.as_ref()?.is_rendered(window) || super::layer::raised_drawn(window, cx) {
                 return None;
             }
-            let row = (keys.rows.as_ref()?.index)(view).row_of(&id)?;
+            let row = (keys.rows.as_ref()?.index)(view).row_of(&chosen)?;
             if may_leave(view) && (keys.act)(view, row, window, cx) {
                 super::pane_step::preview((keys.owner)(view).id.clone()?, window, cx);
             }
@@ -1092,7 +1108,11 @@ impl<V: 'static> Keys<V> {
                         && matches!(self.follow, Follow::Pause(_))
                         && keystroke.key == "enter"
                     {
-                        super::pane_step::enter_reader(window, cx);
+                        if let Some(target) = self.comparison.and_then(|focus| focus(view)) {
+                            window.focus(&target, cx);
+                        } else {
+                            super::pane_step::enter_reader(window, cx);
+                        }
                     }
                 }
             }
