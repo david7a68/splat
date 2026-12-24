@@ -1074,7 +1074,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     // YAML writes an apostrophe two times in such a property.
     bench.write(
         "Road.md",
-        road.replacen("---\n", "---\nby: '[[Smith''s Oath]]'\n", 1),
+        road.replacen("---\n", "---\nhint: 50%% off\nby: '[[Smith''s Oath]]'\n", 1),
     );
     bench.write("Ash.md", rule("Smith's Oath"));
     bench.watch();

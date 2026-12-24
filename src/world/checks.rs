@@ -2,6 +2,7 @@
 use super::lines::Task;
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
+use splat::content::{links::RelativePath, written::Written as Read};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -11,27 +12,14 @@ use std::{
 const SENTENCE_WORDS: usize = 8;
 
 pub(super) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
-    use pulldown_cmark::{Event, LinkType, Tag};
-    let comments = crate::note_editor::comments::Commented::of(text);
-    text.contains(']')
-        .then(|| crate::note_editor::parse(text))
-        .into_iter()
-        .flatten()
-        .filter_map(move |(event, range)| {
-            let Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                ..
-            }) = event
-            else {
-                return None;
-            };
-            if matches!(link_type, LinkType::WikiLink { .. }) || comments.holds(range.start) {
-                return None;
-            }
-            splat::content::links::RelativePath::of(&dest_url)?;
-            Some((range.start, dest_url.into_string()))
-        })
+    let read = text.contains(']').then(|| Read::of_body(text));
+    read.into_iter().flat_map(|read| {
+        let links = read.paths().filter(|path| !path.picture);
+        let links = links.filter(|path| RelativePath::of(&path.to).is_some());
+        links
+            .map(|path| (path.at, path.to.clone()))
+            .collect::<Vec<_>>()
+    })
 }
 
 fn markdown_request(

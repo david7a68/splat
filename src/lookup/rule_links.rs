@@ -1,6 +1,6 @@
 //! The names of rules in printed text. The books name a rule and do not link it.
 use super::{ContentIndex, Folder, NoteFile};
-use splat_content::combat::CONDITIONS;
+use splat_content::{combat::CONDITIONS, content::links::Inside};
 use std::ops::Range;
 
 /// What the glossary adds to a name: `Prone [Condition]`.
@@ -116,7 +116,7 @@ impl ContentIndex {
     /// What a link to this item has between its brackets.
     fn target_of(&self, at: usize) -> String {
         let link = self.link_to(at);
-        let words = link.trim_start_matches("[[").split(['|', ']']).next();
+        let words = Inside::whole(&link).map(|link| link.target);
         words.unwrap_or_default().to_owned()
     }
 }

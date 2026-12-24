@@ -943,8 +943,8 @@ fn name_beside(value: &Value, target: &str) -> Option<String> {
             return name_beside(inner, target);
         }
         let link = inner["link"].as_str().and_then(|link| {
-            let words = link.trim_start_matches('[').split(']').next()?;
-            words.rsplit('|').next()?.split('#').next()
+            let shown = content::links::shown(link).unwrap_or(link);
+            shown.split('#').next()
         });
         let link =
             link.filter(|name| Uuid::parse_str(name).is_err() && !content::resource_key(name));

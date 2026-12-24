@@ -2,6 +2,7 @@
 
 use super::*;
 use splat::content::layout::Flag;
+use splat::content::links::Inside;
 use splat::content::list_formats::{self, UnreadGroupMember};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,15 +95,15 @@ pub fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> Vec<Ros
             continue;
         };
         let label = owned.value(row, Column::Creature);
-        let target = label.split("%%").next().unwrap_or(label).trim();
-        let target = target.trim_start_matches("[[").trim_end_matches("]]");
+        let label = splat::content::written::shown(label);
+        let target = label.trim();
+        let link = Inside::whole(target).unwrap_or(Inside::of(target));
         let named = owned.value(row, Column::Name);
-        let name = match (named, target) {
+        let name = match (named, link.target) {
             ("", "") => format!("Row on line {line}"),
-            ("", target) => known.get(target).map_or_else(
-                || target.rsplit('|').next().unwrap_or(target).to_owned(),
-                Clone::clone,
-            ),
+            ("", target) => known
+                .get(target)
+                .map_or_else(|| link.shown().to_owned(), Clone::clone),
             (named, _) => named.to_owned(),
         };
         faults.push(RosterFault {

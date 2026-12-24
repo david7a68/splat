@@ -898,7 +898,7 @@ fn each_kind_of_result_has_a_second_line() {
     let shield =
         "splat_item: {category: armor, armor: {base_ac: '14'}, mass: {value: 3, unit: lb}}";
     let pack = "splat_item: {key: 'my_homebrew:items/backpack'}";
-    let secret = "Visible clue %%secret name%%\n\n%%\nMore secrets.\n%%";
+    let secret = "~~~\nBook data.\n~~~\n\nVisible clue %%secret name%%\n\n%%\nMore secrets.\n%%";
     let (_dir, campaign) = campaign_with(&[
         (
             "Rules/Gate.md",

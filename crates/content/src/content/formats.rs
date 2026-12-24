@@ -2,7 +2,7 @@
 use super::{
     DataFence, Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
-    links::fold,
+    links::{Inside, LinkText, fold},
     patch_fields,
 };
 use super::{Yaml, list_formats, stat_blocks};
@@ -704,13 +704,8 @@ impl Readable {
     }
 
     fn link_target(raw: &str) -> Option<&str> {
-        let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
-        Some(
-            link.split(['|', '#'])
-                .next()?
-                .trim()
-                .trim_end_matches(".md"),
-        )
+        let link = LinkText::of(Inside::whole(raw)?.target);
+        Some(link.name.trim_end_matches(".md"))
     }
 
     fn identities(&self, raw: &str) -> impl Iterator<Item = usize> + '_ {

@@ -6,7 +6,8 @@ use splat::content::{
     links::{
         Edit, Inside, LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name, with_edits,
     },
-    uses::{link_spans, map_link_words},
+    uses::map_link_words,
+    written::Written as Read,
 };
 use std::{
     borrow::Cow,
@@ -289,14 +290,28 @@ impl Renames<'_> {
 
     /// The edits of Markdown words that have no properties.
     pub(crate) fn in_body(self, path: &str, words: &str, asked: &mut Asked) -> Vec<Edit> {
+        self.in_words(path, words, Read::of_body, asked)
+    }
+
+    /// The same for the whole Timeline, where a link in the properties is a link like the others.
+    pub(crate) fn in_timeline(self, path: &str, text: &str, asked: &mut Asked) -> Vec<Edit> {
+        self.in_words(path, text, Read::of_note, asked)
+    }
+
+    fn in_words<'w>(
+        self,
+        path: &str,
+        words: &'w str,
+        read: fn(&'w str) -> Read<'w>,
+        asked: &mut Asked,
+    ) -> Vec<Edit> {
         if !words.contains('[') {
             return Vec::new();
         }
-        let marks = Marks::of(words);
+        let read = read(words);
         let place = Place { path, key: None };
         let mut edits = link_edits(
-            words,
-            &marks.without_links(),
+            &read,
             matches!(self.shows, Shows::Text),
             &|_| false,
             |name, label, at| {
@@ -310,14 +325,14 @@ impl Renames<'_> {
             return edits;
         };
         let mut new = BTreeMap::new();
-        for (key, (at, angled)) in marks.destinations {
+        for (key, (at, angled)) in read.destinations {
             let to = &words[at.clone()];
             let follows = markdown(path, to, angled);
             if let Some(words) = asked.link(To::Markdown(to.to_owned(), angled), follows) {
                 new.insert(key, (at, words));
             }
         }
-        for link in marks.links {
+        for link in read.markdown {
             let Some((_, name)) = new.get(&link.to) else {
                 continue;
             };
@@ -350,11 +365,8 @@ impl Renames<'_> {
             if line.contains("[[") {
                 let key = Some(key.as_deref().unwrap_or_default());
                 let doubled = |at| values.iter().any(|value| value.contains(&(start + at)));
-                let mut marks = Marks::default();
-                marks.read(line, line.len() - line.trim_start().len()..line.len());
                 let found = link_edits(
-                    line,
-                    &marks.without_links(),
+                    &Read::of_line(line),
                     matches!(self.shows, Shows::Text),
                     &doubled,
                     |name, label, at| {
@@ -378,177 +390,52 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Fo
     move |_, name| Ok(name.eq_ignore_ascii_case(old).then(|| new.to_owned()))
 }
 
-/// The code in some Markdown and the destination of each Markdown link, also in a comment. Links
-/// with one definition share its destination.
-#[derive(Default)]
-struct Marks {
-    code: Vec<Range<usize>>,
-    tables: Vec<Range<usize>>,
-    destinations: BTreeMap<usize, (Range<usize>, bool)>,
-    links: Vec<MarkdownLink>,
-}
-
-struct MarkdownLink {
-    at: Range<usize>,
-    label: Range<usize>,
-    /// Another name in the label would lose the definition.
-    label_is_key: bool,
-    /// The key of its destination.
-    to: usize,
-}
-
-impl Marks {
-    fn of(words: &str) -> Self {
-        let mut marks = Self::default();
-        marks.read(words, 0..words.len());
-        marks
-    }
-
-    /// The parts where `[[…]]` is no link: code, and the destination of a Markdown link.
-    fn without_links(&self) -> Vec<Range<usize>> {
-        let destinations = self.destinations.values().map(|(at, _)| at.clone());
-        let mut parts: Vec<_> = self.code.iter().cloned().chain(destinations).collect();
-        parts.sort_by_key(|at| at.start);
-        parts
-    }
-
-    fn read(&mut self, words: &str, part: Range<usize>) {
-        use pulldown_cmark::{Event, LinkType, Tag};
-        let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
-        let mut wiki_end = 0;
-        for (event, at) in crate::note_editor::parse(&words[part.clone()]) {
-            let at = within(at);
-            match event {
-                Event::Start(
-                    Tag::Link {
-                        link_type: LinkType::WikiLink { .. },
-                        ..
-                    }
-                    | Tag::Image {
-                        link_type: LinkType::WikiLink { .. },
-                        ..
-                    },
-                ) => wiki_end = at.end,
-                // Code in the label of a link is a part of the link.
-                Event::Code(_) if at.start < wiki_end => {}
-                Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
-                Event::Start(Tag::Table(_)) => self.tables.push(at),
-                Event::Html(_) | Event::InlineHtml(_) => {
-                    if let Some(open) = words[at.clone()].find("<!--") {
-                        let start = at.start + open + 4;
-                        let rest = &words[start..part.end];
-                        self.read(words, start..start + rest.find("-->").unwrap_or(rest.len()));
-                    }
-                }
-                Event::Start(Tag::Link {
-                    link_type,
-                    dest_url,
-                    ..
-                }) => {
-                    let borrowed = splat_content::markdown_events::borrowed_range;
-                    // The parser leaves the `[]` of `[label][]` out.
-                    let brackets = link_type == LinkType::Collapsed
-                        && !words[at.clone()].ends_with("[]")
-                        && words[at.end..].starts_with("[]");
-                    let at = at.start..at.end + if brackets { 2 } else { 0 };
-                    if let Some(to) = borrowed(&dest_url, &words[part.clone()]).map(within) {
-                        let written = match link_type {
-                            LinkType::Inline => &words[at.start..to.start],
-                            _ => &words[at.clone()],
-                        };
-                        let end = match link_type {
-                            LinkType::Inline => written.rfind("]("),
-                            LinkType::Reference => written.rfind("]["),
-                            LinkType::Collapsed => written.len().checked_sub(3),
-                            _ => written.len().checked_sub(1),
-                        };
-                        if let Some(end) = end {
-                            let label = at.start + 1..at.start + end;
-                            self.links.push(MarkdownLink {
-                                at,
-                                label,
-                                label_is_key: !matches!(
-                                    link_type,
-                                    LinkType::Inline | LinkType::Reference
-                                ),
-                                to: to.start,
-                            });
-                        }
-                        let angled = words[..to.start].ends_with('<');
-                        self.destinations.insert(to.start, (to, angled));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// The edits that give each `[[link]]` outside `skip` another name, or with `as_text` make it the
-/// text that it shows. The rest of a link stays with another name, and so does `\[[text]]`.
+/// The edits that give each `[[link]]` another name, or with `as_text` make it the text that it
+/// shows. The rest of a link stays with another name.
 /// `doubled`: whether the words at this place have two apostrophes for one, as in a `'…'` value of
 /// the properties. `new_name` gets the name, the words after `|` and the place of the link, and gives
 /// the new name and the new words.
 fn link_edits(
-    words: &str,
-    skip: &[Range<usize>],
+    read: &Read<'_>,
     as_text: bool,
     doubled: &dyn Fn(usize) -> bool,
     mut new_name: impl FnMut(&str, Option<&str>, &Range<usize>) -> Option<(String, Option<String>)>,
 ) -> Vec<Edit> {
-    let escaped = |at: usize| {
-        let before = words[..at].bytes().rev();
-        before.take_while(|&byte| byte == b'\\').count() % 2 == 1
-    };
     let mut edits = Vec::new();
-    let mut from = 0;
-    let end = words.len();
-    for skipped in skip.iter().chain([&(end..end)]) {
-        let mut start = from;
-        for line in words[from..skipped.start.max(from)].split_inclusive('\n') {
-            for (at, inside) in link_spans(line, "[[") {
-                let Inside { target, label, .. } = Inside::of(inside);
-                if escaped(start + at.start)
-                    || target.trim().is_empty()
-                    || LinkText::of(target).event().is_some()
-                {
-                    continue;
-                }
-                let link = start + at.start..start + at.end;
-                let name = target.split('#').next().unwrap_or_default();
-                let at = link.start + 2 + (name.len() - name.trim_start().len());
-                let name = name.trim();
-                let quoted = doubled(at);
-                let read = |words: &str| match quoted {
-                    true => words.replace("''", "'"),
-                    false => words.to_owned(),
-                };
-                let written = |words: &str| match quoted {
-                    true => words.replace('\'', "''"),
-                    false => words.to_owned(),
-                };
-                let shown = label.map(read);
-                let Some((new, new_label)) = new_name(&read(name), shown.as_deref(), &link) else {
-                    continue;
-                };
-                if as_text {
-                    let embed = words[..link.start].ends_with('!');
-                    let shown = label.map(str::trim).filter(|label| !label.is_empty());
-                    let shown = shown.map_or_else(|| written(&new), str::to_owned);
-                    edits.push((link.start - usize::from(embed)..link.end, shown));
-                    continue;
-                }
-                edits.push((at..at + name.len(), written(&new)));
-                if let Some(label) = label
-                    && let Some(new) = new_label
-                {
-                    let end = link.end - 2;
-                    edits.push((end - label.len()..end, written(&new)));
-                }
-            }
-            start += line.len();
+    for link in read.links() {
+        let Inside { target, label, .. } = link.inside;
+        if LinkText::of(target).event().is_some() {
+            continue;
         }
-        from = from.max(skipped.end);
+        let name = target.split('#').next().unwrap_or_default();
+        let at = link.at.start + 2 + (name.len() - name.trim_start().len());
+        let name = name.trim();
+        let quoted = doubled(at);
+        let plain = |words: &str| match quoted {
+            true => words.replace("''", "'"),
+            false => words.to_owned(),
+        };
+        let written = |words: &str| match quoted {
+            true => words.replace('\'', "''"),
+            false => words.to_owned(),
+        };
+        let shown = label.map(plain);
+        let Some((new, new_label)) = new_name(&plain(name), shown.as_deref(), &link.at) else {
+            continue;
+        };
+        if as_text {
+            let shown = label.map(str::trim).filter(|label| !label.is_empty());
+            let shown = shown.map_or_else(|| written(&new), str::to_owned);
+            edits.push((link.at.start - usize::from(link.embed)..link.at.end, shown));
+            continue;
+        }
+        edits.push((at..at + name.len(), written(&new)));
+        if let Some(label) = label
+            && let Some(new) = new_label
+        {
+            let end = link.at.end - 2;
+            edits.push((end - label.len()..end, written(&new)));
+        }
     }
     edits
 }
@@ -638,9 +525,8 @@ pub fn rename_links_with(
     words: &str,
     mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
-    let skip = Marks::of(words).without_links();
     let new = |name: &str, _: Option<&str>, _: &Range<usize>| Some((new_name(name)?, None));
-    let edits = link_edits(words, &skip, false, &|_| false, new);
+    let edits = link_edits(&Read::of_body(words), false, &|_| false, new);
     (with_edits(words, &edits), edits.len())
 }
 
@@ -650,14 +536,14 @@ pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
     let to_old = |name: &str, _: Option<&str>, _: &Range<usize>| {
         same_name(name, old).then(|| (target.to_owned(), None))
     };
-    let marks = Marks::of(words);
-    let mut edits = link_edits(words, &marks.without_links(), false, &|_| false, to_old);
+    let read = Read::of_body(words);
+    let mut edits = link_edits(&read, false, &|_| false, to_old);
     for (at, new) in &mut edits {
         // The heading, and the label of a link that has one.
         let rest = words[at.end..].split("]]").next().unwrap_or_default();
         if !rest.contains('|') {
             // A bar alone ends the cell of a table.
-            let in_table = marks.tables.iter().any(|table| table.contains(&at.start));
+            let in_table = read.tables.iter().any(|table| table.contains(&at.start));
             let bar = if in_table { "\\|" } else { "|" };
             let end = at.end + rest.len();
             *new = format!("{new}{}{bar}{}", rest.trim_end(), &words[at.start..end]);
@@ -819,10 +705,10 @@ fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     }
 }
 
-pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
-    if words.contains('%') && (words.contains("](") || words.contains("]:")) {
-        for (at, _) in Marks::of(words).destinations.into_values() {
-            let destination = &words[at];
+pub(crate) fn escaped_paths(body: &str, add: &mut dyn FnMut(&str)) {
+    if body.contains('%') && (body.contains("](") || body.contains("]:")) {
+        for (at, _) in Read::of_body(body).destinations.into_values() {
+            let destination = &body[at];
             if !destination.contains('%') {
                 continue;
             }
@@ -1072,6 +958,128 @@ impl LinkEdits {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// Each line with the number of its links to Hob: those that a reader draws, those that count as
+    /// a use of the note, and those that a rename changes. A comment hides a link from the first two.
+    /// A cell that a bar cuts and HTML show the brackets, but the DM wrote a link there.
+    const AWKWARD: &[(&str, [usize; 3])] = &[
+        ("Ask [[Hob]] and [[ hob ]].", [2, 2, 2]),
+        ("![[Hob]] [[Hob#Past|his past]] [[Hob|a|b]]", [3, 3, 3]),
+        ("[[Hob|`x`]] [[[Hob]]]", [2, 2, 2]),
+        ("> [!note] Talk\n> - [ ] **[[Hob]]**", [1, 1, 1]),
+        // A mark that opens no code, and a mark of a comment in code, hide nothing.
+        ("Don`t ask [[Hob]].", [1, 1, 1]),
+        ("`` a`b `` [[Hob]]", [1, 1, 1]),
+        ("x\\`y [[Hob]] `z", [1, 1, 1]),
+        ("~~~\n```\n~~~\n[[Hob]]", [1, 1, 1]),
+        ("```\n%%\n```\n[[Hob]]", [1, 1, 1]),
+        ("`%%` [[Hob]] `<!--` [[Hob]]", [2, 2, 2]),
+        // Code, and brackets that are no link.
+        ("`[[Hob]]` `a\nb [[Hob]]`", [0, 0, 0]),
+        ("Text.\n\n    [[Hob]]\n\n- a\n\n      [[Hob]]", [0, 0, 0]),
+        ("\\[[Hob]] [x]([[Hob]]) [[]]", [0, 0, 0]),
+        // A label over two lines, where the parser draws a link and where it does not.
+        ("Of [[Hob|the old\nsmith]], [[Hob]].", [2, 2, 2]),
+        ("<div>\n[[Hob|the old\nsmith]]\n</div>", [0, 0, 0]),
+        // A body that starts with a line across the page has no properties.
+        ("---\n~~~\n[[Hob]]\n---\n~~~\n[[Hob]] [[Hob]]", [2, 2, 2]),
+        // Comments.
+        ("%% [[Hob]] %% [[Hob]] 50%% [[Hob]]", [1, 1, 3]),
+        ("a <!-- [[Hob]] --> [[Hob]]", [1, 1, 2]),
+        ("<!-- a\n[[Hob]]\n`[[Hob]]` -->\n\n[[Hob]]", [1, 1, 2]),
+        ("%% a <!-- b --> [[Hob]] %% [[Hob]]", [1, 1, 2]),
+        // Tables and HTML.
+        ("| a |\n| --- |\n| [[Hob\\|x]] |", [1, 1, 1]),
+        ("| a | b |\n| --- | --- |\n| [[Hob|x]] | c |", [0, 1, 1]),
+        ("<div>\n[[Hob]]\n</div>", [0, 1, 1]),
+    ];
+
+    #[test]
+    fn every_reader_of_links_agrees() {
+        use pulldown_cmark::{Event, LinkType, Tag};
+        use splat::content::uses::{UseTarget, of_body, of_file};
+        let count = |words: &str, name: &str, wanted: [usize; 3], renamed: usize| {
+            let is = |target: &str| same_name(LinkText::of(target).name, name);
+            let hidden = crate::note_editor::comments::Commented::of(words);
+            let events = crate::note_editor::parse(words).filter(|(event, at)| match event {
+                Event::Start(
+                    Tag::Link {
+                        link_type,
+                        dest_url,
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type,
+                        dest_url,
+                        ..
+                    },
+                ) => {
+                    let wiki = matches!(link_type, LinkType::WikiLink { .. });
+                    wiki && is(dest_url.trim_end_matches('\\')) && !hidden.holds(at.start)
+                }
+                _ => false,
+            });
+            let events: Vec<_> = events.map(|(_, at)| at.start).collect();
+            let drawn = crate::world::visible_links(words).filter(|(.., target)| is(target));
+            let drawn: Vec<_> = drawn.map(|(at, ..)| at).collect();
+            assert_eq!(drawn, events, "the reader draws: {words}");
+            let uses = crate::world::links_in(words).into_iter();
+            let uses = uses.filter(|(_, link)| is(link)).count();
+            assert_eq!([drawn.len(), uses, renamed], wanted, "{words}");
+            let used = of_body(words, "", None).contains(&UseTarget::Name(name.to_lowercase()));
+            assert_eq!(used, uses > 0, "the check before a delete: {words}");
+        };
+        let rename = |words: &str, old: &str, new: &str| {
+            rename_links_with(words, |name| same_name(name, old).then(|| new.to_owned()))
+        };
+        for &(words, wanted) in AWKWARD {
+            let (after, renamed) = rename(words, "Hob", "Bram");
+            count(words, "Hob", wanted, renamed);
+            let (back, renamed) = rename(&after, "Bram", "Hob");
+            count(&after, "Bram", wanted, renamed);
+            assert_eq!(
+                back.to_lowercase(),
+                words.to_lowercase(),
+                "a rename and back"
+            );
+            let same = rename_links_with(words, |name| Some(name.to_owned())).0;
+            assert_eq!(same, words, "a write with no change");
+            // The mark of code or of a comment in a property hides no link in the properties or in
+            // the body.
+            let note = |link: &str| {
+                format!("---\nsay: a ` b\nhint: 50%% off\nin: '{link}'\nby: c ` d\n---\n{words}")
+            };
+            let found = crate::world::links_in_file(&note("[[Hob]]"));
+            assert_eq!(found.len(), wanted[1] + 1, "{words}");
+            let uses = |link: &str| {
+                of_file(&note(link), "", None).contains(&UseTarget::Name("hob".into()))
+            };
+            assert_eq!(
+                [uses("[[Hob]]"), uses("Ash")],
+                [true, wanted[1] > 0],
+                "{words}"
+            );
+        }
+        for (words, used) in [
+            ("[x](  Hob.md) ![x](<Hob.md>)", true),
+            ("[x][h]\n\n[h]: Hob.md", true),
+            ("[h]: Hob.md", false),
+            ("`[x](Hob.md)` %% [x](Hob.md) %%", false),
+        ] {
+            let targets = of_body(words, "", None);
+            assert_eq!(
+                targets.contains(&UseTarget::Name("hob".into())),
+                used,
+                "{words}"
+            );
+        }
+        let id = uuid::Uuid::from_u128(7);
+        assert_eq!(
+            crate::world::redirect_links("| [[Hob\\|x]] |", |_| Some(id)),
+            format!("| [[{id}\\|x]] |"),
+            "a bar in a table keeps its mark"
+        );
+    }
 
     #[test]
     fn a_rename_and_its_undo_keep_words_that_changed_outside() {

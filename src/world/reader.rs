@@ -2082,8 +2082,8 @@ impl Reader {
                 None
             }
             Destination::Nothing { words } => {
-                let name = words.split(['|', '#']).next().unwrap_or(words);
-                Some(Nav::Missing(name.trim().to_owned()))
+                let name = splat::content::links::LinkText::of(words).name;
+                Some(Nav::Missing(name.to_owned()))
             }
             Destination::Timeline(id) => {
                 self.asks.push(Ask::Event(id.clone()));

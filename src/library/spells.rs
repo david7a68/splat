@@ -136,7 +136,7 @@ fn tile(
     item: usize,
 ) -> SpellTile {
     let name = listed.name;
-    let text = splat::content::uses::without_comments(spell.description);
+    let text = splat::content::written::shown(spell.description).into_owned();
     let level = spell.level();
     let cast = listed.level.or(level);
     let mut rolls = level
@@ -689,7 +689,7 @@ mod tests {
         let body =
             "Spellcasting. It casts:\n\n<!-- SRD page 325 -->\n\nAt Will: Light\n\nBite. Hit.";
         assert_eq!(
-            groups(&splat::content::uses::without_comments(body)),
+            groups(&splat::content::written::shown(body)),
             vec![("Spellcasting. It casts:", vec!["At Will: Light"])]
         );
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();

@@ -1,13 +1,13 @@
 //! Shared note parsing, positions and history for file operations and editor views.
 use pulldown_cmark::{Event, Tag, TagEnd};
-pub use splat_content::content::note_events as parse;
+pub use splat_content::content::{
+    cells::{self, excess as excess_cells},
+    comments, note_events as parse,
+};
 pub use splat_content::normalise_line_endings;
 use std::ops::Range;
 
 pub mod callout;
-pub mod cells;
-pub use cells::excess as excess_cells;
-pub mod comments;
 pub mod folds;
 pub mod history;
 pub mod projection;

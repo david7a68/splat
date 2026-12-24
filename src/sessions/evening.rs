@@ -55,7 +55,7 @@ fn unwritten<'a>(happened: &str, events: impl Iterator<Item = &'a Event>) -> Vec
     let linked = timeline::referenced_ids(happened);
     let mut left: Vec<_> = events.filter(|event| !linked.contains(&event.id)).collect();
     let lines = happened.lines();
-    let lines = lines.filter(|line| timeline::referenced_ids(line).is_empty());
+    let lines = lines.filter(|line| timeline::referenced_ids(line.trim_start()).is_empty());
     let mut lines: Vec<_> = lines.map(|line| bare(line).to_lowercase()).collect();
     let whole = |event: &Event, written: &str| written == line(event).to_lowercase();
     let named = |event: &Event, written: &str| {

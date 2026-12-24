@@ -1968,7 +1968,8 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
         )
     };
     for (home, field, name) in [
-        ("home: '[[Hob]]'\n", "", "Rook's"),
+        // The two marks of code stand in two values, so they hide no link.
+        ("say: a ` b\nhome: '[[Hob]]'\nby: c ` d\n", "", "Rook's"),
         ("", "  - NPCs: ['[[Hob]]', '[[Ada]]']\n", "Rook's"),
         (
             "",
@@ -2815,7 +2816,7 @@ fn note_text_reads_as_obsidian_reads_it() {
     }
     assert_eq!(
         links_in("[[Timeline#^t-1|Storm]] [[Timeline]] ![[Map.png]] `[[x]]`"),
-        ["timeline", "map.png"]
+        [(24, "timeline".to_owned()), (38, "map.png".to_owned())]
     );
 }
 

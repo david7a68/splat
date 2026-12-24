@@ -237,9 +237,16 @@ impl Target {
         self.locations.contains(&words.trim().to_lowercase())
     }
 
-    pub fn linked(&self, path: &str, words: &str) -> bool {
+    /// `text`: a whole file, or its properties alone.
+    fn linked(&self, path: &str, text: &str) -> bool {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        self.names(&uses::of_file(words, folder, None))
+        self.names(&uses::of_file(text, folder, None))
+    }
+
+    /// `words` have no properties: the text of a note, or a card.
+    pub fn linked_in_body(&self, path: &str, words: &str) -> bool {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        self.names(&uses::of_body(words, folder, None))
     }
 
     pub fn source(&self, path: &str, words: &str) -> bool {
@@ -283,7 +290,7 @@ impl Target {
                     continue;
                 }
                 let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-                let uses = uses::of_file(&entry.body, folder, Some(entry));
+                let uses = uses::of_body(&entry.body, folder, Some(entry));
                 if self.names(&uses)
                     || index.items[at]
                         .session_links
@@ -378,7 +385,7 @@ impl texts::Named for Target {
     }
 
     fn in_text(&self, id: Uuid, path: &str, words: &str) -> bool {
-        id == self.id || path == self.path || self.linked(path, words)
+        id == self.id || path == self.path || self.linked_in_body(path, words)
     }
 }
 
@@ -1403,7 +1410,7 @@ fn plan_timeline(
     let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
-        let find = |words: &str| renames.in_body(&path, words, &mut asked);
+        let find = |words: &str| renames.in_timeline(&path, words, &mut asked);
         let unread =
             "Splat could not read it after the change, so its links stay. Change them in Obsidian.";
         let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;

@@ -1,5 +1,6 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
 use super::each_link;
+use splat::content::written::{self, Fenced};
 use std::collections::HashMap;
 
 pub const LOG: &str = "Log";
@@ -292,7 +293,7 @@ pub(crate) fn plain(raw: &str) -> String {
 }
 
 fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
-    let mut text = splat::content::uses::without_comments(raw);
+    let text = written::shown(raw);
     let mut linked = String::with_capacity(text.len());
     let mut copied = 0;
     for (range, embed, target, words) in each_link(&text) {
@@ -305,7 +306,7 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
         }
     }
     linked.push_str(&text[copied..]);
-    text = link_words(&linked);
+    let text = link_words(&linked);
     let chars: Vec<char> = text.chars().collect();
     let mut output = String::with_capacity(text.len());
     for (at, &c) in chars.iter().enumerate() {
@@ -349,7 +350,7 @@ fn split_label(raw: &str) -> (Option<String>, &str) {
 }
 
 fn bare(raw: &str) -> bool {
-    let text = splat::content::uses::without_comments(raw);
+    let text = written::shown(raw);
     let links = each_link(&text);
     if links.is_empty() {
         return false;
@@ -529,7 +530,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     let mut found = Vec::new();
     let mut heading: Section = (None, None, Vec::new());
     let mut open: Open = None;
-    let mut fence = false;
+    let code = Fenced::of(body);
     let mut header_row = false;
     let visible = visible(body);
     for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
@@ -537,12 +538,8 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         while let Some(rest) = text.strip_prefix('>') {
             text = rest.trim_start();
         }
-        if text.starts_with("```") || text.starts_with("~~~") {
-            fence = !fence;
+        if code.holds(offsets[number] + shown.len() - text.len()) {
             close(&mut found, &mut open, &heading, names);
-            continue;
-        }
-        if fence {
             continue;
         }
         if text.is_empty() || text.starts_with("[!") {
@@ -654,17 +651,17 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
 }
 
 pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
-    let mut fence = false;
     let mut log = None;
     let mut end = file.len();
     let (front, body) = crate::session_notes::split_note(file).unwrap_or(("", file));
     let mut at = front.len();
-    let visible = visible(body);
+    let (visible, code) = (visible(body), Fenced::of(body));
     for line in visible.split_inclusive('\n') {
         let text = line.trim();
-        if text.starts_with("```") || text.starts_with("~~~") {
-            fence = !fence;
-        } else if !fence && let Some((level, heading)) = heading_words(text) {
+        let lead = line.len() - line.trim_start().len();
+        if !code.holds(at - front.len() + lead)
+            && let Some((level, heading)) = heading_words(text)
+        {
             if log.is_some_and(|(log, _)| level <= log) && end == file.len() {
                 end = at;
             }

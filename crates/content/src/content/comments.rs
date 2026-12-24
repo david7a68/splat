@@ -1,6 +1,6 @@
 //! Obsidian's comments: `%%` starts one and the next `%%` ends it, over blocks too. In code it is a word.
 //! A comment with no end runs to the end of the words.
-use super::{excess_cells, parse, projection::copy_except};
+use super::{cells::excess, links::with_edits, note_events};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
@@ -8,7 +8,7 @@ pub fn comments(words: &str) -> Vec<Range<usize>> {
     let Some(mut marks) = Marks::of(words) else {
         return Vec::new();
     };
-    for (event, range) in parse(words) {
+    for (event, range) in note_events(words) {
         marks.read(&event, &range);
     }
     marks.comments()
@@ -45,7 +45,7 @@ impl<'w> Marks<'w> {
             Event::Text(_) if !self.code => marks_in(self.words, range.clone(), &mut self.marks),
             Event::Start(Tag::Table(alignments)) => self.head = alignments.len(),
             Event::End(TagEnd::TableRow) => {
-                for cell in excess_cells(&self.words[range.clone()], range.start, self.head) {
+                for cell in excess(&self.words[range.clone()], range.start, self.head) {
                     marks_in(self.words, cell, &mut self.marks);
                 }
             }
@@ -71,9 +71,7 @@ impl Commented {
     }
 
     pub fn holds(&self, at: usize) -> bool {
-        self.0
-            .get(self.0.partition_point(|comment| comment.end <= at))
-            .is_some_and(|comment| comment.contains(&at))
+        super::written::holds(&self.0, at)
     }
 }
 
@@ -82,7 +80,8 @@ pub fn without_comments(words: &str) -> std::borrow::Cow<'_, str> {
     if found.is_empty() {
         return std::borrow::Cow::Borrowed(words);
     }
-    std::borrow::Cow::Owned(copy_except(words, 0..words.len(), found))
+    let edits: Vec<_> = found.into_iter().map(|at| (at, String::new())).collect();
+    with_edits(words, &edits).into()
 }
 
 #[cfg(test)]

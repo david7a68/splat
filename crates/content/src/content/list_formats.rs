@@ -2,6 +2,7 @@
 use super::{
     DataFence, Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind, apply},
+    links::Inside,
     package_names::{PackageNames, Unusable},
     patch_fields,
 };
@@ -323,7 +324,7 @@ fn read_reference(text: &str, table: bool) -> Result<Value, String> {
         return Ok(map([("key", key.into()), ("link", raw.into())]));
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
-        let target = raw[2..raw.len() - 2].split('|').next().unwrap_or("");
+        let target = Inside::whole(&raw).map_or("", |link| link.target);
         let id = machine(text, "id").or_else(|| {
             machine(text, "key")
                 .is_none()
@@ -1341,8 +1342,7 @@ pub fn write_references<'a>(
 /// A generated label follows a rename. Compare it with the old path, before
 /// the target supplies a new path or changes the link to a package key.
 fn custom_label<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
-    if let Some(inside) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-        let link = super::links::Inside::of(inside);
+    if let Some(link) = Inside::whole(raw) {
         let label = link.label?;
         let path = super::links::LinkText::of(link.target).name;
         let stem = path.trim_end_matches(".md").rsplit('/').next()?;

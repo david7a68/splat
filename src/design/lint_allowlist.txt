@@ -124,3 +124,15 @@ src/timeline.rs frame-clock 1
 
 # The links hold the event list, so its address is its own while they live.
 src/gui/links.rs pointer-key 1
+
+# These read no note: the one search for brackets in a line (`uses::link_spans`), a link that the DM
+# still types, a preview that a cut can end in a link, and the words of one plain line. The `%%` are
+# Splat’s own marks in a table or a list, and the `<!--` is the comment around a match that the
+# search already found.
+crates/content/src/content/list_formats.rs note-by-hand 3
+crates/content/src/content/uses.rs note-by-hand 1
+src/content_ui/src/spelling.rs note-by-hand 1
+src/gui/kit/note_editor/links.rs note-by-hand 2
+src/gui/pages/timeline/list.rs note-by-hand 1
+src/sessions/folder_read.rs note-by-hand 1
+src/world/lines.rs note-by-hand 1

@@ -1,6 +1,10 @@
 pub mod formats;
 
 use serde::{Deserialize, Serialize};
+use splat_content::content::{
+    links::{LinkText, RelativePath},
+    written::Written,
+};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -504,18 +508,39 @@ pub fn reference(event: &Event, day: u64) -> String {
 }
 
 pub fn each_reference<'a>(
-    text: &'a str,
-    mut found: impl FnMut(usize, usize, &'a str, Option<&'a str>),
+    body: &'a str,
+    found: impl FnMut(usize, usize, &'a str, Option<&'a str>),
 ) {
-    const START: &str = "[[Timeline#^";
-    for (range, inner) in splat_content::content::uses::link_spans(text, START) {
-        let inside = splat_content::content::links::Inside::of(inner);
-        found(range.start, range.end, inside.target, inside.label);
+    if body.contains("#^") {
+        references(&Written::of_body(body), found);
     }
 }
 
-pub fn referenced_ids(text: &str) -> Vec<String> {
-    use splat_content::content::links::RelativePath;
+fn references<'a>(
+    written: &Written<'a>,
+    mut found: impl FnMut(usize, usize, &'a str, Option<&'a str>),
+) {
+    for link in written.links() {
+        if let Some(id) = LinkText::of(link.inside.target).event() {
+            found(link.at.start, link.at.end, id, link.inside.label);
+        }
+    }
+}
+
+pub fn referenced_ids(body: &str) -> Vec<String> {
+    ids_in(body, Written::of_body)
+}
+
+/// The events that a whole file names, also in its properties.
+pub fn ids_in_file(text: &str) -> Vec<String> {
+    ids_in(text, Written::of_note)
+}
+
+fn ids_in<'a>(words: &'a str, read: fn(&'a str) -> Written<'a>) -> Vec<String> {
+    if !["#^", "](", "]:"].iter().any(|mark| words.contains(mark)) {
+        return Vec::new();
+    }
+    let written = read(words);
     let mut seen = std::collections::HashSet::new();
     let mut ids = Vec::new();
     let mut found = |id: &str| {
@@ -523,14 +548,10 @@ pub fn referenced_ids(text: &str) -> Vec<String> {
             ids.push(id.to_owned());
         }
     };
-    each_reference(text, |_, _, id, _| found(id));
-    for destination in splat_content::content::uses::markdown_destinations(text) {
-        if let Some(id) = RelativePath::of(&destination)
-            .as_ref()
-            .and_then(RelativePath::event)
-        {
-            found(id);
-        }
+    references(&written, |_, _, id, _| found(id));
+    for path in written.paths() {
+        let path = RelativePath::of(&path.to);
+        path.as_ref().and_then(RelativePath::event).map(&mut found);
     }
     ids
 }
