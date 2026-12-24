@@ -1783,6 +1783,16 @@ A creature that the campaign uses offers `Start fight`, or `Add to fight` while 
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one
 World note with a link to the campaign's creature, and opens it in World.
 
+**Add to encounter…** is on each creature that the campaign uses, also a built-in one: in the reader and the
+row menu of the Library and Lookup, and in World for an NPC with a stat block. While an encounter is open in
+the editor, the act of the reader in Lookup and World is **Add to <name>**, which adds with one press. The
+Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
+the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. The first
+one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the creature, and the keyboard is in the name.
+The creature goes in the draft of the encounter as one row. Splat writes no file: the DM saves in the editor.
+The result has **Undo**, which takes out only that row and refuses if it changed. It has **Open encounter**
+too while the encounter is not on screen. The number beside **Start fight** is for all these acts. An NPC joins only once.
+
 **A draft and its file.** While a draft or a changed file is open, the page's other actions wait and say
 why. When the file moved, say `This entry moved on disk. Saving your draft replaces the text in <path>.` and
 offer `Save my draft to <path>`. The file line has the new path, then `moved from <folder>/`. When the file
@@ -1851,7 +1861,8 @@ the history. A press or Enter closes the list and gives the keyboard to the read
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
 `Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin to DM screen…`,
-`Add to fight` during a fight, `Copy link`, and `Add to <name>` for the open encounter or group. `Add to fight`
+`Add to fight` during a fight, `Copy link`, `Add to <name>` for the open encounter or group, and `Add to
+encounter…`. Beside the editor it has only the roster or the group that takes the creature. `Add to fight`
 waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
 the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.
@@ -2425,8 +2436,8 @@ its words and adds a link to the story after the task.
 ### Note reader
 
 The title has the note's actions beside it, or under it when both do not fit: **Start fight** or **Add to
-fight**, the pin for the DM screen, **Add to Log**, **Log outcome…** on a story, **Sections** and the file menu
-`⋯`. The actions wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. A note that the
+fight**, **Add to encounter…**, the pin for the DM screen, **Add to Log**, **Log outcome…** on a story,
+**Sections** and the file menu `⋯`. The actions wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. A note that the
 DM cannot change has its kind line under the name. With no run open, only a note with a stat block has the button
 **Start fight**. Another NPC has it first in `⋯`.
 
@@ -2535,7 +2546,7 @@ not offer.
   `North Gate is in Ashfall Keep, and Ashfall Keep is in North Gate. Change one of them.`
 
 **The fight.** With no run open, a creature or an NPC has `Start fight` ([its place](#note-reader)). It saves `Fight with <name>` with the
-party and starts its run. When an encounter of that name has the same roster and no run, start that one. An NPC
+party and starts its run, with as many of the creature as the number beside the button. When an encounter of that name has the same roster and no run, start that one. An NPC
 without a stat block opens the run's form for a made-up creature, with the name filled in. While a run is open,
 the action is `Add to fight`: one press adds one enemy and rolls initiative, and an NPC joins under its own
 name. For an NPC without a stat block, it opens a form under the values for the stat block, the side and the
@@ -3035,8 +3046,9 @@ turns, `Read <condition>` and `Remove from fight`.
   and no target is left, the creature that has the turn is chosen, and in Setup the keyboard's row. A hero who comes
   back without HP (`Add to fight`) comes back absent, so that `Edit` has a row.
 
-**Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
-`Here` and the menu on one line. The second line gives the short note, side, HP, AC, PP and states, and `Shared roll`
+**Setup.** Each row has the name, `+1` and `Roll` for an NPC, the initiative field, the two arrows for a tie, the
+place, `Here` and the menu on one line. **+1** adds one more creature of this kind to the same side.
+The second line gives the short note, side, HP, AC, PP and states, and `Shared roll`
 when several present rows have one roll. Keep every slot when it is empty, so no field moves.
 
 - Enter in a field saves the total and goes to the next missing one. `Roll NPCs` (Ctrl+R) uses the campaign's

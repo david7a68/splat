@@ -72,6 +72,17 @@ impl Row {
     }
 }
 
+impl Creature {
+    pub(super) fn new_row(&self, table: Table) -> Row {
+        let mut row = new_row(table, self.stat.unwrap_or(self.id), self.party);
+        if self.stat.is_some() {
+            row.overrides
+                .insert("name".into(), self.name.as_str().into());
+        }
+        row
+    }
+}
+
 fn new_row(table: Table, id: Uuid, party: bool) -> Row {
     match table {
         Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
@@ -601,11 +612,8 @@ impl Encounters {
             return Some(why);
         }
         let (name, party) = (creature.name.clone(), creature.party);
-        let (stat, more) = (creature.stat, creature.can_repeat() && !separate);
-        let mut row = new_row(table, stat.unwrap_or(id), party);
-        if stat.is_some() {
-            row.overrides.insert("name".into(), name.as_str().into());
-        }
+        let more = creature.can_repeat() && !separate;
+        let row = creature.new_row(table);
         self.put(table, row, &name, more);
         if !party {
             self.recent.retain(|other| *other != id);
@@ -617,14 +625,15 @@ impl Encounters {
     }
 
     /// Add a creature that the last read of the campaign may not hold yet.
-    pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str) {
+    pub(super) fn add_new(&mut self, table: Table, id: Uuid, name: &str, count: u64) {
         let read = self.snapshot.as_ref().and_then(|all| all.creature(id));
         let party = read.is_some_and(|creature| creature.party);
-        let row = new_row(table, id, party);
+        let mut row = new_row(table, id, party);
+        row.count = RowCount::new(count);
         self.put(table, row, name, true);
     }
 
-    /// Add `row`, or with `more` count up the last row when it is the same creature.
+    /// Add `new`, or with `more` count up the last row when it is the same creature.
     fn put(&mut self, table: Table, new: Row, name: &str, more: bool) {
         let Some(snapshot) = &self.snapshot else {
             return;
@@ -645,6 +654,7 @@ impl Encounters {
         let last = rows.last().filter(|last| {
             more && !copying(last)
                 && !self.row_unfinished(&last.key)
+                && last.number() + new.number() <= content::encounter_group::MAX_COUNT
                 && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
         });
         let label = format!("Undo add {name}");
@@ -653,7 +663,7 @@ impl Encounters {
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;
         };
-        let (key, count) = (last.key.clone(), last.number() + 1);
+        let (key, count) = (last.key.clone(), last.number() + new.number());
         self.row_added = Some(key.clone());
         let words = format!("Added “{name}”{place}. Count is now {count}.");
         self.row_act(table, &key, (words, label), &Sides::default(), |rows| {

@@ -1,7 +1,7 @@
 //! Lookup's panel: its title line, the search field, the results and what the reader shows.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
 use crate::gui::pages::world::{panes::open_note, reader};
-use crate::gui::pages::{filters, screen::placement, timeline};
+use crate::gui::pages::{encounters::add_to, filters, screen::placement, timeline};
 use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
@@ -873,9 +873,10 @@ fn result_commands(
             },
         ),
     });
-    if let Some(file) = file
-        && let Some((roster, destination)) = add_target(root, &file)
-    {
+    let creature = file.as_ref().map(|file| file.id);
+    let target = file.and_then(|file| Some((add_target(root, &file)?, file)));
+    let dropped = target.is_some();
+    if let Some(((roster, destination), file)) = target {
         commands.push(kit::RowCommand::menu(
             format!("Add to {}", destination.1),
             move |root: &mut SplatRoot, _, cx| {
@@ -885,6 +886,25 @@ fn result_commands(
                 }
             },
         ));
+    }
+    let index = root.app.lookup.index();
+    // Beside the editor its roster takes the creature.
+    let creature = creature.zip(index).filter(|(id, index)| {
+        let at = index.position(*id).filter(|_| !dropped);
+        at.is_some_and(|at| add_to::offered(root, index, at))
+    });
+    if let Some((id, _)) = creature {
+        let blocked = add_to::blocked(root, id);
+        if let Some(label) = add_to::open_label(root) {
+            let add = kit::RowCommand::menu(label, move |root: &mut SplatRoot, _, cx| {
+                add_to::press(root, id, add_to::From::Lookup, cx);
+            });
+            commands.push(add.blocked(blocked.clone()));
+        }
+        let ask = kit::RowCommand::menu(add_to::LABEL, move |root: &mut SplatRoot, _, cx| {
+            add_to::ask(root, id, add_to::From::Lookup, cx);
+        });
+        commands.push(ask.blocked(blocked));
     }
     commands
 }

@@ -127,6 +127,10 @@ impl Site {
                 app.page == Settings && app.settings_tab == SettingsTab::Recording,
             ),
             Inventory => (Party.name(), app.page == Party),
+            On(Encounters) => (
+                Encounters.name(),
+                app.page == Encounters || pages::encounters::add_to::shows(root, id),
+            ),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
             WorldNote => (

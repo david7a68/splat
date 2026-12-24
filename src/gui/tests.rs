@@ -2097,8 +2097,8 @@ fn dialogs() {
     shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click("Creatures");
-    shell.click_starting("Aboleth ·");
+    shell.click("Spells");
+    shell.click_starting("Acid Arrow ·");
     let planned = |shell: &mut Shell| {
         shell.wait_until("the copy plan", |root| {
             let dialog = root.app.copy_dialog.as_ref();
@@ -2175,26 +2175,26 @@ fn dialogs() {
     assert!(!saved(&mut shell));
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
-    shell.type_text("Watch Aboleth");
+    shell.type_text("Watch Arrow");
     shell.wait_until("the plan names the new file", |root| {
         let dialog = root.app.copy_dialog.as_ref().unwrap();
-        dialog.name == "Watch Aboleth" && dialog.plan().is_some()
+        dialog.name == "Watch Arrow" && dialog.plan().is_some()
     });
-    assert_eq!(drafts(&mut shell), ["Copy · Watch Aboleth"]);
+    assert_eq!(drafts(&mut shell), ["Copy · Watch Arrow"]);
     assert!(saved(&mut shell));
     let clear = shell.expect_unclipped("Clear changes");
     assert_eq!(places(&mut shell), unchanged, "a name without the warning");
     shell.press("ctrl-a backspace");
     shell.expect_words("Enter a note name without path separators or line breaks.");
     assert_eq!(places(&mut shell), unchanged, "a refused name");
-    let taken = shell.campaign().path.join("Creatures/Taken.md");
+    let taken = shell.campaign().path.join("Spells/Taken.md");
     std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
     std::fs::write(&taken, "Words of the DM.").unwrap();
     super::pages::library::tests::expect_a_taken_name(&mut shell, |shell| shell.type_text("Taken"));
     shell.capture("dialogs__03a-copy-taken__1200x800");
     std::fs::remove_file(&taken).unwrap();
     shell.press("ctrl-a");
-    shell.type_text("Watch Aboleth");
+    shell.type_text("Watch Arrow");
     assert!(clear.right() < unchanged[0].x);
     shell.capture("dialogs__03-copy-renamed__1200x800");
     shell.click("Clear changes");
@@ -2215,7 +2215,7 @@ fn dialogs() {
         shell
             .read_app(|app| app.library.open_name().map(str::to_owned))
             .as_deref(),
-        Some("Watch Aboleth")
+        Some("Watch Arrow")
     );
 
     // The warning has two lines for a long name too.

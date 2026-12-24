@@ -1,5 +1,5 @@
 //! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
-use crate::gui::pages::screen::placement;
+use crate::gui::pages::{encounters::add_to, screen::placement};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{FileId, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
 use gpui::{Context, SharedString, Window};
@@ -14,6 +14,7 @@ pub(super) enum Act {
     Edit,
     AddToDraft,
     Fight,
+    AddToEncounter,
     Pin,
     World,
     Encounters,
@@ -41,6 +42,19 @@ enum Fight {
     Draft(Uuid),
 }
 
+fn unsaved(root: &SplatRoot, at: usize) -> Option<String> {
+    let library = &root.app.library;
+    let changed = library.dirty() || library.disk.is_some();
+    (changed && library.selected() == Some(at))
+        .then(|| "Save or discard the creature’s changes first.".to_owned())
+}
+
+/// The number beside `Start fight` needs a correction.
+fn miscounted(root: &SplatRoot, creature: Uuid) -> Option<String> {
+    let count = add_to::count(root, add_to::From::Library, creature);
+    count.err().map(str::to_owned)
+}
+
 /// What the creature can join, the words of the act, and why it waits.
 fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
     let app = &root.app;
@@ -57,13 +71,13 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     }
     let index = app.lookup.index()?;
     let place = index.position(entry.id)?;
-    let changed = library.dirty() || library.disk.is_some();
-    let unsaved = (changed && library.selected() == Some(at))
-        .then(|| "Save or discard the creature’s changes first.".to_owned());
+    let unsaved = unsaved(root, at);
     if draft {
-        let builder = note.owner.editable() && app.encounters.builder_open();
+        let builder = app.encounters.builder_open();
         let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
-        let waits = unsaved.or_else(|| app.encounters.cannot_add_from_library(entry.id));
+        let waits = unsaved
+            .or_else(|| app.encounters.cannot_add_from_library(entry.id))
+            .or_else(|| miscounted(root, entry.id));
         return Some((Fight::Draft(key), format!("Add to {name}"), waits));
     }
     let fight = crate::world::start_fight(&index.items[place], &index)?;
@@ -76,7 +90,9 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
         None => (
             Fight::Start(fight),
             "Start fight".into(),
-            unsaved.or_else(|| app.encounters.plan_blocked().map(str::to_owned)),
+            unsaved
+                .or_else(|| app.encounters.plan_blocked().map(str::to_owned))
+                .or_else(|| miscounted(root, entry.id)),
         ),
     })
 }
@@ -137,6 +153,11 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
             Fight::Add(_) => (icons::ADD, format!("Add {name} to the fight")),
         };
         offers.push(Offer::new(act, label, blocked).named(icon, name));
+    }
+    if offers.iter().any(|offer| offer.act == Act::Fight) {
+        let waits = unsaved(root, at).or_else(|| add_to::blocked(root, entry.id));
+        let add = Offer::new(Act::AddToEncounter, add_to::LABEL, waits);
+        offers.push(add.named(icons::ADD, format!("Add {name} to an encounter…")));
     }
     if let Some((_, blocked)) = placement::pins(root, entry.id) {
         let pin = Offer::new(Act::Pin, placement::PIN, one_file.or(blocked));
@@ -230,6 +251,14 @@ pub(super) fn run(
                 join(root, at, fight);
             }
         }
+        Act::AddToEncounter => {
+            if let Some(why) = library.add_refused(at) {
+                return library.report_error(why);
+            }
+            if let Some(entry) = entry {
+                add_to::ask(root, entry.id, add_to::From::Library, cx);
+            }
+        }
         Act::Pin => {
             if let Some((file, _)) = entry.and_then(|entry| placement::pins(root, entry.id)) {
                 placement::pin_file(root, &file, window, cx);
@@ -272,11 +301,22 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
         Fight::Draft(key) => {
             let loaded = root.app.library.loaded.as_ref();
             let entry = loaded.and_then(|loaded| loaded.notes[at].entry.clone());
-            if let Some(entry) = entry {
-                super::add_to_draft(root, key, entry.id, &entry.name, &entry.path);
+            if let Some(entry) = entry
+                && let Ok(count) = add_to::count(root, add_to::From::Library, entry.id)
+            {
+                let creature = (entry.id, entry.name.as_str());
+                super::add_to_draft(root, key, creature, &entry.path, count);
             }
         }
-        Fight::Start(fight) => root.app.start_fight_with(&fight),
+        Fight::Start(mut fight) => {
+            if let Some(id) = fight.creature {
+                match add_to::count(root, add_to::From::Library, id) {
+                    Ok(n) => fight.count = n,
+                    Err(why) => return root.app.library.report_error(why.into()),
+                }
+            }
+            root.app.start_fight_with(&fight)
+        }
         Fight::Add(add) => {
             let Some(index) = root.app.lookup.index() else {
                 return;

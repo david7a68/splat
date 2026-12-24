@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
+pub(crate) mod add_to;
 mod creature;
 mod details;
 mod editor;
@@ -48,6 +49,7 @@ pub struct State {
     roster_scroll: gpui::ScrollHandle,
     finder: finder::State,
     pub(crate) list: list::State,
+    add_to: add_to::State,
 }
 
 /// The forms of this page that Ctrl+S can save.
@@ -109,14 +111,17 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
+    add_to::poll(root);
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
     let open = page.open.id();
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
+        let add_to = std::mem::take(&mut state.add_to);
         let room = Rc::clone(&state.room);
         *state = State {
             room,
             list,
+            add_to,
             editor: open,
             ..State::default()
         };
@@ -232,7 +237,10 @@ fn narrow(root: &SplatRoot) -> bool {
 fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
-    let files = page.acts.newest_first();
+    let files = page
+        .acts
+        .newest_first()
+        .filter(|act| !add_to::shows(root, act.id));
     let mut lines = kit::acts(id, files, cx, world, |page| &mut page.acts);
     if page.editor_open() || page.open.group.is_some() {
         let rows = page.row_results();

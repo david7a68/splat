@@ -789,7 +789,8 @@ fn notes(
 
 // Groups.
 
-struct GroupOwners;
+/// The encounters of the campaign, for a picker.
+pub(super) struct GroupOwners;
 
 impl kit::PickerSource<SplatRoot> for GroupOwners {
     type Key = Uuid;
