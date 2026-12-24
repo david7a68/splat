@@ -1,5 +1,6 @@
 //! The combat sync of each linked sheet. Selection decides which editor shows, never which
 //! sheet gets a reply.
+use super::own::newer;
 use super::{Health, HpEvent, Own, Party};
 use crate::auth::Session;
 use crate::combat_sync::editor::{Field, SheetValue, Step};
@@ -499,7 +500,7 @@ impl Party {
 
     /// Nothing changed the value since the DM did.
     fn stands(&self, one: &Change) -> bool {
-        self.at(&one.place) == Some(one.now) && self.event_of(&one.place) == one.after
+        self.at(&one.place) == Some(one.now) && !newer(self.event_of(&one.place), one.after)
     }
 
     /// The source is what the DM set, also when it does not count now: an Undo puts it back.

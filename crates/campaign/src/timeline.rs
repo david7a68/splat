@@ -192,8 +192,8 @@ pub struct PartyState {
     pub rest_order: u64,
     /// The event of the last long rest that counts for HP.
     pub rest: Option<String>,
-    /// The fights since then, in play order.
-    pub fights: Vec<(Uuid, String)>,
+    /// The fights since then, in play order: the run, its name and `starting_hp_order`.
+    pub fights: Vec<(Uuid, String, u64)>,
 }
 
 /// `played`: the events of one session or of the campaign, each with its day.
@@ -205,7 +205,8 @@ pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyS
     played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
         if let Some(run) = event.run {
-            state.fights.push((run, event.label(day)));
+            let order = event.starting_hp_order();
+            state.fights.push((run, event.label(day), order));
         } else {
             state = PartyState {
                 rest_order: event.starting_hp_order(),

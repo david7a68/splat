@@ -231,7 +231,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         );
         let mut tonight = crate::party::Tonight::new(0, None);
         let after = BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]);
-        tonight.after_fight(fight, "Bridge", None, &after);
+        tonight.after_fight(fight, 1, "Bridge", None, &after);
         party.set_tonight(Some(tonight.clone()));
         let owner = party.selected_owner().unwrap();
         let confirmed = first == a;

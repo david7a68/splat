@@ -19,6 +19,8 @@ pub enum Health {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HpEvent {
     pub(super) id: Uuid,
+    /// `starting_hp_order` of its event.
+    pub(super) order: u64,
     /// `SavedParty::played` of a fight.
     pub(super) played: Option<usize>,
     /// The member's HP and temporary HP in the fight.
@@ -27,10 +29,17 @@ pub struct HpEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Own {
-    /// The newest event of the member when the DM set it. It counts while this is the newest.
+    /// The newest event of the member when the DM set it. It counts until there is a newer one.
     pub(super) after: Option<HpEvent>,
     /// Splat's own number. None when the sheet has the value.
     pub value: Option<i64>,
+}
+
+/// Something gave the member HP after `then`. An event that went, such as a deleted fight, is no
+/// newer event. An order can come again, so the same order of another event is newer.
+pub(super) fn newer(last: Option<HpEvent>, then: Option<HpEvent>) -> bool {
+    let order = then.map(|then| then.order);
+    last != then && last.is_some_and(|last| Some(last.order) >= order)
 }
 
 /// By campaign and member.
@@ -52,7 +61,7 @@ impl Party {
     /// What the DM set for this value, while no fight or rest came later.
     pub(super) fn own(&self, member: Uuid, value: Health) -> Option<Own> {
         let own = self.own_record(member, value)?;
-        (own.after == self.last_event(member)).then_some(own)
+        (!newer(self.last_event(member), own.after)).then_some(own)
     }
 
     /// The same, also after a later event. An Undo of that event brings it back.
@@ -61,10 +70,9 @@ impl Party {
         members.get(&member)?.get(&value).copied()
     }
 
-    /// What gave this member HP last: a fight or rest of tonight, else of the campaign.
+    /// What gave this member HP last in the whole campaign.
     pub(super) fn last_event(&self, member: Uuid) -> Option<HpEvent> {
-        let tonight = self.tonight().and_then(|tonight| tonight.event(member));
-        tonight.or_else(|| self.history.as_ref()?.event(member))
+        self.history.as_ref()?.event(member)
     }
 
     /// Tonight's fight or rest holds this member's HP in place of the sheet.

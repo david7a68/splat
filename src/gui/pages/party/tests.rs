@@ -136,7 +136,7 @@ fn list_and_sheet() {
         let mut tonight = splat_party::party::Tonight::new(0, None);
         for (at, name, hp) in [(1, "Bridge", (a, (7, 1))), (2, "Cave", (b, (4, 0)))] {
             let run = uuid::Uuid::from_u128(at);
-            tonight.after_fight(run, name, None, &BTreeMap::from([hp]));
+            tonight.after_fight(run, at as u64, name, None, &BTreeMap::from([hp]));
         }
         party.set_tonight(Some(tonight));
     });

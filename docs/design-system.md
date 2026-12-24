@@ -4133,9 +4133,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Splat keeps the HP and temporary HP that no sheet can have now: those of a linked character without a
   connection or with sync off, and those of a character made by hand (`Party::set_own`). The page shows them
   as `From the Party page`, this computer keeps them, and the next fight starts with them. They count while
-  they are the newest: a fight, a paused fight that goes on, or a long rest of the same campaign takes their place,
-  and its Undo gives them back (`Party::last_event`). When the sheet can change again, the layer shows both
-  numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
+  nothing newer gave the member HP: a fight, a paused fight that goes on, or a long rest of the same campaign takes
+  their place, and its Undo gives them back (`own::newer`). They stay when the DM deletes the fight or takes back the
+  rest that they came after. When the sheet can change again, the layer shows both numbers with
+  `Send Splat’s value` and `Use D&D Beyond’s value`.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.

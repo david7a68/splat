@@ -40,6 +40,7 @@ pub struct Tonight {
 #[derive(Clone, PartialEq, Eq)]
 struct Fight {
     run: Uuid,
+    order: u64,
     name: String,
     hp: (i64, i64),
     played: Option<usize>,
@@ -58,6 +59,7 @@ impl Tonight {
     pub fn after_fight(
         &mut self,
         run: Uuid,
+        order: u64,
         name: &str,
         played: Option<usize>,
         values: &BTreeMap<Uuid, (i64, i64)>,
@@ -65,6 +67,7 @@ impl Tonight {
         for (member, hp) in values {
             let fight = Fight {
                 run,
+                order,
                 name: name.to_owned(),
                 hp: *hp,
                 played,
@@ -77,11 +80,13 @@ impl Tonight {
     fn event(&self, member: Uuid) -> Option<HpEvent> {
         let fight = self.fights.get(&member).map(|fight| HpEvent {
             id: fight.run,
+            order: fight.order,
             played: fight.played,
             hp: Some(fight.hp),
         });
         let rest = self.rest.map(|id| HpEvent {
             id,
+            order: self.rest_order,
             played: None,
             hp: None,
         });
@@ -1585,7 +1590,7 @@ mod tests {
         let (bridge, shrine) = (Uuid::from_u128(10), Uuid::from_u128(20));
         let mut tonight = Tonight::new(0, None);
         let after = BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]);
-        tonight.after_fight(bridge, "Bridge", None, &after);
+        tonight.after_fight(bridge, 1, "Bridge", None, &after);
         let mut party = Party::default();
         // Mira took a long rest on her sheet after the bridge fight.
         party.rested.insert(mira, bridge);
@@ -1596,7 +1601,7 @@ mod tests {
             "the sheet gives Mira's HP"
         );
         // The shrine fight gives her a value, the same one by chance: it counts.
-        tonight.after_fight(shrine, "Shrine", None, &BTreeMap::from([(mira, (5, 0))]));
+        tonight.after_fight(shrine, 2, "Shrine", None, &BTreeMap::from([(mira, (5, 0))]));
         let carry = party.set_tonight(Some(tonight)).unwrap();
         assert_eq!(carry.from, "several fights");
         let from = |id, max| party.current_hp(&BTreeMap::new(), id, max, None, 0).from;
@@ -1614,7 +1619,8 @@ mod tests {
     /// a question of the newest event, so an Undo of the event brings the HP back.
     #[test]
     fn the_hp_that_the_dm_set_counts_until_something_newer() {
-        let (mira, bridge, rest) = (Uuid::from_u128(1), Uuid::from_u128(10), Uuid::from_u128(20));
+        let (mira, rest) = (Uuid::from_u128(1), Uuid::from_u128(20));
+        let [bridge, shrine, ford] = [(10, 1), (11, 2), (12, 2)];
         let mut party = Party::default();
         let hp = |party: &Party| {
             let sheet = (Some(30), Some(30));
@@ -1626,9 +1632,10 @@ mod tests {
             party.set_history(history.cloned());
             party.set_tonight(history.filter(|_| now).cloned());
         };
-        let fight = |played, hp| {
+        let fight = |(run, order), played, hp| {
             let mut fights = Tonight::new(0, None);
-            fights.after_fight(bridge, "Bridge", played, &BTreeMap::from([(mira, (hp, 0))]));
+            let after = BTreeMap::from([(mira, (hp, 0))]);
+            fights.after_fight(Uuid::from_u128(run), order, "Fight", played, &after);
             fights
         };
         let rested = Tonight::new(1, Some(rest));
@@ -1652,9 +1659,9 @@ mod tests {
         assert_eq!(hp(&party), Some(20), "Undo of the rest");
 
         // A fight is newer, also in the next session, which has no fight.
-        happened(&mut party, Some(&fight(None, 5)), true);
+        happened(&mut party, Some(&fight(bridge, None, 5)), true);
         assert_eq!(hp(&party), Some(5));
-        happened(&mut party, Some(&fight(None, 5)), false);
+        happened(&mut party, Some(&fight(bridge, None, 5)), false);
         assert_eq!(
             hp(&party),
             Some(30),
@@ -1662,20 +1669,49 @@ mod tests {
         );
         party.set_own(mira, Health::Hp, 12);
         assert_eq!(hp(&party), Some(12), "the last thing that happened");
-        happened(&mut party, Some(&fight(None, 5)), true);
+        happened(&mut party, Some(&fight(bridge, None, 5)), true);
         assert_eq!(hp(&party), Some(12));
 
         // A paused fight goes on. Its new HP is newer, also when the number is the same.
-        happened(&mut party, Some(&fight(Some(4), 8)), true);
+        happened(&mut party, Some(&fight(bridge, Some(4), 8)), true);
         assert_eq!(hp(&party), Some(8));
         party.set_own(mira, Health::Hp, 20);
         assert_eq!(hp(&party), Some(20));
         for (played, after) in [(Some(6), 8), (None, 8), (None, 5)] {
-            happened(&mut party, Some(&fight(played, after)), true);
+            happened(&mut party, Some(&fight(bridge, played, after)), true);
             assert_eq!(hp(&party), Some(after), "{played:?}");
         }
-        happened(&mut party, Some(&fight(Some(4), 8)), true);
+        happened(&mut party, Some(&fight(bridge, Some(4), 8)), true);
         assert_eq!(hp(&party), Some(20), "nothing happened since");
+
+        // The number stays when its event goes: the DM deletes the last fight, or takes back a rest.
+        happened(&mut party, Some(&fight(shrine, None, 8)), true);
+        party.set_own(mira, Health::Hp, 32);
+        party.end_edit();
+        let now = |party: &Party| party.own(mira, Health::Hp).and_then(|own| own.value);
+        assert_eq!(now(&party), Some(32));
+        happened(&mut party, Some(&fight(bridge, None, 5)), true);
+        assert_eq!(now(&party), Some(32), "the fight before it is no newer");
+        happened(&mut party, Some(&fight(ford, None, 9)), true);
+        assert_eq!(
+            hp(&party),
+            Some(9),
+            "a new fight has the order of the deleted one"
+        );
+        let rested = Tonight::new(3, Some(rest));
+        happened(&mut party, Some(&rested), true);
+        party.set_own(mira, Health::Hp, 25);
+        assert_eq!(hp(&party), Some(25));
+        for before in [Some(&fight(bridge, None, 5)), None] {
+            happened(&mut party, before, true);
+            assert_eq!(
+                hp(&party),
+                Some(25),
+                "the rest went, and nothing newer came"
+            );
+        }
+        happened(&mut party, Some(&fight((13, 4), None, 7)), true);
+        assert_eq!(hp(&party), Some(7));
     }
 
     /// Ctrl+Z goes back over a long rest, one step at a time.

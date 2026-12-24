@@ -511,9 +511,12 @@ impl Splat {
             any.then(|| {
                 let rest = state.rest.map(|id| splat::character::stable_id(&id));
                 let mut party = party::Tonight::new(state.rest_order, rest);
-                for (run, name) in state.fights {
+                for (run, name, order) in state.fights {
                     match self.encounters.saved_party(run) {
-                        Some(saved) => party.after_fight(run, &name, saved.played, &saved.hp),
+                        Some(saved) => {
+                            let played = saved.played;
+                            party.after_fight(run, order, &name, played, &saved.hp);
+                        }
                         None => party.missing.push(name),
                     }
                 }
