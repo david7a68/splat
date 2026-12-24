@@ -393,7 +393,10 @@ impl Sessions {
         (now.number, now.title) = (number, title.to_owned());
         let new = now.label();
         let (words, undo) = if old != new {
-            let words = format!("Renamed “{old}” to “{new}”.");
+            let mut words = format!("Renamed “{old}” to “{new}”.");
+            if note.date != day {
+                words.push_str(&format!(" Changed the date to {day}."));
+            }
             (words, format!("Undo rename {new}"))
         } else if note.date != day {
             let words = format!("Changed the date of “{new}” to {day}.");
@@ -407,6 +410,8 @@ impl Sessions {
             if forms.any(|form| form.owner() == Some(id) && form.changed()) {
                 return Err("Save or discard the details of this session first.".to_owned());
             }
+            // The picker reads the file, so words typed a moment ago must not hold the save back.
+            sessions.flush();
             sessions.swap_note(&mut act)?;
             sessions.form.take_if(|form| form.owner() == Some(id));
             sessions.refresh();
