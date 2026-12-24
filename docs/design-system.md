@@ -2665,8 +2665,9 @@ If Splat cannot separate Loot from notes safely, keep both versions and explain 
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 
-Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+Each row, group and file owns its last result with its Undo. An edit of the row ends it. The result of a split
+or a duplicate stays when the new row moves, so Ctrl+Z takes back the move and then the row. Save ends the
+results of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
 dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists

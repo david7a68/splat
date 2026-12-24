@@ -1380,6 +1380,36 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 
+    // Ctrl+Z takes back the move of a new row, then the row. The act before both stays.
+    desk.page.set_count(&scout, &Ok(4));
+    desk.page.duplicate_row(&guard);
+    let before = desk.draft().rows.clone();
+    for split in [true, false] {
+        if split {
+            desk.page.change_one(&scout).unwrap();
+        } else {
+            desk.page.duplicate_row(&scout);
+        }
+        let made = desk.keys()[1].clone();
+        desk.page.move_row(&made, &RowMove::Down);
+        assert_eq!(desk.keys()[2], made);
+        for _ in 0..2 {
+            let step = desk.page.open.row_acts.next(false).unwrap().id;
+            acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
+        }
+        assert_eq!(desk.draft().rows, before, "split: {split}");
+    }
+    let made = desk.page.change_one(&scout).unwrap();
+    desk.page.move_row(&made, &RowMove::Down);
+    desk.page.set_count(&made, &Ok(2));
+    let left = desk.page.open.row_acts.newest_first();
+    let left: Vec<_> = left.map(|act| act.words.as_str()).collect();
+    assert_eq!(left, ["Added “Guard”."], "an edit ends both results");
+    desk.page.drop_row(&made);
+    desk.page.set_count(&scout, &Ok(1));
+    assert_eq!(desk.undo("Undo add Guard"), None);
+    assert_eq!(desk.draft().rows, start);
+
     // An act over several rows refuses as a whole when one of them changed.
     let spare = desk.guard;
     desk.page.duplicate_row(&scout);

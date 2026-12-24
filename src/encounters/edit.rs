@@ -65,6 +65,12 @@ impl Row {
     }
 }
 
+/// The object of a split or a duplicate. A move of the new row has a result of its own, so
+/// Ctrl+Z takes back the move and then the row. An edit of the row ends both.
+fn made_by_copy(key: &str) -> String {
+    format!("copy:{key}")
+}
+
 fn new_row(table: Table, id: Uuid, party: bool) -> Row {
     match table {
         Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
@@ -165,7 +171,9 @@ impl Encounters {
     /// The object changed by other means: its result ends.
     pub(super) fn row_changed(&mut self, table: Table, object: &str) {
         if let Some(opening) = self.opening(table) {
-            self.open.row_acts.changed(format!("{opening}:{object}"));
+            for object in [object, &made_by_copy(object)] {
+                self.open.row_acts.changed(format!("{opening}:{object}"));
+            }
         }
     }
 
@@ -454,7 +462,7 @@ impl Encounters {
         let count = copy.number();
         let made = copy.key.clone();
         let said = if split {
-            // The split has its own key. Undo restores the source and its previous step.
+            // The source keeps its own previous step.
             copy.count = RowCount::ONE;
             (
                 format!("Separated one “{name}” from {count}."),
@@ -468,7 +476,8 @@ impl Encounters {
             };
             (format!("Added {what}."), format!("Undo add {name}"))
         };
-        self.row_act(table, &made, said, &Sides::default(), |rows| {
+        let object = made_by_copy(&made);
+        self.row_act(table, &object, said, &Sides::default(), |rows| {
             if split {
                 rows[at].count = RowCount::new(count - 1);
             }
