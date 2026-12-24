@@ -43,10 +43,13 @@ const fn parts(stats: usize, portrait: bool, state: StateRoom) -> Parts {
     }
 }
 
-/// From the fullest down.
-const TABLES: [Parts; 8] = [
+/// From the fullest down. The portraits go before a score, so that they keep no player in a smaller
+/// size.
+const TABLES: [Parts; 10] = [
     parts(4, true, StateRoom::Words),
+    parts(4, false, StateRoom::Words),
     parts(3, true, StateRoom::Words),
+    parts(3, false, StateRoom::Words),
     parts(2, true, StateRoom::Words),
     parts(2, true, StateRoom::Icons),
     parts(2, false, StateRoom::Icons),
@@ -212,14 +215,19 @@ impl Layout {
         };
         // `kept` is how many scores stay beside a condition.
         let fits = |form: &Self, room: f32, kept: usize| {
-            let condition = if form.parts.portrait { condition } else { 0.0 };
             let stats = form.stats.len();
+            let roomy = form.parts.portrait || stats > 2;
+            let condition = if roomy { condition } else { 0.0 };
             let width = form.table_width(stats.min(kept)) + condition;
             width.max(form.table_width(stats)) <= room
         };
-        let full = of(TABLES[0]);
-        if let Some(rests) = rests.filter(|rests| fits(&full, line - rests, 4)) {
-            let (line, rests) = (line - rests, Some(rests));
+        // The rests go before the portraits.
+        let full = rests.and_then(|rests| {
+            let mut full = TABLES.into_iter().take(2).map(of);
+            full.find(|form| fits(form, line - rests, 4))
+        });
+        if let Some(full) = full {
+            let line = line - rests.unwrap_or_default();
             return Some(Self {
                 line,
                 rests,
@@ -230,7 +238,7 @@ impl Layout {
             let forms = TABLES
                 .into_iter()
                 .filter(|parts| (parts.stats > 0) == stats);
-            // The portraits stay beside every score: a condition can take the save DC, the last one.
+            // A condition can take the save DC, the last score of its own player.
             forms.map(of).find(|form| fits(form, line, 3))
         };
         // A name that gives way still shows its player.
@@ -828,10 +836,18 @@ mod tests {
         shell.update(|root, window, _| {
             let (glances, widths) = party::measured(root, window);
             assert_eq!(glances.len(), 5);
-            for height in (100..=700).step_by(40) {
+            for (players, height) in [3, 5, 8]
+                .into_iter()
+                .flat_map(|players| (100..=700).step_by(40).map(move |height| (players, height)))
+            {
+                let widths = widths.each_ref().map(|rows| {
+                    let rows = rows.iter().cycle().take(players);
+                    rows.cloned().collect::<Vec<_>>()
+                });
                 // With and without the line of the party's rests.
                 for rests in [(None, false), (None, true), (Some(72.0), true)] {
                     let mut last = (0.0, 0.0);
+                    let mut rested = None;
                     for width in 120..=1200 {
                         let size = (px(width as f32), px(height as f32));
                         let (layout, _) = Layout::over_rests(&widths, size, rests, window);
@@ -841,15 +857,24 @@ mod tests {
                             "{width} x {height}: {words:?} after {last:?}"
                         );
                         last = words;
+                        if layout.scale == theme::RUN_LARGE && layout.rests.is_some() {
+                            rested.get_or_insert(layout.parts.portrait);
+                        }
                     }
                     let foot = if rests.1 {
                         Density::Read.control() + S
                     } else {
                         px(0.0)
                     };
-                    let rows = px(theme::RUN_LARGE.row * 5.0);
+                    let rows = px(theme::RUN_LARGE.row * players as f32);
                     let largest = px(height as f32) - foot >= rows;
-                    assert_eq!(last.0 == theme::RUN_LARGE.name, largest, "{height}");
+                    assert_eq!(
+                        last.0 == theme::RUN_LARGE.name,
+                        largest,
+                        "{players} {height}"
+                    );
+                    let with_rests = (largest && rests.0.is_some()).then_some(false);
+                    assert_eq!(rested, with_rests, "the rests come before the portraits");
                 }
             }
         });

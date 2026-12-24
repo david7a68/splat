@@ -4242,9 +4242,12 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     ];
     assert_eq!(words, [1; 6], "a tile of four columns has the word");
     assert!(
-        lines.minimum[0] < lines.desktop[0] && lines.desktop[1] < lines.full_4k[1],
-        "the type grows with the window: {:?}",
-        [lines.minimum, lines.desktop, lines.full_4k]
+        lines.minimum[0] < lines.desktop[0]
+            && lines.desktop[0] < lines.full_4k[0]
+            && lines.compact[1] < lines.desktop[1]
+            && lines.desktop[1] <= lines.full_4k[1],
+        "the type grows with the window, before the portraits come: {:?}",
+        [lines.minimum, lines.compact, lines.desktop, lines.full_4k]
     );
     // At one height a wider tile keeps each value, also where a table takes the place of the lines.
     let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
