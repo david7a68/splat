@@ -253,7 +253,7 @@ impl EncounterSection {
 pub enum Reveal {
     Note(Uuid, EncounterSection),
     Run(PathBuf, EncounterSection),
-    /// A row that an Undo brought back, by its id.
+    /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
 }
 
@@ -428,7 +428,6 @@ struct Now {
 }
 
 const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
-const DELETE_FIGHT: &str = "Delete the saved fight";
 const CHANGED: &str = "This encounter changed. Reload from disk before keeping it in Ready.";
 
 impl Encounters {
@@ -605,8 +604,8 @@ impl Encounters {
         ended: bool,
         active: &Campaign,
     ) -> Result<ReadRun, String> {
-        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_combat::encounter_run::saved_summary(&saved);
         if summary.ended != ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Reload from disk.".into());
         }
@@ -695,7 +694,7 @@ impl Encounters {
         self.acts.done(
             row.clone(),
             deleted.message(),
-            format!("Undo delete run “{}”", deleted.encounter),
+            deleted.undo(),
             move |world| {
                 deleted.restore()?;
                 if let Some(active) = world.active.clone() {

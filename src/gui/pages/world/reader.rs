@@ -1,6 +1,7 @@
 //! The note reader of the World page and of Lookup.
 mod choices;
 mod connections;
+pub(super) mod images;
 mod note;
 mod relationships;
 mod sections;
@@ -601,21 +602,27 @@ pub(crate) fn render_reader(
     });
     let top = top.children(values::fight(root, host, item, index, cx));
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
-    let picture = values::picture(host, item, index);
+    let (portrait, banner) = values::picture(host, item, index);
     let art = || entry::art_beside(&item.entry, cx).filter(|_| host == Host::Lookup);
-    let art = picture.is_none().then(art).flatten();
+    let shows = portrait.is_some() || banner.is_some();
+    let art = (!shows).then(art).flatten();
     // The art of an entry stays beside its text in a wide panel.
     let measure = match art {
         Some(_) => theme::READER_MEASURE,
         None => theme::LIST_MEASURE,
     };
-    let top = top.children(picture).children(art);
-    column = column.child(top.max_w(measure));
+    let top = kit::v_flex()
+        .w_full()
+        .max_w(measure)
+        .gap(theme::M)
+        .children(banner)
+        .child(top.children(portrait).children(art));
+    column = column.child(images::takes(top, host, item, index, cx));
 
     let log = host.reader(root).log_view(item, index);
     let reader = host.reader(root);
     let field_open = reader.types();
-    let form_open = reader.form || field_open;
+    let form_open = reader.form || field_open || reader.relating.is_some();
     let values_open = host == Host::Lookup && reader.edits_values();
     let page = host.rest(root);
     let owner = (campaign.id, id);

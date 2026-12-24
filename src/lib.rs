@@ -32,8 +32,9 @@ mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
+use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
@@ -795,10 +796,13 @@ impl Splat {
         }
     }
 
-    pub(crate) fn open_entry_file(&mut self, file: &lookup::EntryFile) -> Result<(), String> {
+    fn in_index(&self, file: &lookup::EntryFile) -> Result<usize, String> {
         let wait = || format!("Wait for Lookup to load before opening {}.", file.path);
-        let index = self.lookup.index().ok_or_else(wait)?;
-        let at = index.at_entry_file(file)?;
+        self.lookup.index().ok_or_else(wait)?.at_entry_file(file)
+    }
+
+    pub(crate) fn open_entry_file(&mut self, file: &lookup::EntryFile) -> Result<(), String> {
+        let at = self.in_index(file)?;
         self.in_lookup(|lookup| lookup.open_position(at));
         Ok(())
     }
@@ -971,7 +975,18 @@ impl Splat {
         match entry.map(|entry| (entry.id, entry.kind == "world")) {
             Some((id, true)) => self.show_in_world(id),
             Some((id, false)) if self.edit_encounter(id, None).is_ok() => {}
-            _ => return self.library.press(at),
+            _ => {
+                let taken = self.library.press(at);
+                // A file that Lookup refuses leaves the keyboard on its row.
+                if let Some(library::Peek::File(file)) = self.library.peek()
+                    && let Err(why) = self.in_index(file)
+                {
+                    self.library.take_peek();
+                    self.library.report_error(why);
+                    return false;
+                }
+                return taken;
+            }
         }
         true
     }

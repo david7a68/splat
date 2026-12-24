@@ -186,6 +186,8 @@ pub struct Item {
     revision: design::memo::Revision,
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
     properties: Option<Arc<world::properties::Cached>>,
+    /// The first image that the text of a World note embeds, as the text names it.
+    picture: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -926,6 +928,9 @@ fn entry_item(
         origin,
         duplicate_identity: duplicate,
         lines,
+        picture: (entry.kind == "world")
+            .then(|| world::first_picture(&entry.body))
+            .flatten(),
         ..Item::plain(entry, subtitle, lower_body)
     }
 }
@@ -972,6 +977,7 @@ fn note_item(
         lines,
         source_text: Some(note.source_text),
         properties: note.properties,
+        picture: world::first_picture(&note.body),
         ..Item::plain(entry, subtitle.to_owned(), words.to_lowercase())
     };
     item.headings();
@@ -997,6 +1003,7 @@ impl Item {
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
             properties: None,
+            picture: None,
             outline: Default::default(),
             entry,
         }
@@ -1114,7 +1121,7 @@ impl ContentIndex {
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
         let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_campaign::encounter_run::effect::CONDITIONS
+        if !splat_content::combat::CONDITIONS
             .iter()
             .any(|(_, official)| official.eq_ignore_ascii_case(&name))
         {
@@ -1564,6 +1571,18 @@ impl ContentIndex {
 
     pub fn image(&self, target: &str) -> world::ImageFound<'_> {
         self.images.find(target)
+    }
+
+    /// The picture that stands for a World note: the one of its field, else the first in its text.
+    /// Gives its name in the note, and the file.
+    pub fn picture<'a>(&'a self, item: &'a Item) -> Option<(&'a str, &'a std::path::Path)> {
+        let named = Some(&item.entry).filter(|entry| entry.kind == "world");
+        let named = named.and_then(world::image_target);
+        let name = named.or(item.picture.as_deref())?;
+        match self.images.find(name) {
+            world::ImageFound::Found(path) => Some((name, path)),
+            _ => None,
+        }
     }
 
     pub fn portrait(&self, text: &str) -> Option<std::path::PathBuf> {

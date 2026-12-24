@@ -29,6 +29,7 @@ pub struct Segmented {
 #[derive(Clone)]
 pub(super) struct Row {
     id: SharedString,
+    /// Empty for a row in a menu or a picker.
     focus: Vec<FocusHandle>,
     count: usize,
     chosen: usize,
@@ -88,11 +89,12 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
-/// Step the first row of tabs inside `area`, for a keyboard that is on none.
+/// Step the first row of tabs inside `area`, for a keyboard that is on none. A row in a menu or a
+/// picker has no tab to look for. Only a page draws one, so it counts as inside.
 pub fn step_first(area: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
     let inside = |row: &&Row| {
         let mut tabs = row.focus.iter();
-        tabs.any(|tab| area.contains(tab, window))
+        row.focus.is_empty() || tabs.any(|tab| area.contains(tab, window))
     };
     let row = super::layer::get(window, cx).and_then(|state| state.tabs.iter().find(inside));
     row.cloned()

@@ -73,7 +73,7 @@ fn keys(
                 .gv_note_of(id)
                 .filter(|n| n.also.is_empty());
             let copy = note.and_then(|n| {
-                use splat_content_ui::note_editor::LinkContext::Prose;
+                use splat_note_editor::LinkContext::Prose;
                 let file = super::note::document(&root.app.campaigns, &n.path)?;
                 let index = root.app.lookup.index()?;
                 let at = index.at_file(file.id(), file.path())?;

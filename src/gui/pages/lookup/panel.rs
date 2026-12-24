@@ -392,12 +392,13 @@ fn page_of(
 fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.notify();
     let panel = root.app.lookup.open;
+    let shown = root.app.lookup.visit();
     open_page(root, cx);
     if root.app.lookup.open {
         return;
     }
     if panel {
-        root.places.left_lookup();
+        root.places.left_lookup(shown);
     }
     match root.app.page {
         crate::Page::World => root.pages.world.jump.find.focus_reader(window, cx),
@@ -856,7 +857,7 @@ fn result_commands(
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })

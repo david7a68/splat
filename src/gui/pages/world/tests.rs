@@ -251,7 +251,7 @@ fn world_list_and_new_npc() {
         !marked(&mut shell) && !title(&mut shell),
         "a saved note has no mark"
     );
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     shell.type_text("Guards");
     assert!(marked(&mut shell), "the row has the mark");
     assert!(title(&mut shell), "the title has the mark");
@@ -752,7 +752,7 @@ fn world_places_change_and_undo() {
     assert_eq!(std::fs::read(&watch_path).unwrap(), watch_before);
     shell.show_note(rook);
     shell.expect_no_target("City Watch", "undoing Leader removed the reverse link");
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     shell.insert_text("Mentor of");
     shell.press("enter");
     shell.expect_contains("Give each relationship a name");
@@ -761,7 +761,8 @@ fn world_places_change_and_undo() {
     shell.press("ctrl-s");
     shell.reload_index(Some(rook));
     shell.expect_unclipped("Change Relationships");
-    shell.click(Query::link("Vell Orrin"));
+    // The note names Vell Orrin twice: with the word of the relationship, and in its Connections.
+    shell.click(Query::under(("world-related", 0usize), "Vell Orrin"));
     assert_eq!(shell.selected_world_note(), Some(vell));
     assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
 }
@@ -1698,8 +1699,11 @@ fn world_facts_layout() {
         "the text starts under a few lines of facts: {views:?}"
     );
     assert!(
-        facts.compact < facts.minimum && facts.desktop <= facts.compact,
-        "a wider note gives the facts fewer lines: {views:?}"
+        facts.minimum < px(80.)
+            && facts.compact <= facts.minimum
+            && facts.desktop <= facts.compact
+            && facts.full_4k <= facts.desktop,
+        "the facts take two lines at the narrowest size, and never more in a wider note: {views:?}"
     );
     let moved = views.map(|view| view.2);
     assert!(
@@ -2567,7 +2571,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     ];
     typed_names(&mut shell, ("Member of", id), &file, &member);
 
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     shell.type_text("Guards");
     shell.click("Link a note");
     let id = ("world-relation", rook.as_u128() as u64).into();
@@ -2807,7 +2811,7 @@ fn world_escape_closes_a_picker() {
     );
     shell.press("escape");
     let rook_path = shell.campaign().path.join("NPCs/Rook.md");
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     for (role, folder) in [("Guards", "North"), ("Avoids", "South")] {
         shell.type_text(role);
         shell.type_in("Link a note", "Gate House");
@@ -3096,6 +3100,54 @@ fn world_at_960() {
         matches!(app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)});
     assert!(beside, "a middle click opens the note in Lookup");
     shell.expect_world_note(second, "and the open note stays");
+}
+
+#[test]
+fn the_rows_stay_in_place_while_the_dm_writes() {
+    let mut shell = world("world-rows-unsaved", small_size());
+    shell.world_entry("Locations/Ashfall Keep.md", "location", "");
+    // The unsaved mark takes room from a long name, and from a short name with a status.
+    let notes = [
+        ("Warden of the Stairs", "alive"),
+        ("Rook Dane", "captured"),
+        ("Rook Pell", "imprisoned"),
+        ("Yarrow", "alive"),
+    ];
+    let ids = notes.map(|(name, status)| {
+        let words =
+            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
+        shell.flat_note(&format!("NPCs/{name}.md"), &words, "At the gate.\n")
+    });
+    shell.reload_index(None);
+    shell.show_page(Page::World);
+    let places = |shell: &mut Shell| {
+        let drawn = shell.drawn_words();
+        notes
+            .iter()
+            .zip(ids)
+            .map(|((name, _), id)| {
+                // The mark can cut the end of the name.
+                let start = &name[..6];
+                let mut words = drawn.iter();
+                let words =
+                    words.find(|(words, at)| words.starts_with(start) && at.left() < px(300.));
+                let row = format!("id:world-note-{}", id.as_u128() as u64);
+                let row = shell.expect_bounds(&row, "the row");
+                (*name, words.expect("the name in its row").1.origin, row)
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, (name, _)) in ids.into_iter().zip(notes) {
+        shell.show_note(id);
+        shell.settle();
+        let before = places(&mut shell);
+        shell.choose_menu("Add field", "Relationships as text");
+        shell.type_text("Guards");
+        assert!(shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+        assert_eq!(places(&mut shell), before, "words in {name} move no row");
+        shell.click("Discard relationships");
+        assert!(!shell.read_app(|app| app.world_note_unsaved(id)), "{name}");
+    }
 }
 
 #[test]
@@ -3497,7 +3549,7 @@ fn the_world_draft_link_opens_its_reader() {
     shell.show_note(ferry);
     look_up(&mut shell, "Garrow Watch");
     shell.edit_fields();
-    shell.choose_menu("id:lookup-world-add-field", "Relationships");
+    shell.choose_menu("id:lookup-world-add-field", "Relationships as text");
     shell.type_text("Waits for");
     shell.click("Close Lookup");
     shell.open_draft("Garrow Watch · Lookup");
@@ -3508,7 +3560,7 @@ fn the_world_draft_link_opens_its_reader() {
         app.lookup.reader.field_words(InlineField::Relationships) == Some("Waits for")
     }));
     shell.click("Close Lookup");
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     shell.type_text("Docks by");
     shell.click("Library");
     shell.open_draft("Garrow Watch · Lookup");
@@ -3559,7 +3611,7 @@ fn world_log_and_inline_fields_in_lookup() {
     shell.expect_no_target("Edit Garrow Watch", "Inline values only");
     let path = campaign.path.join("Factions/Garrow Watch.md");
     shell.edit_fields();
-    shell.choose_menu("Add field", "Relationships");
+    shell.choose_menu("Add field", "Relationships as text");
     shell.type_text("Guards");
     shell.press("escape");
     shell.expect_contains("Give each relationship a name");
@@ -5737,22 +5789,19 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
 
     // The link to one of two notes, while its paragraph shows its source.
     let campaign = shell.campaign().id;
-    let at = shell.update(move |root, window, cx| {
+    shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, long, window, cx);
         let at = note.read(cx).words.find("Twin#Vault").unwrap() + 2;
         note.jump_to(at, window, cx);
         note.focus(window, cx);
-        at
     });
     shell.settle();
-    let press = shell.update(move |root, window, cx| {
+    let caret = shell.update(move |root, window, cx| {
         let note = root.pages.world.jump.editor(campaign, long, window, cx);
-        note.drawn_point(at, cx)
+        note.drawn_caret(cx)
     });
-    shell.click_at_with(
-        press.expect("the source of the link") + gpui::point(px(1.), px(0.)),
-        ctrl,
-    );
+    let caret = caret.expect("the text cursor in the source of the link");
+    shell.click_at_with(caret.center() + gpui::point(px(1.), px(0.)), ctrl);
     shell.expect_world_note(long, "the choices of the source are beside");
     assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
     shell.click(Query::link("Campaign · Old/Twin.md"));
@@ -5891,4 +5940,217 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         assert!(shell.has_text(stamped), "{last}");
         shell.press("escape");
     }
+}
+
+/// A person and a place show the picture of their text: at the title, in the list and on the card.
+#[test]
+fn a_person_and_a_place_show_their_picture() {
+    let mut shell = world("world-faces", default_size());
+    let root = shell.campaign().path;
+    std::fs::create_dir(root.join("Art")).unwrap();
+    let paint = |name: &str, color: [u8; 3]| {
+        let picture = image::RgbImage::from_pixel(480, 320, image::Rgb(color));
+        picture.save(root.join("Art").join(name)).unwrap();
+    };
+    paint("Isaura.png", [200, 40, 40]);
+    paint("Quay.png", [40, 90, 200]);
+    let quay = "By the water.\n\n![[Quay.png]]\n";
+    let quay = shell.flat_note("Locations/Quay.md", "splat_type: location", quay);
+    let npc = "splat_type: npc\nsplat_status: alive\nsplat_in: '[[Quay]]'";
+    let isaura = "Keeps [[Quay]] safe.\n\n![[Isaura.png]]\n";
+    let isaura = shell.flat_note("NPCs/Lady Isaura.md", npc, isaura);
+    let varra = npc.replace("alive", "missing");
+    let varra = shell.flat_note("NPCs/Varra.md", &varra, "Gone.\n");
+    let long = "held in the old tower until the spring rain comes again";
+    shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
+    let abbey = "splat_type: location\nsplat_status: abandoned\nsplat_in: '[[Quay]]'";
+    let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
+    shell.open_note(isaura);
+    for note in [isaura, quay] {
+        shell.show_note(note);
+        shell.settle();
+        let picture = if note == isaura {
+            "Isaura.png"
+        } else {
+            "Quay.png"
+        };
+        shell.expect_unclipped(picture);
+        shell.capture_layout(if note == isaura {
+            "world-face-person"
+        } else {
+            "world-face-place"
+        });
+    }
+    let banner = shell.expect_unclipped("Quay.png").size;
+    assert!(banner.width > px(400.) && banner.height == px(160.));
+
+    // The row of the list has the face, and says a status only when it is not the usual one.
+    let row = shell.expect_bounds(
+        &format!("id:world-note-{}", isaura.as_u128() as u64),
+        "the row",
+    );
+    let shot = shell.capture_pixels("world-faces-row");
+    let wide = shell.update(|_, window, _| window.viewport_size().width);
+    let scale = shot.width() as f32 / f32::from(wide);
+    let red = (0..60).any(|x| {
+        let x = (f32::from(row.left()) + x as f32) * scale;
+        let y = f32::from(row.center().y) * scale;
+        let at = shot.get_pixel(x as u32, y as u32).0;
+        at[0] > 180 && at[1] < 70
+    });
+    assert!(red, "the row starts with the picture");
+    // The words of the list as drawn. The button of a row stands over its end, and covers no status.
+    let drawn = shell.drawn_words();
+    let listed = |starts: &str| {
+        let mut found = drawn.iter();
+        let found = found.find(|(words, at)| words.starts_with(starts) && at.right() < row.right());
+        found.map(|(words, at)| (words.as_str(), *at))
+    };
+    assert!(listed("Alive").is_none(), "alive goes without saying");
+    for (note, status) in [(varra, "Missing"), (abbey, "Abandoned")] {
+        let (words, status) = listed(status).expect("the status in the row");
+        let button = format!("id:world-list-menu:{note}-actions");
+        let button = shell.expect_bounds(&button, "the button of the row");
+        let gap = button.left() - status.right();
+        assert!((px(0.)..px(24.)).contains(&gap), "{words}: {gap:?}");
+    }
+    let whole = listed("Abandoned").unwrap().0;
+    assert_eq!(whole, "Abandoned", "a short name leaves the room");
+    // A status that has no room beside the name goes under it.
+    let (name, at) = listed("Odo").expect("the name");
+    let (held, under) = listed("Held").expect("the long status");
+    assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
+    assert!(under.top() >= at.center().y && under.left() == at.left());
+}
+
+/// A relationship and a picture need no file syntax. Undo takes each back.
+#[test]
+fn a_relationship_and_a_portrait_are_chosen() {
+    let mut shell = world("world-chosen-values", default_size());
+    let npc = "splat_type: npc";
+    shell.flat_note("NPCs/Pell.md", npc, "At the gate.\n");
+    let varra = shell.flat_note("NPCs/Varra.md", npc, "The captain.\n");
+    let file = shell.campaign().path.join("NPCs/Varra.md");
+    shell.show_page(Page::World);
+    shell.open_note(varra);
+    shell.choose_menu("Add field", "Relationship…");
+    shell.press("enter");
+    shell.type_text("Pell");
+    shell.press("enter");
+    assert!(shell.has_text(|text| text.starts_with("Type how they are related")));
+    shell.press("escape escape");
+    shell.click("Relationship");
+    shell.type_text("Mentor of");
+    shell.press("enter");
+    shell.type_text("Pell");
+    shell.press("enter");
+    let saved = read_note(&file);
+    assert!(saved.contains("Mentor of [[Pell]]"), "{saved}");
+    shell.reload_index(None);
+    shell.expect_words("Mentor of");
+    shell.capture("world-chosen-values__01-relationship__1200x800");
+    shell.expect_unclipped("Change Relationships");
+    shell.choose_menu("Change Relationships", "Remove Mentor of Pell");
+    assert!(!read_note(&file).contains("Mentor"));
+    shell.click("Undo change to Relationships");
+    assert_eq!(read_note(&file), saved);
+
+    // A file from outside goes beside the note. Undo gives the old value back and keeps the file.
+    let from = shell.campaign().path.parent().unwrap().join("Face.png");
+    let face = image::RgbImage::from_pixel(64, 64, image::Rgb([40, 160, 80]));
+    face.save(&from).unwrap();
+    crate::hermetic::next_images(vec![from.clone()]);
+    shell.reload_index(None);
+    shell.choose_menu("Add field", "Choose portrait…");
+    let copy = shell.campaign().path.join("NPCs/Face.png");
+    assert!(copy.exists());
+    let with = read_note(&file);
+    assert!(
+        with.contains("splat_image: ") && with.contains("Face.png"),
+        "{with}"
+    );
+    shell.reload_index(None);
+    shell.expect_unclipped("NPCs/Face.png");
+    shell.click("Undo change to Portrait");
+    assert_eq!(read_note(&file), saved);
+    assert!(copy.exists());
+    shell.reload_index(None);
+    let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+    let title = title.expect("the title").1.center();
+    shell.drop_files(title, &[copy.to_str().unwrap()]);
+    assert_eq!(read_note(&file), with, "a drop on the title takes it too");
+    shell.expect_no_target("Face 2.png", "a file of the campaign is not copied");
+
+    // A note that cannot take the picture keeps its words, says why and gets no copy.
+    let files = |shell: &mut Shell| {
+        let notes = shell.campaign().path.join("NPCs");
+        std::fs::read_dir(notes).unwrap().count()
+    };
+    let before = files(&mut shell);
+    let line = with.lines().find(|line| line.starts_with("splat_image: "));
+    let line = line.expect("the value of the picture");
+    for (theirs, reload, why) in [
+        (
+            "splat_image: [[Face.png]]",
+            true,
+            "Correct it in Obsidian first.",
+        ),
+        ("splat_image: '[[Other.png]]'", false, "changed"),
+    ] {
+        std::fs::write(&file, &with).unwrap();
+        shell.reload_index(None);
+        let theirs = with.replace(line, theirs);
+        std::fs::write(&file, &theirs).unwrap();
+        if reload {
+            shell.reload_index(None);
+        }
+        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+        let title = title.expect("the title").1.center();
+        shell.drop_files(title, &[from.to_str().unwrap()]);
+        shell.expect_contains(why);
+        assert_eq!(read_note(&file), theirs);
+        assert_eq!(files(&mut shell), before, "no copy stays");
+        assert!(!shell.read_app(|app| {
+            let reader = &app.world_page.reader;
+            reader.field_unsaved(crate::world::InlineField::Image)
+        }));
+    }
+}
+
+/// A new place that a person moves to stands beside the old one, and the result names where.
+#[test]
+fn a_new_place_is_not_made_in_the_place_that_was_left() {
+    let mut shell = world("world-new-place", default_size());
+    let place = "splat_type: location";
+    shell.flat_note("Locations/Harbor.md", place, "Boats.\n");
+    let quay = format!("{place}\nsplat_in: '[[Harbor]]'");
+    shell.flat_note("Locations/Low Quay.md", &quay, "Wet.\n");
+    let npc = "splat_type: npc\nsplat_in: '[[Low Quay]]'";
+    let fern = shell.flat_note("NPCs/Fern.md", npc, "Waits.\n");
+    let reed = shell.flat_note("NPCs/Reed.md", npc, "Rows.\n");
+    shell.show_page(Page::World);
+    shell.open_note(fern);
+    shell.type_in("Change Place", "Nowhere Hill");
+    shell.click_starting("Create location “Nowhere Hill”");
+    shell.expect_contains("Made “Nowhere Hill” in Harbor.");
+    let made = shell.campaign().path.join("Locations/Nowhere Hill.md");
+    let made = read_note(&made);
+    assert!(
+        made.contains("Harbor") && !made.contains("Low Quay"),
+        "{made}"
+    );
+    shell.reload_index(None);
+
+    // A press on a row while a picker is open closes it and opens the row's note.
+    shell.click("Change Place");
+    shell.expect_unclipped("Find a location");
+    shell.click_starting("Reed · ");
+    shell.expect_no_target("Find a location", "the press closes the picker");
+    assert_eq!(shell.selected_world_note(), Some(reed));
+
+    shell.choose_menu("New ▾", "Storyline…");
+    assert_eq!(
+        shell.read_app(|app| proposed_place(app).map(str::to_owned)),
+        None
+    );
 }

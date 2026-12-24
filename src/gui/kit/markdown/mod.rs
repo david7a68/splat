@@ -33,7 +33,7 @@ pub(crate) use tests::*;
 pub(crate) use tile::TileProse;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
-pub use viewer::image_preview;
+pub use viewer::{PictureForm, image_preview};
 pub(crate) use viewer::{framed_image, picture};
 
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
@@ -58,7 +58,7 @@ use splat_content_ui::note_draft::headings::LinkHeading;
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

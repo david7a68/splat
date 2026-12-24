@@ -16,7 +16,7 @@ use std::{
 use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
-pub use splat_campaign::encounter_run::{Grouping, Initiative};
+pub use splat_combat::encounter_run::{Grouping, Initiative};
 pub trait GroupingWords {
     fn label(self) -> &'static str;
     fn arrival_rule(self) -> &'static str;
@@ -566,7 +566,7 @@ impl ReviewedRuns {
     pub(crate) fn check(&self, from: &Path, target: &Path) -> Result<(), String> {
         let files = runs_left(from, target)?;
         if files.len() != self.0.len() || files.iter().any(|file| !self.0.contains_key(file)) {
-            return Err("The run folder changed. Review its files before moving runs.".into());
+            return Err("The run folder changed. Review its files before moving fights.".into());
         }
         Ok(())
     }
@@ -587,7 +587,7 @@ pub(crate) fn move_runs(
     let result = (|| {
         for (source, print) in &review.0 {
             let Some(print) = print else {
-                if splat_campaign::encounter_run::read_saved(source, campaign.id).is_ok() {
+                if splat_combat::encounter_run::read_saved(source, campaign.id).is_ok() {
                     return Err(format!(
                         "{} is now a save of this campaign. Review the run folder again.",
                         source.display()
@@ -596,7 +596,7 @@ pub(crate) fn move_runs(
                 continue;
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-            let bytes = splat_campaign::encounter_run::read_saved_bytes(source)?;
+            let bytes = splat_combat::encounter_run::read_saved_bytes(source)?;
             if crate::file_batch::Print::of(&bytes) != *print {
                 return Err(format!(
                     "{} changed. Review the run folder again.",
@@ -606,7 +606,7 @@ pub(crate) fn move_runs(
             // The one write path: a first creation, refused where a file has the path.
             crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
                 let why = why.words(&destination);
-                format!("Could not move runs. No existing file was replaced: {why}")
+                format!("Could not move fights. No existing file was replaced: {why}")
             })?;
             copied.push((source.clone(), destination, bytes));
         }
@@ -635,7 +635,7 @@ pub(crate) fn move_runs(
     ] {
         if let Err(error) = crate::file_batch::sync_folder(folder) {
             return Ok(Some(format!(
-                "Splat copied the runs and kept the originals. The system could not confirm changes in {}. {}",
+                "Splat copied the fights and kept the originals. The system could not confirm changes in {}. {}",
                 splat_content::file_fault::shown(folder),
                 splat_content::file_fault::cause(&error)
             )));
@@ -656,7 +656,7 @@ pub(crate) fn move_runs(
         }
     }
     Ok((!warnings.is_empty())
-        .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
+        .then(|| format!("Settings saved and fights copied. {}", warnings.join(" "))))
 }
 
 fn run_storage(folder: &str) -> Result<Value, String> {

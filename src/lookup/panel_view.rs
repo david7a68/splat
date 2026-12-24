@@ -69,7 +69,7 @@ pub enum Showing {
 }
 
 /// What the panel shows beside its search. Back returns all of it.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     /// The words in the search beside the entry.
     words: String,
@@ -90,7 +90,9 @@ impl Seen {
     }
 }
 
-struct Visit {
+/// What the reader showed, with the search beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Visit {
     shown: Shown,
     seen: Seen,
 }
@@ -662,7 +664,7 @@ impl Lookup {
         }
     }
 
-    fn visit(&self) -> Option<Visit> {
+    pub fn visit(&self) -> Option<Visit> {
         let mut seen = self.here.seen.clone();
         seen.results_open &= !seen.chosen;
         Some(Visit {
@@ -756,9 +758,27 @@ impl Lookup {
         }
         let landed = trail.go(step, self.visit(), |visit| self.find(&visit.shown));
         self.here.trail = trail;
-        let Some((visit, to)) = landed else {
+        if let Some((visit, to)) = landed {
+            self.come_back(visit, to);
+        }
+    }
+
+    /// Lookup opens on the entry of an earlier visit. It stays closed when that entry is gone.
+    pub fn return_to(&mut self, visit: Visit) {
+        let Some(to) = self.find(&visit.shown) else {
             return;
         };
+        self.show();
+        let from = self.visit();
+        // The entry is open already, as the DM left it.
+        if from.as_ref().is_some_and(|from| from.shown == visit.shown) {
+            return;
+        }
+        self.here.trail.leave(from);
+        self.come_back(visit, to);
+    }
+
+    fn come_back(&mut self, visit: Visit, to: Showing) {
         self.here.typed = false;
         self.land(to);
         if let Some(id) = self.current_id() {

@@ -110,6 +110,10 @@ fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>
             format!("{} {name} · Not found", crate::gui::icons::WARN)
         }
         ValueShown::Words(words) | ValueShown::PlaceChoices(words) => words,
+        ValueShown::Relationships(all) => {
+            let names = all.iter().map(crate::world::Related::title);
+            names.collect::<Vec<_>>().join(", ")
+        }
     };
     (words, None)
 }

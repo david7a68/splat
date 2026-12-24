@@ -358,6 +358,77 @@ fn the_keys_move_resize_and_remove_a_tile() {
     assert!(!arranging(&mut shell), "Escape is Done");
 }
 
+/// The DM tries a layout and dislikes it. Ctrl+Z goes back one act at a time to the layout at the
+/// start, and `Put the layout back` goes there in one press.
+#[test]
+fn one_history_leads_back_to_the_layout_at_the_start() {
+    const BACK: &str = "Put the layout back";
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        let mut shell = arranged("screen-arrange-history", (width, height), PLACES);
+        let file = shell.screen_file();
+        let places = |shell: &mut Shell| {
+            ["party", "fight", "what-happened"].map(|tile| place_of(shell, tile))
+        };
+        let mut layouts = vec![places(&mut shell)];
+        shell.click("Remove tile “Fight”");
+        layouts.push(places(&mut shell));
+        shell.press("alt-1 down down down");
+        layouts.push(places(&mut shell));
+        assert_eq!(layouts[2][0].unwrap().row, 3);
+        shell.press("shift-down shift-down");
+        layouts.push(places(&mut shell));
+        shell.click("Tile actions for “Party”");
+        shell.click(Query::menu("Swap with “What happened”"));
+        layouts.push(places(&mut shell));
+        add_grid(&mut shell);
+        shell.expect_grid("Grid 2", "the new grid shows");
+        shell.click("Add tile here");
+        shell.click(Query::menu("Party"));
+        shell.press("ctrl-1");
+        shell.expect_grid("Table", "the key");
+        let second = |shell: &mut Shell| {
+            shell.read_app(|app| app.screen.screen().unwrap().grids[1].tiles.len())
+        };
+        assert_eq!(second(&mut shell), 1);
+        shell.press("ctrl-z");
+        assert_eq!(second(&mut shell), 0);
+        shell.expect_grid("Grid 2", "the grid that changed");
+        shell.expect_focus("Done");
+
+        // The new grid goes, then each act on the tiles.
+        for (at, layout) in layouts.iter().enumerate().rev() {
+            shell.press("ctrl-z");
+            assert_eq!(places(&mut shell), *layout, "back to {at}");
+        }
+        file.expect_bytes(PLACES.as_bytes(), "the DM's own file");
+        shell.expect_tile_focus("fight", "the tile that came back");
+        for layout in &layouts[1..] {
+            shell.press("ctrl-shift-z");
+            assert_eq!(places(&mut shell), *layout, "forward");
+        }
+
+        let size = format!("{width}x{height}");
+        shell.expect_unclipped(BACK);
+        shell.capture(&format!("screen-arrange-history__01-changed__{size}"));
+        shell.click(BACK);
+        file.expect_bytes(PLACES.as_bytes(), "all at once");
+        assert!(focused_tile(&mut shell).is_some(), "the arrows still act");
+        shell.expect_unclipped("Undo put back the layout");
+        shell.capture(&format!("screen-arrange-history__02-put-back__{size}"));
+        shell.press("ctrl-z");
+        assert_eq!(places(&mut shell), layouts[4], "the changes are back");
+
+        // A sync changes the file: the older steps stay as they are, and say why.
+        let outside = PLACES.replace("Table", "Night");
+        write_screen(&mut shell, &outside);
+        shell.click(BACK);
+        file.expect_bytes(outside.as_bytes(), "not over the outside change");
+        shell.press("ctrl-z");
+        shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
+        file.expect_bytes(outside.as_bytes(), "the outside change stays");
+    }
+}
+
 /// `Split below` gives a half of the tile to an empty one, and Delete on a tab leaves the others.
 #[test]
 fn a_tile_splits_and_loses_one_tab() {
@@ -713,7 +784,8 @@ fn the_arrange_band_fits_a_narrow_page() {
     }
     let more = format!("More actions for grid “{}”", names[2]);
     let mut right = px(0.);
-    for control in ["Switch grid", "Add grid", &more, "Add tile", "Done"] {
+    let controls = ["Switch grid", "Add grid", &more, "Add tile"];
+    for control in controls.into_iter().chain(["Put the layout back", "Done"]) {
         let bounds = shell.expect_unclipped(control);
         assert!(
             bounds.left() >= right,
@@ -724,6 +796,7 @@ fn the_arrange_band_fits_a_narrow_page() {
     shell.press("ctrl-k");
     assert!(side_panel(&mut shell) && arranging(&mut shell));
     shell.expect_unclipped("Done");
+    shell.expect_unclipped("Put the layout back");
     shell.capture("screen-arrange-compact__01-band__960x1080");
     shell.click("Switch grid");
     shell.click(Query::menu("Table"));

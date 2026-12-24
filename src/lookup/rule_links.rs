@@ -1,6 +1,6 @@
 //! The names of rules in printed text. The books name a rule and do not link it.
 use super::{ContentIndex, Folder, NoteFile};
-use splat_campaign::encounter_run::effect::CONDITIONS;
+use splat_content::combat::CONDITIONS;
 use std::ops::Range;
 
 /// What the glossary adds to a name: `Prone [Condition]`.

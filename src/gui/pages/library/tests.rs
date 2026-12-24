@@ -889,6 +889,38 @@ fn library_author() {
         "Enter puts the keyboard on the comparison"
     );
     assert!(shell.library_draft().contains(SECOND_WORDS.trim()));
+    // Lookup reads one of two files with one id. The keyboard stays on the row that it refuses.
+    let package = package_folder(&mut shell);
+    duplicate_wolf(&package);
+    shell.update_app(|app| app.check_files());
+    shell.expect_index();
+    loaded(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    let mut opened = Vec::new();
+    for (row, keys) in ["home enter", "home down enter"]
+        .repeat(2)
+        .iter()
+        .enumerate()
+    {
+        let row = row % 2;
+        let name = shell.read_app(|app| app.library.entry_row(row, None, &[]).unwrap().name);
+        shell.tab_to_active_row("id:library-search");
+        shell.press(keys);
+        let shown = shell.lookup_entry_name().as_deref() == Some(&*name);
+        assert_eq!(
+            shell.read_root_window(super::super::lookup::has_keyboard),
+            shown,
+            "{name}"
+        );
+        let refused = shell.has_text(|words| words.contains("Lookup does not hold that entry"));
+        assert!(shown || refused, "{name}: the refusal says why");
+        opened.push(shown);
+    }
+    assert!(opened[0] != opened[1] && opened[..2] == opened[2..]);
+    std::fs::remove_file(package.join("Creatures/Cinder Wolf copy.md")).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.expect_index();
+    loaded(&mut shell);
     shell.click_through(&["Close Lookup", "id:library-search-clear"]);
     shell.click("Use disk version");
     loaded(&mut shell);
@@ -5463,9 +5495,8 @@ fn package_to_table() {
     let list = "- **Toll.** *Melee Attack Roll:* +6, reach 5 ft. *Hit:* 8 (1d8 + 4) Thunder damage.\n- **Echo (Recharge 5–6).** *Wisdom Saving Throw:* DC 12, each creature in a 15-foot Cone. *Failure:* 9 (2d8) Thunder damage.\n";
     std::fs::write(&file, format!("{}\n\n{list}", saved.trim_end())).unwrap();
     reload(&mut shell);
-    for title in ["Toll", "Echo", "Recharge 5–6"] {
-        shell.expect_words(title);
-    }
+    shell.expect_words("Reach 5 ft");
+    shell.expect_words("15-ft cone");
     shell.capture("package-to-table__05-actions-in-a-list__1200x800");
     shell.type_in("id:library-new", "Copper Spark");
     shell.click_through(&["Kind of entry", "Spell", "Create entry"]);

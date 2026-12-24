@@ -53,7 +53,7 @@ impl Desk {
         let key = self.key(tile);
         let span = self.screen.tile(&key).unwrap().place.span;
         let to = Place::new(col, row, span).unwrap();
-        self.screen.place_tile(&key, to)
+        self.screen.place_tile(&key, to, By::Pointer)
     }
 
     fn words(&self) -> Vec<&str> {
@@ -68,6 +68,13 @@ impl Desk {
         acts::undo(&mut self.screen, |screen| &mut screen.acts, id);
         let mut acts = self.screen.acts.newest_first();
         acts.find(|act| act.id == id)?.refused.clone()
+    }
+
+    /// Ctrl+Z or Ctrl+Shift+Z: the words of the step, or why it stays.
+    fn step(&mut self, redo: bool) -> Option<String> {
+        let step = self.screen.acts.next(redo)?;
+        let why = acts::undo(&mut self.screen, |screen| &mut screen.acts, step.id);
+        Some(why.unwrap_or(step.label))
     }
 }
 
@@ -130,15 +137,175 @@ fn each_tile_keeps_its_last_undo() {
     assert_eq!(desk.disk(), None, "no file, as before the first act");
 }
 
+/// The layout with these empty grids after `Table`.
+fn with_grids(ids: &[&str]) -> String {
+    let mut file: Value = serde_json::from_str(LAYOUT).unwrap();
+    let grids = file["grids"].as_array_mut().unwrap();
+    grids.extend(
+        ids.iter()
+            .map(|id| json!({ "id": id, "name": id, "tiles": [] })),
+    );
+    file.to_string()
+}
+
+/// The page shows the screen, or another page is in front of it.
+fn front(desk: &mut Desk, shown: bool) {
+    let folder = desk.folder.path().to_owned();
+    let ctx = StateContext::new();
+    desk.screen.follow(Some(&folder), shown, true, &ctx);
+}
+
+/// Each step of a visit to Arrange goes back in order, to the bytes at its start, and forward
+/// again. The way back in one press is a step too.
+#[test]
+fn a_visit_to_arrange_is_one_history() {
+    let file = with_grids(&["b", "c"]);
+    let mut desk = Desk::new(Some(&file));
+    front(&mut desk, true);
+    desk.screen.arrange(true);
+    assert_eq!(desk.screen.layout_waits(), Some("The layout is as it was."));
+    let party = desk.key("party");
+    let arrow = |desk: &mut Desk, row, rows| {
+        let span = Span { cols: 4, rows };
+        let to = Place::new(0, row, span).unwrap();
+        desk.screen.place_tile(&party, to, By::Arrow).unwrap();
+    };
+    let layout = |desk: &Desk| desk.screen.screen().unwrap().clone();
+    let mut layouts = vec![layout(&desk)];
+    let mut kept = |desk: &Desk| layouts.push(layout(desk));
+    desk.screen.remove_tile(&desk.key("fight")).unwrap();
+    kept(&desk);
+    for row in [1, 2, 3] {
+        arrow(&mut desk, row, 3);
+    }
+    kept(&desk);
+    for rows in [4, 5] {
+        arrow(&mut desk, 3, rows);
+    }
+    kept(&desk);
+    desk.move_to("party", 6, 0).unwrap();
+    kept(&desk);
+    let second = desk.screen.add_grid("Shop").unwrap();
+    kept(&desk);
+    desk.screen.rename_grid(&second, "Market").unwrap();
+    kept(&desk);
+    desk.screen.move_grid(&second, false).unwrap();
+    kept(&desk);
+    for _ in 0..2 {
+        desk.screen.move_grid("b", true).unwrap();
+        kept(&desk);
+    }
+    desk.screen.remove_grid("b").unwrap();
+    kept(&desk);
+    desk.screen.remove_grid("table").unwrap();
+    kept(&desk);
+
+    let end = layouts.len() - 1;
+    for visit in 0..3 {
+        // The last time, the way back in one press comes before the steps.
+        if visit == 2 {
+            assert_eq!(desk.screen.layout_waits(), None);
+            desk.screen.put_layout_back().unwrap();
+            assert_eq!(desk.disk().as_deref(), Some(&*file));
+            assert_eq!(desk.words(), ["Put back the layout."]);
+            assert_eq!(desk.step(false).as_deref(), Some("Put back the layout."));
+            assert_eq!(layout(&desk), layouts[end]);
+        }
+        for at in (0..end).rev() {
+            desk.step(false).expect("a step back");
+            assert_eq!(layout(&desk), layouts[at], "back to {at}");
+        }
+        assert_eq!(desk.step(false), None, "nothing before the start");
+        assert_eq!(desk.disk().as_deref(), Some(&*file), "the DM's own bytes");
+        for (at, then) in layouts.iter().enumerate().skip(1) {
+            desk.step(true).expect("a step forward");
+            assert_eq!(layout(&desk), *then, "forward to {at}");
+        }
+    }
+    assert_eq!(desk.step(true).as_deref(), Some("Put back the layout."));
+    assert_eq!(desk.disk().as_deref(), Some(&*file));
+}
+
+#[test]
+fn a_run_of_arrows_is_one_step() {
+    let mut desk = Desk::new(Some(LAYOUT));
+    let party = desk.key("party");
+    let arrow = |desk: &mut Desk, row| {
+        let to = Place::new(0, row, Span { cols: 4, rows: 3 }).unwrap();
+        desk.screen.place_tile(&party, to, By::Arrow).unwrap();
+        desk.words().len()
+    };
+    // A run that ends where it began leaves no step.
+    assert_eq!([1, 2, 1, 0].map(|row| arrow(&mut desk, row)), [1, 1, 1, 0]);
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    assert_eq!(desk.step(false), None);
+    // Another act ends the run, on this page or on another one. So does an Undo.
+    arrow(&mut desk, 1);
+    desk.move_to("fight", 8, 0).unwrap();
+    arrow(&mut desk, 2);
+    crate::design::ResultOrder::step();
+    arrow(&mut desk, 3);
+    let row = |desk: &Desk| desk.screen.tile(&desk.key("party")).unwrap().place.row;
+    desk.step(false).unwrap();
+    assert_eq!(row(&desk), 2);
+    arrow(&mut desk, 5);
+    for (steps, at) in [(1, 2), (1, 1), (2, 0)] {
+        (0..steps).for_each(|_| drop(desk.step(false).unwrap()));
+        assert_eq!(row(&desk), at);
+    }
+}
+
+/// A pin from another page, or a change of the file, came between: the layout does not go back as
+/// a whole, and a step from before the change of the file says why it stays.
+#[test]
+fn a_change_from_another_path_stops_the_way_back() {
+    let mut desk = Desk::new(Some(LAYOUT));
+    front(&mut desk, true);
+    desk.screen.arrange(true);
+    desk.move_to("party", 0, 6).unwrap();
+    front(&mut desk, false);
+    let pin = New::tab("fight", Kind::Due);
+    desk.screen.add("table", pin, None).unwrap();
+    front(&mut desk, true);
+    let held = desk.disk();
+    let why = desk.screen.layout_waits().expect("why it waits");
+    assert!(why.contains("changed outside Arrange"), "{why}");
+    assert_eq!(desk.screen.put_layout_back(), Err(why.to_owned()));
+    assert_eq!(desk.disk(), held, "the pin stays");
+    desk.step(false).expect("the pin goes first");
+    assert_eq!(desk.screen.layout_waits(), None);
+    desk.step(true).expect("the pin again");
+    assert!(desk.screen.layout_waits().is_some());
+    desk.step(false).unwrap();
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+
+    desk.move_to("party", 0, 6).unwrap();
+    let outside = LAYOUT.replace("Table", "Dawn");
+    desk.outside(&outside);
+    front(&mut desk, true);
+    assert!(desk.words().is_empty(), "no result of the old file");
+    assert!(desk.screen.layout_waits().is_some());
+    desk.move_to("fight", 8, 0).unwrap();
+    assert_eq!(
+        desk.step(false).as_deref(),
+        Some("Moved “Fight” in Dawn, column 9, row 1.")
+    );
+    let why = "Nothing was put back. DM screen.json changed since.";
+    assert_eq!(desk.step(false).as_deref(), Some(why));
+    assert_eq!(desk.disk().as_deref(), Some(&*outside));
+    assert_eq!(desk.step(false), None);
+    assert!(
+        desk.step(true).is_some(),
+        "the step after the change is still there"
+    );
+    assert_eq!(desk.screen.tile(&desk.key("fight")).unwrap().place.col, 8);
+}
+
 #[test]
 fn removed_grids_go_back_to_their_places() {
     for (removed, undone) in [("abc", "acb"), ("cba", "bca"), ("bac", "abc")] {
-        let mut file: Value = serde_json::from_str(LAYOUT).unwrap();
-        for id in ["a", "b", "c", "d"] {
-            let grid = json!({ "id": id, "name": id, "tiles": [] });
-            file["grids"].as_array_mut().unwrap().push(grid);
-        }
-        let file = file.to_string();
+        let file = with_grids(&["a", "b", "c", "d"]);
         let mut desk = Desk::new(Some(&file));
         for id in removed.chars() {
             desk.screen.remove_grid(&id.to_string()).unwrap();
@@ -151,6 +318,22 @@ fn removed_grids_go_back_to_their_places() {
         assert_eq!(order, "abcd", "removed {removed}, undone {undone}");
         assert_eq!(desk.disk(), Some(file));
     }
+
+    // The move goes back while the other grid is away.
+    let file = with_grids(&["a", "b", "c", "d"]);
+    let mut desk = Desk::new(Some(&file));
+    desk.screen.move_grid("a", true).unwrap();
+    desk.screen.remove_grid("b").unwrap();
+    assert_eq!(desk.undo("Moved grid “a”."), None);
+    assert_eq!(desk.undo("Removed grid “b”."), None);
+    assert_eq!(desk.disk().as_ref(), Some(&file));
+
+    // The other grid was away at the move, and is back before the move goes back.
+    desk.screen.remove_grid("a").unwrap();
+    desk.screen.move_grid("c", false).unwrap();
+    assert_eq!(desk.undo("Removed grid “a”."), None);
+    assert_eq!(desk.undo("Moved grid “c”."), None);
+    assert_eq!(desk.disk(), Some(file));
 
     // Two of one name: each result keeps the number that its grid had at the act.
     let mut desk = Desk::new(Some(&LAYOUT.replace("Table", "Grid 2")));
@@ -304,7 +487,9 @@ fn a_line_between_tiles_moves_them_together() {
     let mut desk = Desk::new(Some(LAYOUT));
     for (tile, col, row, cols, rows) in [("party", 0, 0, 4, 3), ("fight", 4, 0, 4, 6)] {
         let place = Place::new(col, row, Span { cols, rows }).unwrap();
-        desk.screen.place_tile(&desk.key(tile), place).unwrap();
+        desk.screen
+            .place_tile(&desk.key(tile), place, By::Pointer)
+            .unwrap();
     }
     let low = Place::new(0, 3, Span { cols: 4, rows: 3 }).unwrap();
     let low = Tile::new("low".to_owned(), low, vec![Tab::new("c", Kind::Due)]);
