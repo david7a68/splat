@@ -1440,7 +1440,7 @@ impl Book {
             false => event.hp_order,
         };
         let words = match restores {
-            true => "The party starts at full HP after this long rest.",
+            true => "The party starts the next fight of this session at full HP.",
             false => "The party’s HP stays as it is after this long rest.",
         };
         self.change(at, words, "change to starting HP", |event| {

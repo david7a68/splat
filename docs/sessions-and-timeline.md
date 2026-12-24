@@ -187,7 +187,7 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
 
 - **Later** adds a task line to the session note. Tick it there.
 - **Already taken** adds an event to the selected session. You can also record a rest
-  on **Timeline**. That changes no HP. To start the next fight at full HP, press **Start at full HP** in
+  on **Timeline**. That changes no HP. To start the next fight of that session at full HP, press **Start at full HP** in
   the result, or open the event and tick **Party starts at full HP**. The rest needs a session. In a session that you did not play yet, the
   rest changes no HP in older sessions. It counts for the campaign from when you
   play that session or a newer one. Clear the tick to keep the event without that effect. This
