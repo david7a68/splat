@@ -6695,6 +6695,7 @@ dependencies = [
  "splat-assets",
  "splat-campaign",
  "splat-campaign-packages",
+ "splat-canvas",
  "splat-character",
  "splat-content",
  "splat-content-ui",
@@ -6749,6 +6750,19 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "splat-canvas"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "splat-campaign",
+ "splat-content",
+ "splat-content-ui",
  "tempfile",
  "uuid",
 ]
