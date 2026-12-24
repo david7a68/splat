@@ -4641,7 +4641,12 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
 - The type grows with the tile (`RunScale`, 26 to 68 px a row). The tile shows every player first, or as many
-  whole players as it can, then passive Perception, the most of each first name, and AC. Then it takes the largest type. A small tile has tight rows of 26 px.
+  whole players as it can, then passive Perception, the most of each first name, and AC. Then it takes the
+  largest type. The largest size waits until every score is in one line. A wider tile never has smaller type,
+  but for the step where the party's rests get their line. A small tile has tight rows of 26 px.
+- In a size, one line with every score comes first. It keeps the portraits, and there a condition can take the
+  save DC of its own player. Where no size has the room for whole names, the end of a long name goes before
+  passive Perception.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two lines, with the scores beside the name and the HP under it, or three.
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
