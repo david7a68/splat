@@ -156,7 +156,8 @@ pub(super) fn render(
                 Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
                     .blocked(reason)
                     .on_click(kit::clicked(cx, connect));
-            kit::button::form_actions(cancel, connect)
+            // The column has no gutter for a button that stands out at the left.
+            kit::button::inline_form_actions(cancel.flush(), connect)
         };
         // The line keeps its room without words, so no button moves under a press.
         let reason = kit::v_flex()

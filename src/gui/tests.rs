@@ -246,7 +246,10 @@ fn each_page_says_what_it_is_for() {
         for page in PAGES {
             says(&mut shell, page, "id:no-campaign-library");
         }
-        says(&mut shell, Page::Library, "id:library-no-campaign");
+        // The Library works without a campaign, so its empty reader says what a campaign adds.
+        shell.show_page(Page::Library);
+        shell.expect_contains("Open a campaign to make NPC notes or use entries in a fight.");
+        shell.expect_unclipped("id:library-no-campaign");
         shell.show_page(Page::World);
         shell.capture(&format!("gpui-none-open__01-campaigns__{w}x{h}"));
         let name = shell.read_app(|app| app.campaigns.labeled_campaigns().next().unwrap().1);
@@ -1323,7 +1326,7 @@ fn a_campaign_opens_where_the_dm_left_it() {
     shell.update_and_notify(|root| root.app.world_page.open_view(View::Questions));
     shell.settle();
     let mut shell = shell.restart(NAME, Exit::Quit);
-    let list = ("Questions", Layout::Types, true);
+    let list = ("Tasks and questions", Layout::Types, true);
     let questions = (Page::World, list, Some(tower));
     assert_eq!(
         world(&mut shell),

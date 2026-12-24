@@ -1076,7 +1076,8 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_focus("Roll Rival Track");
     // After the last name the keyboard goes on, and no dead button stands over the results.
     let rolled = |shell: &mut Shell| shell.read_app(|app| app.trackers.due_rows[0].rolls[0].key.2);
-    for _ in rolled(&mut shell)..3 {
+    let before = rolled(&mut shell);
+    for _ in before..3 {
         shell.click("Roll Rival Track");
     }
     shell.expect_no_target("Roll Rival Track", "each name has its roll");
@@ -1090,6 +1091,11 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("tab tab ctrl-z");
     assert_eq!(rolled(&mut shell), 2);
     shell.expect_unclipped("Roll Rival Track");
+    // The steps below need a roll that is still to make.
+    for _ in before..2 {
+        shell.press("ctrl-z");
+    }
+    assert_eq!(rolled(&mut shell), before);
 
     // Two tables with one heading: each button names its place and its die.
     let root = shell.campaign().path;

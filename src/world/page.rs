@@ -1532,8 +1532,8 @@ impl WorldPage {
         groups
     }
 
-    /// A campaign with no place and no type, such as a vault from before Splat, starts with the
-    /// folders that the DM made. Later the DM chooses the groups.
+    /// A campaign with no place and no type and with notes in two folders below its own, such as a
+    /// vault from before Splat, starts with the folders that the DM made. Later the DM chooses.
     fn choose_first_layout(&mut self, index: &ContentIndex) {
         let looked = FirstVisit::NoNote(index.generation());
         if self.first_visit == FirstVisit::Over || self.first_visit == looked {
@@ -1550,10 +1550,9 @@ impl WorldPage {
         }
         self.first_visit = FirstVisit::Over;
         let sorted = |at| index.items[at].entry.kind == "world" || on_tree(index, at);
-        if self.at.layout == Layout::Places
-            && !notes().any(sorted)
-            && notes().any(|at| !folder_of(index, at).1.is_empty())
-        {
+        let folders = notes().map(|at| folder_of(index, at).1);
+        let folders: BTreeSet<_> = folders.filter(|folder| !folder.is_empty()).collect();
+        if self.at.layout == Layout::Places && !notes().any(sorted) && folders.len() > 1 {
             // The view stays: an earlier start can have left the questions open.
             self.at.layout = Layout::Folders;
             self.list_view().left.grouped = true;

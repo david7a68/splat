@@ -370,7 +370,7 @@ pub fn first_words(item: &Item) -> String {
     let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
     let words = lines.find(|line| {
         !line.is_empty()
-            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`', '^'])
             && !presentation::hidden_provenance_line(line)
     });
     words.unwrap_or_default().to_owned()

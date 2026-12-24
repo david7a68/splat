@@ -849,7 +849,7 @@ fn a_vault_starts_with_its_folders() {
     shell.capture("world-folders__01-first-visit__1200x800");
     shell.type_in("Search the world", "bryn");
     assert!(row_shown(&mut shell, "Bryn") && !row_shown(&mut shell, "Ash"));
-    shell.click("Clear the search");
+    shell.click("Clear world search");
     group_by(&mut shell, "Places");
     let mut shell = shell.reopen(NAME);
     shell.show_page(Page::World);
