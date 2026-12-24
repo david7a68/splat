@@ -599,7 +599,9 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   (`Row::only_words`) keeps no room for it, so the words keep their width when the row opens. The button covers
   their end with the fill of the row. A row that is unsaved, or has columns, a count or a control at its end,
   keeps the room. Right-click, Shift+F10, the Menu key and the button open the same commands for the same object.
-  The menu holds Remove and Delete.
+  The menu holds Remove and Delete. It opens under the row, or above it without room, so the row can be read. It
+  starts at the pointer, also in a wide row. A key opens it at the start of the row. Two rows still open the menu
+  at its button: a creature in the Setup of a fight and a campaign in Settings.
 - Each row menu has one order: the acts of the page, `Pin to DM screen…`, `Open in Lookup`, `Copy link`, the
   ways to the file, `Rename…`, then Delete. `RowCommand` knows its place (`key_list::Place`) and the menu
   sorts by it. A page gives its commands in any order. The menu at the title of a World note and the one in

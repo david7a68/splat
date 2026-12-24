@@ -1301,7 +1301,22 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
     shell.click("id:run-undo");
     assert_eq!(there(&mut shell), (false, None, now.clone()));
+    // The menu starts at a right-click. At the button it ends with the column, below the pointer.
+    let at = shell.expect_unclipped(late).center();
     shell.right_click(late);
+    let item = shell.expect_unclipped(Query::menu("Mark present"));
+    let from = item.left() - at.x;
+    assert!(px(0.0) <= from && from < px(20.0), "{item:?} from {at:?}");
+    shell.capture("run-absent-player__06-menu-at-right-click__1200x800");
+    shell.press("escape");
+    let key = row(&mut shell, late).key;
+    shell.hint_at(at, "");
+    let more = shell.expect_unclipped(&*format!("id:run-row-more-{key}"));
+    shell.click_at(more.center());
+    let item = shell.expect_unclipped(Query::menu("Mark present"));
+    let sides = item.left()..item.right() + px(20.0);
+    assert!(sides.contains(&more.center().x), "{item:?} from {more:?}");
+    shell.capture("run-absent-player__07-menu-at-button__1200x800");
     shell.click(Query::menu("Mark present"));
     shell.click(&format!("No initiative for {late}"));
     shell.type_text("20");
@@ -1313,6 +1328,14 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     let steps = shell.read_run(Run::step_count);
     shell.click_at_count(next, 1);
     assert_eq!(shell.read_run(Run::step_count), steps + 1);
+    // In the smallest window the button stands near the right edge, and the menu stays in the window.
+    shell.resize(960., 640.);
+    let at = shell.scroll_into_view(late);
+    shell.hint_at(at, "");
+    let more = shell.expect_unclipped(&*format!("id:run-row-more-{key}"));
+    shell.click_at(more.center());
+    shell.expect_unclipped(Query::menu("Conditions"));
+    shell.capture("run-absent-player__08-menu-at-the-edge__960x640");
 }
 
 #[test]
