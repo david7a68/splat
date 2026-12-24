@@ -2870,12 +2870,24 @@ fn an_encounters_own_groups() {
     shell.type_text("Ash Hounds");
     shell.press("enter");
     shell.type_text("wolf");
-    assert!(
-        shell
-            .own_groups()
-            .iter()
-            .any(|(name, _)| name == "Ash Hounds"),
+    let hounds = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let draft = app.encounters.open.draft.as_ref().unwrap();
+            let mut groups = draft.groups.iter();
+            let group = groups.find(|group| group.name == "Ash Hounds");
+            group.map(|group| group.rows.iter().map(|row| row.number()).sum::<u64>())
+        })
+    };
+    assert_eq!(
+        hounds(&mut shell),
+        Some(0),
         "after Enter the letters go to the search and not into the name"
+    );
+    shell.press("enter");
+    assert_eq!(
+        hounds(&mut shell),
+        Some(1),
+        "the wolf goes to the new group"
     );
     shell.press("ctrl-a backspace");
     shell.click_through(&[
@@ -2891,8 +2903,7 @@ fn an_encounters_own_groups() {
     shell.click("Undo move Shrine Reserve");
     assert_eq!(count(&mut shell), before + 1);
     assert_eq!(roster_len(&mut shell), roster, "the roster did not take it");
-    let hounds = ("Ash Hounds".to_owned(), 1);
-    assert!(shell.own_groups().contains(&hounds), "the addition stays");
+    assert_eq!(hounds(&mut shell), Some(2), "the addition stays");
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty(), "Save encounter saves its groups");
     // Two encounters of one name are two rows, told apart by their folders; Down, then Enter,
@@ -3030,6 +3041,15 @@ fn the_loot_field_says_what_its_keys_do() {
     const FIELD: &str = "Add loot to the encounter";
     const ITEM: &str = "id:loot-suggest-item:";
     let mut shell = Shell::sized("loot-field-keys", Seed::Loot, 1200.0, 1400.0);
+    // A second table with the same name and the same dice.
+    shell.update_app(|app| {
+        let folder = &app.campaigns.active_campaign().unwrap().path;
+        let words = std::fs::read_to_string(folder.join("Treasure.md")).unwrap();
+        let words = words.replace("# Treasure", "# Hoard\n\n## Treasure");
+        let words = words.replace("key=gems", "key=hoard");
+        std::fs::write(folder.join("Hoard.md"), words).unwrap();
+    });
+    shell.reload_index(None);
     ready(&mut shell);
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
@@ -3053,6 +3073,14 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.expect_focus(FIELD);
     shell.press("down");
     shell.expect_unclipped(&item);
+    // The list of tables takes the place of the suggestions, and the first Escape closes it.
+    shell.click("Roll on a table for the encounter");
+    shell.click(FIELD);
+    shell.press("escape");
+    shell.expect_no_target("Find a roll table", "Escape closes the list of tables");
+    assert!(shell.encounter_editor_open());
+    shell.click(FIELD);
+    shell.expect_unclipped(&item);
     shell.press("escape");
     shell.capture("loot-field-keys__02-closed__1200x1400");
     shell.type_text("g");
@@ -3071,6 +3099,15 @@ fn the_loot_field_says_what_its_keys_do() {
     let column = shell.expect_unclipped("Find a roll table");
     let row = shell.expect_unclipped("Choose gems");
     assert_eq!(row.left(), column.left(), "the row starts at its column");
+    // A button is no text of the page, so read its label as it is drawn.
+    let drawn = shell.drawn_words();
+    for table in [
+        "Treasure · Treasure.md · gems · 1d4",
+        "Treasure · Hoard.md · hoard · 1d4",
+    ] {
+        let shown = drawn.iter().any(|(words, _)| words == table);
+        assert!(shown, "{table}: {drawn:?}");
+    }
     shell.capture("loot-field-keys__03-tables__1200x1400");
 }
 

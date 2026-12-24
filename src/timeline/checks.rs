@@ -361,16 +361,16 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
 }
 
 /// The name of each table, with its file and its key where two have one name.
-pub fn table_labels(tables: &[Table]) -> Vec<String> {
+pub fn table_labels<'a>(tables: impl IntoIterator<Item = &'a Table> + Clone) -> Vec<String> {
     let mut names = HashMap::new();
-    for table in tables {
+    for table in tables.clone() {
         *names.entry(table.name()).or_insert(0) += 1;
     }
     let label = |table: &Table| match table.name() {
         name if names[name] == 1 => name.to_owned(),
         name => format!("{name} · {} · {}", table.path, table.key),
     };
-    tables.iter().map(label).collect()
+    tables.into_iter().map(label).collect()
 }
 
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {

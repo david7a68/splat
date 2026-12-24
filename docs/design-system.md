@@ -3068,8 +3068,8 @@ Its hint explains where to edit a creature’s loot. The suggestions end with `R
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
 the place of the finder when it has its own column. `Participants` brings the finder back.
 
-The list of tables starts with the keyboard in its search. A row says the name and the dice, and its hint the key
-and the file. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
+The list of tables starts with the keyboard in its search. A row says the last heading above the table, or
+the name of the file, and the dice. Two equal names add the file and the key (`table_labels`), which are in each hint. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
 time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
 another table and a roll now, which replaces that line. When the line is gone, the results become new loot. A
 lower count hides results and draws none again when it goes back up. A result that is empty or names another

@@ -731,7 +731,8 @@ fn items(
         let owner = list.id(&format!("choices:{typed}"));
         let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
         let active = active_choice(root, &owner, &ids, false);
-        let open = !rows.is_empty() && (active.is_some() || !list.state(root).closed);
+        let shown = mode == Mode::Quick && !rows.is_empty();
+        let open = shown && (active.is_some() || !list.state(root).closed);
         if mode == Mode::Quick {
             let count = list.quantity(root);
             let blocked = count.is_err().then_some("Correct the count first.");
@@ -1172,9 +1173,10 @@ fn find_table(
     let panel = kit::v_flex().gap(XS).children(cancel).child(field);
     let panel = panel.children(none);
     let mut choices = kit::v_flex().gap(XS);
-    for (at, table) in rows.into_iter().enumerate() {
+    let labels = crate::timeline::checks::table_labels(rows.iter().copied());
+    for (at, (table, label)) in rows.into_iter().zip(labels).enumerate() {
         let key = table.key.clone();
-        let label = format!("{} · {}", table.name(), table.dice);
+        let label = format!("{label} · {}", table.dice);
         let button = kit::Button::quiet(list.id(&format!("choice:{key}")), label)
             .name(format!("Choose {key}"))
             .hint(format!("{key} · {}", table.path))
