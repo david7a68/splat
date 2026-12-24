@@ -297,6 +297,18 @@ impl Grid {
         others.all(|tile| !tile.place.overlaps(place))
     }
 
+    /// `place` when it is free, else the first free place of its size.
+    fn room_for(&self, place: Place) -> Place {
+        let rows = 0..=self.end_row();
+        let mut places = rows.flat_map(|row| {
+            let cols = 0..=COLUMNS - place.span.cols;
+            cols.map(move |col| Place { col, row, ..place })
+        });
+        let free = |place: &Place| self.is_free(*place, None);
+        let same = Some(place).filter(free);
+        same.or_else(|| places.find(free)).unwrap_or(place)
+    }
+
     pub fn end_row(&self) -> u32 {
         let ends = self.tiles.iter().map(|tile| tile.place.end_row());
         ends.max().unwrap_or(0)

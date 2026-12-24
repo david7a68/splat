@@ -720,6 +720,84 @@ fn a_grid_is_copied_and_moved() {
     assert_eq!(names(&mut shell), "Table");
     shell.press("ctrl-z");
     assert_eq!(names(&mut shell), "Table copy, Table");
+
+    // The name of a grid opens the same commands for that grid, in Arrange and in play.
+    for name in ["Table", "Show grid “Table”"] {
+        shell.right_click(name);
+        shell.click(Query::menu("Move left"));
+        assert_eq!(names(&mut shell), "Table, Table copy", "{name}");
+        shell.expect_grid("Table copy", "the page stays");
+        shell.press("ctrl-z");
+        assert_eq!(names(&mut shell), "Table copy, Table");
+        if arranging(&mut shell) {
+            shell.click("Done");
+        }
+    }
+    shell.right_click("Show grid “Table”");
+    shell.expect_no_target("preview Table", "its place is the menu's");
+    shell.capture("screen-arrange-copy__02-name-menu-in-play__1200x800");
+    shell.click(Query::menu("Rename…"));
+    shell.expect_grid("Table", "the form is of the grid that shows");
+    shell.type_text("Quay");
+    shell.press("enter");
+    assert_eq!(names(&mut shell), "Table copy, Quay");
+    shell.press("f2");
+    assert_eq!(renamed_to(&mut shell).as_deref(), Some("Quay"), "in play");
+    shell.press("escape");
+    shell.update(|root, window, cx| {
+        let first = root.pages.screen.dots[0].clone();
+        window.focus(&first, cx);
+    });
+    shell.press("shift-f10");
+    shell.click(Query::menu("Remove grid"));
+    assert_eq!(names(&mut shell), "Quay", "the name with the keyboard");
+    shell.click("Arrange");
+    let name = shell.expect_bounds("Quay", "its name").center();
+    for count in [1, 2] {
+        shell.click_at_count(name, count);
+    }
+    assert_eq!(
+        renamed_to(&mut shell).as_deref(),
+        Some("Quay"),
+        "a double click"
+    );
+}
+
+/// `Move to grid` is one step over two grids. The page and the keyboard stay with the other tiles.
+#[test]
+fn a_tile_goes_to_another_grid() {
+    for (width, height) in [crate::gui::WINDOW_SIZE, (960., 640.)] {
+        let mut shell = playing_screen("screen-send", (width, height), PLACES);
+        let file = shell.screen_file();
+        let picture = |shell: &mut Shell, step: &str| {
+            shell.capture(&format!("screen-send__{step}__{width}x{height}"));
+        };
+        shell.right_click("grid “Table”");
+        picture(&mut shell, "01-one-grid");
+        shell.click(Query::menu("Duplicate grid"));
+        shell.expect_grid("Table copy", "a copy made in play shows");
+        shell.click("Arrange");
+        shell.press("alt-1 delete ctrl-1");
+        shell.expect_grid("Table", "the first grid");
+        let before = file.read().unwrap();
+        shell.click("Tile actions for “Party”");
+        picture(&mut shell, "02-tile-menu");
+        shell.click(Query::menu("Move to grid “Table copy”"));
+        shell.expect_painted("Moved “Party” to Table copy, column 1, row 1.", "the words");
+        shell.expect_grid("Table", "the page stays");
+        shell.expect_tile_focus("fight", "the next tile has the keyboard");
+        picture(&mut shell, "03-moved");
+        shell.click("Show");
+        shell.expect_grid("Table copy", "Show goes to the tile");
+        shell.expect_tile_focus("party", "with the keyboard");
+        shell.press("ctrl-z");
+        file.expect_bytes(&before, "one Undo for both grids");
+        shell.expect_grid("Table", "Undo shows where the tile is again");
+        shell.expect_tile_focus("party", "with the keyboard");
+        shell.press("ctrl-shift-z");
+        shell.expect_grid("Table copy", "and so does Redo");
+        shell.expect_tile_focus("party", "with the keyboard");
+    }
 }
 
 /// The words in Arrange are the words in play, at the same place, also in a note that is scrolled.
