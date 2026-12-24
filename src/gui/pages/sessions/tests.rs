@@ -2421,13 +2421,36 @@ fn session_delete_and_undo() {
     let ford_bytes = read(&ford.path);
     shell.type_in("Add a scene", "Meet the ferryman");
     shell.press("escape");
-    delete(&mut shell, ford.id, "Delete session");
+    // The last release that Mill's editor sees is of its own press.
+    shell.open_session(Some(mill.id));
+    shell.click("Note text");
+    assert!(note_has_keyboard(&mut shell, false));
+    shell.open_session(Some(ford.id));
+    shell.click("More actions for this session");
+    let item = shell.expect_bounds(Query::menu("Delete session"), "the item");
+    let item = item.center();
+    let place = |shell: &mut Shell| {
+        shell.read_root_window(|root, window, cx| {
+            let note = page_note_handle(root);
+            (note.focused(window, cx), note.caret(cx))
+        })
+    };
+    shell.click_at_count(item, 1);
+    let before = place(&mut shell);
+    shell.click_at_count(item, 2);
+    let after = place(&mut shell);
+    assert_eq!(
+        after, before,
+        "a double click on the item stays out of Mill"
+    );
     shell.expect_contains("Its 1 Timeline event stays.");
     let trash = shell.home().join(".data/Trash/files");
     let gone = trash.join(ford.path.file_name().unwrap());
     assert!(!ford.path.exists() && read(&gone) == ford_bytes);
     assert_eq!(shell.selected_session(), Some(mill.id), "the next row");
     shell.capture("session-delete__02-deleted__1200x800");
+    shell.click_at(item);
+    assert_ne!(place(&mut shell), before, "a new press there is Mill's");
     // A sync changes a session while the menu of its row is open.
     let gate_bytes = read(&gate.path);
     let synced = [gate_bytes.as_slice(), b"More words.\n"].concat();

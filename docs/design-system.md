@@ -3966,7 +3966,8 @@ section or a closed callout hides. A key that would take them away opens it and 
 press acts. A web address pasted over selected words makes them a link. When it cannot, nothing changes, and the
 editor says why. Rich text becomes Markdown where the clipboard offers HTML. Ctrl+Shift+V always pastes plain
 words, in place of the selected ones. Outside the editor's menu, a press on a link, a task box or a **Roll**
-button acts at its release.
+button acts at its release. A double click that began outside the note, such as on a menu item that opened it,
+places no caret in it.
 
 **Menu.** A right click or Shift+F10 opens the one menu of a place: **Edit label**, **Open beside**, **Follow
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;
