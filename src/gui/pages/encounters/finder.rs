@@ -287,7 +287,7 @@ fn offers(
         let (package, entry, name) = (creature.package, creature.entry, creature.name);
         let id = name_id(format!("choose-creature:{at}"));
         let button = kit::Button::quiet(id, "Choose for this campaign")
-            .of_line(name.clone())
+            .of_line(creature.words.clone())
             .density(Density::Read)
             .name(format!("Choose for this campaign: {name}"))
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {

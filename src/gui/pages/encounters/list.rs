@@ -1186,9 +1186,9 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
         buttons.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
-        // A press on a button of the row is not a press on the row.
-        let buttons = kit::h_flex().gap(S).children(buttons);
-        content.push(kit::row_control(buttons).into_any_element());
+        let id = name_id(format!("row-buttons:{path}"));
+        let buttons = kit::h_flex().id(id).gap(S).children(buttons);
+        content.push(keys.row_buttons(at, buttons, cx).into_any_element());
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
         .listed(keys.listed())

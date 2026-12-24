@@ -166,6 +166,14 @@ pub(super) fn opener(window: &Window, cx: &App) -> Option<FocusHandle> {
     popup.opener.clone()
 }
 
+/// `list` has the keyboard, and gets it back from the menu that is open now.
+pub(super) fn opened_from(list: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(list, cx);
+    if any_open(window, cx) {
+        state(window, cx).opener = Some(list.clone());
+    }
+}
+
 /// A row with its own controls can also open their menu from anywhere on the row.
 pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
     menu_asks(row, move |window, cx| open_popup(menu.clone(), window, cx))
