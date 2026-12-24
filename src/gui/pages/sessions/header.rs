@@ -103,12 +103,8 @@ fn action_menu(
         menu = menu.item(
             kit::MenuItem::new("Switch play to this session")
                 .icon(icons::RUN)
-                .blocked(sessions.play_blocked(Some(id)))
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.sessions.switch_play(id) {
-                        planner::enter_screen(root, id, cx);
-                    }
-                })),
+                .blocked(sessions.resume_blocked(id))
+                .on_click(cx.listener(move |root, _, _, cx| planner::switch_play(root, id, cx))),
         );
     }
     menu.item(

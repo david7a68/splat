@@ -57,7 +57,13 @@ pub struct UiState {
     pub party_member: BTreeMap<Uuid, String>,
     #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
+    /// The open World note of each campaign, and the list around it.
+    #[serde(deserialize_with = "entries")]
+    pub world_places: BTreeMap<Uuid, crate::world::page::Left>,
     pub dm_screen: crate::screen::Kept,
+    /// The entries that Lookup showed last in each campaign.
+    #[serde(deserialize_with = "entries")]
+    pub lookup_recent: crate::lookup::KeptRecent,
     #[serde(deserialize_with = "or_default")]
     pub window: Option<WindowPlace>,
 }
@@ -217,6 +223,12 @@ mod tests {
                 row_height: Some(96),
                 shown: [(Uuid::from_u128(7), "notes".to_owned())].into(),
                 ..Default::default()
+            },
+            lookup_recent: {
+                use crate::lookup::Kept::{Entry, Event, Session};
+                let entry = Entry(session, "NPCs/Rook Ambry.md".to_owned());
+                let recent = vec![entry, Session(session), Event("e1".to_owned())];
+                [(campaign, recent)].into()
             },
             window: Some(WindowPlace {
                 x: 40.0,

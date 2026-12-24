@@ -39,7 +39,7 @@ impl TileProse {
     }
 
     pub(crate) fn show(document: Markdown) -> AnyElement {
-        document.in_tile().into_any_element()
+        document.keeps_ctrl().in_tile().into_any_element()
     }
 
     pub(crate) fn new(id: ElementId, words: impl Into<SharedString>) -> Self {

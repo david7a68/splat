@@ -18,6 +18,24 @@ const IN_QUESTION: [&str; 20] = [
     "should", "they", "we", "will", "work", "works", "would", "you",
 ];
 
+/// `type:` takes these too. The line of each entry has its kind as a word.
+const KINDS: [&str; 14] = [
+    "creature",
+    "monster",
+    "spell",
+    "item",
+    "rule",
+    "class",
+    "species",
+    "background",
+    "feat",
+    "encounter",
+    "npc",
+    "location",
+    "organization",
+    "event",
+];
+
 /// These can stand beside a word.
 const SIGNS: [char; 5] = [',', '.', ':', '?', '!'];
 
@@ -26,9 +44,10 @@ const SIGNS: [char; 5] = [',', '.', ':', '?', '!'];
 pub enum Part {
     /// A word, the start of one, or another form of it.
     Word(String),
-    /// Words that stand together: `dc 15`, or what the DM put in quotes.
+    /// What the DM put in quotes, a number with its sign (`+1`), or with its name (`dc 15`).
     Together(String),
-    /// A number of an entry, as `cr 3` is, or these words together.
+    /// A number of an entry, as `cr 3` is, or these words together. Another word and a number stand
+    /// apart: `lantern 3` finds `Session 3: The Lantern`.
     Number(Number, Range, String),
 }
 
@@ -45,6 +64,14 @@ impl Asked {
     pub fn read(typed: &str) -> Self {
         let mut facts = Query::default();
         let mut tokens = quoted_tokens(&typed.to_lowercase());
+        for (token, _) in &mut tokens {
+            let kind = token.strip_prefix("type:").filter(|kind| {
+                KINDS.contains(kind) || KINDS.contains(&kind.strip_suffix('s').unwrap_or(kind))
+            });
+            if let Some(kind) = kind {
+                *token = kind.to_owned();
+            }
+        }
         tokens.retain(|(token, quoted)| *quoted || !facts.take(token));
         let joined = |tokens: &[(String, bool)]| {
             let words: Vec<_> = tokens.iter().map(|(token, _)| token.as_str()).collect();
@@ -108,17 +135,19 @@ fn parts(tokens: &[(String, bool)]) -> Vec<Part> {
     while let Some((token, quoted)) = rest.next() {
         let number = |(next, quoted): &&(String, bool)| {
             let next = next.trim_end_matches(SIGNS);
-            let named = token.chars().all(char::is_alphabetic) && !quoted;
-            Some((named.then(|| Number::range(next))??, next.to_owned()))
+            let (number, word) = Number::named(token).filter(|_| !quoted)?;
+            let range = Number::range(next)?;
+            let words = format!("{word} {next}");
+            Some(match number {
+                Some(number) => Part::Number(number, range, words),
+                None => Part::Together(words),
+            })
         };
         if *quoted {
             parts.push(Part::Together(token.clone()));
-        } else if let Some((range, next)) = rest.peek().and_then(number) {
+        } else if let Some(number) = rest.peek().and_then(number) {
             rest.next();
-            parts.push(match Number::named(token) {
-                Some((number, word)) => Part::Number(number, range, format!("{word} {next}")),
-                None => Part::Together(format!("{token} {next}")),
-            });
+            parts.push(number);
         } else if is_whole(token.trim_end_matches(SIGNS)) {
             let number = token.trim_end_matches(SIGNS);
             parts.push(Part::Together(number.to_owned()));
@@ -196,6 +225,8 @@ mod tests {
             ("cr 1/4", "Challenge[cr 1/4]"),
             ("cr 3-5 undead", "Challenge[cr 3-5] undead"),
             ("DC 15, perception", "[dc 15] perception"),
+            ("hp 22 guard", "[hp 22] guard"),
+            ("lantern 3", "lantern 3"),
             ("level 3: fiend", "Level[level 3] fiend"),
             ("potion 2d4", "potion 2d4"),
             ("2 goblins", "2 goblins"),

@@ -117,8 +117,7 @@ fn the_page_in_each_state_of_play() {
         super::current::take(shell, "wide", "Secrets and clues");
     };
     look(&mut shell);
-    shell.click("Session");
-    shell.click("Resume play");
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
     shell.click("Return to play");
     let section = |shell: &mut Shell| {
@@ -196,7 +195,7 @@ fn a_paused_fight_resumes_from_the_screen() {
         "the refusal shows where the DM asked"
     );
     shell.expect_painted("Splat cannot find", "the missing file is explained");
-    shell.click_through(&["Session", "Resume play"]);
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click("End play");
     fs::write(&path, bytes).unwrap();
@@ -459,45 +458,53 @@ fn keys_move_between_tiles_and_grids() {
     shell.expect_tile_focus("party", "and the keys of the page go on");
 }
 
-/// Lookup beside the grid takes room from it. Focus shows a tile that is out of view.
+/// Beside a panel in the least window the tiles are in one column, in reading order. Arrange keeps
+/// the grid.
 #[test]
-fn a_narrow_room_pans_and_shows_the_focused_tile() {
-    let deep = TWO_GRIDS
-        .replace(r#""col": 5, "row": 0"#, r#""col": 9, "row": 30"#)
-        .replace(r#""cols": 5, "rows": 3"#, r#""cols": 5, "rows": 2"#);
-    let mut shell = playing_screen("screen-narrow", (960., 640.), &deep);
+fn a_narrow_page_has_its_tiles_in_one_column() {
+    let party = r#""rows":8,"tabs":[{"id":"view","kind":"party"}]"#;
+    let file = placement::TALL.replace(party, &party.replace('8', "2"));
+    assert_ne!(file, placement::TALL);
+    let mut shell = playing_screen("screen-narrow", (960., 640.), &file);
     let handle = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
-    shell.press("alt-2");
-    let before = handle.offset();
+    let boxes =
+        |shell: &mut Shell| ["fights", "party", "clues", "names"].map(|tile| tile_box(shell, tile));
+    shell.press("alt-4");
+    let before = (handle.offset(), boxes(&mut shell));
+    assert!(before.1[0].right() < before.1[1].left(), "two columns");
     shell.press("ctrl-k");
     assert!(side_panel(&mut shell));
-    shell.expect_unclipped("tile Fight");
+    for pair in boxes(&mut shell).windows(2) {
+        let same = (pair[0].left(), pair[0].size.width) == (pair[1].left(), pair[1].size.width);
+        assert!(same && pair[0].bottom() <= pair[1].top(), "{pair:?}");
+    }
+    assert_eq!(handle.max_offset().x, px(0.), "nothing is at the side");
+    let (seen, _) = placement::in_view(&mut shell);
+    assert!(seen.iter().any(|(tile, _)| tile == "names"), "{seen:?}");
     shell.expect_unclipped("Arrange");
     shell.capture("screen-narrow__01-lookup__960x640");
     shell.press("escape");
-    assert_eq!(
-        handle.offset(),
-        before,
-        "a closed panel reverses its reveal"
-    );
+    let after = (handle.offset(), boxes(&mut shell));
+    assert_eq!(after, before, "a closed panel gives the page back");
     shell.press("ctrl-k alt-1");
     assert_eq!(handle.offset(), gpui::Point::default());
+    shell.press("alt-2");
+    let place = handle.offset();
     let over = tile_box(&mut shell, "party").center();
-    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0)));
+    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0)));
     shell.scroll(over, delta, Modifiers::default());
-    assert_eq!(
-        handle.offset(),
-        gpui::Point::default(),
-        "the wheel stays in the tile"
-    );
+    assert_eq!(handle.offset(), place, "the wheel stays in the tile");
     let alt = Modifiers {
         alt: true,
         ..Default::default()
     };
     shell.scroll(over, delta, alt);
-    assert!(handle.offset().y < px(0.0), "Alt+wheel moves the grid");
+    assert!(handle.offset().y < place.y, "Alt+wheel moves the grid");
     shell.press("alt-pagedown");
-    assert!(handle.offset().x < px(0.0), "Alt+Page Down pans");
+    assert_eq!(handle.offset().x, px(0.), "and nothing goes to the side");
+    shell.click("Arrange");
+    shell.press("alt-pagedown");
+    assert!(handle.offset().x < px(0.0), "Arrange pans its columns");
 }
 
 /// Tiles at their least size beside a tile with more tabs than its line has room for.
@@ -555,11 +562,10 @@ fn starter_grid_layout() {
         let lookup = tile(shell, "Lookup");
         let fights = tile(shell, "Fights and groups");
         assert!(party.right() < scene.left() && scene.right() < lookup.left());
-        assert!(fights.top() > party.bottom() && log.top() > scene.bottom());
-        assert_eq!(
-            (fights.bottom(), log.bottom()),
-            (lookup.bottom(), lookup.bottom())
-        );
+        assert!(fights.top() > party.bottom() && lookup.top() > log.bottom());
+        let ends = [fights.bottom(), scene.bottom(), lookup.bottom()];
+        assert_eq!(ends, [ends[0]; 3], "each part has the whole height");
+        assert_eq!(scene.top(), party.top(), "the section has the most room");
         for name in [
             "tile Lookup",
             "tab Current section",
@@ -621,7 +627,9 @@ fn starter_grid_layout() {
         let kinds = ["Due", "Party", "Rolls"];
         let kinds = kinds.map(|kind| shell.expect_bounds(Query::menu(kind), "the kind").top());
         assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
-        let (scene, lookup) = (scene.size.width, lookup.size.height);
+        let page = shell.expect_bounds("screen-grid", "the grid").size.height;
+        assert!(scene.size.height > page * 0.8, "{page:?} {scene:?}");
+        let (scene, lookup) = (scene.size.width, scene.size.height);
         (scene, lookup, whole, below, rests)
     });
     assert!(views.minimum.1 < views.narrow.1);
@@ -657,6 +665,7 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("ctrl-z");
     shell.expect_session_words(note, "the tick is the latest step");
     shell.press("ctrl-shift-z");
+    shell.click("Recent actions");
     shell.click_starting("Undo task");
     shell.expect_session_words(note, "and its Undo");
     let other = "## At sea\n\n- [x] Warn the clerk.\n";
@@ -674,10 +683,44 @@ fn the_starter_grid_is_ready_to_write() {
     }
     shell.expect_unclipped("Undo task “Warn the clerk.” in “At the pier”");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
-    shell.press("ctrl-shift-j");
-    shell.type_text(" Late.");
-    shell.expect_session_words(&format!("{note} Late."), "the log takes the words");
+    shell.press("ctrl-j");
+    shell.type_text("Late.");
+    shell.expect_session_words(&format!("{note}\n\nLate."), "the log takes the words");
+    shell.expect_index();
+    shell.press("left ctrl-k");
+    shell.type_text("goblin");
+    assert!(shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("lookup", "the first Escape closes the list");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.type_text(" again");
+    shell.expect_session_words(&format!("{note}\n\nLate again."), "back at the caret");
+    shell.press("ctrl-k ctrl-k enter escape");
+    shell.type_text(" now");
+    shell.expect_session_words(
+        &format!("{note}\n\nLate again now."),
+        "back from the reader",
+    );
+    shell.capture("screen-starter__lookup-return__960x640");
     assert!(!shell.notes_open(), "with no docked panel");
+    // A field on the page usually gives Escape to the Notes panel after it loses focus.
+    // The Lookup tile must first finish the search and return to What happened.
+    shell.update_app(|app| app.sessions.notes_open = true);
+    shell.press("alt-5 enter ctrl-end");
+    shell.type_text(" Dusk.");
+    shell.press("left ctrl-k ctrl-a");
+    shell.type_text("wolf");
+    assert!(shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("lookup", "the search keeps focus beside Notes");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("what-happened", "back beside Notes");
+    shell.type_text(" fell");
+    assert!(session_words(&mut shell).ends_with(" Dusk fell."));
+    assert!(shell.notes_open());
+    shell.click("Close Notes");
     assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
     click_in(&mut shell, "current-scene", "Add tab");
     shell.click(Query::menu("Party"));
@@ -689,17 +732,23 @@ fn the_starter_grid_is_ready_to_write() {
 
 #[test]
 fn a_wrong_file_stops_only_the_page() {
-    let mut shell = playing_screen("screen-unreadable", SIZES[1], BROKEN);
+    // The file breaks while the DM reads at its end.
+    let size = crate::gui::WINDOW_MIN_SIZE;
+    let mut shell = playing_screen("screen-unreadable", size, placement::TALL);
+    shell.press("alt-4");
+    write_screen(&mut shell, BROKEN);
     shell.expect_painted(
         "Splat cannot read line 3 of DM screen.json.",
         "the file and line",
     );
     shell.expect_painted("DM screen.json · line 3: ", "the parser's words");
     shell.expect_unclipped("Open the folder");
-    shell.capture("screen-unreadable__01-fault__1920x1080");
+    shell.capture("screen-unreadable__01-fault__960x640");
     let path = shell.screen_file();
     shell.click("Use the built-in screen for now");
     shell.expect_unclipped("tab Party");
+    let offset = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.offset());
+    assert_eq!(offset, gpui::Point::default(), "it starts at its top");
     shell.click("Arrange");
     assert!(
         !arranging(&mut shell),
@@ -718,16 +767,17 @@ fn a_wrong_file_stops_only_the_page() {
     path.expect_bytes(outside.as_bytes(), "and it stays too");
 }
 
-/// The grid ends where the results begin, so they never cover its sideways scroll bar.
+/// Results leave the grid and its sideways scroll bar in place.
 #[test]
 fn the_results_do_not_cover_the_grid() {
     let long = "Table and the crossing of the long northern river";
-    for (width, height) in [(960., 640.), (1200., 800.)] {
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
         let size = format!("{width}x{height}");
         let name = format!("screen-results-{size}");
         let file = TWO_GRIDS.replace("Table", long);
         let mut shell = playing_screen(&name, (width, height), &file);
         shell.press("ctrl-k");
+        let before = shell.expect_bounds("screen-grid", "the grid before the changes");
         shell.update_app(|app| {
             for (tile, row) in [("party", 4), ("fight", 5)] {
                 let (grid, tile) = ("table".to_owned(), tile.to_owned());
@@ -739,12 +789,79 @@ fn the_results_do_not_cover_the_grid() {
             app.screen.add_grid().unwrap();
             app.screen.remove_grid("notes").unwrap();
         });
-        shell.click("3 older results");
         let grid = shell.expect_bounds("screen-grid", "the grid");
-        let results = shell.expect_bounds("DM screen results", "the results");
+        assert_eq!(grid, before, "completed changes must not shrink the grid");
+        let check = |shell: &mut Shell| {
+            let line = shell.expect_unclipped("Window results");
+            let split = shell.expect_unclipped("Resize Lookup column");
+            let footer = shell.expect_unclipped("Arrange");
+            let view = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
+            assert!(
+                line.right() <= split.center().x - crate::gui::theme::M,
+                "{line:?} over {split:?}"
+            );
+            assert!(
+                line.bottom() <= view.bottom(),
+                "{line:?} over the scroll bar below {view:?}"
+            );
+            assert!(line.bottom() <= footer.top(), "{line:?} over {footer:?}");
+        };
+        check(&mut shell);
+        shell.expect_unclipped("3 older results");
+        shell.capture(&format!("screen-results__00-latest__{size}"));
+        shell.click("3 older results");
+        check(&mut shell);
+        let results = shell.expect_unclipped("Window results");
         shell.capture(&format!("screen-results__01-four__{size}"));
         assert!(side_panel(&mut shell) && results.size.height > px(80.));
-        assert!(grid.bottom() <= results.top(), "{grid:?} {results:?}");
+        assert_eq!(shell.expect_bounds("screen-grid", "the grid"), before);
+        assert!(
+            results.bottom() <= grid.bottom() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            "{grid:?} {results:?}"
+        );
         assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
+        let wait = std::time::Duration::from_secs(9);
+        shell.pointer_batch(vec![pointer::hover(results.center())]);
+        shell.press("alt-1");
+        shell.wait(wait);
+        shell.expect_target("3 older results", "the pointer holds the results open");
+        shell.click("3 older results");
+        shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+        shell.expect_focus("3 older results");
+        shell.wait(wait);
+        shell.expect_target("3 older results", "the keyboard holds the results open");
+        shell.press("alt-1");
+        shell.wait(wait);
+        shell.expect_no_target("Window results", "the result goes away by itself");
+        shell.expect_unclipped("Recent actions");
+        let label = shell.expect_unclipped("word of Recent actions");
+        let text = shell.read_window(|window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "Recent actions")
+        });
+        assert!(label.size.width >= text, "{label:?} truncates {text:?}");
+        assert_eq!(
+            shell.expect_bounds("screen-grid", "after the message"),
+            before
+        );
+        let notes = |app: &crate::Splat| app.screen.screen().unwrap().grid("notes").is_some();
+        assert!(!shell.read_app(notes));
+        shell.press("ctrl-z");
+        assert!(
+            shell.read_app(notes),
+            "the keyboard still undoes the grid removal"
+        );
+        shell.update_app(|app| {
+            app.screen.add_grid().unwrap();
+        });
+        let bar = shell.expect_unclipped("Window results");
+        shell.pointer_batch(vec![pointer::hover(bar.center())]);
+        shell.update_app(|app| {
+            app.screen.add_grid().unwrap();
+        });
+        shell.wait(wait);
+        shell.expect_target(
+            "Window results",
+            "the stationary pointer holds the next result too",
+        );
     }
 }

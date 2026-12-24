@@ -914,12 +914,19 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     bench.press_offer();
     assert_eq!(bench.read("Pier.md"), pier.replace("[[Watch#", "[[Ward#"));
     assert_eq!(bench.read("Road.md"), "Outside words.");
-    let words = &bench.library.acts.newest_first().next().unwrap().words;
-    assert!(
-        words.starts_with("Links in 1 note now say “Ward”."),
-        "{words}"
-    );
-    assert!(words.contains("Road.md"), "{words}");
+    let warning = {
+        let mut acts = bench.library.acts.newest_first();
+        let kept = acts.next().unwrap();
+        assert!(matches!(kept.attention, Some(design::Tone::Warning)));
+        assert!(kept.words.contains("Road.md"), "{}", kept.words);
+        assert!(kept.undo.is_none());
+        let updated = acts.next().unwrap();
+        assert_eq!(updated.words, "Links in 1 note now say “Ward”.");
+        assert_eq!(updated.undo.as_deref(), Some("Undo link update to Ward"));
+        kept.id
+    };
+    bench.library.acts.dismiss(warning);
+    assert_eq!(bench.undos(), ["Undo link update to Ward"]);
     bench.write("Road.md", &road);
     bench.frame();
     assert_eq!(bench.undo("Undo link update to Ward"), None);
@@ -956,6 +963,16 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         assert!(!loaded.can_rename_links(at, "Watch", "Ward"), "{path}");
         fs::remove_file(bench.file(path)).unwrap();
     }
+    // YAML writes an apostrophe two times in such a property.
+    bench.write(
+        "Road.md",
+        road.replacen("---\n", "---\nby: '[[Smith''s Oath]]'\n", 1),
+    );
+    bench.write("Ash.md", rule("Smith's Oath"));
+    bench.watch();
+    let loaded = bench.library.loaded.as_ref().unwrap();
+    assert_eq!(loaded.linking("Smith's Oath").len(), 1);
+    assert_eq!(loaded.users_of(bench.at("Ash.md")).links, ["Road"]);
 }
 
 #[test]
@@ -1154,7 +1171,8 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         );
         bench.library.package.copy_not_used = false;
         bench.library.register_copied_package(&mut bench.campaigns);
-        let copied = bench.campaigns.modules().last().unwrap().id;
+        let module = bench.campaigns.modules().last().unwrap();
+        let (copied, undo) = (module.id, format!("Undo add {}", module.name));
         assert!(chosen(&bench, copied));
         let open = bench.campaigns.active_campaign();
         let all = Catalogue::load(bench.campaigns.modules(), open.as_ref()).unwrap();
@@ -1162,7 +1180,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let ash = read(&copy.join("Ash.md"));
         fs::write(copy.join("Ash.md"), "Outside.").unwrap();
         let now = bench.files();
-        assert!(bench.undo("Undo package registration").is_some());
+        assert!(bench.undo(&undo).is_some());
         assert_eq!(bench.files(), now);
         fs::write(copy.join("Ash.md"), &ash).unwrap();
         bench.frame();
@@ -1183,7 +1201,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert_eq!(read(&fight), before);
         }
         fs::write(&file, read(&file) + prose).unwrap();
-        assert_eq!(bench.undo("Undo package registration"), None);
+        assert_eq!(bench.undo(&undo), None);
         assert!(!chosen(&bench, copied) && read(&file).ends_with(prose));
         fs::write(&file, &whole).unwrap();
         assert_eq!(bench.files(), files);
@@ -1199,10 +1217,27 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     for (name, uses) in [("Test", true), ("Test pieces", false)] {
         fs::write(&file, named(name)).unwrap();
         let module = bench.module.clone();
-        bench.library.unregister(&module, &mut bench.campaigns);
+        bench
+            .library
+            .unregister(&module, Default::default(), &mut bench.campaigns);
         let words = &bench.library.acts.newest_first().next().unwrap().words;
         assert_eq!(words.contains("Marches chose it"), uses, "{words}");
-        assert_eq!(bench.undo("Undo unregister Test"), None);
+        assert_eq!(bench.undo("Undo remove Test"), None);
+    }
+}
+
+#[test]
+fn the_caret_finds_the_row_of_what_is_missing() {
+    let mut library = Library::default();
+    let text = "---\r\n---\r\n| AC |  |\r\n| hit points | |\r\n\r\n## Actions\r\n";
+    library.draft.replace(text);
+    for (gap, before) in [
+        ("Armor Class", "| AC | "),
+        ("Hit Points", "| hit points | "),
+        ("actions", "## Actions\r\n"),
+    ] {
+        let at = library.caret(Focus::Gap(gap)).unwrap();
+        assert!(text[..at].ends_with(before), "{gap}: {:?}", &text[..at]);
     }
 }
 
@@ -1608,6 +1643,11 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         own > 0 && ranked == 0,
         "facts alone give no rank: {own} {ranked}"
     );
+    // A kind alone reads the list of the kind, and not all the notes.
+    let read = crate::matching::POSTINGS_READ.get();
+    let (spells, ..) = found("type:spells", &Filter::default(), Section::All);
+    let read = crate::matching::POSTINGS_READ.get() - read;
+    assert!(spells > 100 && read <= spells, "{spells} {read}");
     // The index follows a save.
     bench.library.choose_section(Section::All);
     find(&mut bench, "");

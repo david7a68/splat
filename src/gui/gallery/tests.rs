@@ -34,13 +34,15 @@ fn gallery_layouts() {
             shell.expect_words(&format!("Last action · {act}"));
         }
         shell.press("ctrl-n");
-        shell.click("id:g-keep-editing");
+        shell.click("id:g-go-back");
         shell.expect_unclipped("id:g-picker-rematch");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");
         let editor = shell.expect_unclipped("Session notes");
         let rows = shell.whole_rows("g-session-");
         shell.type_in("Find a session", "96");
+        shell.repeat_key("enter");
+        shell.expect_words("Session 1");
         shell.press("enter");
         shell.click("Session notes");
         shell.press("ctrl-a");

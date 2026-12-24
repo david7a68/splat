@@ -21,19 +21,12 @@ struct Route {
 fn end(rect: Rect, side: Option<Side>, other: Rect) -> (P, P) {
     let d = other.center() - rect.center();
     let side = side.unwrap_or_else(|| {
-        if d.x.abs() - (rect.size.width + other.size.width) / 2.
-            >= d.y.abs() - (rect.size.height + other.size.height) / 2.
-        {
-            if d.x < px(0.) {
-                Side::Left
-            } else {
-                Side::Right
-            }
-        } else if d.y < px(0.) {
-            Side::Top
-        } else {
-            Side::Bottom
-        }
+        Side::facing(
+            d.x.into(),
+            d.y.into(),
+            (rect.size.width + other.size.width).into(),
+            (rect.size.height + other.size.height).into(),
+        )
     });
     let c = rect.center();
     match side {
@@ -312,18 +305,16 @@ fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window:
     }
 }
 
-fn card_hit(layout: &geometry::Layout, card: &Card, at: P) -> bool {
-    let r = layout.rect(card);
-    r.contains(&at)
-        && (!matches!(card.content, Content::Group { .. })
-            || at.y < r.top() + Type::Strong.line_px() + XS * 2.
-            || !r.inset(S).contains(&at))
-}
-
 pub(super) fn card_at<'a>(layout: &geometry::Layout, cards: &'a [Card], at: P) -> Option<&'a Card> {
     cards
         .iter()
-        .filter(|card| card_hit(layout, card, at))
+        .filter(|card| {
+            card_hit(
+                layout.rect(card),
+                matches!(card.content, Content::Group { .. }),
+                at,
+            )
+        })
         .max_by_key(|card| !matches!(card.content, Content::Group { .. }))
 }
 
@@ -854,7 +845,8 @@ pub(super) fn bar(
         + theme::HAIRLINE_WIDTH * 2.;
     let size = size(width, kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.);
     let last = (room.bottom_right() - size.into()).max(&room.origin);
-    let centre = at.center() - point(size.width, size.height) * 0.5;
+    // The reveal button extends to the left. The other actions stay under the pointer.
+    let centre = at.center() - point(size.width + reserve, size.height) * 0.5;
     let gap = theme::HAIRLINE_WIDTH;
     let places = |gap| {
         [
@@ -873,8 +865,17 @@ pub(super) fn bar(
                 })
             })
     };
+    let covers_title = |r: &Rect| {
+        cards.iter().any(|card| {
+            let mut title = layout.rect(card);
+            title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
+            r.intersects(&title)
+        })
+    };
     // Leave room for an edge dot only if the bar still clears the next card.
     let spaced = options(theme::MIN_TARGET);
+    // Two neighbouring cards can have exactly one bar height between them.
+    let flush = options(px(0.));
     let options = options(gap);
     let best = spaced
         .iter()
@@ -886,7 +887,10 @@ pub(super) fn bar(
                 })
         })
         .chain(&options)
-        .find(|r| !r.intersects(&at) && clear(r))
+        .chain(&flush)
+        .find(|r| !r.intersects(&at) && clear(r) && !covers_title(r))
+        .or_else(|| options.iter().find(|r| !covers_title(r) && clear(r)))
+        .or_else(|| options.iter().find(|r| !r.intersects(&at) && clear(r)))
         .or_else(|| options.iter().find(|r| clear(r)))
         .copied()
         .or_else(|| {
