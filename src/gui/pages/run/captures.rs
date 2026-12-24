@@ -266,6 +266,9 @@ fn a_save_hits_each_target_by_its_own_result() {
         "Brannoch Vale, Iselle Marrowind, Oren Thistlewick",
     );
     shell.press("ctrl-up f");
+    // A key that is held answers for one player.
+    shell.repeat_key("f");
+    shell.repeat_key("h");
     shell.expect_contains("Brannoch Vale: F failed, H saved.");
     shell.press("h");
     shell.expect_contains("Iselle Marrowind: F failed, H saved.");

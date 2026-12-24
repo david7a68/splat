@@ -24,7 +24,7 @@ pub struct Armed {
     /// The damage that it rolled, by kind.
     kinds: Vec<(i64, Option<String>)>,
     pub(super) occurrence: Option<SpellOccurrence>,
-    /// The use that it spends. The save of a spell on a hit or a miss has that of the attack.
+    /// The use that it spends. All the rolls of a spell in one turn have the same one.
     use_id: u64,
     concentrates: bool,
     pub(super) stage: Stage,
@@ -36,7 +36,6 @@ pub(super) struct Used {
     id: u64,
     actor: String,
     occurrence: Option<SpellOccurrence>,
-    attack: bool,
 }
 
 impl Armed {
@@ -572,16 +571,20 @@ impl Run {
             return;
         };
         let (id, use_id) = (armed.id, armed.use_id);
-        let spent = self.uses().any(|used| used.id == use_id);
-        let spends = (!spent).then(|| self.use_of(armed)).flatten();
+        let spell = rolls::link_label(&armed.link);
+        // A spell that the caster still holds is the same cast: its roll on a later turn is free.
+        let holds = armed.concentrates && self.rows()[armed.actor].conc_spell() == Some(spell);
+        let stands = self.steps.iter().filter(|step| step.applied());
+        let mut used = stands.filter_map(|step| step.used.as_ref());
+        let spends = (!holds && used.all(|used| used.id != use_id))
+            .then(|| self.use_of(armed))
+            .flatten();
         let used = spends.is_some().then(|| Used {
             id: use_id,
             actor: self.rows()[armed.actor].key.clone(),
             occurrence: armed.occurrence,
-            attack: is_attack(&armed.link),
         });
         let starts = self.uncast().is_some();
-        let spell = rolls::link_label(&armed.link);
         let spell = starts.then(|| self.concentration_command(armed.actor, spell));
         let commands: Vec<_> = spends.into_iter().chain(spell.flatten()).collect();
         if (commands.is_empty() || self.try_command(super::view::on_each(commands)))
@@ -592,27 +595,15 @@ impl Run {
         }
     }
 
-    /// The uses that are spent now, the last one first.
-    fn uses(&self) -> impl Iterator<Item = &Used> {
+    /// The use that this spell spent in this turn: for its rays, or its attack and its save.
+    fn use_in_turn(&self, actor: usize, occurrence: Option<SpellOccurrence>) -> Option<u64> {
+        let key = &self.rows().get(actor).filter(|_| occurrence.is_some())?.key;
         let stands = self.steps.iter().rev().filter(|step| step.applied());
-        stands.filter_map(|step| step.used.as_ref())
-    }
-
-    /// The use of the attack of the same spell, if `link` is its save on a hit or a miss.
-    fn use_of_attack(
-        &self,
-        actor: usize,
-        link: &RollLink,
-        occurrence: Option<SpellOccurrence>,
-    ) -> Option<u64> {
-        let key = &self.rows().get(actor).filter(|_| !is_attack(link))?.key;
-        let same = |used: &&Used| {
-            used.attack
-                && used.actor == *key
-                && occurrence.is_some()
-                && used.occurrence == occurrence
-        };
-        self.uses().find(same).map(|used| used.id)
+        let mut turn = stands.take_while(|step| !step.starts_turn);
+        turn.find_map(|step| {
+            let used = step.used.as_ref()?;
+            (used.actor == *key && used.occurrence == occurrence).then_some(used.id)
+        })
     }
 
     /// Spends the recharge or the daily use that the stat block gives this action. None: it has no
@@ -684,7 +675,7 @@ impl Run {
             chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
         });
         let id = self.next_id();
-        let use_id = self.use_of_attack(actor, &link, occurrence);
+        let use_id = self.use_in_turn(actor, occurrence);
         self.dock = Dock {
             armed: Some(Armed {
                 id,
@@ -3157,44 +3148,59 @@ mod tests {
         );
 
         // One step spends the use and starts the spell. The use can be of the action around it.
-        for (file, spell, ready, spent, starts) in [
+        let cases = [
+            ("druid", "Entangle", ["2 of 2", "1 of 2", "1 of 2"], true),
             (
-                "druid",
-                "Entangle",
-                "Entangle 2 of 2",
-                "Entangle 1 of 2",
+                "cultist_fanatic",
+                "Spiritual Weapon",
+                ["2 of 2", "1 of 2", "1 of 2"],
                 true,
             ),
-            (
-                "pit_fiend",
-                "Fireball",
-                "Hellfire Spellcasting ready",
-                "Hellfire Spellcasting spent",
-                false,
-            ),
-        ] {
+            ("mage", "Fireball", ["2 of 2", "1 of 2", "0 of 2"], false),
+            ("pit_fiend", "Fireball", ["ready", "spent", "spent"], false),
+        ];
+        for (file, spell, [before, spent, later], starts) in cases {
             let mut run = started();
             run.content.clone_from(&index);
+            run.fixture_state().random = Random::seeded(1);
             let path = format!("definitions/creatures/{file}.md");
             let source = splat::content::definitions::source_file(&path).unwrap();
             let entry = Arc::new(Entry::parse(&path, source).unwrap());
             let p = run.fixture_row(ACTOR);
             p.conditions = super::super::effect::from_stat_block(&entry.body);
             p.definition = entry;
-            let now = |run: &Run, words: &str| {
-                let mut has = run.row(ACTOR).conditions.iter().map(Condition::words);
-                (
-                    has.any(|has| has == words),
-                    run.row(ACTOR).conc_spell().is_some(),
-                )
+            let counter = match file {
+                "pit_fiend" => "Hellfire Spellcasting",
+                _ => spell,
             };
-            let chips = run.chips(ACTOR);
-            let at = chips.iter().position(|chip| chip.label.starts_with(spell));
-            run.arm_by_number(at.unwrap() + 1);
-            run.row_choice(1, RowChoice::Save(true));
-            assert_eq!(now(&run, spent), (true, starts), "{spell}");
+            let is = |run: &Run, left: &str, holds: bool, case: &str| {
+                let p = run.row(ACTOR);
+                let words = format!("{counter} {left}");
+                let has = p.conditions.iter().any(|it| it.words() == words);
+                let held = p.conc_spell().is_some();
+                assert_eq!((has, held), (true, holds), "{case} of {words}");
+            };
+            let roll = |run: &mut Run| {
+                let mut chips = run.chips(ACTOR).into_iter();
+                let chip = chips.find(|chip| chip.label.starts_with(spell)).unwrap();
+                let attack = is_attack(&chip.link);
+                run.arm(ACTOR, chip.link, chip.spell_occurrence, Mode::Normal, false);
+                if attack {
+                    run.target(1, None);
+                } else {
+                    run.row_choice(1, RowChoice::Save(true));
+                }
+            };
+            roll(&mut run);
+            is(&run, spent, starts, "the first roll");
             run.undo();
-            assert_eq!(now(&run, ready), (true, false), "one Undo of {spell}");
+            is(&run, before, false, "one Undo");
+            roll(&mut run);
+            roll(&mut run);
+            is(&run, spent, starts, "another roll in the same turn");
+            run.play(Command::Next);
+            roll(&mut run);
+            is(&run, later, starts, "a roll on a later turn");
         }
 
         // A player's spell attack at the table: only a hit, a miss or applied damage casts it.
