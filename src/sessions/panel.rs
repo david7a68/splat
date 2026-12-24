@@ -165,7 +165,7 @@ impl Sessions {
     /// The session whose notes the panel shows. There is none while play waits for the DM, or while
     /// what is played has no note.
     pub(super) fn notes_session(&self) -> Option<Uuid> {
-        self.opens_with().filter(|id| match self.destination() {
+        self.takes_notes().filter(|id| match self.destination() {
             Some(play) => play == Some(*id),
             None => self.place().is_none(),
         })

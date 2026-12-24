@@ -1109,6 +1109,9 @@ opens another object (`Acts::open`). Use `warn` for an uncertain result and `ask
 decision. They stay with their object until the DM acts on them or dismisses them.
 A result can offer other actions, such as `Update N links`. The one that takes something away is
 `offer_removal`: it stands last and in red.
+A result that leads to the next steps of the evening stays at the foot of its page too (`Acts::ask_next`), in a
+place of its own, so it covers no control. A step leaves it when the DM took it. The result goes with its last
+step, with its close button or with `Acts::settle`. Its Undo then stands under **Recent actions**.
 When an action changes only some files, keep the warning about the others beside the object.
 Show the completed part and its Undo in the window as usual.
 
@@ -3684,7 +3687,8 @@ shows the session's name, **Notes**, a paused fight and **End play**.
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
 session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
 session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
-from the same section. The result has the next steps, and none of them runs by itself:
+from the same section. When a fight waits in its setup, the result says that it is still open. The result has
+the next steps, and none of them runs by itself:
 
 - **Add 2 events and 1 new note** puts what the evening made in the note, in one act with an Undo. The session's
   Timeline events go under **What happened**, each with its result. Links to the World notes made since play
@@ -3695,10 +3699,11 @@ from the same section. The result has the next steps, and none of them runs by i
   opens or Splat closes.
 - **Write what happened** puts the keyboard on a new line at the end of **What happened**.
 - **Prepare the next session** opens the New session form. Only the newest session has it, and it goes when there
-  is a newer one. It also stands on the result of the act above, because that result is the newest one then.
+  is a newer one.
 
-Every session shows that result until the DM closes it or plays again. When the open note waits for a choice,
-that note stays.
+Every session shows that result until the DM took its steps, closes it or plays again. The result of
+**Add 2 events and 1 new note** takes its place, with the steps that are left. When the open note waits for a
+choice, that note stays.
 
 **Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
@@ -3707,7 +3712,9 @@ that note stays.
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
-show the session whose form was left open, else the session of today or the newest. **Resume session** and
+show the session whose form was left open, else the session of today or the newest. After **End play** of
+today's session, the newest one comes first when it was not played yet. The notes stay with the evening: Ctrl+J
+writes in the open session after its play ended, else in the session of today, as new events do. **Resume session** and
 **End play** stand in the header, in the play bar and in the Notes panel, which
 shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
 When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
@@ -4467,6 +4474,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the
   heading is missing or repeated, the DM arranges, or play has not started. Before play the footer says
   `The What happened tile takes words only in play, so Notes opened.`
+- An open Notes panel closes when the DM comes to a grid whose What happened tile takes words, so each tile keeps
+  its place after a fight. The caret goes on in the tile, and Ctrl+J gives the keyboard back to the tile that had it.
+  The panel opens again beside a page or a grid without such a tile, unless the DM closed it or play ended.
 
 ### Lookup tile
 

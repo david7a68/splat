@@ -242,6 +242,22 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.click_through(&["End play", "DM screen"]);
     panel(&mut shell, true, "before play");
     shell.click("Play session");
+    // The next grid has no log, so the panel opens there. It gives way to the log of the first one.
+    let two = sections_file(&[("log", 0, 0, 6, 6, tonight("What happened"))]);
+    write_screen(&mut shell, &two);
+    shell.press("ctrl-pagedown ctrl-j");
+    shell.expect_grid("Party", "the grid without a log");
+    shell.type_text("Hail.");
+    assert!(shell.notes_open(), "no tile takes the words");
+    shell.press("ctrl-pageup");
+    assert!(!shell.notes_open(), "the log takes them");
+    shell.type_text("Sun.");
+    let now = session_words(&mut shell);
+    assert!(now.contains("Hail.\n\nSun."), "{now}");
+    shell.press("ctrl-pagedown");
+    assert!(shell.notes_open(), "the panel comes back");
+    shell.press("ctrl-j ctrl-pageup");
+    write_screen(&mut shell, &search);
     load_session(&mut shell, "## Open threads\n\nWho?\n");
     panel(&mut shell, false, "no heading");
     shell.click("Arrange");

@@ -119,6 +119,10 @@ pub struct State {
     pub(crate) offered: tiles::Offered,
     /// The section of play in this frame. It is the name of its tile.
     section: Option<String>,
+    /// The grid that the window showed in the last frame.
+    came_up: Option<String>,
+    /// The Notes panel waits while the log of the grid takes the words.
+    notes_wait: bool,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -359,6 +363,44 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
     root.app.trackers.tiles_hidden(&|_, _| true);
     let in_tile = |asked: &AskedIn| matches!(asked, AskedIn::Tile { .. });
     root.app.rests.end_asks(in_tile);
+}
+
+/// A grid comes up, after a fight, another page or another grid. In play the log of the grid takes
+/// the words, so the Notes panel gives way to it, as it does to Lookup. It comes back with a page or
+/// a grid that has no such log.
+pub(crate) fn notes_give_way(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let here = root.app.page == crate::Page::Screen;
+    let grid = here.then(|| shown(root)).flatten();
+    let grid = grid.map(|shown| shown.grid.id.clone());
+    if root.pages.screen.came_up == grid {
+        return;
+    }
+    root.pages.screen.came_up = grid;
+    let writes = root.app.sessions.notes_open;
+    if !writes && !root.app.notes_gave_way && !root.pages.screen.notes_wait {
+        return;
+    }
+    if here && tiles::section::log_takes_words(root, cx) {
+        root.app.sessions.notes_open = false;
+        root.app.notes_gave_way = false;
+        root.pages.screen.notes_wait = true;
+        if writes {
+            let tile = last_tile(root).unwrap_or_else(|| root.focus.clone());
+            window.focus(&tile, cx);
+            notes_key(root, window, cx);
+        }
+    } else if std::mem::take(&mut root.pages.screen.notes_wait)
+        && root.app.sessions.explicit_play().is_some()
+    {
+        match root.app.lookup.place() {
+            crate::lookup::Place::Panel => root.app.notes_gave_way = true,
+            _ => root.app.sessions.notes_open = true,
+        }
+    }
 }
 
 fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {

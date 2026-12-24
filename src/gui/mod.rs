@@ -414,6 +414,7 @@ impl SplatRoot {
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self);
         }
+        pages::screen::notes_give_way(self, window, cx);
         pages::end_heading_asks(self);
         if self.close_after_wait(applied, window, cx) {
             window.remove_window();

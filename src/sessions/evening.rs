@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 const PEOPLE: &str = "People and places";
+const WRITE: &str = "Write what happened";
 const NEXT: &str = "Prepare the next session";
 
 /// The World notes that the campaign had when the play of `session` began.
@@ -168,11 +169,11 @@ impl Sessions {
         Some(left)
     }
 
-    /// The next steps on the result of End play.
+    /// The next steps on the result of End play. It stays on the page until the DM took them.
     pub fn offer_evening(&mut self, session: Uuid, book: &Book, index: Option<&ContentIndex>) {
-        let Some(at) = self.place_of(session) else {
+        if self.place_of(session).is_none() {
             return;
-        };
+        }
         let made = index.map(|index| self.made_in(session, index));
         let mut evening = Evening {
             session,
@@ -188,14 +189,27 @@ impl Sessions {
             let add = move |sessions: &mut Self| {
                 sessions.asks.push(Ask::Evening(evening.clone()));
             };
-            self.acts.offer_on(play::PLAY, label, add);
+            self.acts.offer(label, add);
         }
-        let write = move |sessions: &mut Self| sessions.write_what_happened(session);
-        self.acts.offer_on(play::PLAY, "Write what happened", write);
-        if at == 0 {
+        self.offer_next(session, true);
+    }
+
+    /// The end of play names a fight that goes on without it.
+    pub fn say_open_fight(&mut self, fight: &str) {
+        let words = format!("The fight “{fight}” is still open.");
+        self.acts.add_words(play::PLAY, &words);
+    }
+
+    /// The newest result leads on from here, so it stays.
+    fn offer_next(&mut self, session: Uuid, write: bool) {
+        if write {
             self.acts
-                .offer_on(play::PLAY, NEXT, Self::gv_start_new_session);
+                .offer(WRITE, move |sessions| sessions.write_what_happened(session));
         }
+        if self.place_of(session) == Some(0) {
+            self.acts.offer(NEXT, Self::gv_start_new_session);
+        }
+        self.acts.ask_next();
     }
 
     /// Only the newest session leads to the next one: a newer session, made or found, ends the step.
@@ -206,16 +220,17 @@ impl Sessions {
         }
     }
 
-    /// The DM pressed the offer. It goes when the note has it all, and the new result has the step
-    /// that comes after it.
+    /// The DM pressed the offer. It goes when the note has it all, and the new result has the steps
+    /// that come after it.
     pub fn take_evening(&mut self, evening: &Evening, book: &Book, index: Option<&ContentIndex>) {
         match self.add_evening(evening, book, index) {
             Ok(()) => {
                 let label = button(evening).unwrap_or_default();
                 self.acts.withdraw(play::PLAY, &label);
-                if self.place_of(evening.session) == Some(0) {
-                    self.acts.offer(NEXT, Self::gv_start_new_session);
-                }
+                let ended = self.acts.of(play::PLAY);
+                let write = ended.is_some_and(|act| act.offers.iter().any(|(to, _)| to == WRITE));
+                self.acts.settle(play::PLAY);
+                self.offer_next(evening.session, write);
             }
             Err(why) => self.acts.refuse(why),
         }
@@ -275,6 +290,7 @@ impl Sessions {
         if let Err(why) = found.and_then(|_| self.gv_go_to_note(session)) {
             return self.acts.refuse(why);
         }
+        self.acts.withdraw_all(WRITE);
         let opened = self.draft.is_some();
         self.focus_notes = opened.then_some(note::NoteLine::Play);
         self.asks.push(Ask::SessionsPage);
