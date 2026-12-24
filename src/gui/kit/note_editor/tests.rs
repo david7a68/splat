@@ -1832,6 +1832,10 @@ fn no_act_takes_the_words_of_a_closed_callout_unseen() {
         bench.press("ctrl-z");
         bench.expect_words(&words);
     }
+    // A callout with only a title hides nothing.
+    bench.load("> [!secret]- Empty\n\nLast.");
+    bench.press("ctrl-a delete");
+    bench.expect_words("");
 }
 
 /// A view of one section, and a block that Splat writes, leave the words around them.

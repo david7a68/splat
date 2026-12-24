@@ -302,16 +302,22 @@ impl SourceProbe {
             return false;
         };
         let opened = page.update(cx, |page, _| {
-            let finding = page.key.as_ref().is_some_and(|key| key.all_open);
+            let (finding, words) = match &page.key {
+                Some(key) => (key.all_open, key.words.clone()),
+                None => return false,
+            };
             let blocks = page.blocks.iter().zip(page.source.iter());
             let closed = blocks.filter_map(|(block, source)| {
-                let Block::Paragraph(words) = block else {
+                let Block::Paragraph(line) = block else {
                     return None;
                 };
-                let (key, end) = words.fold.as_ref()?.closed_callout()?;
+                let (key, end) = line.fold.as_ref()?.closed_callout()?;
                 let title = &source.as_ref()?.range;
                 let written = hole.as_ref().is_some_and(|hole| in_hole(hole, title.start));
                 let hides = title.end < range.end && range.start < end;
+                // A callout can have a title and no more words.
+                let word = |c: char| c != '>' && !c.is_whitespace();
+                let hides = hides && words.get(title.end..end)?.contains(word);
                 (hides && !written).then_some((key, (true, finding)))
             });
             let closed: Vec<_> = closed.collect();

@@ -581,6 +581,10 @@ impl Ed<'_, '_> {
             self.sync(None);
             return self.type_over(text.get(typed).unwrap_or_default());
         }
+        // Each way to write in the text area ends here: keys, an input method and a page.
+        if replaced.is_some() && self.shows_hidden() {
+            return self.sync(None);
+        }
         let shown = (self.model.revision(), before);
         match self.model.type_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
@@ -612,9 +616,6 @@ impl Ed<'_, '_> {
     /// Words typed over drawn blocks go in place of all that is selected.
     pub(super) fn type_over(&mut self, words: &str) {
         self.settle();
-        if self.shows_hidden() {
-            return;
-        }
         self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
         self.take(true);
     }
