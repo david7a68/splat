@@ -13,7 +13,6 @@ pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
-pub const REST_BLOCKED_BY_RUN: &str = "Close the open fight before a rest.";
 
 /// Leave for a run opens it by its file lock, which only a window may take.
 pub struct InWindow(());

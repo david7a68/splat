@@ -1023,6 +1023,12 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
     shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Day 1”. Press again to redo.");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    assert_eq!(turn(&mut shell).unwrap(), current);
+    shell.press("ctrl-shift-z");
     shell.expect_contains("next turn");
     assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-shift-z");

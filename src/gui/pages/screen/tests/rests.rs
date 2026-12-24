@@ -249,6 +249,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.expect_words(old);
     shell.capture("screen-rest-one__03-lookup__1920x1080");
     shell.click("Undo add Long rest");
+    assert_eq!(rests(&mut shell), 0);
     hp(&mut shell, "58");
     shell.expect_contains("HP from the sheet");
     assert!(!shell.shows_text(old));
@@ -318,14 +319,41 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     assert!(new.len() == 1 && new != gone, "{new:?}");
     shell.click(undo);
     assert_eq!((rests(&mut shell), lines(&mut shell)), (0, [0, 0]));
-    playing(&mut shell);
+    let redo_in_fight = |shell: &mut Shell| {
+        playing(shell);
+        shell.show_page(Page::Timeline);
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Close the open fight before a rest.");
+        assert_eq!(rests(shell), 0, "Redo also checks the open fight");
+    };
+    redo_in_fight(&mut shell);
+    shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
     let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
     assert_eq!(
         blocked.as_deref(),
-        Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        Some("Close the open fight before a rest.")
     );
+
+    let mut shell = resting("screen-rest-short");
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.click("id:screen-table-4:wide-view-party-short");
+    assert_eq!(count(&mut shell, Event::ShortRest), 1);
+    shell.click("Undo add Short rest");
+    assert_eq!(rests(&mut shell), 0);
+    redo_in_fight(&mut shell);
+
+    // Restoring an old rest is not taking a new one.
+    let id = shell.update_app(|app| {
+        app.timeline
+            .add_long_rest(app.sessions.gv_played().unwrap())
+    });
+    shell.click(&format!("id:timeline-row-{id}"));
+    shell.press("delete");
+    assert_eq!(rests(&mut shell), 0);
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&id).is_some()));
 }
 
 /// `Choose Hit Dice…` goes to an editor that has not started. The dice open after its first read,
