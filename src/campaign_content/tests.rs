@@ -156,6 +156,60 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
     assert_eq!(read(), mine.replace("- [ ] My ", "- [x] My "));
 }
 
+/// A long list costs a fixed number of closures, and no name of a user for each pair of entries.
+#[test]
+fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
+    use splat::content::formats::patch_model;
+    use splat::content::work::{EntryWork, entry_work_done};
+    const ROWS: usize = 3000;
+    let (_temp, active, _, builtin) = one_package();
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        fs::write(folder.path().join(format!("{name}.md")), text).unwrap();
+    };
+    let note = |name: &str| crate::library::note_text(name, "rule", None);
+    write(
+        "Package",
+        &crate::library::note_text("Many", "package", Some("many")),
+    );
+    // The first id, so that a clear of one entry after the other takes the shared entry first.
+    let shared = Uuid::from_u128(1);
+    let text = note("Shared");
+    let own = splat_content_ui::content_workspace::note_id(&text).unwrap();
+    write(
+        "Shared",
+        &text.replace(&own.to_string(), &shared.to_string()),
+    );
+    let needs = serde_yaml_ng::to_value([EntryRef::id(shared)]).unwrap();
+    let needs = [("splat_requires", Some(needs))];
+    for row in 0..ROWS {
+        let name = format!("Row {row}");
+        write(&name, &patch_model(&note(&name), &needs).unwrap());
+    }
+    let many = crate::library::local_module(folder.path()).unwrap();
+    let mut content = loaded_page(&active, std::slice::from_ref(&many));
+    content.toggle_package(builtin, false);
+    content.toggle_package(many.id, true);
+    content.module = Some(many.id);
+    let mut clear = |search: &str| {
+        content.search = search.into();
+        let before = entry_work_done();
+        content.choose_found(many.id, false);
+        let done = |work| entry_work_done()[work as usize] - before[work as usize];
+        let work = (done(EntryWork::Closure), done(EntryWork::User));
+        let chosen = content.package_rows().into_iter();
+        let ticked = chosen.filter(|row| row.id == many.id).map(|row| row.ticked);
+        let refusal = content.acts.refusal().map(str::to_owned);
+        (work, ticked.sum::<usize>(), refusal)
+    };
+    let stays = "1 entry stays, because other entries need it.";
+    let ((_, names), ticked, refusal) = clear("Shared");
+    let refusal = refusal.as_deref();
+    assert_eq!((names, ticked, refusal), (ROWS, ROWS + 1, Some(stays)));
+    // One closure before the write, and one of the choice as written.
+    assert_eq!(clear(""), ((2, 0), 0, None));
+}
+
 /// The label that the DM adds outside is in the file after the next act, whatever came before.
 #[test]
 fn other_words_in_a_task_end_the_history_of_its_package() {
@@ -240,6 +294,14 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     content.toggle_package(package, false);
     assert_eq!(content.acts.refusal(), Some(why.as_str()));
     assert_eq!(read(), before);
+
+    // The footer names the line of Campaign.md in plain words.
+    fs::remove_file(&broken).unwrap();
+    let mut content = loaded_page(&active, &[]);
+    fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
+    content.toggle_package(package, false);
+    let why = "Campaign.md: Line 2 opens a list with [ that never closes. Add ] at its end.";
+    assert_eq!(content.acts.refusal(), Some(why));
 }
 
 #[test]

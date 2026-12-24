@@ -3,7 +3,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{
         CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
-        PackageSelection, Selection, builtin_manifest, choice_changed, repair_problem,
+        PackageSelection, Selection, builtin_manifest, choice_changed, folder_faults,
     },
     design::{self, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -307,6 +307,15 @@ pub struct Missing {
     pub parent: Option<PathBuf>,
 }
 
+fn stay_words(stays: usize) -> String {
+    let need = match stays {
+        1 => "need it",
+        _ => "need them",
+    };
+    let stay = count(stays, "entry stays", "entries stay");
+    format!("{stay}, because other entries {need}.")
+}
+
 pub fn load_snapshot(
     campaign: &Campaign,
     modules: &[Module],
@@ -345,16 +354,7 @@ impl Snapshot {
         });
         let affected = affected.map(|item| (item.entry.id, item.entry.name.clone()));
         let folder = catalogue.campaign_files.iter();
-        let unreadable = folder.flat_map(|folder| &folder.errors).map(|error| {
-            let text = fs::read_to_string(file.campaign.path.join(&error.path));
-            let why = text
-                .ok()
-                .and_then(|text| repair_problem(&error.path, &text).0);
-            (
-                error.path.clone(),
-                why.unwrap_or_else(|| error.message.clone()),
-            )
-        });
+        let unreadable = folder.flat_map(|folder| folder_faults(folder));
         let mut snapshot = Self {
             used: 0,
             closure: Closure::default(),
@@ -448,6 +448,18 @@ impl Snapshot {
             self.catalogue.selectable(*id) && answer(*id).unwrap_or_else(now)
         });
         chosen.collect()
+    }
+
+    /// What the campaign needs when it chooses only these entries of the package.
+    fn closure_with(&self, package: Uuid, entries: &[Uuid]) -> Closure {
+        let mut selections = self.file.selections.clone();
+        for choice in &mut selections {
+            if choice.package.id == Some(package) {
+                let entries = entries.iter().copied().map(EntryRef::id).collect();
+                choice.selection = Selection::Selected { entries };
+            }
+        }
+        self.catalogue.closure(&selections, self.file.campaign.id)
     }
 
     /// Who needs this entry when it is not chosen: `13 entries need`, or `Ash needs`.
@@ -1129,6 +1141,14 @@ impl CampaignContent {
         };
         let ids: BTreeSet<_> = found.ids.iter().copied().collect();
         let entries = snapshot.chosen_with(package, |id| ids.contains(&id).then_some(on));
+        if !on && found.chosen > 0 {
+            // Without this, a clear that takes nothing away ends the choice of the whole package.
+            let needed = snapshot.closure_with(package, &entries).required;
+            let mut chosen = ids.intersection(&snapshot.closure.direct);
+            if chosen.all(|id| needed.contains_key(id)) {
+                return self.acts.refuse(stay_words(found.chosen));
+            }
+        }
         let (changed, verb) = match on {
             true => (ids.len() - found.chosen, "Chose"),
             false => (found.chosen, "Cleared"),
@@ -1179,11 +1199,7 @@ impl CampaignContent {
             );
         }
         if stays > 0 {
-            let (entries, need) = match stays {
-                1 => ("entry stays", "needs it"),
-                _ => ("entries stay", "need them"),
-            };
-            words += &format!(" {stays} {entries}, because other entries {need}.");
+            words += &format!(" {}", stay_words(stays));
         }
         self.did(write, (Some(package), name), words, undo);
     }

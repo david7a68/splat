@@ -158,11 +158,11 @@ impl Dependencies {
                     && let Some(users) = closure.users.get(&id)
                 {
                     let mut reasons = closure.broken.get(&id).cloned().unwrap_or_default();
-                    reasons.extend(
-                        users
-                            .iter()
-                            .map(|user| catalogue.entries[user].entry.name.clone()),
-                    );
+                    reasons.extend(users.iter().map(|user| {
+                        #[cfg(any(test, feature = "test-support"))]
+                        splat::content::work::entry_work(splat::content::work::EntryWork::User);
+                        catalogue.entries[user].entry.name.clone()
+                    }));
                     closure.required.insert(id, reasons);
                 }
                 (id, direct, required)

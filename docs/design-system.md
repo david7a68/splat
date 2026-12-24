@@ -1088,7 +1088,8 @@ model, keeps straight marks.
 
 **Results.** Say what changed when there is an Undo or the change is out of view. Name the object.
 Keep each step in its owner's `design::acts::Acts`. Pass the visible acts to `kit::acts`. It returns
-refusals, warnings and questions for the pane. Use `warn` for an uncertain result and `ask` for a
+refusals, warnings and questions for the pane. A refusal ends at the next act, at an Undo, or when the pane
+opens another object (`Acts::open`). Use `warn` for an uncertain result and `ask` for a
 decision. They stay with their object until the DM acts on them or dismisses them.
 A result can offer other actions, such as `Update N links`. The one that takes something away is
 `offer_removal`: it stands last and in red.
@@ -2150,6 +2151,8 @@ box includes the whole package, the name shows its entries. Only a whole package
 `Whole package · 2,065`. When the DM ticks every entry one by one, the box stays mixed and the row says
 `6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. Count
 required entries separately (`5 of 6 chosen · 1 required`). The package's heading also says what the campaign uses.
+`Clear <N>` on a list stops when other entries need all of it: `339 entries stay, because other entries need them.`
+The package stays whole, so entries that the DM adds later stay included.
 
 Each act writes `Campaign.md` at once, says what it did (`Using “Ash Wraith”.`) and has one Undo and Redo. It
 changes the task of its own package and no other word: every label, link and line that the DM wrote stays. When
