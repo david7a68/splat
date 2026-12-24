@@ -158,6 +158,7 @@ impl KeyList {
         self.active_id = None;
         self.choice = Choice::Follow;
         self.copied = None;
+        self.refused = None;
     }
 
     pub fn copy_link(&mut self, id: SharedString, link: String, window: &mut Window, cx: &mut App) {
@@ -534,7 +535,8 @@ impl<V: 'static> RowCommand<V> {
     }
 
     pub fn unavailable_link() -> Self {
-        Self::menu("Copy link", |_, _, _| {}).blocked(Some("This entry has no unique link."))
+        let link = Self::keyed(CopyLink, "Copy link", |_, _, _| {});
+        link.blocked(Some("This entry has no unique link."))
     }
 
     properties! {
@@ -1132,6 +1134,9 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         let focus = list.focus_handle(cx);
         let changed = list.open != self.start;
+        if list.keyboard_row(window).is_none() {
+            list.refused = None;
+        }
         if changed
             || !matches!(self.follow, Follow::Pause(_))
             || list.keyboard_row(window).is_none()

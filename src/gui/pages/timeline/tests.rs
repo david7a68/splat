@@ -1506,6 +1506,12 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 if at == 0 {
                     shell.expect_words("Already first.");
                     shell.capture_step("timeline-move__already-first");
+                    // A key clears the reason, and so does a press in another place.
+                    shell.click("Title");
+                    shell.expect_focus("Title");
+                    shell.press("escape");
+                    shell.expect_unclipped("Keyboard row");
+                    assert!(!shell.shows_text("Already first."), "an old reason");
                 }
             }
         }

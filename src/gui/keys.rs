@@ -42,7 +42,7 @@ kit::key_table::actions! {
         NextTab [Chord::Ctrl("tab")] => "Go to the next tab in this pane, or on the page",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
-            "Close the menu, the dialog or the panel. A field that you write in comes first",
+            "Close the menu, the dialog or the panel, or go back to the list. A field that you write in comes first",
         ClosePanel [Chord::Ctrl("w")] => "Close the open side panel",
         Reload [Chord::Plain("f5")] => "Read the files from disk again",
         Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",

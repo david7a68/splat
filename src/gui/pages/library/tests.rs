@@ -2551,6 +2551,15 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
             encounter,
         ],
     );
+    // No link can name a file that Splat cannot read. Ctrl+C says so, as the menu does.
+    shell.update_and_notify(|root| {
+        root.app
+            .library
+            .choose_section(crate::library::Section::Unreadable)
+    });
+    open_row(&mut shell, "Torn.md · ");
+    shell.press("ctrl-c");
+    shell.expect_words("This entry has no unique link.");
 
     let mut empty = Shell::new("library-acts-empty", Seed::Empty);
     library(&mut empty);
