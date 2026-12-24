@@ -52,6 +52,10 @@ impl Storage {
         self.baseline.as_ref().map(|(bytes, _)| bytes)
     }
 
+    pub fn seen(&self) -> Option<&Print> {
+        self.baseline.as_ref().map(|(_, seen)| seen)
+    }
+
     fn write(&self, bytes: &[u8]) -> Result<(), Fault> {
         let failed = |words: String| {
             Fault::Failed(format!("{words} Fix the run folder outside Splat first."))

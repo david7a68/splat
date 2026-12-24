@@ -702,8 +702,10 @@ impl Run {
     }
 
     pub fn closes_without_asking(&self) -> bool {
-        let unsent = |sync: &CombatSync| sync.stranded() || sync.unsent_only_here();
-        self.fault.is_none() && self.sync_names(unsent).is_empty() && self.close_block().is_none()
+        self.fault.is_none()
+            && self.unsent_names().is_empty()
+            && self.sync_names(CombatSync::unsent_only_here).is_empty()
+            && self.close_block().is_none()
     }
 
     pub fn close_run(&mut self) -> Result<(), String> {

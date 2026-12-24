@@ -121,7 +121,7 @@ fn thing<'a>(raw: &'a mut Value, key: &str) -> Option<&'a mut Value> {
 }
 
 impl CombatSync {
-    fn count(&self, key: &str, field: &str) -> Option<Count> {
+    pub(super) fn count(&self, key: &str, field: &str) -> Option<Count> {
         let value = self.desired.get(key)?.get(field)?;
         Some(self.sheet()?.count(key, field, value, &self.counts))
     }

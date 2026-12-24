@@ -147,7 +147,9 @@ fn hold_local_changes(p: &Participant, sync: &mut CombatSync, matched: Groups) {
     };
     let (sheet, max) = (sync.values().clone(), sync.max_hp());
     for group in groups_that_differ(p, &sheet, max) {
-        let local = local_group(p, group, &sheet, max).filter(|_| changed.contains(&group));
+        // The DM saw the maximum of the fight, so the missing HP counts from it.
+        let local = local_group(p, group, &sheet, p.max_hp.or(max));
+        let local = local.filter(|_| changed.contains(&group));
         let Some(local) = local.filter(|local| sheet.get(group) != Some(local)) else {
             continue;
         };
@@ -506,9 +508,23 @@ impl Run {
     /// also after a restart, the run file does.
     pub(super) fn sheet_waits(&self, row: usize) -> bool {
         let sync = self.syncs.get(&row);
-        let by_file = self.keep_party_synced && !sync.is_some_and(CombatSync::ready);
-        sync.is_some_and(CombatSync::pending_work)
-            || (by_file && self.unsent_players().any(|(at, _)| at == row))
+        sync.is_some_and(CombatSync::pending_work) || self.waits_in_file(row)
+    }
+
+    /// A change of this player is only in the run file, because the sheet was not read yet. A sheet
+    /// that this sign-in cannot edit waits for nothing.
+    fn waits_in_file(&self, row: usize) -> bool {
+        let sync = self.syncs.get(&row);
+        let settled = sync.is_some_and(|sync| sync.ready() || sync.read_only());
+        self.keep_party_synced && !settled && self.unsent_players().any(|(at, _)| at == row)
+    }
+
+    /// The players whose sheet does not get a change before the next sync.
+    pub fn unsent_names(&self) -> Vec<String> {
+        let stranded = |row| self.syncs.get(&row).is_some_and(CombatSync::stranded);
+        let waits = |row| stranded(row) || self.waits_in_file(row);
+        let rows = self.state.here().filter(|(row, _)| waits(*row));
+        rows.map(|(_, p)| p.shown_name()).collect()
     }
 
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
