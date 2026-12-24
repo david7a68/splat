@@ -556,14 +556,27 @@ fn controls<V: Host>(
                     ),
             ),
         );
+    let players = gallery.layouts.players;
+    let set_players = || {
+        kit::on_edit(cx, |root: &mut V, n: &i64| {
+            root.gallery_mut().layouts.players = *n
+        })
+    };
+    let (shown, set) = (kit::body_text(format!("{players} players")), set_players());
+    let value = kit::Value::new("g-value-press", "Change the players", shown);
+    let value = kit::MenuButton::value("g-value", value, move |window, cx| {
+        let first = kit::menu::takes_keyboard(window, cx);
+        let number = kit::Stepper::new("g-value-number", "Players at the table", players, 1..=12);
+        let number = number.focus_selected(first).on_enter_or_leave(set);
+        div().p(S).child(number).into_any_element()
+    });
     let controls = v_flex()
         .gap(S)
         .child(
-            kit::Stepper::new("g-number", "Players", gallery.layouts.players, 1..=12)
-                .on_enter_or_leave(kit::on_edit(cx, |root, n: &i64| {
-                    root.gallery_mut().layouts.players = *n
-                })),
+            kit::Stepper::new("g-number", "Players", players, 1..=12)
+                .on_enter_or_leave(set_players()),
         )
+        .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(
             div().h(px(160.)).child(
