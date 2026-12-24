@@ -18,6 +18,7 @@ pub struct Pane {
     body: Vec<AnyElement>,
     review: Option<super::Section>,
     footer: Vec<AnyElement>,
+    compared: Option<super::DraftComparison>,
     /// The body fills the pane and does not scroll.
     fixed: bool,
     /// The place that the page keeps. The keyboard can then stop on the body and scroll it.
@@ -39,6 +40,7 @@ impl Pane {
             body: Vec::new(),
             review: None,
             footer: Vec::new(),
+            compared: None,
             fixed: false,
             scroll: None,
             ruled: false,
@@ -111,6 +113,13 @@ impl Pane {
         self
     }
 
+    /// Both versions of the words that a message asks about. They stand below the messages, in the
+    /// room that those leave. In a low pane they scroll together with the messages.
+    pub fn compared(mut self, texts: Option<super::DraftComparison>) -> Self {
+        self.compared = texts;
+        self
+    }
+
     pub fn note_column(self) -> gpui::Div {
         div().size_full().flex_1().min_w_0().child(self)
     }
@@ -169,6 +178,8 @@ impl RenderOnce for Pane {
         let rolls = self.rolls_of.as_ref().unwrap_or(&self.id);
         let pane = super::roll_link::place(pane, rolls);
         let rolled = super::roll_link::answer(rolls, window, cx);
+        let compared = self.compared.map(|texts| results::compared(texts, window));
+        let footer = results::footer(self.id, lines, compared);
         let (sides, ends) = self.padding;
         pane.px(sides)
             .py(ends)
@@ -197,7 +208,7 @@ impl RenderOnce for Pane {
                     .child(super::layer::room_end()),
             )
             .children(rolled)
-            .children(message_footer(self.id, lines))
+            .children(footer)
     }
 }
 

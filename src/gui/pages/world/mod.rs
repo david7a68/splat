@@ -21,7 +21,7 @@ pub(crate) mod panes;
 pub(crate) mod reader;
 pub(crate) mod stories;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod threads;
 
 const LIST_WIDTH: f32 = 260.0;

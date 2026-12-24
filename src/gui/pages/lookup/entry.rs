@@ -27,13 +27,16 @@ pub(super) fn render(
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
     let deleted = super::super::trackers::history::results(root, id, cx);
-    let footer = results(root, Some(id), deleted, cx);
+    let results = results(root, Some(id), deleted, cx);
     let lock = super::panel::opens(&root.app).and_then(|(_, blocked)| blocked);
     let lock = lock.map(|reason| kit::secondary_text(reason).pb(S));
-    let body = render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
+    let (body, stopped) =
+        render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
     let header = lookup_header(root, position, &index, &campaign, window, cx);
     let pane = pane(root, id).header(header).children(lock).child(body);
-    pane.messages(footer).into_any_element()
+    let footer = stopped.message.into_iter().chain(results).collect();
+    let pane = pane.messages(footer).compared(stopped.compared);
+    pane.into_any_element()
 }
 
 fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {

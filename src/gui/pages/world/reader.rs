@@ -113,13 +113,15 @@ pub(super) fn render(
     let mut footer = Vec::from_iter(choices);
     footer.extend(super::footer::page_acts(root, Some(id), cx));
     footer.extend(super::super::trackers::history::results(root, id, cx));
-    let body = render_reader(root, Host::World, at, index, campaign, window, cx);
+    let (body, stopped) = render_reader(root, Host::World, at, index, campaign, window, cx);
+    footer.splice(0..0, stopped.message);
     let jump = &mut root.pages.world.jump;
     let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
         .find(&jump.find, "Find in note")
         .reads()
         .messages(footer)
+        .compared(stopped.compared)
         .child(body);
     let open = session_open(root, Host::World, item, cx);
     open.into_iter()
@@ -552,6 +554,13 @@ fn open_session(
     Ok(())
 }
 
+/// What stops the save of a note's text. The pane keeps it in view.
+#[derive(Default)]
+pub(crate) struct Stopped {
+    pub(crate) message: Option<AnyElement>,
+    pub(crate) compared: Option<kit::DraftComparison>,
+}
+
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
     host: Host,
@@ -560,7 +569,7 @@ pub(crate) fn render_reader(
     campaign: &Campaign,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Stopped) {
     let item = &index.items[at];
     let id = item.entry.id;
     ask_link_heading(root, host, id);
@@ -644,6 +653,7 @@ pub(crate) fn render_reader(
         column = column.child(div().pt(theme::L).child(none));
     }
     let text = writable.then(|| text_editor(root, host, item, index, campaign, window, cx));
+    let (text, stopped) = text.unzip();
     if host == Host::World && world {
         let focus = &mut root.pages.world.focus_answer;
         let page = &root.app.world_page;
@@ -669,9 +679,8 @@ pub(crate) fn render_reader(
         let entry = (shared, at, facts.unflagged.clone());
         column.child(entry_text(root, host, entry, text, related, cx))
     };
-    column
-        .child(kit::markdown::select::end())
-        .into_any_element()
+    let column = column.child(kit::markdown::select::end());
+    (column.into_any_element(), stopped.unwrap_or_default())
 }
 
 fn entry_text(
@@ -917,14 +926,14 @@ fn text_editor(
     campaign: &Campaign,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (AnyElement, Stopped) {
     let (id, campaign_id, place) = (item.entry.id, campaign.id, host.place());
     let texts = root.app.world_notes.texts().clone();
     let view = match texts.view(campaign, item, place) {
         Ok(view) => view,
         Err(error) => {
             let message = kit::Message::new(kit::Tone::Error, error);
-            return message.small().into_any_element();
+            return (message.small().into_any_element(), Stopped::default());
         }
     };
     let now = &view.snapshot;
@@ -1025,7 +1034,7 @@ fn text_editor(
             }
         },
     );
-    kit::v_flex()
+    let column = kit::v_flex()
         .gap(theme::S)
         .w_full()
         .children(not_found.map(|words| warning(words).small()))
@@ -1038,24 +1047,35 @@ fn text_editor(
                 .child(editor),
         )
         .child(kit::markdown::select::end())
-        .children(text_state(root, host, item, campaign_id, view, window, cx))
-        .into_any_element()
+        .children(save_word(&view));
+    let stopped = stopped_save(root, host, item, campaign_id, view, cx);
+    (column.into_any_element(), stopped)
 }
 
 fn warning(words: impl Into<SharedString>) -> kit::Message {
     kit::Message::new(kit::Tone::Warning, words)
 }
 
-/// What stands between the words in the editor and their file.
-fn text_state(
+/// The line stays from the first letter on, so a save moves nothing below the text.
+fn save_word(view: &TextView) -> Option<gpui::Div> {
+    let writes = matches!(view.state, TextState::Writing) && view.read_only.is_none();
+    let word = match (view.saved, view.edited) {
+        (true, _) => SaveWord::Saved,
+        (_, true) => SaveWord::Edited,
+        _ => return None,
+    };
+    writes.then(|| kit::status(&kit::Status::of(&word.status())))
+}
+
+/// Why the words in the editor do not go to their file, and what the DM can do.
+fn stopped_save(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     campaign: Uuid,
     view: TextView,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+) -> Stopped {
     let id = item.entry.id;
     if !matches!(view.state, TextState::Conflict { .. }) {
         host.jump(root).comparing = false;
@@ -1063,15 +1083,6 @@ fn text_state(
     let message = match (view.state, view.read_only) {
         (TextState::Conflict { disk, seen_at }, _) => Err((disk, seen_at)),
         (TextState::Writing, Some(words)) => Ok(warning(words)),
-        // The line stays from the first letter on, so a save moves nothing below the text.
-        (TextState::Writing, None) if view.saved || view.edited => {
-            let word = match view.saved {
-                true => SaveWord::Saved,
-                false => SaveWord::Edited,
-            };
-            let word = kit::Status::of(&word.status());
-            return Some(kit::status(&word).into_any_element());
-        }
         (TextState::Failed(words), _) if !root.has_draft_warning(campaign, id) => {
             let retry = host.id("world-text-retry");
             let retry = SplatRoot::retry_text(retry, campaign, id, cx);
@@ -1081,10 +1092,14 @@ fn text_state(
             "{} is gone from its folder. Your text waits here until it is back.",
             item.entry.path
         ))),
-        _ => return None,
+        _ => return Stopped::default(),
     };
     let (disk, seen_at) = match message {
-        Ok(message) => return Some(message.small().into_any_element()),
+        Ok(message) => {
+            let message = Some(message.small().into_any_element());
+            let compared = None;
+            return Stopped { message, compared };
+        }
         Err(conflict) => conflict,
     };
     let comparing = host.jump(root).comparing;
@@ -1093,9 +1108,7 @@ fn text_state(
     let draft = view.snapshot.words;
     let compared = comparing.then(|| {
         let comparison = host.id(("world-text-conflict", seen_at));
-        let comparison = kit::DraftComparison::new(comparison, draft.clone(), disk);
-        let height = window.viewport_size().height * 0.4;
-        div().h(height).child(comparison)
+        kit::DraftComparison::new(comparison, draft.clone(), disk)
     });
     let label = match comparing {
         true => "Hide comparison",
@@ -1126,8 +1139,10 @@ fn text_state(
         host.jump(root).resume_text = Some(id);
     };
     let message = conflict_message(words, part, draft, false, Some(toggle), cx, choose);
-    let column = kit::v_flex().gap(theme::S).w_full().child(message);
-    Some(column.children(compared).into_any_element())
+    Stopped {
+        message: Some(message.into_any_element()),
+        compared,
+    }
 }
 
 /// The words above the values of an entry in Lookup, where its name stands in the header.

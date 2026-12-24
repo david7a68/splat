@@ -5282,6 +5282,85 @@ fn world_answers_stay_with_their_questions() {
     expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo answer");
 }
 
+/// The message and its choices stay in view as the comparison opens.
+pub(crate) fn compare_stopped_save(shell: &mut Shell) -> Bounds<Pixels> {
+    shell.click("Compare changes");
+    let message = shell.text_bounds(|words| words.starts_with("Iselle changed on disk."));
+    let message = message.expect("the message is in view");
+    let choice = shell.expect_unclipped("Hide comparison");
+    assert!(message.top() < choice.top(), "{message:?} {choice:?}");
+    choice
+}
+
+pub(crate) fn whole_line_that_differs(shell: &mut Shell) -> Bounds<Pixels> {
+    let theirs = shell.text_bounds(|words| words == "Theirs.");
+    let theirs = theirs.expect("the line that differs is in view");
+    assert_eq!(theirs.size.height, Type::Prose.line_px(), "{theirs:?}");
+    theirs
+}
+
+/// Another program changes the file while the DM writes in a long note.
+#[test]
+fn a_stopped_save_is_in_view_at_each_line() {
+    let name = "world-stopped-save";
+    let stopped = "Iselle changed on disk. Your draft is safe until you choose.";
+    let rooms = harness::layouts(name, Seed::Campaign, |shell| {
+        let prose = "The ferry runs at night, and no one says who pays the ringers.\n\n".repeat(90);
+        let id = shell.flat_note("NPCs/Iselle.md", "splat_type: npc", &prose);
+        shell.show_page(Page::World);
+        shell.open_note(id);
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.type_text("Mine.");
+        let path = shell.campaign().path.join("NPCs/Iselle.md");
+        std::fs::write(&path, read_note(&path) + "Theirs.\n").unwrap();
+        shell.press("ctrl-s");
+        let campaign = shell.campaign().id;
+        let writes_above = |shell: &mut Shell| {
+            shell.settle();
+            shell.expect_unclipped("Overwrite with my draft");
+            let message = shell.text_bounds(|words| words == stopped);
+            let message = message.expect("the message is in view").top();
+            let caret = shell.update(|root, window, cx| {
+                let jump = &mut root.pages.world.jump;
+                jump.editor(campaign, id, window, cx).caret_bounds(cx)
+            });
+            let caret = caret.expect("the caret is drawn");
+            assert!(
+                px(0.) < caret.top() && caret.bottom() <= message,
+                "{caret:?} {message}"
+            );
+            message
+        };
+        writes_above(shell);
+        shell.press("ctrl-home");
+        let room = writes_above(shell);
+        shell.capture_layout(&format!("{name}__01-stopped"));
+        compare_stopped_save(shell);
+        writes_above(shell);
+        assert!(!shell.has_target("Pane results"), "the messages scroll too");
+        let choices = shell.expect_unclipped("Overwrite with my draft").bottom();
+        let head = shell.text_bounds(|words| words == "1 line differs");
+        let head = head.expect("the comparison has its head").top();
+        let gap = head - choices;
+        assert!(
+            px(0.) < gap && gap < Type::Prose.line_px(),
+            "{gap} is empty"
+        );
+        whole_line_that_differs(shell);
+        shell.capture_layout(&format!("{name}__02-compared"));
+        // The Lookup panel has the same draft, beside another page.
+        shell.show_page(Page::Party);
+        crate::gui::pages::lookup::tests::read(shell, "Iselle");
+        let choice = compare_stopped_save(shell);
+        assert!(choice.bottom() < whole_line_that_differs(shell).top());
+        shell.capture_layout(&format!("{name}__03-lookup"));
+        room
+    });
+    // A higher window shows more of the text above the message.
+    assert!(rooms.minimum < rooms.narrow && rooms.desktop < rooms.tall);
+}
+
 #[test]
 fn a_thread_draft_belongs_to_its_note() {
     use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
