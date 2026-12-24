@@ -26,20 +26,16 @@ impl Preview {
 }
 
 fn row<'a>(facts: impl Iterator<Item = &'a (String, String)>, color: gpui::Hsla) -> Div {
-    wrapping_row()
-        .gap_x(S)
-        .children(facts.map(|(label, value)| {
-            let words = fact::words(label, [value.as_str()]);
-            text(Type::Small, color, words).max_w_full()
-        }))
+    let words = |(label, value): &(String, String)| {
+        let words = fact::words(label, [value.as_str()]);
+        text(Type::Small, color, words).max_w_full()
+    };
+    wrapping_row().gap_x(S).children(facts.map(words))
 }
 
+/// The facts in one run, for a preview.
 pub fn facts(spell: &SpellDisplay) -> Div {
     row(spell.facts.iter(), colors().text)
-}
-
-pub fn parts(id: impl Into<ElementId>, spell: &SpellDisplay) -> (Div, Markdown) {
-    (facts(spell), Markdown::new(id, spell.description.clone()))
 }
 
 /// A spell's rules under `above`. In a fight, what does not change the casting comes last.
@@ -50,9 +46,8 @@ pub fn compact(
     fight: bool,
 ) -> Div {
     let c = colors();
-    let secondary = |(label, _): &&(String, String)| {
-        matches!(label.as_str(), "School" | "Classes") || (!fight && label == "Components")
-    };
+    let secondary =
+        |(label, _): &&(String, String)| label == "Classes" || (fight && label == "School");
     let group = |extra, color| {
         let mut group = spell.facts.iter().filter(|fact| secondary(fact) == extra);
         let first = group.next()?;

@@ -52,12 +52,15 @@ pub struct Written {
 }
 
 impl Written {
+    /// The line of its facts says these words already, as the place of an event.
+    fn says(&self, words: &str) -> bool {
+        self.detail.split(" · ").any(|fact| fact == words)
+    }
+
     pub fn visible_words(&self) -> String {
-        self.text
-            .lines()
-            .map(world::lines::plain)
-            .collect::<Vec<_>>()
-            .join("\n")
+        let lines = world::lines::visible(&self.text);
+        let lines = lines.lines().map(world::lines::plain);
+        lines.collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -134,7 +137,7 @@ pub struct Item {
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
-    session_links: Option<String>,
+    pub(crate) session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     mention_end: usize,
@@ -384,21 +387,21 @@ impl Item {
             let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
             matching::match_line(lines.iter().map(Line::words), terms)
         };
-        let facts = (entry.kind == "spell").then(|| crate::library::reader::spell_search(entry));
+        let facts = crate::library::reader::facts_search(entry);
         reading
             .and_then(|reading| line_in(&reading.summary))
-            .or_else(|| matching::match_line(facts.as_deref()?.lines(), terms))
+            .or_else(|| matching::match_line(facts.lines(), terms))
             .or_else(|| {
-                let body = splat::content::generated::searched_body(entry);
-                let body = crate::note_editor::comments::without_comments(&body);
+                let body = crate::body_search::visible_body(entry);
                 let body = presentation::reading_body(Some(entry), &body);
                 let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
                 let styled =
                     reading.is_none() && crate::library::creature::supports(entry, &sections);
                 sections.iter().find_map(|section| {
                     let source = section.title == "Source text";
-                    let hidden =
-                        section.body.contains("<!-- splat:") || source && reading.is_some();
+                    let hidden = section.body.contains("<!-- splat:")
+                        || source && reading.is_some()
+                        || crate::library::reader::represented_item_source(entry, section.body);
                     let prose = if styled {
                         crate::library::creature::section_prose(entry, section)
                     } else {
@@ -803,7 +806,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     }
 }
 
-fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
+pub(crate) fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
     let fields = entry.fields.get("splat_world");
     let words = splat::content::formats::WORLD_FIELDS
         .iter()

@@ -1,5 +1,5 @@
 //! The editor of one sheet's combat values, for the Party page's Sync tab and the run's
-//! Correct tab.
+//! Edit tab.
 use crate::gui::kit::{self, Button, Checkbox, Link, Stepper, stepper};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};

@@ -647,7 +647,9 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_words("Iselle Marrowind");
     shell.press("left end enter");
     shell.expect_member("9100005", "End opens the last member");
+    shell.expect_focus("Stat block");
     shell.capture("party-ribbon__last-member__960x640");
+    focus_ribbon(&mut shell);
     shell.press("home right enter");
     shell.expect_member("9100002", "Home, Right opens the second member");
     assert_eq!(card(&mut shell, "9100001"), first);
@@ -658,7 +660,10 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("ctrl-k");
     shell.click("Back to the party");
     card(&mut shell, "9100005");
-    shell.press("up enter");
+    shell.press("up");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_member("9100005", "the list alone waits for Enter");
+    shell.press("enter");
     shell.expect_member("9200078", "Up moves from the open member");
     shell.click("Back to the party");
     shell.press("down enter");
@@ -906,7 +911,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
     shell.expect_unclipped("Ash Veil");
-    shell.expect_words("30\u{a0}ft ·\u{a0}Action ·\u{a0}Concentration");
+    shell.expect_words("30\u{a0}ft\u{a0}· Action\u{a0}· Concentration");
     assert!(!shell.shows_text("A cloud of ash rises."));
     shell.capture("party-disclosures__02-cantrip__1200x800");
     shell.click("Filter this page");
@@ -1575,7 +1580,10 @@ fn every_way_to_a_member_makes_it_current() {
     for pressed in [&bex, &ana] {
         focus_ribbon(&mut shell);
         shell.press("down");
+        shell.wait(std::time::Duration::from_millis(150));
         keyboard_on(&mut shell, &bex, "an arrow before the press");
+        shell.expect_member(&ana, "the unsaved form stays open");
+        shell.expect_words(splat_party::members::SAVE_OR_DISCARD);
         shell.click(&format!("id:party-member-{pressed}"));
         shell.expect_member(&ana, "the unsaved level holds the form");
         shell.press("delete");
@@ -1587,10 +1595,14 @@ fn every_way_to_a_member_makes_it_current() {
         keyboard_on(&mut shell, &ana, "a press that opens no other member");
     }
     shell.press("ctrl-s down");
-    keyboard_on(&mut shell, &bex, "an arrow moves only the keyboard");
-    shell.expect_member(&ana, "the mark waits for Enter");
+    keyboard_on(&mut shell, &bex, "the arrow moves the keyboard at once");
+    shell.expect_member(&ana, "the reader waits for a pause");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_member(&bex, "the reader follows the keyboard after a pause");
+    keyboard_on(&mut shell, &bex, "the keyboard stays on the ribbon");
     shell.press("enter");
     shell.expect_member(&bex, "Enter opens the row of the keyboard");
+    shell.expect_focus("Name");
     // The form of a new character has no row. After a refused press the keyboard follows the
     // pressed member, also when another name moves the rows.
     shell.click(&format!("id:party-member-{ana}"));

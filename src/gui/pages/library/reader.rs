@@ -120,8 +120,10 @@ fn tool(
         .open_note()
         .and_then(|note| note.entry.as_ref());
     let pin = pin.filter(|_| act == Act::Pin);
-    let pin = pin
-        .and_then(|entry| placement::pin_button(root, entry.id, offer.blocked, "library-pin", cx));
+    let pin = pin.and_then(|entry| {
+        let button = placement::pin_control("library-pin");
+        placement::pin_button(root, entry.id, offer.blocked, button, cx)
+    });
     let button = pin.unwrap_or_else(|| {
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()

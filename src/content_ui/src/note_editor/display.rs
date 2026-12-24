@@ -6,6 +6,7 @@ use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
     common, floor_boundary, line_end, line_start, normalise_line_endings, owner, segments_with,
+    slice,
 };
 use std::{ops::Range, sync::Arc};
 
@@ -221,8 +222,16 @@ impl NoteModel {
         let mark = selected
             .filter(|selected| replaced.as_ref() == Some(selected))
             .and_then(|selected| text.get(selected.start..selection.range().end));
-        mark.and_then(|mark| self.surround(mark))
-            .unwrap_or_else(|| self.take_display(text, selection, replaced))
+        let marked = mark.and_then(|mark| self.surround(mark));
+        marked.unwrap_or_else(|| {
+            let shown = self.display().map_or(0, |view| view.text.len());
+            let last = slice(text, 0..selection.range().end).chars().next_back();
+            // A space or a full stop ends the word before it, and the word after it is whole.
+            let word = text.len() < shown || last.is_some_and(crate::spelling::in_word);
+            let taken = self.take_display(text, selection, replaced);
+            self.typing |= word && matches!(taken, Taken::Edited(_));
+            taken
+        })
     }
 
     /// `None`: the typed letters are no mark, or no words are selected.
@@ -527,16 +536,16 @@ impl NoteModel {
 
     /// The first words `added` at the end `at` of an empty line under a list, a quote or a table: a
     /// blank line parts them, so that they are the paragraph that the DM sees. A line that can
-    /// still become a mark waits. An indented line goes on with the block.
+    /// still become a mark waits. An indented line goes on with an item.
     fn parted(&self, at: usize, added: &str, caret: usize) -> Option<Edit> {
         let (start, end) = (line_start(&self.source, at), line_end(&self.source, at));
         let had = &self.source[start..at];
         let line = format!("{had}{added}");
         if self.source_view
             || self.since == Since::LineBreak
-            || at < end
+            || !self.source[at..end].trim().is_empty()
             || start == 0
-            || line.starts_with([' ', '\t', '\n'])
+            || line.starts_with('\n')
             || !opens_mark(had)
             || opens_mark(&line)
         {
@@ -546,10 +555,12 @@ impl NoteModel {
         words.insert_str(at, added);
         let parts = segments_with(&words, self.managed);
         let own = &parts[owner(&parts, start)];
-        let inside = own.kind == BlockKind::Item
-            || (own.kind == BlockKind::Table && !line.starts_with('|'))
-            || own.style_start < own.text.start
-            || words[own.text.clone()].trim_start().starts_with('>');
+        let item = own.kind == BlockKind::Item || own.style_start < own.text.start;
+        let first = line.trim_start_matches([' ', '\t']);
+        let quote = words[own.text.clone()].trim_start().starts_with('>');
+        let inside = (item && first == line)
+            || (own.kind == BlockKind::Table && !first.starts_with('|'))
+            || (quote && !first.starts_with('>'));
         if !inside || own.text.start >= start {
             return None;
         }

@@ -71,7 +71,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .error
         .clone()
         .map(|error| kit::Message::new(kit::Tone::Error, error));
-    let fields = fields(&draft, &place, disk, focus_name, cx);
+    let fields = kit::pane_step::reader(fields(&draft, &place, disk, focus_name, cx));
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))

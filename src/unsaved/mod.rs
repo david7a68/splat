@@ -657,7 +657,8 @@ impl Splat {
     }
 
     pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
-        self.world_page.reader.unsaved_in(id, Place::World)
+        self.world_page.reader.link_draft(id).is_some()
+            || self.world_page.reader.unsaved_in(id, Place::World)
             || self.lookup.reader.unsaved_in(id, Place::Lookup)
     }
 }
