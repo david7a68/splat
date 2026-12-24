@@ -224,12 +224,22 @@ pub(crate) fn render(
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
+    let library = &root.app.library;
+    let held = (library.form == Form::Closed && library.entry_draft()).then(|| {
+        kit::pane_step::held_form(
+            "library-held",
+            "entry",
+            &library.new_entry.name,
+            kit::clicked(cx, |root| root.app.library.open_new_entry()),
+        )
+    });
     div()
         .id("library-page")
         .flex()
         .flex_col()
         .size_full()
         .child(header)
+        .children(held)
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }

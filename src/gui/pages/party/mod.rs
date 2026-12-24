@@ -46,8 +46,7 @@ pub struct State {
     open_state: bool,
     /// The sheet whose Hit Dice open after its read.
     dice_for: Option<splat_party::party::SheetOwner>,
-    /// The keyboard goes back to `New character…` when the form closes.
-    form_origin: Option<kit::pane_step::Origin>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -389,14 +388,14 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let form = root.app.party.by_hand.opened_new();
+    root.pages.party.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.party.by_hand.opened_new(),
+        &root.focus,
+        window,
+        cx,
+    );
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
-    let state = &mut root.pages.party;
-    if form {
-        state.form_origin = Some(kit::pane_step::Origin::control(&add));
-    } else if let Some(origin) = state.form_origin.take() {
-        origin.resume(&root.focus, window, cx);
-    }
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -473,6 +472,7 @@ pub(crate) fn render(
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
+        kit::pane_step::home(add.clone(), window, cx);
         empty_page(root, &add, connected, linked, cx)
     } else {
         body(root, connected, room, window, cx)
