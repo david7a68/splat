@@ -372,7 +372,10 @@ fn undo_the_first_tracker_in_a_copy_leaves_the_original_campaign_alone() {
     if !shell.trackers_open() {
         shell.press("ctrl-t");
     }
-    shell.click("Undo new tracker");
+    // The copy has no run folder. The page says so in the place of the result, which closes.
+    shell.expect_unclipped("Edit run folder");
+    shell.expect_no_target("Undo new tracker", "a message came under it");
+    shell.click_through(&["Recent actions", "Undo new tracker"]);
     assert_eq!(shell.campaign().path, copy.path);
     for (name, bytes) in files.into_iter().zip(before) {
         assert_eq!(

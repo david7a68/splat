@@ -122,8 +122,18 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     let now = (rests(&mut shell), count(&mut shell, Event::Day));
     assert_eq!(now, (0, before + 1));
     shell.expect_painted(&took, "what the sheets said stays");
-    // The DM writes in the event: its Undo ends.
-    shell.click_through(&[LONG, "Take long rest"]);
+    // The DM writes in the event: its Undo ends. The next question does not come under a result.
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.update_app(|app| app.screen.add_grid("Grid 2").unwrap());
+    shell.expect_unclipped("Window results");
+    shell.click(LONG);
+    let foot = shell.expect_unclipped("DM screen results");
+    let bar = shell.bounds("Window results");
+    let clear = |bar: Bounds<Pixels>| !bar.intersects(&foot);
+    assert!(bar.is_none_or(clear), "{bar:?} over {foot:?}");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "it goes away by itself");
+    shell.click("Take long rest");
     answer(&mut shell, None);
     shell.update_and_notify(|root| {
         let timeline = &mut root.app.timeline;
@@ -142,6 +152,9 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     answer(&mut shell, Some(&last));
     for (at, left) in [(0, 1), (sheets - 1, 0)] {
         let (id, name) = party[at].clone();
+        // The result of the rest before can lie over the last row until it goes.
+        shell.wait(std::time::Duration::from_secs(9));
+        shell.expect_no_target("Window results", "it goes away by itself");
         let row = row_press(&mut shell, "table", "narrow", at);
         shell.right_click(&row);
         shell.click_through(&[&format!("Long rest for {name}…"), "Take long rest"]);

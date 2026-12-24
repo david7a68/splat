@@ -170,6 +170,12 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     open_saved(&mut shell, RUN);
     on_run(&mut shell, Run::simulate_fresh_live_history);
     shell.capture("encounter-run__02-live-with-no-history__1200x800");
+    shell.press("ctrl-z");
+    shell.expect_words("Nothing more to undo.");
+    shell.capture("encounter-run__02b-nothing-to-undo__1200x800");
+    shell.click("Roll dice");
+    let rolled = shell.read_run(|run| run.dock_roll().is_some());
+    assert!(rolled, "the words of Ctrl+Z cover no button");
     let before = turn(&mut shell);
     shell.click("Next turn");
     assert_ne!(before, turn(&mut shell));

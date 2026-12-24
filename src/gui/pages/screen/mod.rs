@@ -1115,7 +1115,7 @@ fn footer(
         .aria_label(name)
         .child(content)
         .child(measure)
-        .child(kit::results::keep_clear());
+        .child(kit::results::keep_messages_clear());
     Some(kit::target(footer, name).into_any_element())
 }
 

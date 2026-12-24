@@ -1209,7 +1209,8 @@ pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> 
             let view = window.content_mask().bounds;
             super::probe::note_caret((at.cursor_bounds(), at.input_bounds(), view));
         }
-        super::results::caret_at(at.cursor_bounds(), window, cx);
+        let selected = field.selected_range();
+        super::results::caret_at(at.cursor_bounds(), selected, window, cx);
     })
 }
 

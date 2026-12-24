@@ -272,6 +272,10 @@ fn a_row_pins_from_its_menu() {
     shell.release(show.center());
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_tab_of("lookup", "Verori", "the page opens at the pin");
+    let tile = tile_box(&mut shell, "lookup");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(!bar.intersects(&tile), "{bar:?} lies on {tile:?}");
+    shell.capture("screen-pin-row__05-shown__1200x800");
     // Another tab came in front, and `Show` brings that of the pin.
     shell.click("tab Lookup");
     shell.click_through(&["Recent actions", "Show"]);
@@ -662,14 +666,21 @@ fn draws(shell: &mut Shell, result: &Outcome, before: &[String], why: &str) {
         result.after.view
     );
     assert_eq!(ids.len(), result.after.tiles.len(), "{why}");
+    let mut scrolled = None;
     for (id, rect) in &result.after.tiles {
         let id = ids.iter().find(|other| match before.contains(id) {
             true => *other == id,
             false => !before.contains(other),
         });
         let at = tile_box(shell, id.expect("the tile"));
+        // A column scrolls the new tile clear of its result.
+        let bar = shell.bounds("Window results");
+        let bar = bar.map_or(0., |bar| f32::from(view.bottom() - bar.top()) + 8.);
+        let above = rect.y - f32::from(at.top() - view.top());
+        let all = *scrolled.get_or_insert(above);
         let same = near(at.left() - view.left(), rect.x)
-            && near(at.top() - view.top(), rect.y)
+            && (-1. ..=bar + 1.).contains(&above)
+            && (above - all).abs() <= 1.
             && near(at.size.width, rect.width)
             && near(at.size.height, rect.height);
         assert!(same, "{why}: {id:?} in {view:?} is at {at:?}, not {rect:?}");

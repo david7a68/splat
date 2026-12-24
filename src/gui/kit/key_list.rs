@@ -1481,6 +1481,8 @@ impl<V: 'static> Keys<V> {
                 .child(row)
                 .child(super::row_control(end));
             if ring {
+                let due = super::focus::due(&focus, window, cx);
+                frame = frame.child(super::results::keep_clear_of_keyboard(due));
                 // The frame shows where the keys go. While they go to the search field, the row
                 // that Enter opens has a fill and a bar.
                 let mark = if focus.is_focused(window) {

@@ -884,7 +884,8 @@ impl Room<'_, '_> {
             let TileKey { grid, tile } = &self.key.tile;
             let id = ElementId::Name(format!("screen-tile-{grid}-{tile}-foot").into());
             let foot = div().id(id).pt(S).flex().items_start().child(foot);
-            foot.flex_none().h(foot_height)
+            let foot = foot.flex_none().h(foot_height);
+            foot.relative().child(kit::results::keep_clear())
         });
         let column = kit::v_flex().size_full().child(rows).children(foot);
         Body::Fills(column.into_any_element())

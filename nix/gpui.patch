@@ -5,7 +5,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.4"
++version = "0.3.0+splat.5"
  build = "build.rs"
  publish = true
  autolib = false
@@ -151,6 +151,19 @@
  
              state.items = new_items;
              state.measuring_behavior.reset();
+--- a/src/elements/uniform_list.rs
++++ b/src/elements/uniform_list.rs
+@@ -475,8 +475,9 @@
+                     let item_height_f64 = item_height.to_f64();
+                     let first_visible_element_ix =
+                         ((scroll_top - padding.top.to_f64()) / item_height_f64).floor() as usize;
++                    // The rows under the bottom padding show too.
+                     let last_visible_element_ix = ((scroll_top
+-                        + padded_bounds.size.height.to_f64())
++                        + (padded_bounds.size.height + padding.bottom).to_f64())
+                         / item_height_f64)
+                         .ceil() as usize;
+ 
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -824,6 +824,45 @@ pub enum PlatformInput {

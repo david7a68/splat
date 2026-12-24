@@ -157,11 +157,11 @@ impl Keyboard {
         ) {
             return Err(format!("{at:?} is cut off by {view:?}"));
         }
-        // The DM still sees which control it is when half of it shows, or a tile around the bar.
+        // A tile or a page reaches around the bar.
         let bar = kit::results::beside_keyboard(window, cx).filter(|bar| {
             caret.is_none()
                 && at.size.height < bar.size.height * 2.
-                && bar.dilate(px(-1.)).contains(&at.center())
+                && bar.dilate(px(-1.)).intersects(&at)
         });
         bar.map_or(Ok(()), |bar| {
             Err(format!("{at:?} is under the result bar {bar:?}"))

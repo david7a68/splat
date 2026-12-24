@@ -1940,6 +1940,18 @@ fn remove_package_in_use() {
             .map(|act| act.words.clone()))
     );
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
+    // The list scrolls its last row clear of the result, and nothing moves when the result goes.
+    let bar = shell.expect_unclipped("Window results");
+    let end = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1e6)));
+    shell.scroll(gpui::point(px(450.), px(400.)), end, Default::default());
+    let rows = || crate::gui::kit::probe::find_all("More row actions");
+    let last = *rows().last().expect("the rows");
+    assert!(last.bottom() <= bar.top(), "{bar:?} over {last:?}");
+    shell.capture("remove-package-in-use__03-last-row-clear__1200x800");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "its time is over");
+    assert_eq!(rows().last(), Some(&last));
+    shell.click("Recent actions");
     shell.click("Undo remove Ashen Marches");
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
