@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
     ScrollHandle, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use std::ops::Range;
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
     cx: &Context<V>,
@@ -32,6 +32,7 @@ pub fn uniform_column<R: IntoElement + 'static>(
     let base = handle.0.borrow().base_handle.clone();
     let bar = Bar::new(handle);
     let (scrolled, list) = (base.clone(), uniform_list(id.clone(), count, rows));
+    let (asked, key) = (handle.clone(), (id.clone(), "count"));
     let list = list.track_scroll(handle);
     let list = list.size_full().pl(EDGE_ROOM).pr(SCROLL_BAR_WIDTH);
     let list = Roomy {
@@ -46,6 +47,9 @@ pub fn uniform_column<R: IntoElement + 'static>(
         .min_h_0()
         .child(super::on_prepaint(move |_, window, cx| {
             super::scroll::grid_column(&base, window, cx);
+            let last = window.use_keyed_state(key.clone(), cx, |_, _| Rc::new(Cell::new(count)));
+            let last = last.read(cx).replace(count);
+            stay_under_pointer(&asked, last, window);
         }))
         .child(ring_room(list))
         .map(|frame| barred(frame, &id, &bar, gpui::Axis::Vertical))
@@ -55,6 +59,26 @@ pub fn uniform_column<R: IntoElement + 'static>(
 fn ring_room(list: impl IntoElement) -> impl IntoElement {
     let room = div().absolute().inset_0().left(-EDGE_ROOM);
     div().relative().size_full().child(room.child(list))
+}
+
+/// A press chooses the row under the pointer, and the next press can be for the same row. So the
+/// row stays there, also when the column or the bar of a result covers a part of it.
+/// `count`: the rows of the last layout.
+fn stay_under_pointer(list: &UniformListScrollHandle, count: usize, window: &Window) {
+    let mut list = list.0.borrow_mut();
+    let asked = list.deferred_scroll_to_item.zip(list.last_item_size);
+    let Some((asked, size)) = asked.filter(|_| count > 0 && !window.last_input_was_keyboard())
+    else {
+        return;
+    };
+    let (view, offset) = (list.base_handle.bounds(), list.base_handle.offset());
+    let row = size.contents.height / count as f32;
+    let top = row * asked.item_index as f32;
+    let pointer = window.mouse_position();
+    let at = pointer.y - view.top() - offset.y;
+    if view.contains(&pointer) && (top..top + row).contains(&at) {
+        list.deferred_scroll_to_item = None;
+    }
 }
 
 pub fn measured_column(

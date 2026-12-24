@@ -496,7 +496,8 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
             let pin = focused_tile(&mut shell).expect("the pin");
             let (pin, bar) = (tile_box(&mut shell, &pin), shell.bounds("Window results"));
             let bar = bar.expect("what the pin did");
-            let room = pin.top() > bar.size.height + S;
+            // Above the tile the bar needs its height, its border and its gap.
+            let room = pin.top() > bar.size.height + S * 2.;
             if room && bar.intersects(&pin) {
                 let words = format!("{name}, {words}: {bar:?} lies on {pin:?}");
                 wrong.borrow_mut().push(words);
