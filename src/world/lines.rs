@@ -291,7 +291,11 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
         linked.push_str(&text[copied..range.start]);
         copied = range.end;
         if !embed {
-            linked.push_str(&words.unwrap_or_else(|| super::link_words(&target, names)));
+            let words = words.unwrap_or_else(|| super::link_words(&target, names));
+            // An id with no name says nothing to the DM.
+            if uuid::Uuid::try_parse(&words).is_err() {
+                linked.push_str(&words);
+            }
         }
     }
     linked.push_str(&text[copied..]);

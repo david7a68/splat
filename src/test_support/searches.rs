@@ -83,6 +83,14 @@ pub const SEARCHES: &[Search] = &[
     row("the who", "LKW", &["The Who"]),
     row("The Raven", "LK", &["The Raven", "Raven", "Raven"]),
     row("raven", "LK", &["Raven", "Raven", "The Raven"]),
+    // A plural finds its name before a longer name, and before a piece of another word.
+    row("ogres", "LFK", &["Ogre"]),
+    row("skeletons", "LFK", &["Skeleton"]),
+    row("zombies", "LFK", &["Zombie"]),
+    row("rats", "LFK", &["Rat"]),
+    row("wolfs", "LFK", &["Wolf"]),
+    row("wolves", "LFK", &["Wolf"]),
+    row("dire wolves", "LFK", &["Dire Wolf"]),
     // A number with its name is a fact, or the words together. It is not two words apart.
     row("cr 3", "LK", &["CR 3"]).never(STEP),
     row("cr 1/4", "LK", &["Animated Flying Sword", "Axe Beak"]).never(STEP),

@@ -587,7 +587,7 @@ fn read_alone(index: &ContentIndex) -> Vec<(usize, [String; 2])> {
         let own = item.is_note() || item.in_world();
         let prose = || crate::body_search::prose(&item.entry).to_lowercase();
         let text = if own {
-            item.lower_body.clone()
+            without_ids(&item.lower_body).into_owned()
         } else {
             prose()
         };
@@ -917,6 +917,18 @@ fn each_kind_of_result_has_a_second_line() {
             &new_world("Moon Warden", "  type: npc", "Keeps the gate.\n\nOld.\n"),
         ),
         ("Tide.md", "# Moon Tide\n\n%%hidden%%\n\nHigh at dusk.\n"),
+        (
+            "Crew.md",
+            "# Moon Crew\n\n[[eb98fadc-a570-8714-b91f-76ce340e3ed1]]\n\nThree sailors.\n",
+        ),
+        (
+            "Sessions/Session 1.md",
+            &session(
+                Uuid::from_u128(1),
+                "Moon Landing",
+                "The pier.\n\n## Moon Landing\n\n## Moon Landing party",
+            ),
+        ),
     ]);
     let mut lookup = lookup_in(load(&campaign), &campaign);
     let landing = "%%\nThe Moon Landing is a zarquon.\n%%\n\n## Start\n\nThe pier.";
@@ -933,7 +945,20 @@ fn each_kind_of_result_has_a_second_line() {
             .map(|row| row.title)
             .any(|title| title == "Moon Landing")
     );
+    // The id of a link is no word of the note.
+    let mut titles = |words: &str| -> Vec<_> {
+        lookup.set_query(words);
+        lookup.here.seen.show_all = true;
+        let rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+        rows.map(|row| row.title).collect()
+    };
+    assert!(!titles("fadc").contains(&"Moon Crew".to_owned()));
+    // The heading with the title of its session has no row beside that of the session.
+    let landing = titles("moon landing");
+    assert_eq!(landing[..2], ["Moon Landing", "Moon Landing party"]);
+    assert!(!landing[2..].contains(&landing[0]));
     for (title, line) in [
+        ("Moon Crew", "Three sailors."),
         ("Moon Eclipse", "All lamps fail."),
         ("Moon Gate", "Visible clue"),
         ("Moon Landing", "The pier."),
@@ -955,6 +980,11 @@ fn each_kind_of_result_has_a_second_line() {
     let mut rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
     let eclipse = rows.find(|row| row.title == "Moon Eclipse").unwrap();
     assert_eq!(eclipse.line.as_deref(), Some("All lamps fail."));
+    // The tables of a book keep their data in comments, which no row shows.
+    lookup.set_query("Barbarian Progression");
+    let row = lookup.result_row(0).unwrap();
+    assert_eq!(row.title, "Barbarian Progression");
+    assert_eq!(row.line.unwrap_or_default(), "");
     // The card of a link has the same facts.
     let index = lookup.index().unwrap();
     let shield = index.at_path("Items/Shield.md").unwrap();

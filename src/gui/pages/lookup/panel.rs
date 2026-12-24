@@ -618,9 +618,8 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         .overflow_hidden()
         .whitespace_nowrap()
         .child(
-            kit::marked(Type::Body, c.text, row.title.clone(), &row.terms)
-                .flex_none()
-                .max_w_full(),
+            // A long name gives way to the kind, which tells two results of one name apart.
+            kit::marked(Type::Body, c.text, row.title.clone(), &row.terms).min_w_0(),
         );
     let mut rest = row.detail.clone();
     for (mark, tone) in [
@@ -633,7 +632,13 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         }
     }
     if !rest.is_empty() {
-        line = line.child(kit::secondary_text(format!(" · {rest}")).truncate());
+        let (kind, more) = rest.split_once(" · ").unwrap_or((&rest, ""));
+        let kind = kit::secondary_text(format!(" · {kind}")).truncate();
+        line = line.child(kind.flex_none().max_w_1_2());
+        if !more.is_empty() {
+            let more = kit::secondary_text(format!(" · {more}")).truncate();
+            line = line.child(more.flex_1().min_w_0());
+        }
     }
     let said = [&row.title, &row.detail].into_iter().chain(&row.line);
     let said = said.filter(|words| !words.is_empty()).map(String::as_str);

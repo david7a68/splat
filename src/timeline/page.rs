@@ -2,7 +2,7 @@
 use super::{Book, Event, FightStatus, Kind, checks, choices};
 use crate::design::{self, Color, Status, colors, icons, memo::Revision};
 use crate::saved_runs::SavedRuns;
-use splat_content::matching::LiteralIndex;
+use splat_content::matching::{LiteralIndex, shelf::has_words};
 use std::{collections::HashSet, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -36,15 +36,59 @@ impl Filters {
     }
 }
 
-fn day_query(phrase: &str) -> Option<u64> {
-    phrase.strip_prefix("day ")?.parse().ok()
+/// What the DM looks for: each part is somewhere in the event, in any order.
+#[derive(Default)]
+struct Search {
+    day: Option<u64>,
+    parts: Vec<String>,
+}
+
+impl Search {
+    fn read(typed: &str) -> Self {
+        let typed = typed.trim().to_lowercase();
+        let mut search = Self::default();
+        let mut words = typed.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            let number = words.peek().and_then(|next| next.parse::<u64>().ok());
+            match (word, number) {
+                ("day", Some(day)) if search.day.is_none() => search.day = Some(day),
+                ("session", Some(number)) => search.parts.push(format!("session {number}")),
+                _ => {
+                    search.parts.push(word.to_owned());
+                    continue;
+                }
+            }
+            words.next();
+        }
+        search
+    }
+
+    /// `session 1` is not in `session 12`.
+    fn finds(&self, text: &str, day: u64) -> bool {
+        self.day.is_none_or(|asked| asked > 0 && asked == day)
+            && self.parts.iter().all(|part| match part.contains(' ') {
+                true => has_words(text, part),
+                false => text.contains(part),
+            })
+    }
+}
+
+/// The parts of a search that the words of an event can hold, the whole search first.
+fn needles(search: &str) -> impl Iterator<Item = String> {
+    let whole = search.trim().to_lowercase();
+    std::iter::once(whole).chain(Search::read(search).parts)
 }
 
 #[cfg(test)]
 thread_local! { static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
 
 /// The words that the search reads, in lower case.
-fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
+fn searched(
+    event: &Event,
+    day: u64,
+    sessions: &choices::ChoiceList<Session>,
+    add: &mut dyn FnMut(&str),
+) {
     #[cfg(test)]
     READS.set(READS.get() + 1);
     let mut add = |text: &str| add(&text.to_lowercase());
@@ -58,6 +102,11 @@ fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
     add(event.kind.word());
     if day > 0 {
         add(&format!("Day {day}"));
+    }
+    for session in event.sessions().flatten() {
+        if let Some(session) = sessions.get(&Session::Named(session)) {
+            add(short_session(&session.words));
+        }
     }
 }
 
@@ -87,18 +136,18 @@ fn passages(event: &Event) -> impl Iterator<Item = (DetailReveal, &str)> {
         .chain(checks.map(|(at, check)| (DetailReveal::Check(at), check.words.as_str())))
 }
 
-/// The first line of the notes or the checks that holds `needle` (in lower case).
-pub fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, String)> {
-    if needle.is_empty() {
-        return None;
-    }
-    passages(event).find_map(|(field, text)| {
-        let (hit, line) = crate::sessions::folder_read::excerpt(text, needle)?;
-        let field = match field {
-            DetailReveal::Notes(_) => DetailReveal::Notes(hit.start),
-            other => other,
-        };
-        Some((field, line))
+/// The first line of the notes or the checks that holds the search, else one of its parts.
+pub fn matching_passage(event: &Event, search: &str) -> Option<(DetailReveal, String)> {
+    let mut needles = needles(search).filter(|needle| !needle.is_empty());
+    needles.find_map(|needle| {
+        passages(event).find_map(|(field, text)| {
+            let (hit, line) = crate::sessions::folder_read::excerpt(text, &needle)?;
+            let field = match field {
+                DetailReveal::Notes(_) => DetailReveal::Notes(hit.start),
+                other => other,
+            };
+            Some((field, line))
+        })
     })
 }
 
@@ -118,7 +167,8 @@ pub struct TimelinePage {
     /// The events that the DM added or opened from another page, while these filters stay: the
     /// list shows them too.
     also: (Filters, HashSet<String>),
-    words: Option<(Seen, LiteralIndex)>,
+    /// Made from the events and from this list of the sessions' names.
+    words: Option<(Seen, Option<u64>, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
     opened: bool,
@@ -196,22 +246,21 @@ impl TimelinePage {
             if *seen == edited || filters.search.trim().is_empty() {
                 return rows.clone();
             }
-            let phrase = filters.search.trim().to_lowercase();
-            if day_query(&phrase).is_none() {
-                for at in book.edited_since(*seen) {
-                    let event = &book.events()[at];
-                    if rows.binary_search(&at).is_err() || !filters.shows(event) {
-                        continue;
-                    }
-                    let mut hit = false;
-                    searched(event, book.shape().days[at], &mut |s| {
-                        hit |= s.contains(&phrase)
-                    });
-                    if hit {
-                        self.outside_filters.remove(&at);
-                    } else {
-                        self.outside_filters.insert(at);
-                    }
+            let search = Search::read(&filters.search);
+            for at in book.edited_since(*seen) {
+                let (event, day) = (&book.events()[at], book.shape().days[at]);
+                if rows.binary_search(&at).is_err() || !filters.shows(event) {
+                    continue;
+                }
+                let mut text = String::new();
+                searched(event, day, &self.session_choices, &mut |words| {
+                    text.push_str(words);
+                    text.push('\n');
+                });
+                if search.finds(&text, day) {
+                    self.outside_filters.remove(&at);
+                } else {
+                    self.outside_filters.insert(at);
                 }
             }
             *seen = edited;
@@ -219,30 +268,36 @@ impl TimelinePage {
         }
         let (events, days) = (book.events(), book.shape());
         let days = &days.days;
-        let phrase = self.filters.search.trim().to_lowercase();
-        let mut rows: Vec<usize> = if phrase.is_empty() {
+        let sessions = &self.session_choices;
+        let read = |at: usize, add: &mut dyn FnMut(&str)| {
+            searched(&events[at], days[at], sessions, add);
+        };
+        let mut rows: Vec<usize> = if self.filters.search.trim().is_empty() {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
             shown.collect()
         } else {
             let words = match self.words.take() {
-                Some(((of, seen), mut words)) if of == shape => {
+                Some(((of, seen), names, mut words))
+                    if of == shape && names == self.session_choices_of =>
+                {
                     for at in book.edited_since(seen) {
-                        words.replace(at, |add| searched(&events[at], days[at], add));
+                        words.replace(at, |add| read(at, add));
                     }
                     words
                 }
-                _ => {
-                    LiteralIndex::new(events.len(), |at, add| searched(&events[at], days[at], add))
-                }
+                _ => LiteralIndex::new(events.len(), read),
             };
-            let found = words.holding_phrase(&phrase).into_iter();
-            self.words = Some(((shape, edited), words));
-            // The index already matched the words. Only a day number needs an exact check.
-            let day = day_query(&phrase);
+            let search = Search::read(&self.filters.search);
+            let found = match search.parts.is_empty() {
+                true => (0..events.len()).collect(),
+                false => words.holding_all(search.parts.iter().map(String::as_str)),
+            };
             let shown = |&at: &usize| {
-                self.filters.shows(&events[at]) && day.is_none_or(|n| n > 0 && n == days[at])
+                self.filters.shows(&events[at]) && search.finds(words.text(at), days[at])
             };
-            found.filter(shown).collect()
+            let found = found.into_iter().filter(shown).collect();
+            self.words = Some(((shape, edited), self.session_choices_of, words));
+            found
         };
         self.outside_filters = self
             .exceptions()
@@ -559,6 +614,15 @@ mod tests {
     fn filters_find_events_and_keep_the_row_that_the_dm_edits() {
         let mut book = story();
         let mut page = TimelinePage::default();
+        let named = |at| {
+            let path = Path::new("Session.md");
+            (
+                Uuid::from_u128(at),
+                path,
+                format!("Session {at}: The Crossing"),
+            )
+        };
+        page.follow_choices(1, || [1, 2, 3].map(named).to_vec(), &book);
         for (kind, search, of, rows) in [
             (0, "", None, vec![0, 1, 2, 3, 4, 5]),
             (1, "", None, vec![0, 4]),
@@ -571,6 +635,14 @@ mod tests {
             (0, "old road", None, vec![1]),
             (0, "long rest", None, vec![3]),
             (0, "day 2", None, vec![4, 5]),
+            // Each word is somewhere in the event, and the session is that of the row.
+            (0, "waits toll", None, vec![1]),
+            (0, "day 1 road", None, vec![1]),
+            (0, "road day 2", None, vec![]),
+            (0, "session 1", None, vec![0, 1, 2, 3]),
+            (0, "bridge session 2", None, vec![2]),
+            (0, "session 12", None, vec![]),
+            (0, "crossing", None, vec![]),
             (2, "toll", None, vec![]),
         ] {
             page.filters = Filters {
@@ -639,6 +711,7 @@ mod tests {
             ("toll", Some(DetailReveal::Notes(11))),
             ("reeds", Some(DetailReveal::Notes(named))),
             ("wolf", Some(DetailReveal::Check(0))),
+            ("road toll", Some(DetailReveal::Notes(11))),
             ("old road", None),
         ] {
             page.filters.search = search.into();

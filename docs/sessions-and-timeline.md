@@ -422,7 +422,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3` to see only that day. Open a match to see the line
+  date such as `Day 3` to see only that day. An event matches when it holds each word, in any
+  order: `ferry varra day 3`. `session 7` finds the events of that session. Open a match to see the line
   in **Notes** or the saved encounter check. Lookup finds these checks too.
   Choose **No session** to find events without a session. Use the arrow
   keys and Enter to open a result.

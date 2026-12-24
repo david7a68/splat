@@ -839,10 +839,32 @@ pub(crate) fn fact_words(
         .for_each(|words| add(&words.to_lowercase()));
 }
 
+/// The text without the ids of its links: `dc` is in many ids, and the DM reads none of them.
+fn without_ids(text: &str) -> std::borrow::Cow<'_, str> {
+    const LONG: usize = 36;
+    let id = |at: usize| {
+        let start = at.checked_sub(8)?;
+        Uuid::try_parse(text.get(start..start + LONG)?).ok()?;
+        Some(start..start + LONG)
+    };
+    let mut shown = String::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('-') {
+        if let Some(id) = id(at).filter(|id| id.start >= from) {
+            shown.push_str(&text[from..id.start]);
+            from = id.end;
+        }
+    }
+    match from {
+        0 => text.into(),
+        _ => (shown + &text[from..]).into(),
+    }
+}
+
 /// The text that a search reads: of a session or a transcript, only its headings.
 fn text_words(item: &Item, add: &mut dyn FnMut(&str)) {
     if item.searched() {
-        return add(&item.lower_body);
+        return add(&without_ids(&item.lower_body));
     }
     for (heading, _) in item.headings() {
         add(&heading.to_lowercase());
