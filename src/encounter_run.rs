@@ -2967,7 +2967,7 @@ mod tests {
             (
                 text.replace("\"splat_schema\": 2", "\"splat_schema\": 1")
                     .into_bytes(),
-                "Unsupported content schema; expected 2",
+                "splat_schema must be 2",
             ),
         ] {
             fs::write(path, &bytes).unwrap();
