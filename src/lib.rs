@@ -1079,8 +1079,9 @@ impl Splat {
             Ask::Words(words) => self.in_lookup(|lookup| lookup.open_words(&words)),
             Ask::Find(words) => self.in_lookup(|lookup| lookup.search_for(&words)),
             Ask::Session(id) => self.open_session(id),
-            Ask::BackToSession(id) => {
+            Ask::BackToSession(id, file) => {
                 self.sessions.select(Some(id));
+                self.sessions.plan_view().reveal = file.map(sessions::page::Reveal::File);
                 self.page = Page::Sessions;
             }
             Ask::SessionsPage => self.page = Page::Sessions,
@@ -1367,6 +1368,7 @@ impl Splat {
             PlanAct::NewGroup => {
                 let _ = self.encounters.new_group_in_plan(session);
                 self.sessions.group_session = session;
+                self.sessions.show_group_plan();
             }
             PlanAct::EditGroup(id) => self.edit_plan_group(id),
             PlanAct::EditEncounter(id) => {

@@ -162,7 +162,8 @@ pub struct Row {
     pub number: usize,
     pub moves: bool,
     pub item: Item,
-    link: PlanLink,
+    /// `None` for a rest: its line has no link.
+    link: Option<PlanLink>,
     /// The first line of its encounter.
     first: bool,
 }
@@ -174,6 +175,18 @@ pub enum What {
     Group(usize),
     /// The files that the name can be, and whether they are groups.
     Many(Vec<String>, bool),
+    /// A rest that the DM planned and did not tick.
+    Rest(timeline::Kind),
+}
+
+/// The rest that a task to do in the plan stands for.
+fn planned_rest(line: &PlanLine) -> Option<timeline::Kind> {
+    let PlanLine::Task(task) = line else {
+        return None;
+    };
+    let rests = [timeline::Kind::ShortRest, timeline::Kind::LongRest];
+    let mut rests = rests.into_iter().filter(|_| !task.done);
+    rests.find(|rest| rest.word() == task.words)
 }
 
 /// A line that this session wrote in the Log of a World entry.
@@ -397,6 +410,8 @@ impl Rows {
             let mut rows = Vec::new();
             // A task that does not start with a fight is a scene: the note shows it.
             let scene = matches!(entry.line, PlanLine::Task(_)) && !entry.is_fight_line(targets);
+            let rest = planned_rest(&entry.line);
+            rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None)));
             for link in entry.links {
                 let Some((name, mut what)) = read(&link.name, scene) else {
                     continue;
@@ -405,7 +420,7 @@ impl Rows {
                     let mark = checks::marked(&link.words).1;
                     *day = mark.and_then(|mark| mark.day_words(events, starts, note.session));
                 }
-                rows.push((name, what, link));
+                rows.push((name, what, Some(link)));
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
@@ -459,7 +474,7 @@ impl Rows {
             What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
             _ => false,
         };
-        Some(&self.list.iter().find(planned)?.link)
+        self.list.iter().find(planned)?.link.as_ref()
     }
 }
 
@@ -713,6 +728,8 @@ pub enum Reveal {
     Row(String),
     /// Show the row and give it the keyboard.
     Focus(String),
+    /// `Focus` for the first row of this encounter or group.
+    File(Uuid),
     Added,
     AfterRemoval(usize),
 }
@@ -1052,17 +1069,29 @@ impl Sessions {
         let Some(words) = words.filter(|words| !words.is_empty()) else {
             return;
         };
-        if self.add_scene(&words, "scene") {
+        if self.add_scene(&words) {
             self.scene_drafts.set_words(String::new());
             self.scenes.focus_now = true;
         }
     }
 
-    /// A task line in the plan: a `scene`, or a `reminder` of a rest.
-    pub fn add_scene(&mut self, words: &str, kind: &str) -> bool {
+    /// A task in the plan for a rest of the party. **Events** shows it as a row.
+    pub fn plan_rest(&mut self, rest: timeline::Kind) {
+        let name = rest.word().to_lowercase();
+        let (said, undo) = (format!("Planned a {name}."), format!("Undo plan {name}"));
+        match self.insert_planned(said, undo, |body| add_scene(body, rest.word())) {
+            Ok(()) => self.scenes.reveal = Some(Reveal::Added),
+            Err(why) => {
+                let why = format!("The {name} was not planned. {why}");
+                self.acts.refuse(why);
+            }
+        }
+    }
+
+    pub fn add_scene(&mut self, words: &str) -> bool {
         let name = plain_links(words);
-        let said = format!("Added {kind} “{name}”.");
-        let undo = format!("Undo add {kind} “{name}”");
+        let said = format!("Added scene “{name}”.");
+        let undo = format!("Undo add scene “{name}”");
         let added = self.insert_planned(said, undo, |body| add_scene(body, words));
         if let Err(why) = &added {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
@@ -1112,8 +1141,9 @@ impl Sessions {
             format!("Undo remove {name}"),
             format!("“{name}” was not removed."),
         ];
-        self.change_plan(words, |body| {
-            row.link.stands_in(body).then(|| unlink(body, &row.link))
+        self.change_plan(words, |body| match &row.link {
+            Some(link) => link.stands_in(body).then(|| unlink(body, link)),
+            None => row.item.taken_out(body),
         });
     }
 

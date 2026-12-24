@@ -47,6 +47,13 @@ fn toggle_events(root: &mut SplatRoot, width: Pixels) {
     sessions.toggle_agenda();
 }
 
+/// An act that needs a row or a field of **Events** opens it first.
+pub(super) fn open_events(root: &mut SplatRoot, window: &Window, cx: &gpui::App) {
+    if !root.app.sessions.agenda_open() {
+        toggle_events(root, root.page_width(window, cx));
+    }
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
@@ -190,6 +197,11 @@ pub(super) fn render(
     // by itself, and leaves the note the rest of the height.
     let (head, rows) = plan.map_or((None, None), |plan| (Some(plan.head), plan.rows));
     let head = head.map(|head| head.when(rows.is_none(), |head| head.max_h(gpui::relative(0.62))));
+    // Closed, Events keeps its Add strip at the same place.
+    let head = match expanded {
+        true => head,
+        false => Some(super::plan::head(root, plan_width, window, cx)),
+    };
     let above = rows.map_or_else(div, |rows| rows.pb(theme::M));
     let note = super::note::render(root, NoteView::Page, Some(above), window, cx).0;
     let writing = kit::v_flex()

@@ -23,8 +23,8 @@ pub enum Ask {
     Find(String),
     Event(String),
     Session(Uuid),
-    /// The session whose plan opened the editor.
-    BackToSession(Uuid),
+    /// The session whose plan opened the editor, and the file that it showed.
+    BackToSession(Uuid, Option<Uuid>),
     SessionsPage,
     Encounters,
     NewEncounter,
