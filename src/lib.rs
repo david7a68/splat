@@ -31,8 +31,9 @@ mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
+use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
@@ -216,6 +217,8 @@ enum CloseState {
     /// The files that a partial Save and close saved.
     Prompt(Vec<String>),
     AfterApply(Vec<unsaved::Work>),
+    /// After Save and close: the password manager takes a key. What the DM asked to save.
+    AfterKeys(Vec<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -392,6 +395,7 @@ impl Splat {
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
+        self.lookup.restore_recent(&saved.lookup_recent);
         self.page = saved
             .page
             .as_deref()
@@ -429,6 +433,7 @@ impl Splat {
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
+            lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
             session_places: self.sessions.places.clone(),
             open_run: run.and_then(|run| {
@@ -531,8 +536,13 @@ impl Splat {
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
-        if self.recovery.would_lose_campaign() {
-            return Some("Save your drafts before changing campaigns.");
+        if self
+            .recovery
+            .campaign
+            .as_ref()
+            .is_some_and(recovery::File::at_risk)
+        {
+            return Some(unsaved::NOT_COPIED);
         }
         self.campaign_lock(true)
     }
@@ -659,16 +669,14 @@ impl Splat {
         &mut self,
         index: &lookup::ContentIndex,
         add: &world::AddToFight,
-    ) -> Option<String> {
-        let stat_block = &index.items[index.position(add.stat_block)?].entry;
-        let npc = add
-            .npc
-            .then(|| index.position(add.entry))
-            .flatten()
-            .map(|position| &index.items[position].entry);
-        let run = self.encounters.run_mut()?;
-        run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc)
-            .err()
+    ) -> Result<(), String> {
+        let entry = |id| Ok::<_, String>(&index.items[index.one_file(id)?].entry);
+        let stat_block = entry(add.stat_block)?.clone();
+        let npc = add.npc.then(|| entry(add.entry)).transpose()?;
+        let Some(run) = self.encounters.run_mut() else {
+            return Ok(());
+        };
+        run.add_entry_to_fight(std::sync::Arc::new(stat_block), npc)
     }
 
     fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
@@ -687,16 +695,14 @@ impl Splat {
     }
 
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
-    /// campaigns can change the open one, so Splat does not read it while something holds that
-    /// campaign. Then the answer is true.
-    fn reload_from_disk(&mut self) -> bool {
-        let list_held = self.blocked_switch().is_some();
-        if !list_held {
+    /// campaigns can change the open one, so Splat reads it only with `list`: nothing holds that
+    /// campaign.
+    fn reload_from_disk(&mut self, list: bool) {
+        if list {
             self.campaigns.reload_from_disk();
         }
         self.check_files();
         self.read_files_again();
-        list_held
     }
 
     fn read_files_again(&mut self) {
@@ -899,7 +905,7 @@ impl Splat {
         library::SeenAround {
             on_page: self.page == Page::Library,
             campaign: self.campaigns.active_id(),
-            in_lookup: self.lookup.current_id(),
+            in_lookup: self.lookup.current_id().filter(|_| self.lookup.open),
         }
     }
 
@@ -947,7 +953,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();
@@ -1012,7 +1025,7 @@ impl Splat {
             }
             Ask::AddToFight(add) => {
                 if let Some(index) = self.lookup.index()
-                    && let Some(why) = self.add_from_reader(&index, &add)
+                    && let Err(why) = self.add_from_reader(&index, &add)
                 {
                     let run = self.encounters.run();
                     return Err(run.map_or(why.clone(), |run| refused_join(run, why)));
@@ -1221,8 +1234,14 @@ impl Splat {
     }
 
     pub(crate) fn continue_run(&mut self) {
-        if let Some(run) = self.encounters.run_mut() {
+        // The DM screen can open and continue the fight before the first poll.
+        self.recover_fight_event();
+        if let Some(run) = self.encounters.run_mut().filter(|run| run.ended()) {
+            let ended = run.timeline_fact();
             run.unend(&mut self.timeline);
+            if !run.ended() {
+                self.timeline.open_fight = Some(ended);
+            }
         }
     }
 
@@ -1268,6 +1287,13 @@ impl Splat {
             PlanAct::ReadEntry(id) => self.open_in_lookup(id),
             PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
         }
+    }
+
+    /// Makes an encounter with only a name, and adds it to the open plan.
+    pub(crate) fn plan_new_fight(&mut self, name: &str) -> Result<(), String> {
+        let link = self.encounters.make_named(name)?;
+        let added = self.sessions.add_link_to_plan(&link);
+        added.map_err(|why| format!("“{name}” is in Encounters, but not in the plan. {why}"))
     }
 
     fn edit_plan_group(&mut self, id: Uuid) {
@@ -1439,13 +1465,7 @@ impl Splat {
         if fact == self.timeline.open_fight {
             return;
         }
-        // A failed first write may be the only record of this run's event.
-        if self.timeline.open_fight.is_none()
-            && let Some(drafts) = self.recovery.drafts_mut()
-            && drafts.campaign() == self.campaigns.active_id()
-        {
-            self.timeline.recover(drafts);
-        }
+        self.recover_fight_event();
         let before = self.timeline.open_fight.take();
         if let Some(fact) = &fact {
             let road = self.road_of_entering_fight(fact);
@@ -1460,6 +1480,16 @@ impl Splat {
             self.timeline.save();
         }
         self.timeline.open_fight = fact;
+    }
+
+    fn recover_fight_event(&mut self) {
+        // A failed first write may be the only record of this run's event.
+        if self.timeline.open_fight.is_none()
+            && let Some(drafts) = self.recovery.drafts_mut()
+            && drafts.campaign() == self.campaigns.active_id()
+        {
+            self.timeline.recover(drafts);
+        }
     }
 
     fn sync_party(&mut self, ctx: &StateContext) {

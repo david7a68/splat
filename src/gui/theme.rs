@@ -9,6 +9,8 @@ pub struct Colors {
     palette: crate::design::Colors<Hsla>,
     pub backdrop: Hsla,
     pub selection: Hsla,
+    /// The ground of `==words==` in a note.
+    pub highlight: Hsla,
     pub found: Hsla,
     pub found_current: Hsla,
 }
@@ -32,6 +34,7 @@ pub fn colors() -> &'static Colors {
             palette,
             backdrop: gpui::black().alpha(120.0 / 255.0),
             selection: palette.accent.alpha(0.28),
+            highlight: palette.result.warning.alpha(0.16),
             found: palette.result.warning.alpha(0.22),
             found_current: palette.result.warning.alpha(0.5),
         }

@@ -6695,12 +6695,15 @@ dependencies = [
  "splat-assets",
  "splat-campaign",
  "splat-campaign-packages",
+ "splat-canvas",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
  "splat-library-page",
+ "splat-note-editor",
  "splat-party",
  "splat-party-page",
  "splat-sessions-ui",
@@ -6754,6 +6757,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-canvas"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "splat-campaign",
+ "splat-content",
+ "splat-content-ui",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "splat-character"
 version = "0.1.0"
 dependencies = [
@@ -6779,6 +6795,18 @@ dependencies = [
  "serde_yaml_ng",
  "splat-character",
  "splat-content",
+]
+
+[[package]]
+name = "splat-combat"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "splat-campaign",
+ "splat-content",
+ "uuid",
 ]
 
 [[package]]
@@ -6832,6 +6860,7 @@ dependencies = [
  "spellbook",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6873,6 +6902,7 @@ dependencies = [
  "serde_yaml_ng",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6900,6 +6930,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-note-editor"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "pulldown-cmark",
+ "splat-content-ui",
+]
+
+[[package]]
 name = "splat-party"
 version = "0.1.0"
 dependencies = [
@@ -6910,6 +6949,7 @@ dependencies = [
  "serde_yaml_ng",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6939,6 +6979,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.10.9",
  "splat-campaign",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6962,10 +7003,12 @@ dependencies = [
  "sha2 0.10.9",
  "splat-campaign",
  "splat-character",
+ "splat-combat",
  "splat-content",
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
+ "splat-note-editor",
  "splat-session-records",
  "tempfile",
  "uuid",

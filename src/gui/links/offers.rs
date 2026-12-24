@@ -444,7 +444,7 @@ mod tests {
                 0,
                 false,
             ),
-            // Names of the campaign and of the books, then a text of the campaign.
+            // Names of the campaign and of the books, then a text of the campaign, then a goblinoid.
             (
                 "goblin",
                 &[
@@ -456,9 +456,10 @@ mod tests {
                     "Hobgoblin Captain",
                     "Hobgoblin Warrior",
                     "Ferry",
+                    "Bugbear Stalker",
                 ],
                 0,
-                false,
+                true,
             ),
             // A name in a book, then a text of the campaign.
             (

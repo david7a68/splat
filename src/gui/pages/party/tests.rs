@@ -252,10 +252,9 @@ fn list_and_sheet() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
     shell.replace_in("Filter this page", "not on this sheet");
-    shell.expect_words("No actions, spells or traits match. Try fewer words.");
+    shell.expect_words("No actions, spells or traits match “not on this sheet”.");
     shell.expect_unclipped("Clear sheet search");
-    shell.click("Filter this page");
-    shell.press("ctrl-a backspace");
+    shell.click("Clear the search");
     attacks(&mut shell, "clearing restores the available tiles");
     shell.click("Stat block");
     // Offline, the connection link replaces Refresh.
@@ -684,7 +683,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("ctrl-k");
     shell.expect_unclipped("Sheet comparisons");
     shell.type_in("Filter this page", "absent");
-    shell.expect_words(&crate::design::no_matches("actions, spells or traits"));
+    shell.expect_words("No actions, spells or traits match “absent”.");
     shell.capture("party-ribbon__lookup-empty__960x640");
     shell.click("Clear sheet search");
     shell.press("ctrl-k escape");
@@ -1073,6 +1072,8 @@ fn a_party_made_by_hand() {
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    assert!(in_lookup(&mut shell, ana), "Lookup has the new character");
     assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
     assert_eq!(focused(), Some(field), "the DM still writes in the field");
     shell.press("backspace");
@@ -1080,6 +1081,13 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
     assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    shell.expect_index();
+    let found = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(ana).unwrap()];
+        item.entry.fields.stat("passive_perception")
+    });
+    assert_eq!(found, Some(14), "Lookup has the saved value");
     assert_eq!(focused(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
@@ -1143,7 +1151,7 @@ fn a_party_made_by_hand() {
     assert_eq!(level(&mut shell), "4", "the DM's value stays");
     shell.capture("party__15-changed-on-disk__960x640");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    shell.click_through(&["Keep editing", "Load the file"]);
+    shell.click_through(&["id:close-stay", "Load the file"]);
     // A note with a wrong level arrives. It is named, and Ana stays.
     let broken = original.replace("level: 3", "level: three").replace(
         &shell.read_app(|app| app.party.by_hand.members()[0].id.to_string()),
@@ -1206,6 +1214,12 @@ fn a_party_made_by_hand() {
     delete_by_hand(&mut shell, &file);
 }
 
+/// Lookup finds the note without a return to the window.
+fn in_lookup(shell: &mut Shell, id: uuid::Uuid) -> bool {
+    shell.expect_index();
+    shell.read_app(|app| app.lookup.index().unwrap().position(id).is_some())
+}
+
 /// Delete waits while the form has unsaved values. Its Undo puts the note's exact bytes back,
 /// leaves a new form alone, and refuses while another note or file holds Ana's place.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
@@ -1254,9 +1268,11 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
                 .map(|draft| draft.form.name.clone())
         })
     };
+    let id = shell.read_app(|app| app.party.by_hand.members()[0].id);
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
+    assert!(!in_lookup(shell, id), "Lookup lost her");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
     shell.press("ctrl-z");
@@ -1265,6 +1281,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         Some(&ana_bytes),
         "the exact bytes"
     );
+    assert!(in_lookup(shell, id), "Undo gives her back to Lookup");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.
@@ -2299,6 +2316,17 @@ fn party_sheet_review() {
     shell.click("Party");
     assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
     shell.click(Query::under("party-review", "Unsent sheet changes"));
+    // The row of a new character opens its form over the review.
+    shell.click_through(&["Session", "Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.click_through(&["Session", "Unsent sheet changes"]);
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+    shell.open_draft("Taryn · Party");
+    shell.expect_unclipped("id:party-hand-discard");
+    shell.click("Name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Taryn", "the form is on screen");
+    shell.click("id:party-hand-discard");
     shell.click_through(&["Session", "Unsent sheet changes"]);
     assert_eq!(shell.page(), Page::Party);
     // An empty offline cache does not prove a character left the party.
@@ -2831,9 +2859,13 @@ fn find_knows_every_word_of_a_member() {
             shell.click(**fold);
         }
         let texts = reader_texts(&mut shell);
-        for words in some.iter().chain(&[name]) {
+        for words in some {
             assert!(texts.contains(*words), "{words} among {texts:?}");
         }
+        // The name stands over the text that scrolls. Find marks it there.
+        assert!(!texts.contains(name), "{name} among {texts:?}");
+        assert!(finds(&mut shell, name));
+        assert_eq!(shell.marks_miss(name), None);
         assert_eq!(not_found(&mut shell, &texts), Vec::<String>::new(), "open");
         // A mark over the first word of a line or of the title is not a mark over all of it.
         for words in some
@@ -3103,7 +3135,7 @@ fn party_rest_from_the_header() {
     assert_eq!(rests(&mut shell), before, "nothing was taken");
 
     crowded_fight(&mut shell);
-    stopped(&mut shell, ASKED, crate::encounters::REST_BLOCKED_BY_RUN);
+    stopped(&mut shell, ASKED, "Close the open fight before a rest.");
 }
 
 /// The bar and the DM screen's tile leave out the same values, and passive Perception last.
@@ -3871,5 +3903,5 @@ fn shared_inventory_container_actions() {
     shell.settle();
     shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
     shell.type_in("Filter party inventory", "absent");
-    shell.expect_words("No items match. Try fewer words.");
+    shell.expect_words("No items match “absent”.");
 }

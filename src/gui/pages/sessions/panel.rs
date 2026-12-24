@@ -42,6 +42,11 @@ pub(crate) fn render(
                 })),
         );
     let body: AnyElement = match panel {
+        _ if root.app.campaigns.active_id().is_none() => {
+            let message = kit::Message::new(kit::Tone::Info, "Notes belong to a campaign.");
+            let choose = root.campaign_first("notes-panel-campaign", cx);
+            message.action(choose).into_any_element()
+        }
         NotesPanel::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
             .action(
                 kit::Button::primary("notes-panel-new", "New session")

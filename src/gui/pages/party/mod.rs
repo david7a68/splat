@@ -21,7 +21,7 @@ use crate::rests::AskedIn;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
-use splat_campaign::encounter_run::FightRow;
+use splat_combat::encounter_run::FightRow;
 use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
@@ -270,7 +270,7 @@ fn conditions(
 }
 
 fn condition_lines(
-    fight: Option<&[splat_campaign::encounter_run::effect::Condition]>,
+    fight: Option<&[splat_combat::encounter_run::effect::Condition]>,
     sheet: Option<&splat_character::character::EntitySnapshot>,
 ) -> Vec<String> {
     let saved = sheet.map_or_else(Vec::new, splat_party::party::sheet_conditions);

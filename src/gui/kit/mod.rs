@@ -123,7 +123,7 @@ pub use comparison::DraftComparison;
 pub use creature_filter::FilterBar;
 pub use dialog::Dialog;
 pub use edge::EdgeColumn;
-pub use empty::empty_state;
+pub use empty::{NoMatches, empty_state};
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
