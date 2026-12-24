@@ -4,6 +4,9 @@ use crate::design::Tone;
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use gpui::{AnyElement, App, ClickEvent, Context, IntoElement, SharedString, Window};
+use splat_party::combat_sync::CombatSync;
+
+const DICE_NEED_SYNC: &str = "Turn on Combat sync in Party to choose Hit Dice.";
 
 /// The party's two rests. Each says where it goes, or why it cannot go. The reason needs each
 /// sheet, so a closed menu has no items.
@@ -62,8 +65,10 @@ pub(crate) fn lines(
         } else {
             let mut message = message(Tone::Info);
             if ask.rest == Rest::Short && ask.who != Who::Party {
+                let off = (!root.app.party.combat_sync()).then_some(DICE_NEED_SYNC);
                 message = message.action(
                     kit::Button::secondary(id("dice"), "Choose Hit Dice…")
+                        .blocked(off)
                         .on_click(cx.listener(|root, _, _, cx| answer(root, true, cx))),
                 );
             }
@@ -105,11 +110,31 @@ fn answer(root: &mut SplatRoot, choose_dice: bool, cx: &mut Context<SplatRoot>) 
         super::open_member(root, id.clone(), cx);
         if root.app.party.selected_sheet() == Some(id.as_str()) {
             super::show_sync(root);
-            let owner = root.app.party.selected_owner();
-            if let Some(sync) = owner.and_then(|owner| root.app.party.editor_mut(owner)) {
-                sync.open_rest(false);
-            }
+            root.pages.party.dice_for = root.app.party.selected_owner();
         }
     }
     cx.notify();
+}
+
+/// The Hit Dice that the DM chose to spend open on the Sync tab, after the read that the tab
+/// waits for. The wait ends when the DM leaves the tab, opens the unsent changes in its place or
+/// turns Combat sync off.
+pub(super) fn open_dice(root: &mut SplatRoot) {
+    let Some(owner) = root.pages.party.dice_for else {
+        return;
+    };
+    let here = root.app.page == crate::Page::Party
+        && root.app.party_sheet_open
+        && !root.pages.party.reviewing
+        && root.app.party.combat_sync()
+        && root.pages.party.page == super::sheet::SYNC_PAGE
+        && root.app.party.selected_owner() == Some(owner);
+    let ready = |sync: &CombatSync| sync.ready() && !sync.busy();
+    if here && !root.app.party.combat().is_some_and(ready) {
+        return;
+    }
+    root.pages.party.dice_for = None;
+    if here {
+        super::sync_editor::Host::Party(owner).open_form(root, |sync| sync.open_rest(false));
+    }
 }

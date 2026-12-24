@@ -490,9 +490,12 @@ pub struct NoteModel {
     split: Split,
     open: Option<Open>,
     part: Option<Part>,
+    /// The end of the title lines that the page shows in its own head. Only Source has them.
+    header: usize,
     revision: Revision,
     last_change: Option<Change>,
     since: Since,
+    typing: bool,
     managed: Option<Managed>,
 }
 
@@ -515,6 +518,18 @@ impl NoteModel {
         });
         self.find_part();
         self
+    }
+
+    pub fn header(&self) -> usize {
+        self.header
+    }
+
+    /// The formatted note starts below the header, at a line of its own. With no line there, the
+    /// header shows.
+    fn header_end(&self) -> usize {
+        let below = self.source[..self.header].ends_with('\n');
+        let hidden = below && !self.source_view && self.part.is_none();
+        if hidden { self.header } else { 0 }
     }
 
     fn find_part(&mut self) {
@@ -711,6 +726,11 @@ impl NoteModel {
         })
     }
 
+    /// The last act typed or deleted letters at the caret, and the DM can still be in that word.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
     pub fn style_source(&self) -> (&str, usize) {
         let Some(seat) = self.seat().filter(|_| self.fresh_line().is_none()) else {
             return ("", 0);
@@ -723,11 +743,12 @@ impl NoteModel {
         (&self.source[start..range.end], range.start - start)
     }
 
-    /// Ends what waits for the next key: a style, a broken line, an indent or a second `[`. Each
-    /// change of the words, the selection or the view comes here, and nothing else ends them. Typed
-    /// words take what waits.
+    /// Ends what waits for the next key: a style, a broken line, an indent, a second `[` or the rest
+    /// of a word. Each change of the words, the selection or the view comes here, and nothing else
+    /// ends them. Typed words take what waits.
     pub fn stop_waiting(&mut self) {
         self.style = None;
+        self.typing = false;
         self.since = match self.since {
             Since::LineBreak | Since::Nested | Since::Bracket(_) => Since::Move,
             since @ (Since::Edit | Since::Move | Since::TypingPosition | Since::FreshLine(_)) => {
@@ -745,6 +766,20 @@ impl NoteModel {
         self.stop_waiting();
         self.projection.take();
         self.split = split(&self.source, self.managed);
+        self.header = floor_boundary(&self.source, self.header);
+        let segments = &mut self.split.segments;
+        let on = owner(segments, self.header);
+        let blank = segments[on].kind == BlockKind::Blank && self.part.is_none();
+        // The empty lines below the header are a block of their own.
+        if blank && segments[on].text.start < self.header {
+            let below = Segment {
+                text: self.header..segments[on].text.end,
+                style_start: self.header,
+                ..segments[on].clone()
+            };
+            segments[on].text.end = self.header - 1;
+            segments.insert(on + 1, below);
+        }
         self.find_part();
         self.revision += 1;
         self.last_change = None;
@@ -875,7 +910,7 @@ impl NoteModel {
     }
 
     fn in_words(&self, at: usize) -> usize {
-        let at = floor_boundary(&self.source, at);
+        let at = floor_boundary(&self.source, at).max(self.header_end());
         at.min(self.owner(at).text.end)
     }
 
@@ -936,7 +971,7 @@ impl NoteModel {
 
     fn resettle(&mut self) {
         if let Some(selection) = self.selection() {
-            self.go(selection);
+            self.go(selection.map(|at| self.in_words(at)));
         }
     }
 
@@ -979,7 +1014,7 @@ impl NoteModel {
     }
 
     pub fn window(&self) -> Window {
-        let mut shown = 0..self.source.len();
+        let mut shown = self.header_end()..self.source.len();
         if let Some(part) = &self.part {
             shown = part.range.clone();
             let bounded = matches!(part.rule, PartRule::Bounded(_));
@@ -1045,9 +1080,9 @@ impl NoteModel {
     }
 
     /// Take the draft's words. A note at rest opens only for a selection that a change states.
-    pub fn follow(&mut self, words: &str, changes: &[(Change, Option<Placement>)]) {
+    pub fn follow(&mut self, words: &str, header: usize, changes: &[(Change, Option<Placement>)]) {
         let words = normalise_line_endings(words);
-        let same = words == self.source;
+        let same = words == self.source && header == self.header;
         let cells = self.uses_cells();
         let mut own = self.selection();
         let mut after = own;
@@ -1064,6 +1099,7 @@ impl NoteModel {
             self.last_change = None;
         } else {
             self.source = words.into_owned();
+            self.header = header;
             self.resplit();
             self.last_change = match changes {
                 [(only, _)] => Some(*only),
