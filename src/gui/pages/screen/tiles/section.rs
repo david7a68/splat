@@ -657,7 +657,7 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             Found::Words(range) => range,
             _ => 0..0,
         };
-        let prose = kit::TileProse::new(room.id("still"), text);
+        let prose = kit::TileProse::new(room.id("still"), text, room.prose_size());
         return View::body(Body::Content(prose.still(words, editing.is_some())));
     }
     if editing.is_none() {
@@ -668,7 +668,7 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             View::body(self::editing(room, of, snapshot, source.name))
         }
         (Found::Words(range), ..) => {
-            let mut prose = kit::TileProse::new(room.id("text"), text);
+            let mut prose = kit::TileProse::new(room.id("text"), text, room.prose_size());
             let app = &mut room.root.app;
             let named = match (&source.note, &source.name) {
                 (NoteId::Read(file), Some(name)) => Some((name.clone(), file.clone())),
@@ -875,7 +875,7 @@ fn editing(
     });
     let (on_edit, edits) = (room.cx.weak_entity(), room.key.clone());
     let (on_step, steps) = (on_edit.clone(), edits.clone());
-    let mut editor = kit::TileProse::editor(room.id("note"), snapshot, links)
+    let mut editor = kit::TileProse::editor(room.id("note"), snapshot, links, room.prose_size())
         .handle(&handle)
         .find(&room.state().find)
         .document(document)

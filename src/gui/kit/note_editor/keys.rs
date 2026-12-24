@@ -7,7 +7,7 @@ use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::table;
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::{find, key_table, menu, rich_paste};
-use crate::gui::theme::{Type, TypeFace as _};
+use crate::gui::theme::Type;
 use gpui::{
     Action, App, ClipboardItem, Div, Entity, InteractiveElement as _, Pixels, Window, point, px,
 };
@@ -191,7 +191,7 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Page(toward) => {
-                let (line, column) = (Type::Prose.line_px(), self.scroll.bounds());
+                let (line, column) = (self.size.line(Type::Prose), self.scroll.bounds());
                 let step = (column.size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
                 let step = if toward == Toward::Start { step } else { -step };

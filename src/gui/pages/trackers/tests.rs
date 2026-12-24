@@ -815,6 +815,7 @@ fn quick_actions_amounts_and_values() {
             if leave == "ctrl-t" {
                 use crate::gui::pages::sessions::tests::note_words;
                 let note = note_words(&mut shell);
+                shell.focus_note_at(note.len());
                 shell.type_text("The gate");
                 assert_ne!(note_words(&mut shell), note);
                 shell.press("ctrl-z");

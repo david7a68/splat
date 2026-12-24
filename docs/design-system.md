@@ -115,8 +115,10 @@ Lookup and other side readers keep their tables at their own width.
 
 **Prose size.** `kit::Markdown` reads in `ProseCompact` in a column narrower than `READER_MEASURE - 60` and in
 `Prose` otherwise. The column keeps the scroll bar's lane whether the bar shows or not. If the bar chose the
-size, a column near the step would change size and bar on every frame. A DM screen tile is always `Prose`, and
-`Markdown::compact()` is always `ProseCompact`.
+size, a column near the step would change size and bar on every frame. `Markdown::compact()` is always
+`ProseCompact`. A DM screen tile is `Prose`. When the tile is wider than `LIST_MEASURE`, `kit::ProseSize::Large`
+makes the words and the headings larger by `PROSE_LARGE` (18 / 27 for `Prose`), and the lines get the same number
+of letters. The words have this size to read, to write and in Arrange.
 
 **The run has its own scale.** `RunScale` holds a row height and type sizes, and `RunScale::fit(height, width,
 rows)` takes the largest that fits with no scrolling. The [Party tile](#party-tile) takes the same scale and has
@@ -491,7 +493,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft. `insert_link` uses the selection or caret, or the page’s choice of a block at rest. Show the new link and put the caret at its end |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
-| Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
+| Tile prose | `TileProse::new(id, words, size)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
@@ -1461,7 +1463,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
-- **`==Words==`** have the soft mark colour (`highlight`) behind them. The four signs stay, and are faint.
+- **`==Words==`** have the soft mark colour (`highlight`) behind them, also in a table. The four signs stay, and are
+  faint.
 - **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
   the fence, which show when the caret enters the block.
 - **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
@@ -3439,7 +3442,7 @@ would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
-go on is the selected row, so Enter resumes it.
+go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
@@ -4188,8 +4191,10 @@ write names its target and changes the newest valid layout; a target that is gon
   more is below.
 - **Prose.** Current section, Section and pinned entries share `kit::TileProse` (`TileProse::new` to read,
   `TileProse::editor` to write, `reader::entry::pinned` for a pin). The design lint rejects other readers and
-  editors in DM screen code. Use `Prose` at every width and stop ordinary prose at `LIST_MEASURE`; tables use
-  the full width. Ctrl+F searches the tile.
+  editors in DM screen code. Ordinary prose stops at `LIST_MEASURE`; tables use the full width. A tile that is
+  wider than this measure has room for larger words: `Room::prose_size` gives the size to each of them, and the
+  measure grows with the words (990 px). Tables and stat blocks keep their type, so that they show as much as before.
+  At 1920 × 1080 the starter grid has the usual size and at 3840 × 2160 the larger one. Ctrl+F searches the tile.
 - **A wrong reference stops only its tile.** Say at the empty state's place what is missing, by name, and give
   the next step as a link when the tile can take it. The warning icon ends the title line and repeats the words.
 - **Keys.** F6 and Shift+F6 step through the tiles in reading order, then the band, among the window's other
@@ -4500,8 +4505,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
   their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
   edits the sheet's own value.
-- The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
-  page shows none of it. `Delete character` is off there and says that the character leaves on D&D Beyond.
+- The row menu of a linked member has `Open on D&D Beyond`, for a change that the DM makes there, and
+  `Copy sheet details`: what the import made of the sheet, for a report. The page shows none of it.
+  `Delete character` is off there and says that the character leaves on D&D Beyond.
 - The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
   and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the

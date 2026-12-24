@@ -94,8 +94,14 @@ pub struct EntryView {
 enum Layout {
     Reader,
     Editor,
-    Tile,
+    Tile(kit::ProseSize),
     Library,
+}
+
+impl Layout {
+    fn tile(self) -> bool {
+        matches!(self, Self::Tile(_))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +129,9 @@ impl LibraryWidth {
     }
 }
 
+/// The words of an encounter or a group, from `Encounters::roster_words`.
+pub type RosterWords = (Arc<str>, Revision);
+
 pub(crate) fn pinned(
     tile: &str,
     index: Arc<ContentIndex>,
@@ -130,13 +139,18 @@ pub(crate) fn pinned(
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
     follow: OnNote,
     bold: OnNamed,
-    (member, roster): (Option<Member>, Option<(Arc<str>, Revision)>),
+    (member, roster, size): (Option<Member>, Option<RosterWords>, kit::ProseSize),
 ) -> AnyElement {
     let item = &index.items[at];
     if item.is_note() {
         let id = ElementId::Name(format!("screen-{tile}-text").into());
         return crate::gui::pages::world::reader::pinned_note(
-            id, index, at, scroll, find, follow, bold,
+            id,
+            index,
+            at,
+            (scroll, find),
+            follow,
+            (bold, size),
         );
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
@@ -144,7 +158,7 @@ pub(crate) fn pinned(
         .jump_in(scroll)
         .find(find);
     view = view.member(member);
-    view.layout = Layout::Tile;
+    view.layout = Layout::Tile(size);
     view.on_note = Some(follow);
     view.on_named = Some(bold);
     view.into_any_element()
@@ -181,12 +195,11 @@ impl EntryView {
         }
     }
 
-    /// `roster` has the words of an encounter or a group, from `Encounters::roster_words`.
     pub fn of_item(
         id: impl Into<ElementId>,
         index: Arc<ContentIndex>,
         at: usize,
-        roster: Option<(Arc<str>, Revision)>,
+        roster: Option<RosterWords>,
     ) -> Self {
         let links = index.clone();
         let revision = index.items[at].revision();
@@ -359,7 +372,7 @@ impl EntryView {
         };
         out.flags();
         let flagged = !out.items.is_empty();
-        let lead_gap = flagged || out.view.layout != Layout::Tile;
+        let lead_gap = flagged || !out.view.layout.tile();
         if lead_gap && (caller.is_some() || text.summary.is_some() || !text.stat_head) {
             out.push(kit::gap(L));
         }
@@ -371,7 +384,7 @@ impl EntryView {
             .extend(related.map(|related| out.measured(related)));
         // A tile shows who a person is. The file of a note is in Lookup.
         let world = text.entry.as_ref().is_some_and(|e| e.kind == "world");
-        if text.entry.is_some() && !(world && out.view.layout == Layout::Tile) {
+        if text.entry.is_some() && !(world && out.view.layout.tile()) {
             out.push(kit::gap(L));
             out.push_wide(parts::rule());
             out.end_sections();
@@ -569,9 +582,17 @@ impl Out<'_> {
         self.push(heading);
     }
 
+    /// The words of a stat block stand in columns, beside numbers that keep their size.
+    fn prose_size(&self, tile: kit::ProseSize) -> kit::ProseSize {
+        match self.text.stat_head {
+            true => kit::ProseSize::Usual,
+            false => tile,
+        }
+    }
+
     fn ruled(&self, title: SharedString, first: bool) -> gpui::Div {
         match self.view.layout {
-            Layout::Tile => kit::TileProse::heading(&title, first),
+            Layout::Tile(size) => kit::TileProse::heading(&title, first, self.prose_size(size)),
             _ => kit::ruled_heading(title, first),
         }
     }
@@ -616,7 +637,7 @@ impl Out<'_> {
             .when_some(view.jump.as_ref(), kit::Markdown::jump_in)
             .when_some(view.landing.as_ref(), kit::Markdown::lands);
         match view.layout {
-            Layout::Tile => kit::TileProse::show(markdown),
+            Layout::Tile(size) => kit::TileProse::show(markdown, self.prose_size(size)),
             Layout::Library => markdown.wide_tables().into_any_element(),
             Layout::Reader | Layout::Editor => markdown.into_any_element(),
         }
@@ -687,7 +708,7 @@ impl Out<'_> {
         let open = self.opener(target);
         kit::Link::object(self.child(name), words, to)
             .keyboard(keys.focus, keys.reveal, ring)
-            .keeps_ctrl(self.view.layout == Layout::Tile)
+            .keeps_ctrl(self.view.layout.tile())
             .on_click(move |_, window, cx| open(window, cx))
     }
 
