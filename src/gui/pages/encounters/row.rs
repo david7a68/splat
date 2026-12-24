@@ -210,19 +210,20 @@ pub(super) fn row(
     } else {
         "Edit"
     };
+    let handle = kit::focus::own_handle(&id("edit"), window, cx);
+    let page = &mut root.app.encounters;
+    if page.row_focus.take_if(|focus| focus == key).is_some() {
+        window.focus(&handle, cx);
+        root.pages.encounters.reveal = Some(key.clone());
+    }
     let action = match line.gone.as_ref().and_then(|gone| gone.repair.clone()) {
         Some((label, path)) => {
             let repair = crate::requests::LibraryRepair::file(path);
             kit::Button::quiet(id("repair"), label)
+                .track(&handle)
                 .on_click(app_act(cx, move |app| app.repair(repair.clone())))
         }
         None => {
-            let handle = kit::focus::own_handle(&id("edit"), window, cx);
-            let page = &mut root.app.encounters;
-            if page.row_focus.take_if(|focus| focus == key).is_some() {
-                window.focus(&handle, cx);
-                root.pages.encounters.reveal = Some(key.clone());
-            }
             let act = edit.trim_end_matches('…');
             let (label, name) = match open {
                 true => ("Done", "Done with changes".to_owned()),

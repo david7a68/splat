@@ -355,6 +355,12 @@ impl<W: ?Sized> Acts<W> {
         });
     }
 
+    /// The object is gone, and each step on it with it.
+    pub fn forget(&mut self, object: impl ToString) {
+        let object = object.to_string();
+        self.here.retain(|act| act.object != object);
+    }
+
     pub fn is_refusal(act: &Act<W>) -> bool {
         act.object == REFUSED
     }
