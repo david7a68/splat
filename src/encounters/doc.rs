@@ -372,6 +372,26 @@ impl Kind for Team {
 /// The rolled loot of a list, as typed words that hold nothing: they wait in the local draft.
 pub const ROLL: &str = "roll";
 
+fn unfinished_label(field: &str) -> String {
+    if let Some(at) = field
+        .strip_prefix("loot line ")
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        return format!("Loot line {}", at + 1);
+    }
+    match field {
+        "loot" => "Loot, not added".into(),
+        "name" => "Display name".into(),
+        "effect" => "Other effect".into(),
+        "hp" => "Starting HP".into(),
+        "temporary_hp" => "Temp HP".into(),
+        _ => STATS.iter().find(|s| s.key == field).map_or_else(
+            || design::reader::human_label(field),
+            |s| s.label.to_owned(),
+        ),
+    }
+}
+
 pub(super) fn is_roll(typed: &str) -> bool {
     typed.rsplit(':').next() == Some(ROLL)
 }
@@ -677,22 +697,45 @@ impl<M: Kind> Doc<M> {
         for line in &self.loot {
             copy += &format!("Loot: {line}\n");
         }
-        for (key, words) in self.typed.iter().filter(|(key, _)| !is_roll(key)) {
-            let (owner, field) = key.rsplit_once(':').unwrap_or(("", key));
-            let row = self.rows.iter().position(|row| row.key == owner);
-            let prefix = row.map_or_else(String::new, |at| format!("Row {} ", at + 1));
-            let label = design::reader::human_label(field);
-            let quantity = (field == "quantity")
-                .then_some(words)
-                .and_then(|s| crate::loot_editor::quantity(s));
-            let words = match quantity {
-                Some(Ok(count)) => count.to_string(),
-                Some(Err(typed)) => typed,
-                None => words.clone(),
+        copy + &self.unfinished_words() + "\nNotes:\n" + self.notes.as_str()
+    }
+
+    fn unfinished_words(&self) -> String {
+        let mut copy = String::new();
+        for (key, field) in self.typed_fields(None) {
+            let Some(words) = self.typed(key, field) else {
+                continue;
             };
-            copy += &format!("{prefix}Unfinished {label}: {words}\n");
+            let (label, words): (String, String) = match field {
+                ROLL => {
+                    // The roll itself has no typed words. Its count may have some.
+                    let Some(wrong) = serde_json::from_str::<crate::loot_editor::Roll>(words)
+                        .ok()
+                        .and_then(|roll| roll.wrong)
+                    else {
+                        continue;
+                    };
+                    ("Loot rolls".into(), wrong)
+                }
+                "quantity" => {
+                    let count = match crate::loot_editor::quantity(words) {
+                        Some(Ok(n)) => n.to_string(),
+                        Some(Err(wrong)) => wrong,
+                        None => words.to_owned(),
+                    };
+                    ("Loot quantity".into(), count)
+                }
+                _ => (unfinished_label(field), words.to_owned()),
+            };
+            if copy.is_empty() {
+                copy.push_str("\nUnfinished fields\n");
+            }
+            if let Some(at) = edit::index(&self.rows, key) {
+                copy += &format!("Row {} · ", at + 1);
+            }
+            copy += &format!("{label} — {words}\n");
         }
-        copy + "\nNotes:\n" + self.notes.as_str()
+        copy
     }
 
     pub(super) fn disk_view(
@@ -708,6 +751,9 @@ impl<M: Kind> Doc<M> {
             },
             || self.form_words(snapshot),
         )?;
+        if view.differences.is_ok() {
+            view.unfinished = self.unfinished_words();
+        }
         if view.disk.is_some() && view.differences.is_ok() {
             let group = M::WHAT == "group";
             let rows = if group { "members" } else { "roster" };
@@ -792,7 +838,9 @@ impl<M: Kind> Doc<M> {
         let lost_list = !self.saved.loot.is_empty()
             && fresh.loot.is_empty()
             && self.saved_notes != fresh.saved_notes;
-        if (self.notes_changed() || self.loot_changed()) && self.loot_owned != fresh.loot_owned
+        let pending = super::edit::half_typed(&self.typed, &self.key.to_string());
+        if (self.notes_changed() || self.loot_changed() || pending)
+            && self.loot_owned != fresh.loot_owned
             || self.notes_changed() && lost_list
         {
             return Err(format!(

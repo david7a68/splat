@@ -436,7 +436,8 @@ impl<M: Kind> Doc<M> {
             line if line.starts_with("loot line ") => {
                 "Finish or remove the loot line first.".into()
             }
-            "loot" | "quantity" => "Finish or clear the pending loot first.".into(),
+            "loot" => "Add the loot or clear the field before saving.".into(),
+            "quantity" => "Finish or clear the pending loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),
             "count" => "Correct the count before saving.".into(),
@@ -453,7 +454,11 @@ impl<M: Kind> Doc<M> {
                 || what.to_string(),
                 |(at, row)| format!("Row {} ({}): {what}", at + 1, row.name(snapshot)),
             ),
-            tone: Tone::Error,
+            tone: if field == "loot" {
+                Tone::Info
+            } else {
+                Tone::Error
+            },
             at: row.map_or(At::Note, |_| At::Row(key.to_owned())),
         })
     }

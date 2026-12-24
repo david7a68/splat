@@ -605,6 +605,24 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     }
     // A section with more than a list stays in the notes.
     let mixed = plain.replace("- 30 gp\n", "In the chest:\n- 30 gp\n");
+    // A pending reward also belongs to the list. Overwrite cannot hide its field.
+    desk.write(ARENA, &plain);
+    desk.open(ARENA);
+    let id = desk.draft().id;
+    let key = desk.draft().key.to_string();
+    desk.page
+        .type_in(&key, "loot", Some("An ivory token".into()));
+    desk.write(ARENA, &mixed);
+    desk.page.back();
+    desk.read();
+    assert!(desk.page.resume_draft(id));
+    assert_eq!(desk.page.disk_views()[0].0, id);
+    desk.page.disk_choice(id, true);
+    assert!(desk.draft().loot_owned(), "keep the reward field visible");
+    assert_eq!(desk.page.typed(&key, "loot"), Some("An ivory token"));
+    assert_eq!(desk.text(ARENA), mixed);
+    assert!(desk.page.save_error().unwrap().contains("Loot"));
+    desk.page.disk_choice(id, false);
     let saved = save(&mut desk, &mixed, |draft| {
         assert!(!draft.loot_owned() && draft.notes.contains("In the chest:"));
         draft.notes.own(|text| text.push_str("\nMore."));
@@ -925,6 +943,22 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
             |doc| std::mem::take(&mut doc.name),
             |doc| std::mem::take(&mut doc.name),
         );
+        // The copy has every word of a draft with no name, and of one with an unfinished input.
+        // No reader takes either for a note.
+        let key = editor.doc(&mut desk, |doc| doc.key, |doc| doc.key);
+        let copy = |desk: &mut Desk, field: &str, words: &str, line: &str| {
+            desk.page
+                .type_in(&key.to_string(), field, Some(words.into()));
+            let copy = desk.page.disk_views().remove(0).1.copy_text();
+            assert!(
+                copy.contains("My words") && copy.contains(line),
+                "{editor:?}: {copy}"
+            );
+            assert!(Entry::parse(path, &copy).is_err(), "{editor:?}: {copy}");
+            desk.page.type_in(&key.to_string(), field, None);
+        };
+        let line = "Loot, not added — An ivory token";
+        copy(&mut desk, "loot", "An ivory token", line);
         let incomplete = desk.page.disk_views().remove(0).1;
         assert!(
             incomplete.differences.is_err() && incomplete.draft.ends_with("My words"),
@@ -935,6 +969,12 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
             |doc| doc.name.clone_from(&name),
             |doc| doc.name.clone_from(&name),
         );
+        let roll = crate::loot_editor::Roll {
+            wrong: Some("2x".into()),
+            ..Default::default()
+        };
+        let roll = serde_json::to_string(&roll).unwrap();
+        copy(&mut desk, ROLL, &roll, "Loot rolls — 2x");
         let key = editor.rows(&mut desk)[0].clone();
         desk.page
             .type_in(&key, "effect", Some("  Mist at dawn  ".into()));
@@ -2420,6 +2460,13 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(desk.text("Moved.md"), outside);
     let view = desk.page.creature_disk().unwrap();
     assert_eq!(view.disk.unwrap().0, "Moved.md");
+    let fields = desk.page.creature_mut().unwrap().fields.clone();
+    desk.page.creature_mut().unwrap().fields.hp = "3d".into();
+    desk.page.creature_mut().unwrap().fields.body = "Wait for the signal.".into();
+    let copy = desk.page.creature_disk().unwrap().copy_text();
+    assert!(copy.contains("Hit points: 3d") && copy.ends_with("Wait for the signal."));
+    assert!(Entry::parse("Moved.md", &copy).is_err(), "{copy}");
+    desk.page.creature_mut().unwrap().fields = fields;
     desk.page.keep_creature();
     desk.remove("Moved.md");
     desk.page.save_creature();

@@ -325,6 +325,20 @@ impl NoteEditor {
             .line_height(line)
             .text_color(colors().text)
             .when_some(frame.room, Styled::min_h)
+            // The text area lays out a placeholder on one line. Let the note wrap its own hint.
+            .when(
+                !editor.placeholder.is_empty()
+                    && editor.words.is_empty()
+                    && input.read(cx).value().is_empty(),
+                |area| {
+                    area.child(
+                        super::secondary_text(editor.placeholder.clone())
+                            .absolute()
+                            .left(side)
+                            .right(side + LIBRARY_WRAP_MARGIN),
+                    )
+                },
+            )
             .child(textarea)
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
@@ -713,7 +727,12 @@ impl RenderOnce for NoteEditor {
         let line = Type::Prose.line_px();
         let menu = spelling::context_layer(&state, &frame.tables, self.in_tile, window, cx);
         let words = if empty {
-            super::secondary_text(EMPTY_HINT).into_any_element()
+            let hint = if editor.placeholder.is_empty() {
+                EMPTY_HINT.into()
+            } else {
+                editor.placeholder.clone()
+            };
+            super::secondary_text(hint).into_any_element()
         } else {
             let area = (!at_rest).then(|| self.area(&state, &frame, cx));
             self.document_view(&state, frame, &find, area, cx)

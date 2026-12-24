@@ -212,7 +212,7 @@ pub(super) fn disk(
         choices = choices.detail(kit::secondary_text(format!("Cannot compare yet. {why}")));
     }
     let choices = choices
-        .copy_draft(format!("{id}-copy"), disk.draft.clone())
+        .copy_draft(format!("{id}-copy"), disk.copy_text())
         .draft_choices(
             (name_id(format!("{id}-keep")), disk.keep),
             (name_id(format!("{id}-lose")), disk.lose.clone()),

@@ -299,7 +299,7 @@ Read the part's doc comment and its callers. See
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
-| Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
+| Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason across the whole header. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open. Give `pane_step::form` the action for Escape after the inner control has finished. Use `pane_step::held_form` for a draft left behind, or `held_row` for a named link |
@@ -326,7 +326,7 @@ Read the part's doc comment and its callers. See
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
-| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
+| Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. Give `NoteHandle` a hint for a specific task. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
@@ -427,7 +427,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
 | Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result above the page. Return refusals to the pane. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
-| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
+| Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
@@ -487,7 +487,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. Two copies of one reader need a fold key of their own. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
-| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..).above(element)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it. `above` puts a part of the page over the text in the same scroll: it is no part of the note or its keys, and a change of its height moves no line that the DM types or reads |
+| Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..).above(element)` | Edit [formatted words in place](#notes-and-templates). The handle’s hint wraps with and without the keyboard. The caller’s draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it. `above` puts a part of the page over the text in the same scroll: it is no part of the note or its keys, and a change of its height moves no line that the DM types or reads |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft. `insert_link` uses the selection or caret, or the page’s choice of a block at rest. Show the new link and put the caret at its end |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
@@ -1311,6 +1311,9 @@ right.
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
   a hint. Where the fields stand directly below, `steady(true)` keeps the room of that line.
+  For a full header, `reason_line(action)` returns the bar and a separate line with room for a button.
+  Put it next to the name when the name has its own row, or below the header. Hover over a
+  shortened reason to read it in full.
 - `Cannot save yet` shows only for a draft with changes.
 - With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
   no Discard: the DM chooses a version.
@@ -2709,11 +2712,11 @@ fight keeps its own state. The selected draft says why a start is blocked. Resum
 A draft of a group keeps only a
 reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
 
-Fights in progress follow the drafts. They show on Ready to run, and on the other two tabs several of
-them fold into `Show 3 fights in progress`. Below them stand the rows of the tab: Ready to run, Groups or
-History, each tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that
-Splat cannot read stays under In progress with its file, and History names it once. When two encounters have the
-same name, each shows its folder or file everywhere it is named.
+Fights in progress follow the drafts. They show on Ready to run, and the other two tabs show a button with
+the count, even for one fight. Below them stand the rows of the tab: Ready to run, Groups or History, each
+tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that Splat cannot
+read stays under In progress with its file, and History names it once. When two encounters have the same
+name, each shows its folder or file everywhere it is named.
 
 The search finds encounters, groups and fights by name, creature, session and note. Each word can be in another
 of these. A saved fight is found by who fought in it, also when its encounter has other creatures now. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
@@ -2814,8 +2817,8 @@ short, move the notes below the roster first. When the reader no longer fits, sh
 presses a name in the roster or results. The stat block then takes the place of the results. `Results`
 and Escape return to the search. Keep the search words and the keyboard there after Add or Enter.
 
-Groups adds a shared group to the roster, or copies it `For later` as a
-group of this encounter. Party adds one member or all. Words typed on Groups or Party clear when the tab
+Groups adds a shared group to the roster. `Keep as a later wave` copies it
+for this encounter without changing the starting XP. Party adds one member or all. Words typed on Groups or Party clear when the tab
 changes. The search of creatures stays. The group editor shows only the creatures.
 
 Enter in the name field goes to the search. In the search it adds the active result. Add, Enter and a drop from
@@ -2854,9 +2857,9 @@ row: the state, Discard, Save, then Start or Resume. A press that also saves say
 blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
 updates the text in that fight, and the help says that roster changes wait for the next fight.
 
-When Save would refuse the draft, the save row says why, and a button leads to the row (`Show the row` or
+A line in the header keeps its height. It says why Save must wait, with a button that leads to the row (`Show the row` or
 `Choose replacement`). Typed words that are not finished, such as a loot description, an effect or a side name,
-hold Save and come back after a restart. Encounter, group and creature have one form for an outside change: it
+hold Save and come back after a restart. A pending loot description leaves the state at `Unsaved`. Encounter, group and creature have one form for an outside change: it
 names the differences, offers the source text of both, and waits for the choice. A creature draft has its own
 Save, and Ctrl+S saves the form with the focus.
 
@@ -2872,7 +2875,7 @@ Save. Until then a group that moves stays editable under `Moving on save`. A gro
 says that no fight offers it. Encounters and the plan put such groups under `Encounter deleted`.
 
 Say how many members can join when not all can (`2 can join · XP 100`), in the list, the editor, the plan and
-the fight. Name each other member with its line and its cause. The readable members can still join. For later
+the fight. Name each other member with its line and its cause. The readable members can still join. `Keep as a later wave`
 needs a group with no fault.
 
 **Changes** opens below its row, with the keyboard in Display name. `Done` or Escape closes it and keeps
@@ -2881,9 +2884,12 @@ the result below the stepper. An impossible result names the limit in the same p
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
-A clean encounter or group follows changes to its file in place. Copy gives the original draft. Under the
-summary, name the parts that Overwrite takes from the draft. An unfinished field on a row counts as an edit
-to the roster or group members. Overwrite keeps those rows with their words and the other parts from the file.
+A clean encounter or group follows changes to its file in place. Copy gives the original draft followed by
+unfinished words with their field names and row numbers. Such a copy starts with a line that says it is recovery
+text, so that nothing reads it as a note. These extra lines stay out of the source comparison and the file.
+Under the summary, name the parts that Overwrite takes from the draft. An unfinished field on a row counts as an
+edit to the roster or group members. Overwrite keeps those rows with their words and the other parts from the
+file.
 If Splat cannot separate Loot from notes safely, keep both versions and explain why.
 If an encounter, group or creature has unfinished fields or cannot be written as a note, explain why in
 place of the comparison. `Copy my draft` copies the labelled fields and the DM’s notes or Markdown.
@@ -2904,9 +2910,10 @@ Ordinary words edit in place. An item name opens its entry in Lookup, and an exp
 A quantity above one is part of the words (`2× A pearl`).
 
 The field below the lines takes a description. While the DM types it suggests roll tables, then items. Down
-chooses a suggestion, and Enter without a choice adds the words as they are. `Add item…` opens the full list
-with quantity, rarity and pages, and `Roll on a table…` the campaign's marked roll tables. Both open in the
-place of the finder when it has its own column. `Participants` brings the finder back.
+chooses a suggestion, and Enter without a choice adds the words as they are. The field stays in the roster.
+Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
+campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
+the place of the finder when it has its own column. `Participants` brings the finder back.
 
 A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
 time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
@@ -3553,7 +3560,7 @@ item has the indent of its depth. Each source line keeps its place, and one empt
 the space of that heading. The rows keep their heights while the pointer is held, and a selection moves
 nothing below it as long as its text fits in the height of its blocks. Code blocks, HTML, managed data and
 rules open as source. A block that Splat manages is one muted line (`⋯ Splat data`) until the caret enters it.
-An empty note says `Nothing written yet. Type [[ to link a note, or / for commands.`
+An empty note shows its own hint or says `Nothing written yet. Type [[ to link a note, or / for commands.`
 
 **Source.** Ctrl+E switches the focused editor between formatted text and Markdown and keeps the caret, the
 selection and the scroll position. Source has no previews; it uses the Reader's type with faint marks.

@@ -280,10 +280,11 @@ pub(super) fn row(
     );
 
     let facts = kit::h_flex()
+        .items_start()
         .flex_1()
         .min_w_0()
         .gap(S)
-        .children(stepper)
+        .children(stepper.map(|count| div().flex_none().pt(XS).child(count)))
         .child(text);
     let mut block = if open {
         kit::pane_step::form(Default::default(), kit::on_act(cx, close_changes))

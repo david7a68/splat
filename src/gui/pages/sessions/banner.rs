@@ -201,7 +201,8 @@ fn draft_warning(
     let warning = |words: String| kit::Message::new(Tone::Warning, words);
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
-            let words = format!("{subject} changed on disk. Your draft is safe until you choose.");
+            let undo = kit::message::undo_choice(RELOAD_DRAFT);
+            let words = format!("{subject} changed on disk. Your draft is safe until you choose. {undo}");
             let visible = template || root.app.sessions.note_visible();
             let compare = visible.then(|| compare(root, template, *seen_at, cx));
             compare
