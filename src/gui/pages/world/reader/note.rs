@@ -15,6 +15,7 @@ pub(super) enum Host {
     },
     Tile {
         on_named: OnNamed,
+        size: kit::ProseSize,
     },
 }
 
@@ -33,10 +34,9 @@ pub(crate) fn pinned_note(
     id: gpui::ElementId,
     index: Arc<ContentIndex>,
     at: usize,
-    scroll: &gpui::ScrollHandle,
-    find: &kit::FindHandle,
+    (scroll, find): (&gpui::ScrollHandle, &kit::FindHandle),
     on_note: OnNote,
-    on_named: OnNamed,
+    (on_named, size): (OnNamed, kit::ProseSize),
 ) -> AnyElement {
     NoteSections {
         id,
@@ -45,7 +45,7 @@ pub(crate) fn pinned_note(
         scroll: scroll.clone(),
         find: find.clone(),
         on_note,
-        host: Host::Tile { on_named },
+        host: Host::Tile { on_named, size },
     }
     .into_any_element()
 }
@@ -175,8 +175,9 @@ impl RenderOnce for NoteSections {
             Host::Pane { landing, .. } => column
                 .child(markdown.lands(&landing).excerpt(excerpt.as_ref()))
                 .into_any_element(),
-            Host::Tile { on_named } => kit::TileProse::show(
+            Host::Tile { on_named, size } => kit::TileProse::show(
                 markdown.on_named(move |words, window, cx| on_named(words, window, cx)),
+                size,
             ),
         }
     }

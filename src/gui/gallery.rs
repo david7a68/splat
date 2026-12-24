@@ -286,7 +286,9 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             .on_select(kit::on_edit(cx, |root, kind: &&str| {
                 root.gallery_mut().kind = Some(*kind)
             }));
-        header = header.scope(Some(scope), px(110.0), window);
+        let words = "Connected · Last read 2 min ago";
+        let news = kit::Status::new(icons::REFRESH, words, theme::colors().muted);
+        header = header.scope(Some(scope), px(110.0), window).news(news);
     }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
@@ -491,6 +493,10 @@ fn controls<V: Host>(
                     "g-tabs",
                     ["Packages", "Rules and runs", "Link and folder"],
                     gallery.tab,
+                )
+                .toggle(
+                    kit::IconButton::new("g-tabs-details", icons::DETAILS, "Show details")
+                        .on_click(press(cx, "Show details")),
                 )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {
                     root.gallery_mut().tab = *index;

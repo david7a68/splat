@@ -186,8 +186,8 @@ pub struct LogLine {
 pub struct Rows {
     pub list: Vec<Row>,
     pub changes: Vec<LogLine>,
-    /// The Timeline events that the note links.
-    pub linked: HashSet<String>,
+    /// The Timeline events that the note has: it links them, or What happened has a line for them.
+    pub in_note: HashSet<String>,
     /// The place of the fight that Continue fight goes on with, if it is of this session.
     pub continues: Option<usize>,
     /// The fights of the session that started, the latest one first: the event and its run.
@@ -431,7 +431,7 @@ impl Rows {
         Self {
             list,
             changes,
-            linked: note.linked.iter().cloned().collect(),
+            in_note: note.linked.iter().cloned().collect(),
             continues: last.and_then(|_| events.iter().position(of_last)),
             fights: fights.collect(),
             xp: None,
@@ -848,6 +848,9 @@ impl Sessions {
             linked: &linked,
         };
         let mut rows = Rows::read(&words, book.events(), &book.shape().starts, files, index);
+        let happened = headings.section_text(crate::sessions::WHAT_HAPPENED);
+        let written = happened.map(|words| super::evening::written(book, note, &words));
+        rows.in_note.extend(written.into_iter().flatten());
         if book.unreadable().is_some() {
             rows.continues = None;
         }

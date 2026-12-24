@@ -895,6 +895,10 @@ fn event_notes_link_to_events_and_make_notes() {
     shell.insert_text("![[./Barge]]");
     shell.click(&row(&day));
     shell.click(&row(&rest));
+    let start = shell.target_starting("label:Start Day ");
+    let words = shell.expect_unclipped(&start).left();
+    let button = shell.expect_unclipped(start.trim_start_matches("label:"));
+    assert_eq!(words, button.left(), "the words start at the edge");
     shell.capture("timeline__embed__960x640");
     assert!(shell.shows_text("The Barge by the river."), "the embed");
     shell.click(&row(&day));

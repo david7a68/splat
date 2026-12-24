@@ -4,7 +4,7 @@ use super::field;
 use super::pointer::{Hit, Pointer};
 use super::{Host, NoteEditor, NoteRead};
 use crate::gui::kit::markdown::{
-    HeadingFolds, LinkTarget, SourceProbe, found, heading_type, link_index_of, table,
+    HeadingFolds, LinkTarget, ProseSize, SourceProbe, found, heading_type, link_index_of, table,
 };
 use crate::gui::kit::markdown_source;
 use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
@@ -58,6 +58,7 @@ pub(super) enum Reveal {
 
 pub(super) struct Frame {
     pub ty: Type,
+    pub size: Pixels,
     pub line: Pixels,
     pub hole: Option<Range<usize>>,
     /// The least height of the open text.
@@ -113,7 +114,8 @@ pub struct NoteState {
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
     pub(super) escape_armed: bool,
-    fitted: Option<Type>,
+    fitted: Option<(Type, Pixels)>,
+    pub(super) size: ProseSize,
     pub(super) refit: bool,
     _subscriptions: [Subscription; 5],
 }
@@ -254,6 +256,7 @@ impl NoteState {
             folded: Default::default(),
             escape_armed: false,
             fitted: None,
+            size: ProseSize::Usual,
             refit: false,
             _subscriptions,
         }
@@ -293,19 +296,24 @@ impl NoteState {
         window.start().get()..window.end().get()
     }
 
-    fn seat_type(&self) -> (Type, Pixels) {
+    /// The type of the open text, with its size and its line.
+    fn seat_type(&self) -> (Type, Pixels, Pixels) {
+        let cell = |ty: Type| (ty, ty.size_px(), ty.line_px());
         let ty = match (self.model.active_cell(), self.model.seat_kind()) {
-            (Some(Cell { row: 0, .. }), _) => Type::StatLabel,
-            (Some(_), _) => Type::Stat,
+            (Some(Cell { row: 0, .. }), _) => return cell(Type::StatLabel),
+            (Some(_), _) => return cell(Type::Stat),
             (_, Some(BlockKind::Heading(level))) => {
                 let level = pulldown_cmark::HeadingLevel::try_from(level as usize);
                 level.map_or(Type::Prose, heading_type)
             }
             (_, Some(BlockKind::Table)) => Type::Mono,
-            (_, Some(BlockKind::Code)) => return (Type::Mono, Type::Prose.line_px()),
+            (_, Some(BlockKind::Code)) => {
+                let size = self.size.text(Type::Mono);
+                return (Type::Mono, size, self.size.line(Type::Prose));
+            }
             _ => self.prose,
         };
-        (ty, ty.line_px())
+        (ty, self.size.text(ty), self.size.line(ty))
     }
 
     /// The block that the page shows as the text area.
@@ -439,7 +447,7 @@ impl NoteState {
         if self.origin.y >= column.top() {
             return None;
         }
-        let rows = (0..).map(|row| column.top() + Type::Prose.line_px() * row as f32);
+        let rows = (0..).map(|row| column.top() + self.size.line(Type::Prose) * row as f32);
         let mut rows = rows.take_while(|y| *y < column.bottom());
         rows.find_map(|y| {
             let place = point(column.center().x, y);
@@ -459,7 +467,7 @@ impl NoteState {
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
         if self.model.covered() {
             let at = self.probe.point(self.model.selection()?.head.get())?;
-            return Some(Bounds::new(at, size(px(0.), Type::Prose.line_px())));
+            return Some(Bounds::new(at, size(px(0.), self.size.line(Type::Prose))));
         }
         let head = self.model.display()?.selection.head.get();
         self.input.read(cx).range_to_bounds(&(head..head))
@@ -890,6 +898,7 @@ impl Ed<'_, '_> {
 
     pub(super) fn frame(&mut self, given: &NoteEditor) -> Frame {
         let before = std::mem::replace(&mut self.host, given.host.clone());
+        self.size = given.size;
         if let Some(scroll) = &given.scroll {
             self.scroll = scroll.clone();
         }
@@ -933,17 +942,20 @@ impl Ed<'_, '_> {
         }
         let model = &self.model;
         let writing = self.writing.and_then(|line| model.carry(&line));
+        let writing = writing.map(NoteByte::get);
         let now = model.stamp((model.seat(), model.selection()));
         let last = self.s.painted.replace(now);
         let same = last.is_some_and(|last| self.model.read(&last).is_some());
-        let (hole, (ty, line)) = (self.hole(), self.seat_type());
+        let (hole, (ty, size, line)) = (self.hole(), self.seat_type());
+        let fresh = hole.as_ref().filter(|_| self.model.fresh_line().is_some());
+        let writing = fresh.map_or(writing, |hole| Some(hole.start));
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
         if std::mem::take(&mut self.refit) {
             self.area(|input, _, cx| input.set_auto_grow(1, usize::MAX, cx));
         }
-        if hole.is_some() && self.fitted != Some(ty) {
-            self.fitted = Some(ty);
+        if hole.is_some() && self.fitted != Some((ty, size)) {
+            self.fitted = Some((ty, size));
             self.refit = true;
             crate::gui::kit::refresh_next_frame(self.window);
         }
@@ -955,7 +967,7 @@ impl Ed<'_, '_> {
         let several = same && active.is_none() && self.model.seat_kind().is_none();
         let room = hole.as_ref().filter(|_| several);
         let room = room.and_then(|hole| self.probe.apart(hole));
-        let line = room.map_or(line, |room| (room / rows as f32).clamp(ty.size_px(), line));
+        let line = room.map_or(line, |room| (room / rows as f32).clamp(size, line));
         let tables = table::Editor {
             owner: (state.entity_id(), self.model.revision()),
             active,
@@ -967,10 +979,11 @@ impl Ed<'_, '_> {
         };
         Frame {
             ty,
+            size,
             line,
             hole,
             room,
-            writing: writing.map(NoteByte::get),
+            writing,
             tables,
             headings,
         }

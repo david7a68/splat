@@ -359,7 +359,7 @@ fn new_template(
             root.app.sessions.gv_set_new_template_name(words);
         }))
         .on_enter(kit::on_act(cx, create_template));
-    super::form::controls(cx)
+    super::form::controls(false, cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()

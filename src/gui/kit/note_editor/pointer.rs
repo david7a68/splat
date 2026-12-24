@@ -2,7 +2,7 @@
 //! paragraph, and a file or an entry drops at the caret drawn for it.
 use super::field;
 use super::state::{Ed, Goal, NoteState};
-use crate::gui::theme::{Type, TypeFace as _};
+use crate::gui::theme::Type;
 use gpui::{App, Bounds, Context, MouseDownEvent, Pixels, Point, point, px, size};
 use gpui_base::input::{SelectionUnitKind as Unit, line_range_at, word_range_at};
 use gpui_component::input::TextareaState;
@@ -182,7 +182,7 @@ impl NoteState {
         position: Point<Pixels>,
         cx: &App,
     ) -> Option<(NoteByte, Bounds<Pixels>)> {
-        let (model, line) = (&self.model, Type::Prose.line_px());
+        let (model, line) = (&self.model, self.size.line(Type::Prose));
         let mark = |origin| Bounds::new(origin, size(px(0.), line));
         let Some(hit) = self.pointed(position, cx) else {
             let window = model.window();

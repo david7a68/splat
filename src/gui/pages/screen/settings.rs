@@ -163,7 +163,10 @@ pub(super) fn open(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let in_play = matches!(field, Field::AddSection(..) | Field::Tab(..));
+    let in_play = matches!(
+        field,
+        Field::Name(_) | Field::AddSection(..) | Field::Tab(..)
+    );
     if !acts_on(root, field.grid(), true) && !(in_play && acts_on(root, field.grid(), false)) {
         return;
     }

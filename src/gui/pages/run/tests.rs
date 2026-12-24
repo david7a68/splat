@@ -14,7 +14,7 @@ use std::fs;
 use std::path::PathBuf;
 
 pub(super) const SHRINE: &str = "Encounters/Shrine of Cinders.md";
-pub(super) const CASTER: &str = "Ember Cultist";
+pub(crate) const CASTER: &str = "Ember Cultist";
 pub(super) const WOLF: &str = "Cinder Wolf 1";
 pub(super) const OTHER: &str = "Cinder Wolf 2";
 pub(super) const HERO: &str = "Brannoch Vale";
@@ -22,7 +22,7 @@ pub(super) const PLAYER: &str = "Iselle Marrowind";
 const SABLE: &str = "Sable Harrowgate";
 const EFFECT: &str = "Effect: words for this row";
 
-pub(super) fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
+pub(crate) fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
     shell.update(|root, _, cx| {
         let result = change(root.app.encounters.run_mut().expect("an open run"));
         cx.notify();
@@ -48,7 +48,7 @@ pub(super) fn row(shell: &mut Shell, name: &str) -> Participant {
     shell.read_run(|run| run.rows()[index_in(run, name)].clone())
 }
 
-pub(super) fn hp(shell: &mut Shell, name: &str) -> i64 {
+pub(crate) fn hp(shell: &mut Shell, name: &str) -> i64 {
     row(shell, name).hp().unwrap()
 }
 
@@ -84,11 +84,11 @@ fn panel(shell: &mut Shell) -> Panel {
     shell.read_run(|run| run.page.panel)
 }
 
-pub(super) fn selected(shell: &mut Shell) -> String {
+pub(crate) fn selected(shell: &mut Shell) -> String {
     shell.read_run(|run| run.rows()[run.page.selected].name.clone())
 }
 
-pub(super) fn turn(shell: &mut Shell) -> Option<String> {
+pub(crate) fn turn(shell: &mut Shell) -> Option<String> {
     shell.read_run(|run| run.current().map(|at| run.rows()[at].name.clone()))
 }
 
@@ -1115,6 +1115,8 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click(HERO);
     shell.type_in("Amount", "7");
     shell.click(CASTER);
+    // A step before the end, which a second Undo would take back.
+    give(&mut shell, CASTER, "Prone");
     shell.click_through(&["Fight menu", "End fight…"]);
     shell.type_text("Fled");
     let back = shell.expect_unclipped("Back to fight");
@@ -1133,6 +1135,10 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
     shell.expect_words(&format!("Not applied: 7 damage for {HERO}."));
+    let steps = shell.read_run(Run::step_count);
+    shell.press("enter");
+    let after = shell.read_run(Run::step_count);
+    assert!(steps > 0 && after == steps, "not a second Undo");
     shell.type_text("4");
     assert_eq!(amount(&mut shell), "4");
     shell.press("backspace");
@@ -1287,6 +1293,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let written = read();
     assert!(written.contains("120 gp") && written.contains("XP "));
     shell.expect_no_target("Add rewards", "already recorded");
+    shell.expect_flush("id:run-rewards-copy", "Copy rewards");
     shell.capture("run-loot__05-rewards-written__1200x800");
     shell.press("ctrl-z");
     assert!(
@@ -2158,8 +2165,53 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, false, "the press closes the picker first");
     shell.click("Next turn");
     moves(&mut shell, true, "the next press moves the turn");
-    shell.press("escape escape");
+    // Ctrl+Enter goes on from the note. Its words and its caret stay.
+    shell.press("ctrl-end");
+    shell.type_text("Rai");
+    let words = sessions::note_words(&mut shell);
+    assert!(words.ends_with("Rai"), "{words}");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter moves the turn from the note");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    shell.type_text("n");
+    assert_eq!(sessions::note_words(&mut shell), format!("{words}n"));
+    // After a pick the DM goes on: the key moves the turn, and the new link stays closed.
+    shell.type_text(" [[cinder wolf");
+    shell.press("enter");
+    let words = sessions::note_words(&mut shell);
+    assert!(words.ends_with("Rain [[Cinder Wolf]]"), "{words}");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
+    assert!(shell.notes_open() && !shell.lookup_open());
+    assert_eq!(sessions::note_words(&mut shell), words);
+    // On a link the key is the note's.
+    let link = "## What happened\n\n[[No such note]]";
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(link));
+    shell.press("ctrl-end left left left ctrl-enter");
+    moves(&mut shell, false, "Ctrl+Enter opens the link at the caret");
+    shell.expect_bounds("Choose existing", "a link to no note asks");
+    shell.press("ctrl-enter");
+    moves(&mut shell, false, "the picker of the note has the keyboard");
+    shell.press("escape escape escape");
     assert!(!shell.notes_open());
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter works after Notes");
+
+    // One press on Amount closes the values of a filter and takes the keyboard.
+    shell.press("ctrl-k");
+    shell.type_text("type:");
+    let values = shell.has_target("Type choices") || shell.shows_text("No matching values.");
+    assert!(values, "the values of the filter show");
+    shell.click("Amount");
+    shell.type_text("9");
+    assert_eq!(aim(&mut shell).2, "9", "the search does not get the number");
+    // The key from the note leaves the number on its creature, as the key on the page does.
+    shell.press("ctrl-j ctrl-end enter ctrl-enter");
+    moves(
+        &mut shell,
+        true,
+        "Ctrl+Enter from the note, with a number that waits",
+    );
+    let waits = shell.read_run(|run| run.unapplied_note());
+    assert!(waits.is_some_and(|words| words.contains("9 damage for")));
 }

@@ -855,7 +855,9 @@ fn add_controls(
                 if empty {
                     kit::Button::primary(id(kind), label)
                 } else {
-                    kit::Button::quiet(id(kind), label).reserve_label("Start Day 88888")
+                    kit::Button::quiet(id(kind), label)
+                        .flush()
+                        .reserve_label("Start Day 88888")
                 }
             }
             Kind::Encounter => kit::Button::quiet(id(kind), "Record fight"),

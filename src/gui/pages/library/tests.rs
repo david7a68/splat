@@ -34,6 +34,22 @@ pub(crate) fn scope(shell: &mut Shell, words: &str) {
     shell.click(Query::menu(&choice));
 }
 
+/// The last column with ink inside the right edge of `list`, on the middle lines of `field`.
+fn arrow_end(
+    shell: &mut Shell,
+    list: gpui::Bounds<gpui::Pixels>,
+    field: gpui::Bounds<gpui::Pixels>,
+) -> Option<u32> {
+    let picture = shell.screenshot();
+    let right = f32::from(list.right()) as u32 - 3;
+    let middle = f32::from(field.center().y) as u32;
+    let light = |x: &u32| {
+        let mut column = (middle - 6..middle + 6).map(|y| picture.get_pixel(*x, y)[0]);
+        column.any(|red| red > 100)
+    };
+    (right - 60..right).rev().find(light)
+}
+
 fn scope_label_fits(shell: &mut Shell, label: &str) {
     let room = shell.expect_unclipped("What the Library shows value");
     assert_eq!(shell.expect_unclipped(label), room);
@@ -184,6 +200,9 @@ fn library_search_layout() {
                     (&words.clone().into(), &words.into())
                 );
             }
+            let help = shell.text_bounds(|words| words.ends_with("NPC notes need a campaign."));
+            let header = shell.expect_unclipped("Page header");
+            assert!(help.unwrap().right() <= header.right(), "the line wraps");
             shell.capture_step("library-search__long-section");
             shell.press("escape");
             choose(shell, crate::library::Section::Items);
@@ -589,6 +608,15 @@ fn library_form_layout() {
                     shell.press("enter");
                     loaded(shell);
                     shell.capture_step("library-package-form__first-entry");
+                    if shell.size().width == px(1200.) {
+                        let list = shell.expect_unclipped("Destination");
+                        let folder = shell.expect_unclipped("Folder");
+                        let [a, b] = [list, folder].map(|field| arrow_end(shell, list, field));
+                        assert!(
+                            a.is_some() && a == b,
+                            "the arrows stand in one line: {a:?} {b:?}"
+                        );
+                    }
                     shell.expect_unclipped("id:library-new-name");
                     shell.expect_words("No entries in Grey hills yet");
                     shell.expect_no_target(
@@ -1757,6 +1785,20 @@ fn remove_package_in_use() {
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
     shell.expect_no_target("Undo remove Ashen Marches", "the Undo ran once");
+
+    // The Campaign page follows the removal and its Undo.
+    shell.click("Campaign");
+    shell.expect_unclipped("Use Ashen Marches");
+    library(&mut shell);
+    shell.click(remove);
+    loaded(&mut shell);
+    shell.click("Campaign");
+    shell.expect_no_target("Use Ashen Marches", "the package left Splat");
+    shell.expect_contains("Ashen Marches is not in your packages.");
+    shell.capture("remove-package-in-use__04-campaign-without-the-package__1200x800");
+    shell.press("ctrl-z ctrl-z");
+    shell.settle();
+    shell.expect_unclipped("Use Ashen Marches");
 }
 
 /// While `Searching…` shows, Enter is for the words, and a row that the DM chose is for itself.
@@ -5122,8 +5164,14 @@ fn copy_to_two_folders() {
     wait_for_copy(&mut shell);
     expect_editor_keyboard(&mut shell);
     let words = shell.library_draft();
+    shell.click("Traits, actions and other text");
     shell.press("ctrl-z");
-    assert_eq!(shell.library_draft(), words);
+    assert_eq!(shell.library_draft(), words, "the text has its own history");
+    // The copy put the keyboard in the name. With no edit there, Ctrl+Z takes back the copy.
+    shell.click("id:library-field-Name");
+    shell.press("ctrl-z");
+    loaded(&mut shell);
+    assert!(!root.join("South/Aboleth.md").exists());
 
     // Only the part that differs, so the name keeps its room.
     let halls = "The sunken halls of the drowned kings";
@@ -5253,11 +5301,19 @@ fn package_folder_copied() {
     shell.capture(
         "package-folder-copied__06-copied-package-registered-alongside-original__1200x800",
     );
+    let torn = shell.campaign().path.join("Encounters/Torn Page.md");
+    std::fs::write(&torn, "---\nsplat_id: [\n---\n").unwrap();
     shell.click("Use the copy in encounters");
     loaded(&mut shell);
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");
     shell.capture("package-folder-copied__07-encounters-use-the-copy__1200x800");
+    // The result waits while the pointer is on it.
+    shell.click("id:library-search");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo source change", "the result is behind Recent actions");
+    shell.expect_contains("Splat could not read Encounters/Torn Page.md.");
+    std::fs::remove_file(torn).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
     shell.expect_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
@@ -5266,6 +5322,7 @@ fn package_folder_copied() {
     shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
+    assert!(!shown(&mut shell, "Splat could not read"));
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     shell.capture("package-folder-copied__11-copied-package-registration-undone__1200x800");
 }

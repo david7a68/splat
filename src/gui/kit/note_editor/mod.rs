@@ -2,7 +2,7 @@
 //! area in its place. Each edit goes to the caller's draft, which owns the words and their Undo.
 use super::button::element_name;
 use super::field::{self, Links};
-use super::markdown::{Landing, Markdown, Previews, TaskEnd, View, Visual};
+use super::markdown::{Landing, Markdown, Previews, ProseSize, TaskEnd, View, Visual};
 use super::{Chord, KeyRow, find, target};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, NOTE_MEASURE, PANEL_MIN_WIDTH, S, Type};
 use crate::gui::theme::{TypeExt as _, TypeFace as _, XS, colors};
@@ -95,6 +95,8 @@ struct Host {
     managed: Option<Managed>,
     /// The note's file, where its images go.
     file: Option<Rc<std::path::Path>>,
+    /// Ctrl+Enter with no link at the caret is a key of the page.
+    page_takes_ctrl_enter: bool,
 }
 
 #[derive(IntoElement)]
@@ -116,6 +118,7 @@ pub struct NoteEditor {
     separate_results: bool,
     typed_here: bool,
     in_tile: bool,
+    size: ProseSize,
     prose_measure: Pixels,
     landing: Option<Landing>,
     find: Option<find::FindHandle>,
@@ -141,6 +144,7 @@ impl NoteEditor {
             separate_results: false,
             typed_here: false,
             in_tile: false,
+            size: ProseSize::Usual,
             prose_measure: NOTE_MEASURE,
             landing: None,
             find: None,
@@ -170,6 +174,13 @@ impl NoteEditor {
 
     pub fn fill(mut self) -> Self {
         self.height = Height::Fill;
+        self
+    }
+
+    /// Ctrl+Enter opens the link at the caret. With no link there, and after a link that the DM
+    /// just picked, it goes on to the page.
+    pub(crate) fn page_takes_ctrl_enter(mut self, takes: bool) -> Self {
+        self.host.page_takes_ctrl_enter = takes;
         self
     }
 
@@ -263,9 +274,9 @@ impl NoteEditor {
         self
     }
 
-    pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
-        self.in_tile = true;
-        self.measure(measure)
+    pub(super) fn in_tile(mut self, size: ProseSize) -> Self {
+        (self.in_tile, self.size) = (true, size);
+        self.measure(size.measure())
     }
 
     /// The width of the lines, for a place that gives them another one than a note has.
@@ -309,7 +320,7 @@ impl NoteEditor {
             .with_size(gpui_component::Size::XSmall)
             .w_full()
             .font(frame.ty.font())
-            .text_size(frame.ty.size_px())
+            .text_size(frame.size)
             .line_height(line);
         let (marks, links, repairs) = (state.clone(), state.clone(), state.clone());
         let whole: field::LinkAt = Rc::new(move |at, cx| {
@@ -322,6 +333,7 @@ impl NoteEditor {
             .ml(-side)
             .mr(-(side + LIBRARY_WRAP_MARGIN))
             .ty(frame.ty)
+            .text_size(frame.size)
             .line_height(line)
             .text_color(colors().text)
             .when_some(frame.room, Styled::min_h)
@@ -373,14 +385,12 @@ impl NoteEditor {
                 });
             })),
         );
-        let Some(fresh) = state.read(cx).model.fresh_line() else {
-            return area.into_any_element();
-        };
-        let blank = Type::Prose.line_px();
+        let (above, below) = state.read(cx).model.fresh_gaps();
+        let blank = self.size.line(Type::Prose);
         div()
             .w_full()
-            .when(fresh.at > 0, |frame| frame.pt(blank))
-            .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
+            .when(above, |frame| frame.pt(blank))
+            .when(below, |frame| frame.pb(blank))
             .child(area)
             .into_any_element()
     }
@@ -468,10 +478,14 @@ impl NoteEditor {
             })
             .on_table_rc(links.on_table.clone())
             .selections(selection)
+            .sized(self.size)
             .prose_width(self.prose_measure)
             .wide_tables();
         if let Some(line) = frame.writing {
             reader = reader.writing(line);
+        }
+        if model.fresh_line().is_some() {
+            reader = reader.fresh();
         }
         if let Some(landing) = &self.landing {
             reader = reader.lands(landing);
@@ -531,6 +545,8 @@ impl NoteEditor {
             .key_context(context)
             .track_focus(&editor.focus.clone().tab_stop(at_rest))
             .ty(Type::Prose)
+            .text_size(self.size.text(Type::Prose))
+            .line_height(self.size.line(Type::Prose))
             .text_color(colors().text)
             .on_mouse_down(MouseButton::Left, press_beside(state))
             .capture_any_mouse_down(move |down, window, cx| {
@@ -724,7 +740,7 @@ impl RenderOnce for NoteEditor {
         let empty = editor.words.is_empty() && at_rest;
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let in_page = self.scroll.is_some() && !scrolls;
-        let line = Type::Prose.line_px();
+        let line = self.size.line(Type::Prose);
         let menu = spelling::context_layer(&state, &frame.tables, self.in_tile, window, cx);
         let words = if empty {
             let hint = if editor.placeholder.is_empty() {

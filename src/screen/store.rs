@@ -292,7 +292,8 @@ struct Made {
 struct Told {
     words: String,
     label: String,
-    /// The object of the result: a grid and the tiles that changed, its name, or all of it.
+    /// The object of the result: one line for each part, which is a grid and a tile that changed,
+    /// its name, or all of it.
     object: String,
     grid: String,
     before: Part,
@@ -302,7 +303,8 @@ struct Told {
 /// The part of the layout that a step changes, as it is on one side of the step.
 enum Part {
     Name(String),
-    Tiles(Vec<(String, Option<(usize, Tile)>)>),
+    /// Of one grid, or of the two that a tile went between.
+    Tiles(Vec<(TileKey, Option<(usize, Tile)>)>),
     Grid(Option<Arc<Grid>>),
     /// Every grid in its place, the removed ones too.
     Order(Vec<String>),
@@ -310,14 +312,21 @@ enum Part {
 }
 
 impl Part {
+    fn crosses(&self) -> bool {
+        let Self::Tiles(tiles) = self else {
+            return false;
+        };
+        tiles.iter().any(|(key, _)| key.grid != tiles[0].0.grid)
+    }
+
     /// The file still has this part as the step left it.
     fn stands(&self, screen: &Screen, id: &str) -> bool {
         let grid = screen.grid(id);
         match self {
             Self::Name(name) => grid.is_some_and(|grid| grid.name == *name),
-            Self::Tiles(tiles) => grid.is_some_and(|grid| {
-                let mut tiles = tiles.iter();
-                tiles.all(|(id, was)| grid.tile(id) == was.as_ref().map(|(_, tile)| tile))
+            Self::Tiles(tiles) => tiles.iter().all(|(key, was)| {
+                let there = screen.grid(&key.grid).is_some();
+                there && screen.tile(key) == was.as_ref().map(|(_, tile)| tile)
             }),
             Self::Grid(was) => grid == was.as_ref(),
             Self::Order(order) => {
@@ -605,7 +614,11 @@ impl DmScreen {
 
     /// `order` has the places of the grids before the act.
     fn tell(&self, from: &Screen, order: &[String], made: &Made) -> Told {
-        let Made { next, verb, object } = made;
+        let Made {
+            next,
+            verb,
+            object: what,
+        } = made;
         let (verb, all) = (*verb, *verb == PUT_BACK);
         let (grid, before, after, place) = match all {
             true => {
@@ -626,30 +639,33 @@ impl DmScreen {
             }
             _ => {
                 let Place { col, row, .. } = tile.place;
-                format!(" in {grid}, column {}, row {}", col + 1, row + 1)
+                let way = if before.crosses() { "to" } else { "in" };
+                format!(" {way} {grid}, column {}, row {}", col + 1, row + 1)
             }
         });
-        let parts = match &before {
-            Part::Name(_) => "\nname".to_owned(),
-            Part::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
-            Part::Grid(_) | Part::Order(_) | Part::All(..) => "\n*".to_owned(),
+        let object = match &before {
+            Part::All(..) => ALL.to_owned(),
+            Part::Name(_) => format!("{grid}\tname"),
+            Part::Tiles(tiles) => {
+                let lines = tiles.iter();
+                let lines = lines.map(|(key, _)| format!("{}\t#{}", key.grid, key.tile));
+                lines.collect::<Vec<_>>().join("\n")
+            }
+            Part::Grid(_) | Part::Order(_) => format!("{grid}\t{ALL}"),
         };
         let label = match verb {
-            "change" => format!("Undo change to {object}"),
-            verb => format!("Undo {verb} {object}"),
+            "change" => format!("Undo change to {what}"),
+            verb => format!("Undo {verb} {what}"),
         };
-        let short = format!("{} {object}.", past(verb));
+        let short = format!("{} {what}.", past(verb));
         let words =
             if verb == "remove tile" && !self.acts.newest_first().any(|act| act.words == short) {
                 short
             } else {
-                format!("{} {object}{place}.", past(verb))
+                format!("{} {what}{place}.", past(verb))
             };
         Told {
-            object: match all {
-                true => ALL.to_owned(),
-                false => format!("{grid}{parts}"),
-            },
+            object,
             words,
             label,
             grid,
@@ -769,7 +785,10 @@ impl DmScreen {
             return Err("Nothing was put back. A later change replaced this one.".to_owned());
         }
         let mut next = now.clone();
-        let mut tiles = Vec::new();
+        let mut turned = Turned {
+            grid: step.grid.clone(),
+            tiles: Vec::new(),
+        };
         match &step.other {
             Part::Name(name) => next.grid_mut(id)?.name.clone_from(name),
             Part::Grid(None) if next.grids.len() == 1 => {
@@ -788,11 +807,17 @@ impl DmScreen {
                 next.grids.insert(at, Arc::clone(grid));
             }
             Part::Tiles(was) => {
-                tiles = was.iter().map(|(id, _)| id.clone()).collect();
-                let now = &mut next.grid_mut(id)?.tiles;
-                now.retain(|tile| !tiles.contains(&tile.id));
-                for (at, tile) in was.iter().filter_map(|(_, was)| was.as_ref()) {
+                for (key, _) in was {
+                    let now = &mut next.grid_mut(&key.grid)?.tiles;
+                    now.retain(|tile| tile.id != key.tile);
+                }
+                for (key, was) in was {
+                    let Some((at, tile)) = was else { continue };
+                    let now = &mut next.grid_mut(&key.grid)?.tiles;
                     now.insert((*at).min(now.len()), tile.clone());
+                    // A tile that goes back is on the other grid of the step.
+                    turned.grid.clone_from(&key.grid);
+                    turned.tiles.push(key.tile.clone());
                 }
             }
             Part::All(all, _) => next.clone_from(all),
@@ -823,10 +848,7 @@ impl DmScreen {
         self.visited(&now, step.elsewhere);
         self.key_run = None;
         self.select = shows;
-        self.turned = Some(Turned {
-            grid: step.grid.clone(),
-            tiles,
-        });
+        self.turned = Some(turned);
         if step.undone {
             self.replaced(&step.object);
             self.acts.show_result(step.id);
@@ -1014,6 +1036,31 @@ impl DmScreen {
         })
     }
 
+    /// The tile goes to another grid: to the same cells where they are free, else to the first free
+    /// place of its size. Answers the tile there.
+    pub fn send_tile(&mut self, key: &TileKey, to: &str) -> Result<TileKey, String> {
+        let mut sent = TileKey {
+            grid: to.to_owned(),
+            tile: key.tile.clone(),
+        };
+        self.act(None, |screen| {
+            let from = &mut screen.grid_mut(&key.grid)?.tiles;
+            let at = from.iter().position(|tile| tile.id == key.tile);
+            let mut tile = from.remove(at.ok_or_else(gone)?);
+            let grid = screen.grid_mut(to)?;
+            // A copy of a grid has the ids of its tiles.
+            if grid.tile(&tile.id).is_some() {
+                tile.id = new_id();
+                sent.tile.clone_from(&tile.id);
+            }
+            tile.place = grid.room_for(tile.place);
+            let title = quoted(tile.title());
+            grid.tiles.push(tile);
+            Ok(("move", title))
+        })?;
+        Ok(sent)
+    }
+
     pub fn swap_tiles(&mut self, a: &TileKey, b: &TileKey, titles: String) -> Result<(), String> {
         self.act(None, |screen| {
             let first = screen.tile_mut(a)?.place;
@@ -1119,13 +1166,14 @@ fn past(verb: &str) -> &'static str {
 }
 
 fn overlap(a: &str, b: &str) -> bool {
-    if a == ALL || b == ALL {
-        return true;
+    fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
+        object.lines().filter_map(|line| line.split_once('\t'))
     }
-    let (mut a, mut b) = (a.lines(), b.lines());
-    let same_grid = a.next() == b.next();
-    let b: Vec<_> = b.collect();
-    same_grid && (b.contains(&"*") || a.any(|part| part == "*" || b.contains(&part)))
+    let same = |(grid, part)| {
+        let mut others = parts(b).filter(|(other, _)| *other == grid);
+        others.any(|(_, other)| other == part || other == ALL || part == ALL)
+    };
+    a == ALL || b == ALL || parts(a).any(same)
 }
 
 /// The grid that changed, its part before and after, and where a tile's change was made.
@@ -1157,25 +1205,38 @@ fn between<'a>(
         let [was, now] = [old, new].map(|grid| Part::Name(grid.name.clone()));
         return (old.id.clone(), was, now, None);
     }
-    let changed = old.tiles.iter();
-    let changed = changed.filter(|tile| new.tile(&tile.id) != Some(*tile));
-    let added = new.tiles.iter();
-    let mut added = added.filter(|tile| old.tile(&tile.id).is_none());
-    let shown = added.clone().next().or(changed.clone().next());
-    let shown = shown.expect("the changed tile");
-    let ids: Vec<_> = changed.chain(added.by_ref()).map(|tile| &tile.id).collect();
-    let part = |grid: &Grid| {
-        let tiles = ids.iter().map(|id| {
-            let at = grid.tiles.iter().position(|tile| tile.id == **id);
-            ((*id).clone(), at.map(|at| (at, grid.tiles[at].clone())))
+    let pairs = before.grids.iter().zip(&after.grids);
+    let key = |grid: &Grid, tile: &Tile| TileKey {
+        grid: grid.id.clone(),
+        tile: tile.id.clone(),
+    };
+    let (mut changed, mut added) = (Vec::new(), Vec::new());
+    for (old, new) in pairs.filter(|(old, new)| old != new) {
+        let tiles = old.tiles.iter();
+        let tiles = tiles.filter(|tile| new.tile(&tile.id) != Some(*tile));
+        changed.extend(tiles.map(|tile| (key(old, tile), tile)));
+        let tiles = new.tiles.iter();
+        let tiles = tiles.filter(|tile| old.tile(&tile.id).is_none());
+        added.extend(tiles.map(|tile| (key(new, tile), tile)));
+    }
+    let (at, tile) = added.first().or(changed.first()).expect("the changed tile");
+    let (at, tile) = (at.clone(), after.tile(at).unwrap_or(*tile));
+    let keys: Vec<_> = changed
+        .into_iter()
+        .chain(added)
+        .map(|(key, _)| key)
+        .collect();
+    let part = |screen: &Screen| {
+        let tiles = keys.iter().map(|key| {
+            let tiles = screen.grid(&key.grid).map_or(&[][..], |grid| &grid.tiles);
+            let at = tiles.iter().position(|tile| tile.id == key.tile);
+            (key.clone(), at.map(|at| (at, tiles[at].clone())))
         });
         let mut tiles: Vec<_> = tiles.collect();
         // A tile goes in after the ones before it.
         tiles.sort_by_key(|(_, tile)| tile.as_ref().map(|(at, _)| *at));
         Part::Tiles(tiles)
     };
-    let (was, now) = (part(old), part(new));
-    let tile = new.tile(&shown.id).unwrap_or(shown);
-    let grid = after.label(&old.id).unwrap_or_default();
-    (old.id.clone(), was, now, Some((tile, grid)))
+    let label = after.label(&at.grid).unwrap_or_default();
+    (at.grid, part(before), part(after), Some((tile, label)))
 }

@@ -161,8 +161,8 @@ pub(super) fn render(
             kit::wrapping_row()
                 .gap(S)
                 .pb(S)
-                .child(kit::secondary_text(crate::Page::Library.says(None)))
-                .child(kit::secondary_text(help))
+                .child(kit::secondary_text(crate::Page::Library.says(None)).min_w_0())
+                .child(kit::secondary_text(help).min_w_0())
                 .child(kit::button::line([button])),
         )
         .into_any_element()

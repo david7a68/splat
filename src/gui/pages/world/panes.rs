@@ -80,7 +80,7 @@ fn empty(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let footer = page_acts(root, None, cx);
     let (title, help) = match root.app.world_page.at.layout {
         Layout::Storylines => (
-            "Storylines",
+            "No storyline open",
             "Choose New, then Storyline, or use Make storyline on a session task.",
         ),
         Layout::Reminders => (
@@ -127,7 +127,7 @@ fn creation(
     };
     let leave = kit::on_act(cx, |root| root.app.world_page.leave_pane());
     let column =
-        kit::pane_step::form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
+        kit::pane_step::page_form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
     pane("world-creation", footer, column.child(body))
 }
 

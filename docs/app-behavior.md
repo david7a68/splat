@@ -29,8 +29,8 @@ This reference describes how Splat behaves across pages. The
   and back to the control it had there. They wait while a menu, a list of results or a dialog is
   open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+P and Ctrl+O also
   search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2
-  renames the open World note, Library entry or session. Ctrl+, opens Settings, F11 switches full
-  screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose work.
+  renames the open World note, Library entry, session or DM screen grid. Ctrl+, opens Settings,
+  F11 switches full screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
   Press Ctrl+Shift+K to look the selected words up instead.
@@ -56,7 +56,8 @@ This reference describes how Splat behaves across pages. The
   Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
-  A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.
+  A text field that you edited and a running fight on Run each keep their own history. A text field
+  that you did not edit passes both keys on. A dialog takes neither key.
   An **Undo** button takes back the change it names. Ctrl+Shift+Z restores it if it supports Redo.
   Undo of an inventory count or package Apply opens its page so you see the reply.
   Changing campaigns clears the history.

@@ -3,7 +3,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{
         CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
-        PackageSelection, Selection, builtin_manifest, choice_changed, repair_problem,
+        PackageSelection, Selection, builtin_manifest, choice_changed, folder_faults,
     },
     design::{self, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -307,6 +307,15 @@ pub struct Missing {
     pub parent: Option<PathBuf>,
 }
 
+fn stay_words(stays: usize) -> String {
+    let need = match stays {
+        1 => "need it",
+        _ => "need them",
+    };
+    let stay = count(stays, "entry stays", "entries stay");
+    format!("{stay}, because other entries {need}.")
+}
+
 pub fn load_snapshot(
     campaign: &Campaign,
     modules: &[Module],
@@ -345,16 +354,7 @@ impl Snapshot {
         });
         let affected = affected.map(|item| (item.entry.id, item.entry.name.clone()));
         let folder = catalogue.campaign_files.iter();
-        let unreadable = folder.flat_map(|folder| &folder.errors).map(|error| {
-            let text = fs::read_to_string(file.campaign.path.join(&error.path));
-            let why = text
-                .ok()
-                .and_then(|text| repair_problem(&error.path, &text).0);
-            (
-                error.path.clone(),
-                why.unwrap_or_else(|| error.message.clone()),
-            )
-        });
+        let unreadable = folder.flat_map(|folder| folder_faults(folder));
         let mut snapshot = Self {
             used: 0,
             closure: Closure::default(),
@@ -448,6 +448,18 @@ impl Snapshot {
             self.catalogue.selectable(*id) && answer(*id).unwrap_or_else(now)
         });
         chosen.collect()
+    }
+
+    /// What the campaign needs when it chooses only these entries of the package.
+    fn closure_with(&self, package: Uuid, entries: &[Uuid]) -> Closure {
+        let mut selections = self.file.selections.clone();
+        for choice in &mut selections {
+            if choice.package.id == Some(package) {
+                let entries = entries.iter().copied().map(EntryRef::id).collect();
+                choice.selection = Selection::Selected { entries };
+            }
+        }
+        self.catalogue.closure(&selections, self.file.campaign.id)
     }
 
     /// Who needs this entry when it is not chosen: `13 entries need`, or `Ash needs`.
@@ -738,6 +750,8 @@ pub struct CampaignContent {
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
+    /// The registered packages of the last reading. Every page can change them.
+    modules: Vec<Module>,
     error: Option<String>,
     refresh_pending: bool,
     undo_apply: Option<(ResultOrder, Applied)>,
@@ -759,7 +773,7 @@ impl CampaignContent {
             (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
             self.reload(ctx, campaigns);
-        } else if self.refresh_pending {
+        } else if self.refresh_pending || self.modules != campaigns.modules() {
             self.reload(ctx, campaigns);
         }
         self.take_load(campaigns);
@@ -779,6 +793,7 @@ impl CampaignContent {
         self.review.checked_at = None;
         self.error = None;
         let modules = campaigns.modules().to_vec();
+        self.modules.clone_from(&modules);
         let unregistered = campaigns.unregistered_modules().to_vec();
         let load = move || load_snapshot(&campaign, &modules, &unregistered);
         self.pending = Some(ctx.background(load));
@@ -1126,6 +1141,14 @@ impl CampaignContent {
         };
         let ids: BTreeSet<_> = found.ids.iter().copied().collect();
         let entries = snapshot.chosen_with(package, |id| ids.contains(&id).then_some(on));
+        if !on && found.chosen > 0 {
+            // Without this, a clear that takes nothing away ends the choice of the whole package.
+            let needed = snapshot.closure_with(package, &entries).required;
+            let mut chosen = ids.intersection(&snapshot.closure.direct);
+            if chosen.all(|id| needed.contains_key(id)) {
+                return self.acts.refuse(stay_words(found.chosen));
+            }
+        }
         let (changed, verb) = match on {
             true => (ids.len() - found.chosen, "Chose"),
             false => (found.chosen, "Cleared"),
@@ -1176,11 +1199,7 @@ impl CampaignContent {
             );
         }
         if stays > 0 {
-            let (entries, need) = match stays {
-                1 => ("entry stays", "needs it"),
-                _ => ("entries stay", "need them"),
-            };
-            words += &format!(" {stays} {entries}, because other entries {need}.");
+            words += &format!(" {}", stay_words(stays));
         }
         self.did(write, (Some(package), name), words, undo);
     }
@@ -1554,7 +1573,7 @@ impl CampaignContent {
             0 => "Nothing was applied.".to_owned(),
             _ => format!("{} applied.", count(done, "change", "changes")),
         };
-        let mut stale = 0;
+        let (mut left, mut stale) = (String::new(), 0);
         for line in applied.lines() {
             match &line.outcome {
                 Outcome::Stale => stale += 1,
@@ -1564,13 +1583,13 @@ impl CampaignContent {
                     archived,
                 } => {
                     let name = &line.proposal.name;
-                    words += &format!(" Splat could not finish the change to {name}. {reason}");
+                    left += &format!(" Splat could not finish the change to {name}. {reason}");
                     if let Some(path) = added {
                         let file = file_name(path);
-                        words += &format!(" Splat added the D&D Beyond data to {file}.");
+                        left += &format!(" Splat added the D&D Beyond data to {file}.");
                     }
                     if let Some(path) = archived {
-                        words += &format!(" Its note is archived at {}.", file_name(path));
+                        left += &format!(" Its note is archived at {}.", file_name(path));
                     }
                 }
                 Outcome::Moved | Outcome::Removed { .. } => {}
@@ -1578,10 +1597,11 @@ impl CampaignContent {
         }
         if stale > 0 {
             let changes = count(stale, "change", "changes");
-            words += &format!(" Splat skipped {changes} because the review is out of date.");
+            left += &format!(" Splat skipped {changes} because the review is out of date.");
         }
         let clean = done == applied.lines().len() && applied.not_known().is_none();
         if applied.undoable() {
+            self.acts.changed(LEFT);
             self.acts
                 .done_at(id, "apply", words, "Undo apply", move |page| {
                     if page.review.checking() {
@@ -1591,11 +1611,15 @@ impl CampaignContent {
                     page.undo_apply = Some((id, applied.clone()));
                     Ok(())
                 });
+            if !left.is_empty() {
+                self.acts.warn(LEFT, left.trim_start());
+            }
         } else if applied.wrote() {
-            words += " It has no Undo: a file changed at the same time.";
-            self.acts.say("apply", words);
+            self.acts.changed(LEFT);
+            words += &format!("{left} It has no Undo: a file changed at the same time.");
+            self.acts.warn("apply", words);
         } else {
-            self.acts.refuse(words);
+            self.acts.refuse(words + &left);
         }
         clean
     }
@@ -1611,7 +1635,12 @@ impl CampaignContent {
                 let left: Vec<_> = kept.chain(faults).collect();
                 let words = format!("Apply undone. {}", left.join(" "));
                 self.acts.answered(id, None);
-                self.acts.say("apply", words.trim_end());
+                self.acts.changed(LEFT);
+                if left.is_empty() {
+                    self.acts.say("apply", words.trim_end());
+                } else {
+                    self.acts.warn("apply", words);
+                }
                 return left.is_empty();
             }
             Undone::Changed { path, refusal } => refusal.words(&path),
@@ -1629,6 +1658,9 @@ impl CampaignContent {
         false
     }
 }
+
+/// What an Apply left undone. Its warning stays beside the packages, apart from the Undo.
+const LEFT: &str = "apply left";
 
 fn use_folder(
     campaigns: &mut Campaigns,

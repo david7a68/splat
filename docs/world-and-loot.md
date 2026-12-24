@@ -3,6 +3,8 @@
 ## Find and edit a World note
 
 - Open **World** to browse campaign notes. Press Ctrl+K to search from any page.
+- Group the list by **Places**, **Types** or **Stories**. Select **Show
+  details** to see the place, type and summary of each note.
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one.
 - In an editable note, click a missing link or put the caret in it and press
@@ -69,7 +71,7 @@
   If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.
 - A warning above the text tells you if the file or campaign folder is read only.
   Keep typing in your local draft. Make the file or folder writable and press
-  Ctrl+S. **Text saved to file** confirms the write.
+  Ctrl+S. **Saved** confirms the write.
 - The line under the title shows the type and the values of an entry. Press a
   value to change it there. **Status**, **Priority** and **Visibility** open a
   menu of the usual words. Choose **Other…** to type your own, or **Clear value**
@@ -238,10 +240,11 @@ Choose **Note** and leave Type empty for a plain note. Open the menu in
 **Another type…** to find a campaign type such as `faction` or enter a new one.
 Check the file and template before you create the note.
 
-In **Directory**, choose a place and **Only here** to add several notes to
-the same place. For example, open Bellhaven and create Beacon Hall, then
-Fog Market. Both belong to Bellhaven. Outside a place in Directory, Splat
-suggests the current location or the place of the open note. Choose another
+To add several notes to the same place, right-click the place in the list and
+choose **Show only this place**. For example, choose it on Bellhaven and create
+Beacon Hall, then Fog Market. Both belong to Bellhaven. Select **Show all
+places** when you are done. With all places in the list, Splat suggests the
+current location or the place of the open note. Choose another
 place, or select **Clear place** at the end of the list to remove it.
 In Lookup and **Add note** on a canvas, choose a place for a typed note
 after you enter its name. A new search clears that choice. A generated NPC

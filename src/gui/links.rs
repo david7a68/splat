@@ -331,10 +331,10 @@ pub(crate) fn links_in(
     root: &mut SplatRoot,
     cx: &Context<SplatRoot>,
     host: Host,
-    world_directory: bool,
+    on_world_page: bool,
 ) -> kit::NoteLinks {
     let mut links = campaign_links(root, cx);
-    links.world_directory = world_directory;
+    links.on_world_page = on_world_page;
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         let drafts = root.pages.editor_drafts.0.entry(campaign).or_default();
         (host, drafts.clone())
@@ -351,7 +351,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let generation = index.as_ref().map_or(0, |index| index.generation());
     CampaignLinks {
         owner: None,
-        world_directory: false,
+        on_world_page: false,
         revision: generation.rotate_left(32) ^ serial,
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
         events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
@@ -363,7 +363,8 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 /// keeps no old index.
 pub struct CampaignLinks {
     owner: Option<(Host, Drafts)>,
-    world_directory: bool,
+    /// On the World page a new note goes to the place that the list keeps to.
+    on_world_page: bool,
     index: Weak<ContentIndex>,
     events: Weak<EventNames>,
     revision: u64,
@@ -1097,7 +1098,7 @@ impl CampaignLinks {
         let index = self.index()?;
         // The DM chooses a type after this for a new note of any type.
         let kind = kind.unwrap_or(&WorldType::NONE);
-        let place = if self.world_directory && !repair {
+        let place = if self.on_world_page && !repair {
             let root = self.root.upgrade()?;
             let page = &root.read(cx).app.world_page;
             page.place_for_new(&index, kind, Some(*id))

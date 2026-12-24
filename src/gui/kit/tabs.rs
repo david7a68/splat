@@ -1,11 +1,12 @@
 use super::{button::element_name, target};
-use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, colors};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeExt, UNDERLINE_WIDTH, XS, colors};
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
 type OnSelect = super::OnSelect<usize>;
+type MenuOf = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<super::MenuItem>>;
 
 use super::Chord::Plain;
 
@@ -22,8 +23,10 @@ pub struct Segmented {
     chosen: usize,
     small: bool,
     listed: bool,
+    toggle: Option<super::Button>,
     on_select: Option<OnSelect>,
     on_rename: Option<OnSelect>,
+    menu: Option<MenuOf>,
 }
 
 #[derive(Clone)]
@@ -149,12 +152,20 @@ impl Segmented {
             chosen,
             small: false,
             listed: false,
+            toggle: None,
             on_select: None,
             on_rename: None,
+            menu: None,
         }
     }
 
     properties! { small, }
+
+    /// A view toggle for what the tabs show. It stands after the row, or last in the drop-down.
+    pub fn toggle(mut self, toggle: super::Button) -> Self {
+        self.toggle = Some(toggle);
+        self
+    }
 
     pub fn in_menu(self, window: &Window, cx: &mut App) {
         self.register(Vec::new(), window, cx);
@@ -173,10 +184,13 @@ impl Segmented {
         handles.collect()
     }
 
-    /// The row, or one button when `room` is too small for it, and whether the row fits.
+    /// The row, or one button when `room` is too small for it, and whether that form fits.
     pub fn fit(self, room: gpui::Pixels, window: &Window) -> (Self, bool) {
-        let fits = self.width(window) <= room;
-        (self.listed(!fits), fits)
+        let toggle = self.toggle.as_ref();
+        let toggle = toggle.map_or(px(0.), |toggle| XS + toggle.width(window));
+        let row = self.width(window) + toggle <= room;
+        let fits = row || self.list_width(window) <= room;
+        (self.listed(!row), fits)
     }
 
     /// One button in place of the row. It shows the chosen tab, and its menu has them all.
@@ -249,6 +263,15 @@ impl Segmented {
 
     event_handler!(on_select(&usize));
     event_handler!(on_rename(&usize));
+
+    /// The menu of each tab, by its place in the row.
+    pub fn menus(
+        mut self,
+        make: impl Fn(usize, &mut Window, &mut App) -> Vec<super::MenuItem> + 'static,
+    ) -> Self {
+        self.menu = Some(std::rc::Rc::new(make));
+        self
+    }
 }
 
 pub(crate) fn segment(
@@ -294,7 +317,8 @@ pub(crate) fn segment(
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let toggle = self.toggle.take();
         let focus = self.handles(window, cx);
         // Where a tab has the keyboard, the chosen one has it: after a choice in the row or in its
         // list, when one takes the place of the other, and when a tab goes.
@@ -332,7 +356,10 @@ impl RenderOnce for Segmented {
             .flex_wrap()
             .on_key_down(keys);
         if self.listed {
-            return frame.child(self.list(&focus));
+            let list = self.list(&focus);
+            let toggle = toggle.map(super::MenuItem::from);
+            let toggle = toggle.map(super::MenuItem::rule_before);
+            return frame.child(toggle.into_iter().fold(list, super::MenuButton::item));
         }
         let segments = self
             .options
@@ -349,26 +376,35 @@ impl RenderOnce for Segmented {
                     let right = rename.clone();
                     let opener = focus[index].clone();
                     let handle = focus[index].clone();
-                    segment = segment
-                        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                            window.focus(&opener, cx);
-                            right(&index, window, cx);
-                            cx.stop_propagation();
-                        })
-                        .on_click(move |event, window, cx| {
-                            window.focus(&handle, cx);
-                            if event.click_count() == 2 {
-                                rename(&index, window, cx);
-                            } else if let Some(select) = &select {
-                                select(&index, window, cx);
-                            }
-                        });
+                    if self.menu.is_none() {
+                        let ask =
+                            move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+                                window.focus(&opener, cx);
+                                right(&index, window, cx);
+                                cx.stop_propagation();
+                            };
+                        segment = segment.on_mouse_down(gpui::MouseButton::Right, ask);
+                    }
+                    segment = segment.on_click(move |event, window, cx| {
+                        window.focus(&handle, cx);
+                        if event.click_count() == 2 {
+                            rename(&index, window, cx);
+                        } else if let Some(select) = &select {
+                            select(&index, window, cx);
+                        }
+                    });
                 } else if let Some(select) = select {
                     segment = segment.on_click(move |_, window, cx| select(&index, window, cx));
+                }
+                if let Some(make) = self.menu.clone() {
+                    let menu = ElementId::from((id.clone(), "menu"));
+                    let make = move |window: &mut Window, cx: &mut App| make(index, window, cx);
+                    segment = super::menu::name_menu(segment, menu, make, window, cx);
                 }
                 let segment = target(segment, words.clone());
                 target(segment, element_name(&id))
             });
-        frame.children(segments)
+        let toggle = toggle.map(|toggle| div().ml(XS).child(toggle));
+        frame.children(segments).children(toggle)
     }
 }

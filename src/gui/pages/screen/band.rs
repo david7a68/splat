@@ -57,7 +57,7 @@ pub(super) fn render(
         }
         dots.into_any_element()
     } else {
-        grid_name(shown, cx)
+        grid_name(shown, window, cx)
     };
     let rolls = (!compact && !root.app.encounters.has_run())
         .then(|| crate::gui::live_rolls::latest(&root.app.party.reader, cx));
@@ -92,10 +92,18 @@ fn current_section(
     (!front).then(|| button.density(Density::Read).on_click(show))
 }
 
-pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// One name for all: that of the grid shown, with its menu.
+pub(super) fn grid_name(
+    shown: &ShownGrid,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let label = shown.label().to_owned();
     if shown.grids.len() == 1 {
-        return kit::text::one_line(Type::Small, colors().muted, label).into_any_element();
+        let name = kit::text::one_line(Type::Small, colors().muted, label.clone());
+        let name = kit::h_flex().h(Density::Read.control()).child(name);
+        let name = super::grids::with_menu(name, shown, shown.at, window, cx);
+        return kit::target(name, format!("grid “{label}”")).into_any_element();
     }
     let trigger = kit::Button::quiet("screen-grid-picker-button", label)
         .fit()
@@ -109,7 +117,8 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
         let show = kit::clicked(cx, move |root| super::show_grid(root, campaign, &id));
         menu = menu.item(item.on_click(show));
     }
-    kit::button::toolbar(menu).min_w_0().into_any_element()
+    let name = kit::button::toolbar(menu).min_w_0();
+    super::grids::with_menu(name, shown, shown.at, window, cx).into_any_element()
 }
 
 fn dot(
@@ -139,12 +148,15 @@ fn dot(
             super::show_grid(root, campaign, &grid)
         }));
     let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Border, window, cx);
+    let button = super::grids::with_menu(button, shown, at, window, cx);
     let slot = div().min_w(theme::MIN_TARGET).h(Density::Read.control());
     let button = kit::target(slot.flex_none().child(button.h_full()), name);
     let pointed = match window.last_input_was_keyboard() {
         true => focus.is_focused(window),
         false => root.pages.screen.hovered_dot == Some(at),
     };
+    // The preview and the menu of a name stand at the same place.
+    let pointed = pointed && !kit::menu::any_open(window, cx);
     let screen = root.app.screen.displayed().ok().filter(|_| pointed);
     let Some(grid) = screen.and_then(|screen| screen.grids.get(at)) else {
         return button.into_any_element();

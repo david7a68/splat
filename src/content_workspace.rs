@@ -59,6 +59,16 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
     })
 }
 
+/// The notes of a folder that do not parse, each with what to repair.
+pub fn folder_faults(folder: &content::Folder) -> impl Iterator<Item = (String, String)> + '_ {
+    folder.errors.iter().map(|error| {
+        let text = folder.text(&error.path);
+        let why = text.and_then(|text| repair_problem(&error.path, text).0);
+        let why = why.unwrap_or_else(|| error.message.clone());
+        (error.path.clone(), why)
+    })
+}
+
 /// The first bracket of the properties that never closes, and its line in the note.
 fn open_bracket(yaml: &str) -> Option<(char, usize)> {
     let mut open = Vec::new();
@@ -1578,6 +1588,8 @@ impl Catalogue {
             .is_some_and(|e| !["package", "reference", "campaign"].contains(&e.entry.kind.as_str()))
     }
     pub fn closure(&self, selections: &[PackageSelection], campaign: Uuid) -> Closure {
+        #[cfg(any(test, feature = "test-support"))]
+        content::work::entry_work(content::work::EntryWork::Closure);
         let mut result = Closure::default();
         for selection in &self.choices(selections) {
             let package = self.resolve_ref(&selection.package).ok();
@@ -1823,6 +1835,8 @@ impl Closure {
     ) {
         self.users.entry(id).or_default().extend(owner);
         if !self.direct.contains(&id) {
+            #[cfg(any(test, feature = "test-support"))]
+            content::work::entry_work(content::work::EntryWork::User);
             self.required
                 .entry(id)
                 .or_insert_with(|| {
@@ -1844,9 +1858,7 @@ fn campaign_manifest_in(
 ) -> Result<Option<Entry>, String> {
     let (entries, errors) = (&folder.entries, &folder.errors);
     if !errors.is_empty() && !entries.iter().any(|e| e.kind == "campaign") {
-        let errors = errors
-            .iter()
-            .map(|error| format!("{}: {}", error.path, error.message));
+        let errors = folder_faults(folder).map(|(path, why)| format!("{path}: {why}"));
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     if entries
@@ -2095,7 +2107,10 @@ impl CampaignDocument {
     fn read(campaign: &Campaign, path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(note_path(&campaign.path, path)?)
             .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-        let entry = Entry::parse(path, &text)?;
+        let entry = Entry::parse(path, &text).map_err(|error| {
+            let why = repair_problem(path, &text).0;
+            format!("{path}: {}", why.unwrap_or(error))
+        })?;
         if entry.id != campaign.id {
             return Err(format!("{path} belongs to another campaign now."));
         }

@@ -87,6 +87,10 @@ impl Room<'_, '_> {
         self.width - theme::SCROLL_BAR_WIDTH
     }
 
+    pub fn prose_size(&self) -> kit::ProseSize {
+        kit::ProseSize::in_tile(self.content_width())
+    }
+
     pub fn narrow(&self) -> bool {
         self.content_width() < px(320.0)
     }
@@ -310,7 +314,7 @@ pub(super) fn render(
         let tight = line < (kit::IconButton::SIZE + XS) * 5.;
         let active = active.as_ref();
         view.actions =
-            super::arrange::tile_actions(slot.shown, titles, (key, tile), active, tight, cx);
+            super::arrange::tile_actions(root, slot.shown, titles, (key, tile), active, tight, cx);
         if let Body::Empty { action, .. } = &mut view.body {
             *action = None;
         }

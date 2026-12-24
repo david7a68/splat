@@ -82,7 +82,7 @@ impl FilterBar {
         counts_help(text),
         facts(&'static [Facet]),
         entries(&'static str),
-        /// The button has the room of its count, so that a filter does not move `beside`.
+        /// The button has the room of a count up to 9, so that a filter does not move `beside`.
         keeps_room(bool),
     }
 
@@ -122,8 +122,9 @@ fn trigger(id: impl Into<ElementId>, count: usize) -> Button {
     Button::quiet(id, format!("{} {}", filter_word(count), icons::DOWN))
 }
 
+/// The room of a count of one digit: more leaves too little beside it in the narrowest list.
 fn widest_trigger() -> String {
-    format!("Filter (99) {}", icons::DOWN)
+    format!("Filter (9) {}", icons::DOWN)
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {

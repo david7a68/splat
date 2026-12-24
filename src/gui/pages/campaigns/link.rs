@@ -65,7 +65,8 @@ pub(crate) fn render(
         let acts = if campaign.path.is_dir() {
             acts.child(kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder"))
         } else {
-            acts.child(campaign_list::folder_button(root, campaign.id, cx))
+            let choose = campaign_list::folder_button(root, campaign.id, cx);
+            acts.child(kit::button::line([choose]))
         };
         let refusal = campaign_list::folder_refusal(root, &campaign);
         let body = kit::v_flex().gap(XS).child(name).child(path);

@@ -1,6 +1,6 @@
 //! Arrange: the DM moves, resizes, swaps, adds and removes the tiles of a grid.
 use super::settings::{self, Field, SettingsKind};
-use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport};
+use super::{GAP, Gauge, Titles, acts_on, grids, on_grid, placement, tabs, viewport};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{
@@ -340,6 +340,14 @@ pub(super) fn band(
     let grid = &shown.grid.id;
     let tabs = kit::Segmented::keyed("screen-grid-tabs", shown.grids.iter().cloned(), shown.at)
         .small()
+        .menus(grids::when_opened(shown, cx))
+        .on_rename(cx.listener({
+            let ids = ids.clone();
+            move |root, at: &usize, window, cx| {
+                grids::rename(root, &ids[*at], window, cx);
+                cx.notify();
+            }
+        }))
         .on_select(kit::on_edit(cx, move |root, at: &usize| {
             super::show_grid(root, campaign, &ids[*at]);
         }));
@@ -350,39 +358,10 @@ pub(super) fn band(
         .on_click(on_grid(cx, grid, true, move |root, window, cx| {
             settings::open(root, Field::NewGrid(beside.clone()), false, window, cx);
         }));
-    let (renamed, removed, copied) = (grid.clone(), grid.clone(), grid.clone());
-    let copy = on_grid(cx, grid, true, move |root, _, _| {
-        let copy = root.app.screen.copy_grid(&copied);
-        if let Some(id) = super::taken(root, copy) {
-            super::show_grid(root, campaign, &id);
-        }
-    });
-    let rename = on_grid(cx, grid, true, move |root, window, cx| {
-        settings::open(root, Field::Name(renamed.clone()), false, window, cx);
-    });
-    let last = (shown.grids.len() == 1).then_some("A DM screen has at least one grid.");
-    let remove = kit::MenuItem::new("Remove grid").removal().blocked(last);
     let about = format!("grid “{}”", shown.label());
-    let mut more = kit::MenuButton::more("screen-grid-more", "screen-grid-more-button", &about)
-        .item(kit::MenuItem::new("Rename…").on_click(rename))
-        .item(kit::MenuItem::new("Duplicate grid").on_click(copy));
-    let ends = [
-        ("Move left", false, shown.at == 0),
-        ("Move right", true, shown.at + 1 == shown.grids.len()),
-    ];
-    for (words, later, at_end) in ends {
-        let moved = grid.clone();
-        let act = on_grid(cx, grid, true, move |root, _, _| {
-            let done = root.app.screen.move_grid(&moved, later);
-            super::taken(root, done);
-        });
-        let why = at_end.then_some("The grid is at this end.");
-        more = more.item(kit::MenuItem::new(words).blocked(why).on_click(act));
-    }
-    let more = more.item(remove.on_click(on_grid(cx, grid, true, move |root, _, _| {
-        let result = root.app.screen.remove_grid(&removed);
-        super::taken(root, result);
-    })));
+    let more = kit::MenuButton::more("screen-grid-more", "screen-grid-more-button", &about);
+    let commands = grids::commands(root, shown, shown.at, cx).into_iter();
+    let more = commands.fold(more, kit::MenuButton::item);
     let trigger = kit::Button::secondary("screen-add-tile-button", "Add tile")
         .icon(icons::ADD)
         .density(Density::Read);
@@ -430,7 +409,7 @@ pub(super) fn band(
         tabs.into_any_element()
     } else {
         tabs.in_menu(window, cx);
-        super::band::grid_name(shown, cx)
+        super::band::grid_name(shown, window, cx)
     };
     let row = || kit::h_flex().h(Density::Read.row()).gap(S);
     let names = div().min_w_0().child(names);
@@ -579,13 +558,41 @@ pub(super) fn remove(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(shown) = super::shown(root) else {
+    take_off(root, key, |screen| screen.remove_tile(key), window, cx);
+}
+
+/// `Move to grid`. The page stays, and `Show` in the result goes to the tile.
+fn send(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    to: &str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let tab = super::current_tab(root, key).map(|tab| tab.tab);
+    let sent = take_off(root, key, |screen| screen.send_tile(key, to), window, cx);
+    let Some((sent, campaign)) = sent.zip(root.app.campaigns.active_id()) else {
         return;
     };
+    root.app.screen_kept.select_tab(campaign, &sent, tab);
+    let acts = &mut root.app.screen.acts;
+    acts.offer(super::SHOW, move |screen| screen.show = Some(sent.clone()));
+}
+
+/// `act` takes the tile off its grid. The keyboard goes to the tile that has its place in the order.
+fn take_off<T>(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    act: impl FnOnce(&mut screen::DmScreen) -> Result<T, String>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<T> {
+    let shown = super::shown(root)?;
     let mut tiles: Vec<_> = shown.tiles().into_iter().map(|(key, _)| key).collect();
     let at = tiles.iter().position(|tile| tile == key).unwrap_or(0);
-    let result = root.app.screen.remove_tile(key);
-    if super::taken(root, result).is_some() {
+    let result = act(&mut root.app.screen);
+    let done = super::taken(root, result);
+    if done.is_some() {
         tiles.retain(|tile| tile != key);
         match tiles.get(at).or(tiles.last()) {
             Some(next) => focus(root, next, window, cx),
@@ -593,6 +600,7 @@ pub(super) fn remove(
         }
     }
     cx.notify();
+    done
 }
 
 pub(super) fn board(
@@ -1116,6 +1124,7 @@ pub(super) fn tile_layer(
 }
 
 pub(super) fn tile_actions(
+    root: &SplatRoot,
     shown: &Rc<ShownGrid>,
     titles: &Rc<Titles>,
     (key, tile): (&TileKey, &Tile),
@@ -1165,6 +1174,18 @@ pub(super) fn tile_actions(
         if let Some((tab, kind, _)) = settings.as_ref().filter(|_| compact) {
             let item = kit::MenuItem::new(kind.action());
             menu = menu.item(item.on_click(on_settings(tab, *kind, cx)));
+        }
+        for (to, name) in shown.grids.iter().filter(|(to, _)| *to != key.grid) {
+            let there = tile.has_lookup().then(|| root.app.screen.screen().ok());
+            let there = there.flatten().and_then(|screen| screen.grid(to));
+            let why = there.is_some_and(|grid| grid.has_lookup());
+            let (sent, to) = (key.clone(), to.clone());
+            let item = kit::MenuItem::keyed(format!("grid {to}"), format!("Move to grid “{name}”"))
+                .blocked(why.then_some("That grid already has Lookup."));
+            let act = on_grid(cx, &key.grid, true, move |root, window, cx| {
+                send(root, &sent, &to, window, cx);
+            });
+            menu = menu.item(item.on_click(act));
         }
         actions.push(menu.into_any_element());
     }

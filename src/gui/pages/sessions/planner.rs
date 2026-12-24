@@ -483,7 +483,7 @@ pub(super) fn play_controls(
     let main = |words: &'static str| {
         let button = kit::Button::secondary("session-play", words).density(Density::Read);
         match words_only {
-            true => button.compact(),
+            true => button,
             false => button.icon(icons::RUN),
         }
     };

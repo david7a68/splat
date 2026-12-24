@@ -34,6 +34,7 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
     KeyRow::new(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
     KeyRow::new(Act::Grid, &[Chord::CtrlDigit], "Show grid N"),
+    KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(
         Act::Pan,
         &[Chord::Alt("up"), Chord::Alt("down")],
@@ -96,7 +97,6 @@ pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
         &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
         "Pan left or right outside text fields",
     ),
-    KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
     KeyRow::new(
         Act::Arrange,
@@ -168,10 +168,10 @@ pub(crate) fn key_down(
             root.pages.screen.grid(&shown.grid.id).pan(key, window);
             true
         }
-        Some(Act::Rename) if typing => false,
+        // A side panel keeps its keys.
+        Some(Act::Rename) if typing || !root.focus.contains_focused(window, cx) => false,
         Some(Act::Rename) => {
-            let name = super::settings::Field::Name(shown.grid.id.clone());
-            super::settings::open(root, name, false, window, cx);
+            super::grids::rename(root, &shown.grid.id, window, cx);
             true
         }
         Some(Act::Arrange) => arrange_key(root, &shown, key, m.shift, window, cx),

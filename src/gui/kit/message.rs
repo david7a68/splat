@@ -27,6 +27,11 @@ pub trait MessageAction: IntoElement + Sized {
     fn hang(&self) -> Pixels {
         px(0.)
     }
+
+    /// It has no frame, so its words start after its padding.
+    fn is_quiet(&self) -> bool {
+        false
+    }
 }
 
 impl MessageAction for Button {
@@ -41,6 +46,10 @@ impl MessageAction for Button {
     fn hang(&self) -> Pixels {
         Button::hang(self)
     }
+
+    fn is_quiet(&self) -> bool {
+        Button::is_quiet(self)
+    }
 }
 
 impl MessageAction for MenuButton {
@@ -50,6 +59,10 @@ impl MessageAction for MenuButton {
 
     fn hang(&self) -> Pixels {
         self.button_trigger().map_or(px(0.), Button::hang)
+    }
+
+    fn is_quiet(&self) -> bool {
+        self.button_trigger().is_some_and(Button::is_quiet)
     }
 }
 
@@ -61,6 +74,8 @@ impl MessageAction for CopyDraft {}
 pub(super) struct Choices<T> {
     pub(super) safe: Vec<T>,
     destructive: Vec<T>,
+    /// The first safe choice hangs left of the text edge, and no other one has a frame.
+    at_edge: bool,
 }
 
 impl<T: IntoElement> Choices<T> {
@@ -68,13 +83,20 @@ impl<T: IntoElement> Choices<T> {
         Self {
             safe: Vec::new(),
             destructive: Vec::new(),
+            at_edge: false,
         }
     }
 
     pub(super) fn push<A: MessageAction>(&mut self, action: A, draw: impl FnOnce(A) -> T) {
         let group = match action.is_destructive() {
             true => &mut self.destructive,
-            false => &mut self.safe,
+            false => {
+                self.at_edge = match self.safe.is_empty() {
+                    true => action.hang() > px(0.),
+                    false => self.at_edge && action.is_quiet(),
+                };
+                &mut self.safe
+            }
         };
         group.push(draw(action));
     }
@@ -85,14 +107,26 @@ impl<T: IntoElement> Choices<T> {
 
     /// The gap is between the groups: a losing choice that wraps starts at the text edge.
     pub(super) fn row(self) -> Div {
+        let mut safe = self.safe.into_iter();
+        let row = wrapping_row().gap(S);
+        let row = match self.at_edge {
+            // The words of each line that wraps start at the text edge too.
+            true => {
+                let first = safe.next();
+                let first = first.map(|first| div().flex().min_w_0().ml(S).child(first));
+                row.ml(-S).children(first)
+            }
+            false => row,
+        };
+        let any = self.at_edge || safe.len() > 0;
+        let row = row.children(safe);
         if self.destructive.is_empty() {
-            return wrapping_row().gap(S).children(self.safe);
+            return row;
         }
-        let safe = (!self.safe.is_empty()).then(|| wrapping_row().gap(S).children(self.safe));
         wrapping_row()
             .gap_x(L)
             .gap_y(S)
-            .children(safe)
+            .children(any.then_some(row))
             .children(self.destructive)
     }
 }

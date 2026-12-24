@@ -61,7 +61,7 @@ pub(super) fn render(
     };
     let problem = settings.problem().map(|words| words.to_owned());
     let problem = match (account, problem) {
-        (RefreshFailing, _) => Some(kit::button::line([retry()]).into_any_element()),
+        (RefreshFailing, _) => Some(kit::button::flush_line([retry()]).into_any_element()),
         (SignedOut, Some(words)) => Some(kit::help(words).into_any_element()),
         (KeyringRefused, Some(words)) => Some(
             Message::new(Tone::Warning, words)
@@ -82,7 +82,6 @@ pub(super) fn render(
         kit::v_flex().key_context(scope)
     }
     .max_w(READER_MEASURE)
-    .pl(S)
     .gap(XS)
     .when(!first, |c| c.pt(L))
     .child(kit::group_heading("D&D Beyond account", 0, true))

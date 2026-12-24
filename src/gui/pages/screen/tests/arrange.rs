@@ -720,12 +720,118 @@ fn a_grid_is_copied_and_moved() {
     assert_eq!(names(&mut shell), "Table");
     shell.press("ctrl-z");
     assert_eq!(names(&mut shell), "Table copy, Table");
+
+    // The name of a grid opens the same commands for that grid, in Arrange and in play.
+    for name in ["Table", "Show grid “Table”"] {
+        shell.right_click(name);
+        shell.click(Query::menu("Move left"));
+        assert_eq!(names(&mut shell), "Table, Table copy", "{name}");
+        shell.expect_grid("Table copy", "the page stays");
+        shell.press("ctrl-z");
+        assert_eq!(names(&mut shell), "Table copy, Table");
+        if arranging(&mut shell) {
+            shell.click("Done");
+        }
+    }
+    shell.right_click("Show grid “Table”");
+    shell.expect_no_target("preview Table", "its place is the menu's");
+    shell.capture("screen-arrange-copy__02-name-menu-in-play__1200x800");
+    shell.click(Query::menu("Rename…"));
+    shell.expect_grid("Table", "the form is of the grid that shows");
+    shell.type_text("Quay");
+    shell.press("enter");
+    assert_eq!(names(&mut shell), "Table copy, Quay");
+    shell.press("f2");
+    assert_eq!(renamed_to(&mut shell).as_deref(), Some("Quay"), "in play");
+    shell.press("escape");
+    shell.update(|root, window, cx| {
+        let first = root.pages.screen.dots[0].clone();
+        window.focus(&first, cx);
+    });
+    shell.press("shift-f10");
+    shell.click(Query::menu("Remove grid"));
+    assert_eq!(names(&mut shell), "Quay", "the name with the keyboard");
+    shell.click("Arrange");
+    let name = shell.expect_bounds("Quay", "its name").center();
+    for count in [1, 2] {
+        shell.click_at_count(name, count);
+    }
+    assert_eq!(
+        renamed_to(&mut shell).as_deref(),
+        Some("Quay"),
+        "a double click"
+    );
+}
+
+/// `Move to grid` is one step over two grids. The page and the keyboard stay with the other tiles.
+#[test]
+fn a_tile_goes_to_another_grid() {
+    for (width, height) in [crate::gui::WINDOW_SIZE, (960., 640.)] {
+        let mut shell = playing_screen("screen-send", (width, height), PLACES);
+        let file = shell.screen_file();
+        let picture = |shell: &mut Shell, step: &str| {
+            shell.capture(&format!("screen-send__{step}__{width}x{height}"));
+        };
+        shell.right_click("grid “Table”");
+        picture(&mut shell, "01-one-grid");
+        shell.click(Query::menu("Duplicate grid"));
+        shell.expect_grid("Table copy", "a copy made in play shows");
+        shell.click("Arrange");
+        shell.press("alt-1 delete ctrl-1");
+        shell.expect_grid("Table", "the first grid");
+        let before = file.read().unwrap();
+        shell.click("Tile actions for “Party”");
+        picture(&mut shell, "02-tile-menu");
+        shell.click(Query::menu("Move to grid “Table copy”"));
+        shell.expect_painted("Moved “Party” to Table copy, column 1, row 1.", "the words");
+        shell.expect_grid("Table", "the page stays");
+        shell.expect_tile_focus("fight", "the next tile has the keyboard");
+        picture(&mut shell, "03-moved");
+        shell.click("Show");
+        shell.expect_grid("Table copy", "Show goes to the tile");
+        shell.expect_tile_focus("party", "with the keyboard");
+        shell.press("ctrl-z");
+        file.expect_bytes(&before, "one Undo for both grids");
+        shell.expect_grid("Table", "Undo shows where the tile is again");
+        shell.expect_tile_focus("party", "with the keyboard");
+        shell.press("ctrl-shift-z");
+        shell.expect_grid("Table copy", "and so does Redo");
+        shell.expect_tile_focus("party", "with the keyboard");
+    }
 }
 
 /// The words in Arrange are the words in play, at the same place, also in a note that is scrolled.
 #[test]
 fn a_section_looks_the_same_in_arrange() {
-    let mut shell = plain_session_screen("screen-arrange-same", SIZES[1]);
+    use crate::text_size::TextSize::{Large, Larger, Largest, Usual};
+    let full_4k = (3840., 2160.);
+    section_in_each_state(SIZES[1], Usual, 24.);
+    // The words of a wide tile are larger. At 150% the tile is no wider than their lines, so they
+    // have their usual size again. Each larger text of the app still makes them larger.
+    let cases = [(Usual, 27.), (Large, 27.), (Larger, 27.), (Largest, 24.)];
+    let seen = cases.map(|(text, line)| section_in_each_state(full_4k, text, line));
+    assert!(seen.is_sorted_by(|a, b| a < b), "on the screen: {seen:?}");
+}
+
+/// Each state of a section with lines of `line`. Returns the height of a line in pixels of the screen.
+fn section_in_each_state(
+    window: (f32, f32),
+    text: crate::text_size::TextSize,
+    line: f32,
+) -> Pixels {
+    let line = px(line);
+    let named = |step: &str| {
+        let percent = text.factor() * 100.;
+        format!(
+            "screen-arrange-same__{step}-{percent:.0}__{}x{}",
+            window.0, window.1
+        )
+    };
+    let mut shell = plain_session_screen("screen-arrange-same", window);
+    shell.update_and_notify(|root| root.app.text_size = text);
+    shell.settle();
+    let zoom = shell.read_window(|window, _| window.content_zoom());
+    assert_eq!(zoom, text.factor());
     let scene = PLACES.replace(r#""kind": "run""#, r#""kind": "current-scene""#);
     write_screen(&mut shell, &scene);
     // Lines of each length, so that some of them wrap at another word when the width differs.
@@ -734,6 +840,16 @@ fn a_section_looks_the_same_in_arrange() {
         format!("- [ ] Step {n} of the *watch*{more}\n\n")
     });
     let lines: String = lines.collect();
+    let folder = shell.campaign().path;
+    let inside = "The ferry takes two silver.";
+    std::fs::write(folder.join("Toll.md"), format!("# Toll\n\n{inside}\n")).unwrap();
+    shell.reload_index(None);
+    // At a larger text size a line can end between two pixels of the screen.
+    let one_line = |height: Pixels| (height - line).abs() < px(1.);
+    load_session(&mut shell, "## What happened\n\n![[Toll]]\n");
+    let embedded = shell.text_bounds(|text| text == inside);
+    let embedded = embedded.expect("a note inside this one").size.height;
+    assert!(one_line(embedded), "{embedded:?} for {line:?}");
     let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
     load_session(&mut shell, &note);
     let name = "The north wall";
@@ -756,16 +872,53 @@ fn a_section_looks_the_same_in_arrange() {
         });
         steps.collect::<Vec<_>>()
     };
+    // At 100% each place is exact. At a larger text size an edge can go to the next pixel of the
+    // screen.
+    let pixel = match text {
+        crate::text_size::TextSize::Usual => 0.,
+        _ => 1.,
+    };
+    // The same words, with each edge at most `pixel` from its place.
+    let same = |now: &(String, gpui::Bounds<Pixels>), was: &(String, gpui::Bounds<Pixels>)| {
+        let ((now, at), (was, before)) = (now, was);
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(pixel);
+        let start = near(at.left(), before.left()) && near(at.top(), before.top());
+        let end = near(at.right(), before.right()) && near(at.bottom(), before.bottom());
+        now == was && start && end
+    };
     let tiles = ["what-happened", "fight"];
     let play = tiles.map(|tile| seen(&mut shell, tile));
     assert!(words_in(&mut shell, "fight").contains(name), "in play");
-    shell.capture("screen-arrange-same__01-play__1920x1080");
+    shell.capture(&named("01-play"));
     shell.click("Arrange");
     let arranged = tiles.map(|tile| seen(&mut shell, tile));
-    shell.capture("screen-arrange-same__02-arrange__1920x1080");
+    shell.capture(&named("02-arrange"));
     assert!(play[0].len() > 3 && !play[1].is_empty(), "{play:?}");
-    assert_eq!(arranged, play);
+    for (now, was) in arranged.iter().zip(&play) {
+        assert_eq!(now.len(), was.len(), "{now:?} {was:?}");
+        let stay = now.iter().zip(was).all(|(now, was)| same(now, was));
+        assert!(stay, "{now:?} {was:?}");
+    }
     assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
+    // The top edge of the tile can cut the first step.
+    let heights = play[0][1..].iter().map(|(_, at)| at.size.height);
+    let least = heights.reduce(Pixels::min).expect("a whole step");
+    assert!(one_line(least), "{least:?} for {line:?}");
+
+    // The words that are open for writing move no other words.
+    shell.click("Done");
+    let (_, step) = play[0][1].clone();
+    shell.click_at(step.origin + gpui::point(px(4.), line / 2.));
+    let writing = seen(&mut shell, "what-happened");
+    assert_eq!(writing.len() + 1, play[0].len(), "one step is open");
+    assert!(
+        writing
+            .iter()
+            .all(|row| play[0].iter().any(|was| same(row, was))),
+        "{writing:?}"
+    );
+    shell.capture(&named("03-writing"));
+    line * zoom
 }
 
 /// The band in half a window beside Lookup, with more grids than fit as tabs.

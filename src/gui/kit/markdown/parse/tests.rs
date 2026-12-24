@@ -687,6 +687,30 @@ fn words_keep_their_marks_and_figures_their_captions() {
     let wait = table.rows[1][1].words.looks[0].1;
     assert_eq!((gate.role, gate.slant), (Type::StatLabel, true));
     assert_eq!((wait.role, wait.slant), (Type::Stat, false));
+    let blocks = reader("| Post | Signal |\n| --- | --- |\n| ==North== gate | `==wait==` |");
+    let [Block::Table(table)] = &blocks[..] else {
+        panic!("one table: {blocks:?}")
+    };
+    let cell = |at: usize| {
+        let words = &table.rows[1][at].words;
+        let looks = words.looks.iter();
+        let part = |(range, look): &(std::ops::Range<usize>, Look)| {
+            (&words.text[range.clone()], look.fill)
+        };
+        looks.map(part).collect::<Vec<_>>()
+    };
+    let ground = Some(c.highlight);
+    let north = [
+        ("==", ground),
+        ("North", ground),
+        ("==", ground),
+        (" gate", None),
+    ];
+    assert_eq!(cell(0), north);
+    let marked = |at: usize| cell(at).iter().any(|(_, fill)| *fill == ground);
+    assert!(!marked(1), "code keeps its signs");
+    let heading = look(&reader("# Say `==wait==`"), "==wait==");
+    assert_ne!(heading.fill, ground, "also in a heading");
     // A linked image with a local copy shows in place, without its brackets.
     let art = |url: &str| (url == "https://a/map.png").then(|| PathBuf::from("map.png"));
     for (note, expected) in [

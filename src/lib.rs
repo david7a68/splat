@@ -96,6 +96,7 @@ struct Splat {
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     text_size: text_size::TextSize,
+    less_motion: bool,
     shown_page: Page,
     rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
@@ -168,6 +169,7 @@ impl Default for Splat {
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             text_size: Default::default(),
+            less_motion: false,
             shown_page: Default::default(),
             rolled: None,
             notes_gave_way: false,
@@ -405,6 +407,7 @@ impl Splat {
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
         self.text_size = saved.text_size;
+        self.less_motion = saved.less_motion;
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
@@ -449,6 +452,7 @@ impl Splat {
             last_places,
             touchpad_speed: self.touchpad_speed,
             text_size: self.text_size,
+            less_motion: self.less_motion,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
             party_hp: self.party.own.clone(),
@@ -1567,7 +1571,7 @@ impl Splat {
         self.update_carry();
     }
 
-    fn running_fight(&self) -> Option<Uuid> {
+    pub(crate) fn running_fight(&self) -> Option<Uuid> {
         let run = self.encounters.run()?;
         (run.state().phase == encounter_run::Phase::Running).then(|| run.id())
     }

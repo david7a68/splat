@@ -38,6 +38,7 @@ enum Site {
 use Site::*;
 
 impl Site {
+    /// The name of the place, and whether the DM sees there what the step changes.
     fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
         let (id, owner) = (step.id, step.owner.as_str());
         let app = &root.app;
@@ -128,7 +129,8 @@ impl Site {
             Inventory => (Party.name(), app.page == Party),
             On(Encounters) => (
                 Encounters.name(),
-                app.page == Encounters || pages::encounters::add_to::shows(root, id),
+                app.page == Encounters && !app.encounters.editor_covers(owner)
+                    || pages::encounters::add_to::shows(root, id),
             ),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
@@ -293,10 +295,13 @@ impl SplatRoot {
         {
             return;
         }
-        // GPUI passes on the key only when the field has no edit left to replay.
+        // GPUI passes on the key only when the field has no edit left to replay. A field with edits
+        // keeps both keys, so one press too many takes back nothing elsewhere.
         let stack = window.context_stack();
         let in_field = super::field::typing(window) || stack.iter().any(|k| k.contains("Input"));
-        if in_field && !stack.iter().any(|k| k.contains("RunAmount")) {
+        let passes =
+            super::field::unedited(window) || stack.iter().any(|k| k.contains("RunAmount"));
+        if in_field && !passes {
             return;
         }
         cx.stop_propagation();
@@ -305,13 +310,16 @@ impl SplatRoot {
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
-        self.undo.notice = self.step(redo, prior, cx);
+        // A form over the page hides what the step changes, so there the first press only names it.
+        let covered = super::pane_step::in_page_form(window);
+        self.undo.notice = self.step(redo, covered, prior, cx);
         cx.notify();
     }
 
     fn step(
         &mut self,
         redo: bool,
+        covered: bool,
         prior: Option<(ResultOrder, bool)>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -345,7 +353,8 @@ impl SplatRoot {
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
-        let (where_, here) = site.location(self, &step);
+        let (where_, in_view) = site.location(self, &step);
+        let here = in_view && !covered;
         let id = step.id;
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
@@ -353,7 +362,7 @@ impl SplatRoot {
         }
         match site {
             // A delayed write shows its answer beside the action.
-            Inventory if !here => self.show_page(Party, cx),
+            Inventory if !in_view => self.show_page(Party, cx),
             InCampaign(CampaignTab::Packages) if !here && step.owner == "apply" => {
                 self.app.open_campaign(CampaignTab::Packages)
             }
@@ -377,6 +386,6 @@ impl SplatRoot {
             unreachable!()
         };
         // A visible owner already shows the reason.
-        why.filter(|_| !site.location(self, &step).1)
+        why.filter(|_| covered || !site.location(self, &step).1)
     }
 }

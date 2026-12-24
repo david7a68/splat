@@ -148,6 +148,98 @@ fn with_grids(ids: &[&str]) -> String {
     file.to_string()
 }
 
+/// A tile on its way to another grid is one step over two grids, there and back.
+#[test]
+fn a_tile_goes_to_another_grid_in_one_step() {
+    let grids = |desk: &Desk| {
+        let grids = desk.screen.screen().unwrap().grids.iter();
+        let tiles = grids.map(|grid| {
+            let tiles = grid.tiles.iter();
+            let tiles = tiles.map(|tile| (tile.title(), tile.place.col, tile.place.row));
+            tiles.collect::<Vec<_>>()
+        });
+        tiles.collect::<Vec<_>>()
+    };
+    let tile = |title: &str, col, row| (title.to_owned(), col, row);
+    let file = with_grids(&["Notes"]);
+    let mut desk = Desk::new(Some(&file));
+    let start = grids(&desk);
+
+    // The same cells are free there.
+    desk.move_to("fight", 8, 0).unwrap();
+    let sent = desk.screen.send_tile(&desk.key("fight"), "Notes").unwrap();
+    let words = "Moved “Fight” to Notes, column 9, row 1.";
+    assert_eq!(desk.words(), [words], "the older result of the tile ends");
+    assert_eq!((&*sent.grid, &*sent.tile), ("Notes", "fight"));
+    let there = [vec![tile("Party", 0, 0)], vec![tile("Fight", 8, 0)]];
+    assert_eq!(grids(&desk), there);
+    assert_eq!(desk.step(false).as_deref(), Some(words));
+    let turned = desk.screen.turned.take().unwrap();
+    assert_eq!(
+        (&*turned.grid, turned.tiles),
+        ("table", vec!["fight".into()])
+    );
+    assert!(grids(&desk)[1].is_empty());
+    desk.step(true);
+    let turned = desk.screen.turned.take().unwrap();
+    assert_eq!(
+        (&*turned.grid, turned.tiles),
+        ("Notes", vec!["fight".into()])
+    );
+    assert_eq!(grids(&desk), there);
+    // A later change of either grid stays.
+    let party = desk.key("party");
+    desk.screen.rename_grid("Notes", "Quay").unwrap();
+    desk.move_to("party", 0, 4).unwrap();
+    assert_eq!(desk.undo(words), None);
+    let back = vec![tile("Party", 0, 4), tile("Fight", 8, 0)];
+    assert_eq!(grids(&desk), [back, vec![]]);
+    for _ in 0..3 {
+        desk.step(false);
+    }
+    assert_eq!(grids(&desk), start);
+    assert_eq!(desk.disk(), Some(file));
+
+    // The cells are taken in a copy, and the copy has a tile of the same id.
+    let copy = desk.screen.copy_grid("table").unwrap();
+    let sent = desk.screen.send_tile(&party, &copy).unwrap();
+    assert_ne!(sent.tile, "party");
+    let words = "Moved “Party” to Table copy, column 9, row 1.";
+    assert_eq!(desk.words()[0], words);
+    let mut all = start[0].clone();
+    all.push(tile("Party", 8, 0));
+    let here = vec![tile("Fight", 4, 0)];
+    assert_eq!(grids(&desk), [here, vec![], all.clone()]);
+    // No cells of its size are free, so it goes under the others.
+    desk.screen.send_tile(&desk.key("fight"), &copy).unwrap();
+    all.push(tile("Fight", 0, 3));
+    assert_eq!(grids(&desk), [vec![], vec![], all]);
+    desk.step(false);
+    // Another tile took the cells: the way back says so and waits.
+    let fight = desk.key("fight");
+    let to = Place::new(0, 0, Span { cols: 4, rows: 3 }).unwrap();
+    desk.screen.place_tile(&fight, to, By::Pointer).unwrap();
+    let why = desk.undo(words).expect("a refused Undo");
+    assert!(why.starts_with("Another tile uses this space."), "{why}");
+
+    // Each grid has one Lookup.
+    let lookup = |screen: &mut DmScreen| {
+        let place = Place::new(8, 0, Kind::Lookup.spec().least).unwrap();
+        let tab = Tab::new("l", Kind::Lookup);
+        let tile = Tile::new("lookup", place, vec![tab]);
+        screen.add("table", New::Tile { tile, beside: None }, None)
+    };
+    let mut desk = Desk::new(Some(&with_grids(&["Notes"])));
+    lookup(&mut desk.screen).unwrap();
+    let key = desk.key("lookup");
+    desk.screen.send_tile(&key, "Notes").unwrap();
+    lookup(&mut desk.screen).unwrap();
+    let held = desk.disk();
+    let why = desk.screen.send_tile(&key, "Notes").unwrap_err();
+    assert_eq!(why, "This grid already has Lookup.");
+    assert_eq!(desk.disk(), held);
+}
+
 /// The page shows the screen, or another page is in front of it.
 fn front(desk: &mut Desk, shown: bool) {
     let folder = desk.folder.path().to_owned();

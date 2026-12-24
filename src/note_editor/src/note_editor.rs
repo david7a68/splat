@@ -798,7 +798,11 @@ impl NoteModel {
         let caret = self.caret(line.at);
         if caret.head.0 != line.at {
             self.set_selection(caret);
-        } else if line.before.is_empty() && line.then.is_empty() {
+        } else if line.before.is_empty()
+            && line.then.is_empty()
+            && !self.source[line.at..].trim_end().is_empty()
+        {
+            // Empty lines that the DM left between two parts keep a row each.
             self.jump_to(line.at);
         } else {
             self.moved();
@@ -812,6 +816,22 @@ impl NoteModel {
             Since::FreshLine(line) => Some(line),
             _ => None,
         }
+    }
+
+    /// The empty lines above and below the fresh line that its first letter brings into the note.
+    /// The space of a heading above needs none.
+    pub fn fresh_gaps(&self) -> (bool, bool) {
+        let Some(FreshLine { at, before, then }) = self.fresh_line() else {
+            return (false, false);
+        };
+        if self.source_view {
+            return (at > 0, !then.is_empty());
+        }
+        let above = self.source[..at].trim_end().len();
+        let above = (above > self.window().start().get()).then(|| self.owner(above - 1).kind);
+        let heading = matches!(above, Some(BlockKind::Heading(_)));
+        let tight = heading && before == "\n\n" && !then.is_empty();
+        (above.is_some() && !heading, tight || then == "\n\n")
     }
 
     pub fn set_typing_caret(&mut self, at: NoteByte) {

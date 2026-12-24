@@ -575,6 +575,21 @@ fn encounter_list() {
     assert!(!launch.read_app(|app| app.encounters.has_run()));
     launch.press("enter");
     assert_eq!(launch.read_run(|run| run.id()), started);
+    // After the end of another fight, Enter opens nothing.
+    crate::gui::pages::run::tests_open::open_saved(&mut launch, crate::fixtures::RUN);
+    let end = [
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "Close fight",
+    ];
+    launch.click_through(&end);
+    assert_eq!(launch.page(), Page::Encounters);
+    launch.capture("encounter-launch__02-after-an-end__1200x800");
+    launch.press("enter");
+    assert!(!launch.read_app(|app| app.encounters.has_run()) && !launch.encounter_editor_open());
+    launch.press("down enter");
+    assert!(launch.read_app(|app| app.encounters.has_run()));
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.click_starting("Groups");
@@ -755,6 +770,15 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.press("delete");
     assert_eq!(runs(&mut shell), saved);
     shell.capture("encounter-row-acts__01-section-emptied__1200x800");
+    shell.click("New encounter");
+    shell.press("ctrl-z");
+    assert!(shell.encounter_editor_open());
+    assert!(
+        !shell.note(&note("Shrine of Cinders")).exists(),
+        "the editor covers the list"
+    );
+    shell.expect_contains("Press again to undo.");
+    shell.click("Back to encounters");
     for name in ["Shrine of Cinders", "Watch Post", "Mill Raid"] {
         let undo = format!("Undo delete encounter {name}");
         undo_recent(&mut shell, &undo);
@@ -1000,7 +1024,9 @@ fn history_opens_a_run_in_place() {
         .expect("an Open in History");
     shell.click(&open);
     assert!(shell.has_target("Final state") || shell.has_target("Continue fight"));
-    shell.expect_unclipped("Copy rewards");
+    let copy = shell.expect_unclipped("Copy rewards").center().y;
+    let title = shell.text_bounds(|words| words == "Fight rewards").unwrap();
+    assert!((title.center().y - copy).abs() <= gpui::px(1.), "one line");
     shell.capture("encounter-history__02b-final-state__1200x800");
     shell.click(&open);
     assert!(!shell.has_target("Copy rewards"));
@@ -1104,6 +1130,7 @@ fn history_opens_a_run_in_place() {
         "Goblin Crossing",
     );
     narrow.click_starting("History ");
+    narrow.expect_flush("Edit selected encounter", "Edit encounter");
     narrow.capture("encounter-history__06-two-saves__960x640");
     for file in copies {
         let short = file
@@ -2025,7 +2052,7 @@ fn the_editors_at_the_smallest_window() {
 }
 
 /// Open the saved encounter `name` as its list's Edit does; with no name, the first one.
-fn open_encounter(shell: &mut Shell, name: &str) {
+pub(crate) fn open_encounter(shell: &mut Shell, name: &str) {
     if name.is_empty() {
         shell.click_starting("id:edit:Encounters/");
     } else {
@@ -2671,8 +2698,15 @@ fn an_encounters_own_groups() {
         let words = join(&mut shell);
         assert!(words.contains(with_it), "{side}: {words}");
     }
-    std::fs::write(&note, foes).unwrap();
+    // A note that Splat cannot read is named with no press. `Try again` reads it after a repair.
+    std::fs::write(&note, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
+    shell.expect_contains("Shrine Reserve.md");
+    std::fs::write(&note, foes).unwrap();
+    shell.click("Try again");
+    ready(&mut shell);
+    shell.expect_no_target("Try again", "every note is read, and the section is closed");
+    shell.expect_words("Shrine Reserve");
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     let hero = shell
@@ -3248,6 +3282,7 @@ fn browse_loot_sources() {
             let field = "Add loot to the encounter";
             shell.scroll_into_view("All items for the encounter");
             let place = shell.expect_unclipped(field);
+            shell.expect_flush("All items for the encounter", "All items…");
             shell.capture_layout("encounter-loot-field");
             shell.click("All items for the encounter");
             assert_eq!(
@@ -3937,7 +3972,10 @@ fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
     shell.type_text("**The watch** waits.");
     let markdown = shell.creature_form().unwrap().0.body;
     assert!(markdown.contains("Hit Points") && markdown.ends_with("**The watch** waits."));
+    // The result of the save can lie over the field at the foot.
+    shell.click("Dismiss this message");
     shell.replace_in("Read-aloud and notes", "The bells ring.");
+    assert_eq!(shell.creature_form().unwrap().0.body, markdown);
     shell.type_in("Add loot to the encounter", "A folded map");
     if take_file {
         shell.replace_in("Group name: Shrine Reserve", "Night watch");
@@ -4669,8 +4707,9 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     assert_eq!(kept, Some(360.0));
 }
 
+/// Read the folder again, as `Try again` beside a fault does.
 fn reload(shell: &mut Shell) {
-    shell.click("Reload from disk");
+    shell.update_app(|app| app.encounters.reload());
     ready(shell);
 }
 
