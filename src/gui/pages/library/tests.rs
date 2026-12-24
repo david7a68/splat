@@ -1985,7 +1985,6 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
     shell.right_click(&row);
     for act in [
         "Edit Markdown",
-        "Rename…",
         "Copy link",
         "Edit in Obsidian",
         "Show file",
@@ -2182,23 +2181,17 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             if name == "Aboleth" {
                 items.remove(at);
             } else {
-                assert!(at >= 1 && at + 3 <= items.len(), "{items:?}");
+                assert!(at + 3 <= items.len(), "{items:?}");
                 assert_eq!(
-                    &items[at - 1..at + 3],
-                    ["Rename…", "Copy link", "Edit in Obsidian", "Show file"]
+                    &items[at..at + 3],
+                    ["Copy link", "Edit in Obsidian", "Show file"]
                 );
-                items.drain(at - 1..at + 3);
+                items.drain(at..at + 3);
             }
             assert_eq!(items, acts, "{name}");
             shell.press("escape");
         }
         assert_eq!(reader_acts(&mut shell, acts), acts, "{name}");
-        if name == "Captain Varra" {
-            shell.click(&row);
-            shell.press("f2 ctrl-c");
-            assert_eq!(shell.clipboard_text().as_deref(), Some(name));
-            shell.press("escape");
-        }
     }
 
     // An act on a row that is not open.

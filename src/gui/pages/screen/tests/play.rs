@@ -692,6 +692,23 @@ fn the_starter_grid_is_ready_to_write() {
     shell.expect_session_words(&format!("{note} Late again now."), "back from the reader");
     shell.capture("screen-starter__lookup-return__960x640");
     assert!(!shell.notes_open(), "with no docked panel");
+    // A field on the page usually gives Escape to the Notes panel after it loses focus.
+    // The Lookup tile must first finish the search and return to What happened.
+    shell.update_app(|app| app.sessions.notes_open = true);
+    shell.press("alt-5 enter ctrl-end");
+    shell.type_text(" Dusk.");
+    shell.press("left ctrl-k ctrl-a");
+    shell.type_text("wolf");
+    assert!(shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("lookup", "the search keeps focus beside Notes");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.press("escape");
+    shell.expect_tile_focus("what-happened", "back beside Notes");
+    shell.type_text(" fell");
+    assert!(session_words(&mut shell).ends_with(" Dusk fell."));
+    assert!(shell.notes_open());
+    shell.click("Close Notes");
     assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
     click_in(&mut shell, "current-scene", "Add tab");
     shell.click(Query::menu("Party"));

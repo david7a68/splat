@@ -186,7 +186,6 @@ pub struct Library {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
-    Name,
     Kept,
     Body,
     Line(usize),

@@ -66,17 +66,24 @@ fn keys(
             let delete = root.app.sessions.delete_label(id);
             let seen = root.app.sessions.session_files(id);
             let blocked = super::busy(root);
-            let note = root.app.sessions.gv_note_of(id);
-            let copy = note.filter(|n| n.also.is_empty()).map(|n| {
-                kit::RowCommand::copy(
+            let note = root
+                .app
+                .sessions
+                .gv_note_of(id)
+                .filter(|n| n.also.is_empty());
+            let copy = note.and_then(|n| {
+                use splat_content_ui::note_editor::LinkContext::Prose;
+                let file = super::note::document(&root.app.campaigns, &n.path)?;
+                let index = root.app.lookup.index()?;
+                let at = index.at_file(file.id(), file.path())?;
+                let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
+                Some(kit::RowCommand::copy(
                     id.to_string().into(),
-                    format!("[[{}]]", n.link()),
+                    link.text().to_owned(),
                     |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
-                )
+                ))
             });
-            let files = note
-                .filter(|n| n.also.is_empty())
-                .map(|n| kit::OpenFile::commands(n.path.clone()));
+            let files = note.map(|n| kit::OpenFile::commands(n.path.clone()));
             let sessions = &root.app.sessions;
             let mut rows = vec![
                 kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {

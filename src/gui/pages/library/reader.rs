@@ -586,11 +586,7 @@ fn editor(
             Focus::Kept if !returning => Focus::Body,
             focus => focus,
         };
-        if focus == Focus::Name {
-            if let Some(range) = library.name_selection() {
-                handle.select(range, cx);
-            }
-        } else if let Some(at) = library.caret(focus) {
+        if let Some(at) = library.caret(focus) {
             handle.set_caret(at, cx);
         }
     }

@@ -309,25 +309,7 @@ pub(super) fn commands(
     };
     let offers = offers(root, at);
     let target = target(note);
-    let mut common = Vec::new();
-    if let Some(edit) = offers.iter().find(|offer| offer.act == Act::Edit) {
-        let target = target.clone();
-        common.push(
-            kit::RowCommand::rename(move |root: &mut SplatRoot, window, cx| {
-                run(root, &target, Act::Edit, window, cx);
-                let library = &mut root.app.library;
-                if library.editing()
-                    && library
-                        .open_note()
-                        .is_some_and(|note| note.file() == target.0)
-                {
-                    library.focus = Some(crate::library::Focus::Name);
-                }
-            })
-            .blocked(edit.blocked.clone()),
-        );
-    }
-    common.push(link);
+    let mut common = vec![link];
     if let Some(folder) = note.owner.root() {
         let library = &root.app.library;
         let shown = library.selected() == Some(at);

@@ -896,7 +896,7 @@ shows them. A page keeps no second active row or scroll for such a list.
   `.opens_as_it_moves(total, f)` opens each row that the keys reach at once. Use `suggest` for a ranked default and `replace_results` when the source
   restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
 - F2 and **Rename…** go to the row’s name. Use `RowCommand::rename` with the page’s editor.
-  In Library the Markdown editor selects the current name. The usual save and conflict rules apply.
+  The usual save and conflict rules apply.
   Use `RowCommand::copy` for a ready link and `OpenFile::commands` to put **Edit in Obsidian** and **Show file**
   together for a local note. A session with conflicting copies has no single file to open.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
