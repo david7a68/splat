@@ -161,6 +161,12 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     {
         select_tab(root, &tile, tab, window, cx);
     }
+    if let Some(turned) = root.app.screen.turned.take()
+        && root.app.page == crate::Page::Screen
+        && root.pages.screen.arranging
+    {
+        arrange::turned(root, &turned, window, cx);
+    }
     settings::open_draft(root, window, cx);
     if let Some(tile) = root.app.screen.show.take()
         && let Some(campaign) = root.app.campaigns.active_id()
