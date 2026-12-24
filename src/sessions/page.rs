@@ -1242,6 +1242,13 @@ mod tests {
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // The caret goes to the note of the play that ended, or nowhere.
         assert!(sessions.gv_end_play());
+        assert_eq!(sessions.selected, Some(newest));
+        let notes = sessions.takes_notes();
+        assert_eq!(
+            notes,
+            Some(today),
+            "an earlier day ends before today's play"
+        );
         sessions.offer_evening(newest, &book, None);
         let result = sessions.acts.newest_first().next().unwrap();
         let mut offers = result.offers.iter();
@@ -1265,6 +1272,12 @@ mod tests {
         sessions.select(Some(today));
         assert!(sessions.play_shown(today).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(Played));
+        // The session of today was played too, so the open one keeps the words of Ctrl+J.
+        assert!(sessions.gv_end_play());
+        sessions.select(Some(newest));
+        assert_eq!(sessions.takes_notes(), Some(newest));
+        sessions.select(Some(today));
+        assert!(sessions.play_shown(today).is_ok());
         // The open note waits for a choice, so the page does not leave it.
         sessions.select(Some(later));
         sessions.gv_note_set("Mine.");

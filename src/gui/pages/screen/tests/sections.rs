@@ -451,8 +451,6 @@ fn a_composition_ends_in_the_words_it_began_in() {
     assert!(!shows(&mut shell, "a").contains("Rain"));
 }
 
-/// Before play each tile reads the note of the session on the screen. It opens no note and
-/// writes nothing, and Enter says why. A tile in play does the same while another note waits.
 #[test]
 fn the_whole_note_leaves_the_log_to_its_tile() {
     let mut shell = plain_session_screen("screen-whole-note", (1200., 800.));
@@ -495,6 +493,8 @@ fn the_whole_note_leaves_the_log_to_its_tile() {
     shell.expect_tile_text("live", "The ropes were cut.", "no other tile has it");
 }
 
+/// Before play each tile reads the note of the session on the screen. It opens no note and
+/// writes nothing, and Enter says why. A tile in play does the same while another note waits.
 #[test]
 fn a_tile_that_cannot_write_reads_and_says_why() {
     const TILES: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [

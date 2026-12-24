@@ -283,6 +283,11 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// No result waits for its next step any more. Each Undo stands with the older results.
+    pub fn settle_all(&mut self) {
+        self.here.iter_mut().for_each(|act| act.settle());
+    }
+
     /// `id` was undone or done again, and the next steps go with it.
     fn steps_follow(&mut self, id: ResultOrder) {
         let applied = self.applied(id) == Some(true);
