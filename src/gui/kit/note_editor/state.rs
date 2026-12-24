@@ -50,6 +50,8 @@ pub(super) struct Goal {
 pub(super) enum Reveal {
     /// The byte's line stays this far below the column's top.
     Keep(usize, Pixels),
+    /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
+    Passage(usize),
     Nearest,
 }
 
@@ -87,7 +89,7 @@ pub struct NoteState {
     pub(super) cache: Option<BodyRevision>,
     pub(super) asked: Option<BodyRevision>,
     flush_waits: bool,
-    passage: Option<(Target, Range<usize>, Instant)>,
+    passage: Option<(Target, Range<usize>, Option<Instant>)>,
     pub(super) search: crate::gui::kit::FindHandle,
     pub(super) hint: Option<Stamped<(Selection, &'static str)>>,
     pub(super) focus: FocusHandle,
@@ -369,14 +371,19 @@ impl NoteState {
         })
     }
 
-    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Instant) {
+    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Option<Instant>) {
         self.reveal = None;
         self.passage = Some((target(&self.model), bytes, until));
     }
 
+    /// A mark with an end goes with the caret too. The mark of a search has none: it stays while the
+    /// text is the one that was searched.
     pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
         let (kept, bytes, until) = self.passage.as_ref()?;
-        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        let shows = match until {
+            Some(until) => cx.background_executor().now() < *until && *kept == target(&self.model),
+            None => self.model.read(kept).is_some(),
+        };
         shows.then(|| bytes.clone())
     }
 
@@ -408,6 +415,7 @@ impl NoteState {
         };
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
@@ -879,7 +887,14 @@ impl Ed<'_, '_> {
         }
         let place = |managed: Option<Managed>| managed.map(|managed| managed as usize);
         if place(before.managed) != place(self.host.managed) {
+            // The words stay, so a passage that shows before the first frame keeps its mark.
+            let kept = self.passage(self.cx).is_some();
             self.program(|model| model.set_managed(given.host.managed));
+            let now = target(&self.model);
+            self.passage = self.passage.take().filter(|_| kept);
+            if let Some((shown, ..)) = &mut self.passage {
+                *shown = now;
+            }
         }
         self.follow(&given.snapshot);
         self.links_given(given.note_links.clone());

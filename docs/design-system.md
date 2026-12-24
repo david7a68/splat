@@ -316,7 +316,7 @@ Read the part's doc comment and its callers. See
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
-| Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note | Supply the byte range in the current document and keep each visit with its pane |
+| Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination, and `show_match` keeps the mark of a passage that a search found. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note, `.kept()` after a search | Supply the byte range in the current document and keep each visit with its pane |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
 | Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
@@ -470,7 +470,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. Two copies of one reader need a fold key of their own. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..).above(element)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it. `above` puts a part of the page over the text in the same scroll: it is no part of the note or its keys, and a change of its height moves no line that the DM types or reads |
-| Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
+| Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
@@ -1459,11 +1459,12 @@ EntryView::new(id, (revision, revision), move || EntryText::read(..), links)
 ```
 
 World's note reader is one view for two hosts (`pages::world::reader::Host`): World's page and Lookup's
-panel.
+panel. A pinned World note takes the line of its facts from the same view (`world::reader::plain_values`).
 
 ### Entry reader rules
 
-**The head.** Show the title, the kind line and a 64 px picture beside them. The kind line has the full SRD
+**The head.** Show the title, the kind line and a 64 px picture beside them. In Lookup the title stands in the
+fixed header of the pane (`entry::name_line`), so the name stays in view while the entry scrolls. The kind line has the full SRD
 name once. Lookup adds the campaign or package to it. Library adds only the folder that tells two packages
 with one name apart (`Creature · CR 1 · ashen-marches/`), because its owner line names the package.
 
@@ -1760,7 +1761,9 @@ it, and the place in the text. Their hints name the keys only while Lookup has t
 several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
 panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open in Party`,
 `Open this session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
-jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
+jump keeps the heading or the found passage. A found passage on the first screen opens the note at its top. A passage
+further down comes to the top of the text, under the name. Its mark stays until the text changes or another
+passage opens. While a Library draft blocks it, say why above the entry. A session
 note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
 cannot be read are one line with `Show`.
 
@@ -2273,9 +2276,15 @@ its words and adds a link to the story after the task.
 
 The title has the note's actions beside it, or under it when both do not fit: **Start fight** or **Add to
 fight**, the pin for the DM screen, **Add to Log**, **Log outcome…** on a story, **Sections** and the file menu
-`⋯`. The actions wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. World and
-Lookup show the same rows in the same order, and Lookup's file menu has the file commands only. A note that the
-DM cannot change has its kind line under the name.
+`⋯`. The actions wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. A note that the
+DM cannot change has its kind line under the name. With no run open, only a note with a stat block has the button
+**Start fight**. Another NPC has it first in `⋯`.
+
+**In Lookup** the DM reads. The header has the name, the type, **Sections** and `⋯`, and it stays while the note
+scrolls. Under it stand the values that say who or what the note is, small and muted, with their links. Then come
+the other actions and the text. **Edit fields** in `⋯` shows the controls of World's reader in the line of the
+values, with **Done** at its end. Done, Ctrl+S and Escape beside the fields end them, and the keyboard goes back
+to `⋯`. An open field shows the controls too. Lookup's `⋯` has no commands that move, rename or delete the file.
 
 **Sections** shows the word count, the lines that match the list's search and the note's headings. A search row,
 a question and a connection open the note at their passage: open the folds above it, mark it for a moment and
@@ -2373,7 +2382,7 @@ not offer.
 - Notes in a place loop name each step:
   `North Gate is in Ashfall Keep, and Ashfall Keep is in North Gate. Change one of them.`
 
-**The fight.** With no run open, a creature or an NPC has `Start fight`. It saves `Fight with <name>` with the
+**The fight.** With no run open, a creature or an NPC has `Start fight` ([its place](#note-reader)). It saves `Fight with <name>` with the
 party and starts its run. When an encounter of that name has the same roster and no run, start that one. An NPC
 without a stat block opens the run's form for a made-up creature, with the name filled in. While a run is open,
 the action is `Add to fight`: one press adds one enemy and rolls initiative, and an NPC joins under its own
@@ -3484,7 +3493,7 @@ names the most used headings.
 that links a World entry has **Add to Log** at the end of its line. It opens that entry's Log field with the
 scene's words, and asks which entry when there are several. The stamp is the session of that note, so a note
 whose file is gone has no **Add to Log**. A task to do keeps the room for it, so a tick moves no words. A linked
-creature or NPC opens in Lookup, which has **Start fight**.
+creature or NPC opens in Lookup, which has **Start fight** as a button or in `⋯`.
 
 **Events** holds what the note cannot show in a line: first the session's Timeline events in story order, then
 the fights and groups of the plan section in the order of the note. One heading with a count opens and closes
@@ -3992,8 +4001,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.
-  Ctrl with the press pins it as a new tab here. **Open in Lookup** opens the pin itself. A pinned party
-  member has **Open in Party** in its place.
+  Ctrl with the press pins it as a new tab here. **Open in Lookup** opens the pin itself, and so does Enter on the
+  tile. A pinned party member has **Open in Party** in its place.
+- A World note says first who or what it is, in one small muted line: `NPC · toll keeper · alive · North Gate`.
+  Then its words start. A note without words says `Nothing written yet.` with **Write here**, which opens it in
+  Lookup with the caret in the text. The tile has no `File and source`, because `⋯` in Lookup opens the file.
 
 ### Party tile
 
