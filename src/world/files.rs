@@ -372,6 +372,16 @@ impl Target {
     }
 }
 
+impl texts::Named for Target {
+    fn in_draft(&self, draft: &texts::DraftUse) -> bool {
+        Self::in_draft(self, draft)
+    }
+
+    fn in_text(&self, id: Uuid, path: &str, words: &str) -> bool {
+        id == self.id || path == self.path || self.linked(path, words)
+    }
+}
+
 fn unsaved(path: &str) -> String {
     format!("{path} has unsaved words. Save or discard them first.")
 }
@@ -571,9 +581,12 @@ impl Files {
             None => plan(&OwnWords::new())?,
         };
         let writes = edits.paths().collect();
-        let waits = (self.texts).unsaved_file(None, &index, campaign.id, &writes);
+        let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(path) = waits {
-            return Err(unsaved(&path));
+            return Err(match path.is_empty() {
+                true => format!("Unsaved words link to {from}. Save or discard them first."),
+                false => unsaved(&path),
+            });
         }
         let saved = save()?;
         let links = edits.write();
@@ -1236,21 +1249,6 @@ fn plan_canvas(
     links: &CanvasLinks<'_>,
     own: &OwnWords,
 ) -> Result<PlannedEdits, String> {
-    let link = |place: Place<'_>, name: &str| links.follows(place.path, name, name, None);
-    let markdown = |path: &str, to: &str, angled: bool| {
-        let name = percent_decoded(to).unwrap_or_default();
-        links.follows(path, &name, to, Some(angled))
-    };
-    let shown = |file| file_name(file).trim_end_matches(".canvas");
-    let renames = Renames {
-        link: &link,
-        markdown: Some(&markdown),
-        shows: Shows::Name {
-            old: shown(links.from),
-            new: shown(links.to),
-            own,
-        },
-    };
     let found = index.linking_candidates(&file_name(links.from).to_lowercase());
     let found = found.into_iter().map(|at| &*index.items[at]);
     let mut edits = PlannedEdits::default();
@@ -1268,10 +1266,12 @@ fn plan_canvas(
     }
     let sessions = sessions_folder(campaign, index);
     outside_notes(campaign, &sessions, &mut linking, &mut edits);
-    edits.plan(linking, renames);
-    plan_timeline(campaign, &sessions, None, renames, &mut edits);
-    let card = (links.from, links.to, Uuid::nil());
-    canvas::plan(&campaign.path, card, renames, &mut edits);
+    links.renames(own, |renames| {
+        edits.plan(linking, renames);
+        plan_timeline(campaign, &sessions, None, renames, &mut edits);
+        let card = (links.from, links.to, Uuid::nil());
+        canvas::plan(&campaign.path, card, renames, &mut edits);
+    });
     Ok(edits)
 }
 
@@ -1423,6 +1423,24 @@ impl<'a> CanvasLinks<'a> {
         Self { from, to, others }
     }
 
+    fn renames<T>(&self, own: &OwnWords, act: impl FnOnce(Renames<'_>) -> T) -> T {
+        let link = |place: Place<'_>, name: &str| self.follows(place.path, name, name, None);
+        let markdown = |path: &str, to: &str, angled: bool| {
+            let name = percent_decoded(to).unwrap_or_default();
+            self.follows(path, &name, to, Some(angled))
+        };
+        let shown = |file| file_name(file).trim_end_matches(".canvas");
+        act(Renames {
+            link: &link,
+            markdown: Some(&markdown),
+            shows: Shows::Name {
+                old: shown(self.from),
+                new: shown(self.to),
+                own,
+            },
+        })
+    }
+
     /// Whether `name` leads to `file`, or why Splat cannot tell.
     fn leads(&self, file: &str, path: &str, name: &str) -> Result<bool, String> {
         let name = name.split('#').next().unwrap_or(name);
@@ -1474,6 +1492,17 @@ impl<'a> CanvasLinks<'a> {
                 percent_decoded(to).map_or(Ok(false), |name| self.leads(file, path, &name))
             }
         }
+    }
+}
+
+impl texts::Named for CanvasLinks<'_> {
+    fn in_draft(&self, draft: &texts::DraftUse) -> bool {
+        self.in_text(Uuid::nil(), &draft.path, &draft.words)
+    }
+
+    /// The canvas takes its own unsaved words along.
+    fn in_text(&self, _: Uuid, path: &str, words: &str) -> bool {
+        path != self.from && self.renames(&OwnWords::new(), |links| links.concerns(path, words))
     }
 }
 

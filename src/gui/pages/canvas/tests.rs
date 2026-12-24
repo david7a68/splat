@@ -3667,22 +3667,26 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, plan), links("Quay") + "Wind.\n");
     assert_eq!(read(&mut shell, second), tide("Quay"));
-    // Unsaved words on another canvas with a link stop the rename.
-    shell.click("Tide");
-    pick_card(&mut shell, "By");
-    shell.press("t");
-    shell.insert_text("Rain");
-    let outside = tide("Quay") + "\n";
-    write(&mut shell, second, &outside);
-    shell.focus_window_again();
-    shell.click("Keep draft");
-    shell.click("Quay");
-    rename(&mut shell, "Quay", "Low water");
-    shell.expect_contains(&format!(
-        "{second} has unsaved words. Save or discard them first."
-    ));
-    assert_eq!(read(&mut shell, "Canvases/Quay.canvas"), original);
-    assert_eq!(read(&mut shell, second), outside);
+    // Unsaved words on another canvas stop the rename: the file has a link, or the words have it.
+    for (words, outside) in [
+        ("Rain", tide("Quay") + "\n"),
+        ("At [[Quay.canvas]]", tide("Neap")),
+    ] {
+        shell.click("Tide");
+        pick_card(&mut shell, "By");
+        shell.press("t");
+        shell.insert_text(words);
+        write(&mut shell, second, &outside);
+        shell.focus_window_again();
+        shell.click("Keep draft");
+        shell.click("Quay");
+        rename(&mut shell, "Quay", "Low water");
+        let why = format!("{second} has unsaved words. Save or discard them first.");
+        shell.expect_contains(&why);
+        assert_eq!(read(&mut shell, "Canvases/Quay.canvas"), original);
+        assert_eq!(read(&mut shell, second), outside);
+        shell.press("escape");
+    }
 }
 
 #[test]

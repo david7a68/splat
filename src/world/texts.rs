@@ -101,6 +101,12 @@ pub struct DraftUse {
     pub words: String,
 }
 
+/// What an act takes away or renames, asked of each unsaved text.
+pub(super) trait Named {
+    fn in_draft(&self, draft: &DraftUse) -> bool;
+    fn in_text(&self, id: Uuid, path: &str, words: &str) -> bool;
+}
+
 impl DraftUse {
     pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
@@ -782,12 +788,11 @@ impl Texts {
         self.store.borrow_mut().drafts = drafts;
     }
 
-    /// The first file with unsaved words that an act on a note cannot leave alone: the words name
-    /// the note `target`, or the act writes the file. The path is empty for words that have no file
-    /// yet.
+    /// The first file with unsaved words that an act cannot leave alone: the words name `target`, or
+    /// the act writes the file. The path is empty for words that have no file yet.
     pub(super) fn unsaved_file(
         &self,
-        target: Option<&super::files::Target>,
+        target: Option<&dyn Named>,
         index: &ContentIndex,
         campaign: Uuid,
         writes: &HashSet<&str>,
@@ -803,9 +808,7 @@ impl Texts {
         let texts = store.unsaved(campaign).filter(|text| {
             writes.contains(&*text.relative)
                 || target.is_some_and(|target| {
-                    text.id == target.id
-                        || text.relative == target.path
-                        || target.linked(&text.relative, text.draft.body.as_str())
+                    target.in_text(text.id, &text.relative, text.draft.body.as_str())
                 })
         });
         let mut paths = drafts.chain(texts.map(|text| &*text.relative));
