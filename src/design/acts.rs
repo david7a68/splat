@@ -439,6 +439,20 @@ impl<W: ?Sized> Acts<W> {
             .retain(|act| act.undo.is_none() && !Self::is_refusal(act));
     }
 
+    /// Every object changed by other means. A step that checks its own values stays for the keys,
+    /// and gives its reason there.
+    pub fn all_changed(&mut self) {
+        self.here.retain_mut(|act| {
+            act.replaced = true;
+            act.kind != Kind::UntilChanged && act.refused.is_none()
+        });
+    }
+
+    /// The steps from before `when` cannot go back or forward any more.
+    pub fn forget_before(&mut self, when: ResultOrder) {
+        self.here.retain(|act| act.id > when);
+    }
+
     /// Every object of the open campaign changed by other means.
     pub fn clear(&mut self) {
         self.here.clear();

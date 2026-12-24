@@ -4130,12 +4130,20 @@ write names its target and changes the newest valid layout; a target that is gon
   - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
     `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
     removed (`A DM screen has at least one grid.`). `Row height` is a menu: `Automatic`, `Compact` and `Large`.
-- **Undo.** Each layout change has its own Undo (`DmScreen.acts`). A
-  change ends the results of the objects it changes; a swap or split belongs to both tiles. When two results
+- **Undo.** The layout has one ordered history (`DmScreen.acts`) for Ctrl+Z and Ctrl+Shift+Z, and each step is
+  one act of the DM: a run of arrow keys that moves or resizes the same tiles is one step (`screen::By`), and
+  another act ends the run. Undo and Redo put the exact tiles back (`DmScreen::turn`). They check first that
+  these tiles are as the step left them. In Arrange the page then shows the grid and the tile that changed, and
+  the tile has the keyboard. A change ends the results of the objects it changes; a swap or split belongs to
+  both tiles. The keys still reach those older steps. When two results
   have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later
   changes of others. When all changes are undone, the file has its original bytes, or is removed if Splat made
   it. When another tile holds the space or Lookup, Undo is refused, says why, and stays for another try. A
-  change of the file from outside ends all layout results: `DM screen.json changed outside Splat.`
+  change of the file from outside ends all layout results. No step from before it goes back or forward, and
+  the keys say why: `Nothing was put back. DM screen.json changed since.`
+- **Put the layout back** stands before `Done`. It makes every grid as it was when Arrange began, and is one
+  step too, so Ctrl+Z brings the changes back. It waits while nothing changed (`The layout is as it was.`), and
+  when a pin from another page or a change of the file came between.
 - **Done** closes the layout message. A tile and a pin use the same result line as their pages.
   The footer keeps questions and refusals. A dialog shows its own refusal and stays open.
 
