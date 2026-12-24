@@ -1459,6 +1459,8 @@ impl Reader<'_> {
         let rule = self.note[range.clone()].find('\n').filter(|_| linked);
         let control = marker.is_some().then_some(range.start + rule.unwrap_or(0));
         texts.iter_mut().for_each(|row| row.truncate(head));
+        let cells = rows.iter_mut().flatten();
+        cells.for_each(|cell| cell.words.highlight());
         let table = Table {
             columns: rows.iter().map(Vec::len).max().unwrap_or(0),
             rows,

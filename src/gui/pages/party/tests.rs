@@ -3026,6 +3026,9 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.expect_words(
         "Remove this character from the D&D Beyond campaign, then refresh the party.",
     );
+    shell.click("Open on D&D Beyond");
+    shell.expect_no_target("Copy sheet details", "the menu closes");
+    shell.right_click(&card);
     shell.click("Copy sheet details");
     let details = shell.clipboard_text().unwrap();
     assert!(details.contains("Character check:"), "{details}");

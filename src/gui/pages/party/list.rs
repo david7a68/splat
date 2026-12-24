@@ -275,9 +275,16 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         let sheet = root.app.party.sheet(id);
         let pin = sheet.and_then(|it| placement::pin_command(root, it.definition.splat_id));
         let copy = sheet.is_some().then_some(copy);
+        let url = format!("https://www.dndbeyond.com/characters/{id}");
+        let site = kit::RowCommand::menu("Open on D&D Beyond", move |_, _, cx| cx.open_url(&url));
         let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
         let delete = delete.blocked(Some(LEAVES_THERE));
-        return pin.into_iter().chain(copy).chain([delete]).collect();
+        return pin
+            .into_iter()
+            .chain([site])
+            .chain(copy)
+            .chain([delete])
+            .collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand

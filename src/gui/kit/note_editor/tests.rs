@@ -2862,6 +2862,8 @@ fn tables_by_the_keys() {
         }
         assert_eq!(bench.cell_at("After"), after, "at {width}");
     }
+    bench.load("The ==ice== is thin.\n\n| Post | Signal |\n| --- | --- |\n| ==North== gate | Two ==long bells== |\n\nAfter");
+    bench.capture("note-table__05-highlight__1200x800");
 }
 
 #[test]
