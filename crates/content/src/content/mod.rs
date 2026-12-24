@@ -28,8 +28,10 @@ pub fn has_data_marker(text: &str) -> bool {
 pub mod adapters;
 pub mod art;
 pub mod builtin;
+pub mod cells;
 pub mod challenge;
 pub mod character;
+pub mod comments;
 pub mod contracts;
 pub mod creature_filter;
 pub mod definitions;
@@ -61,6 +63,7 @@ pub mod spell;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
+pub mod written;
 pub use markdown::{DataFence, body_text, inline_text, note_events, source_events};
 mod shared;
 mod shared_text;
@@ -399,8 +402,8 @@ impl Entry {
     }
 
     /// The body as a reader shows it. What gives a number to a roll or a counter reads this.
-    pub fn shown_body(&self) -> String {
-        uses::without_comments(&self.body)
+    pub fn shown_body(&self) -> std::borrow::Cow<'_, str> {
+        written::shown(&self.body)
     }
 
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {

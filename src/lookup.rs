@@ -10,7 +10,7 @@ use crate::{
     world::{self, Go, Role, lines::Line},
 };
 use serde_yaml_ng::Value;
-use splat::content::{Entry, Reference, creature_filter};
+use splat::content::{Entry, Reference, creature_filter, links::Inside};
 use splat_content::matching::choices::ChoiceList;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -265,7 +265,8 @@ impl MentionMatcher {
         linked: &[(usize, usize)],
     ) -> BTreeMap<usize, Vec<Mention>> {
         let whole = &from.lower_body;
-        let whole = self.named(index, whole, &world::links_in(whole), source);
+        let links = world::links_in(whole).into_iter().map(|(_, name)| name);
+        let whole = self.named(index, whole, &links.collect::<Vec<_>>(), source);
         let mut page: BTreeMap<usize, Vec<Mention>> =
             whole.into_iter().map(|at| (at, Vec::new())).collect();
         if page.is_empty() && linked.is_empty() {
@@ -434,7 +435,8 @@ impl Item {
         let line_in = |markdown: &str| {
             let shown = |line: &&str| !presentation::hidden_provenance_line(line);
             let visible: Vec<&str> = markdown.lines().filter(shown).collect();
-            let prose = splat::content::uses::without_comments(&visible.join("\n"));
+            let visible = visible.join("\n");
+            let prose = splat::content::written::shown(&visible);
             let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
             matching::match_line(lines.iter().map(Line::words), terms)
         };
@@ -656,10 +658,7 @@ fn world_link<'a, At: Copy>(
     let Some(raw) = value.as_str().or_else(|| words("link")) else {
         return exact(&words("key").map(key).or_else(|| id(words("id")?))?);
     };
-    let link = raw
-        .strip_prefix("[[")
-        .and_then(|raw| raw.strip_suffix("]]"));
-    let Some(link) = link else {
+    let Some(Inside { target: link, .. }) = Inside::whole(raw) else {
         let name = splat::content::links::fold(raw);
         let mut found = named(&name);
         found.retain(|(_, entry, _)| splat::content::links::fold(&entry.name) == name);
@@ -1001,7 +1000,7 @@ fn note_item(
             words.push(' ');
         }
     }
-    words.push_str(&splat::content::uses::without_comments(&note.body));
+    words.push_str(&splat::content::written::shown(&note.body));
     let item = Item {
         note: Some((note.role, note.session_front)),
         session_links: note.session_links,
@@ -1218,7 +1217,7 @@ impl ContentIndex {
                     .filter_map(|at| {
                         let item = &self.items[at];
                         let link = self.link_to(at);
-                        let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+                        let target = Inside::whole(&link)?.target;
                         if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
                             return None;
                         }
@@ -1246,7 +1245,7 @@ impl ContentIndex {
     }
 
     pub(crate) fn named_relationship_target(&self, link: &str) -> Option<usize> {
-        let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+        let target = Inside::whole(link)?.target;
         match self.resolve_link(target, None) {
             Go::Item(at, _) if self.items[at].in_world() => Some(at),
             _ => None,
@@ -1335,7 +1334,7 @@ impl ContentIndex {
         let choices = || {
             let entry = &self.items[self.position(id)?].entry;
             let link = entry.fields.get("splat_world")?.get("in")?.as_str()?;
-            let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+            let target = Inside::whole(link)?.target;
             match self.resolve_link(target, Some(&NoteFile::of(entry))) {
                 Go::Many(choices, _) => Some(choices),
                 _ => None,
@@ -1431,7 +1430,7 @@ impl ContentIndex {
     pub fn resolve_link(&self, target: &str, from: Option<&NoteFile>) -> Go {
         use splat::content::links::{Leads, LinkText, RelativePath, leads_to};
         let last = |heading: &str| heading.rsplit('#').next().unwrap_or(heading).to_owned();
-        let target = target.split('|').next().unwrap_or(target);
+        let target = Inside::of(target).target;
         let link = LinkText::of(target);
         if let Some(id) = link.event() {
             return Go::Timeline(id.into());
@@ -1475,7 +1474,8 @@ impl ContentIndex {
             return format!("[[{name}{section}]]");
         }
         let key = item.entry.key.as_deref().filter(|key| finds(key));
-        let path = Some(path).filter(|path| !path.is_empty() && finds(path));
+        let fits = |path: &&str| !path.is_empty() && !path.contains("]]") && finds(path);
+        let path = Some(path).filter(fits);
         let target = if item.is_private() {
             path.or(key)
         } else {
@@ -1491,31 +1491,24 @@ impl ContentIndex {
         format!("[[{target}{section}|{shown}]]")
     }
 
-    pub(crate) fn body_links(body: &str) -> Vec<String> {
-        if !body.contains("[[") {
-            return Vec::new();
-        }
-        let visible = body
-            .lines()
-            .filter(|line| !presentation::hidden_provenance_line(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        world::links_in(&visible)
+    pub fn body_links(body: &str) -> impl Iterator<Item = (usize, String)> {
+        let shown = |(at, _): &(usize, String)| {
+            let start = body[..*at].rfind('\n').map_or(0, |end| end + 1);
+            let line = body[start..].lines().next().unwrap_or_default();
+            !presentation::hidden_provenance_line(line)
+        };
+        world::links_in(body).into_iter().filter(shown)
     }
 
     pub fn broken_link_count(&self, body: &str, from: &NoteFile) -> usize {
         Self::body_links(body)
-            .into_iter()
-            .filter(|target| self.link_is_missing(target, from))
+            .filter(|(_, target)| self.link_is_missing(target, from))
             .count()
     }
 
     pub fn link_is_missing(&self, target: &str, from: &NoteFile) -> bool {
-        let page = target
-            .split(['|', '#'])
-            .next()
-            .unwrap_or(target)
-            .trim()
+        let page = splat::content::links::LinkText::of(target)
+            .name
             .trim_start_matches("../")
             .trim_end_matches(".md");
         matches!(self.resolve_link(target, Some(from)), Go::Missing(_))
@@ -1708,7 +1701,7 @@ impl ContentIndex {
         let mut found: BTreeSet<usize> = references
             .filter_map(|reference| self.position_of(&reference))
             .collect();
-        for target in world::links_in(&entry.body) {
+        for (_, target) in world::links_in(&entry.body) {
             match self.resolve_link(&target, Some(&NoteFile::of(entry))) {
                 Go::Item(at, _) => found.extend([at]),
                 Go::Many(many, _) => found.extend(many),

@@ -40,7 +40,7 @@ enum Step {
 impl Prose {
     pub(super) fn new(body: &str, text: &str) -> Self {
         let all = plain::actions_of(body);
-        let text = &*splat::content::uses::without_comments(text);
+        let text = &*splat::content::written::shown(text);
         let here = plain::actions_of(text);
         let mut steps = Vec::new();
         let mut spellcasting: Option<String> = None;

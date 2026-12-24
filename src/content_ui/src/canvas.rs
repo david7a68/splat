@@ -248,7 +248,7 @@ fn check_cards(
     let mut restore = None;
     for (path, _) in boards {
         let bytes = crate::world::file_fault::read_note(root, path)?;
-        let linked = |words: &str| target.is_some_and(|t| t.linked(path, words));
+        let linked = |words: &str| target.is_some_and(|t| t.linked_in_body(path, words));
         let document = match Document::parse(path, &bytes) {
             Ok(document) => document,
             Err(_) if !may_reference(&bytes, target.map(|t| t.path.as_str()), id, linked) => {

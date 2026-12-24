@@ -261,14 +261,7 @@ fn holds_words(package: &str, definition: &str) -> bool {
         && format!(" {package} ").contains(&format!(" {definition} "))
 }
 fn normalized(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("<!--") {
-        out.push_str(before);
-        rest = after.split_once("-->").map_or("", |(_, tail)| tail);
-    }
-    out.push_str(rest);
-    let out = out
+    let out = splat_content::content::written::shown(text)
         .replace('\u{2019}', "'")
         .replace(['\u{201c}', '\u{201d}'], "\"")
         .replace("\\\n", " ")

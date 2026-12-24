@@ -18,7 +18,7 @@ use crate::{
     timeline::{self, Book, checks},
     world::SceneSession,
 };
-use splat::content::links::same_name;
+use splat::content::links::{Inside, same_name};
 use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
@@ -140,10 +140,12 @@ pub(super) fn plan_link_to(
 fn unlink(body: &str, link: &PlanLink) -> String {
     let words = &body[link.link.clone()];
     let alone = checks::marked(bare(&link.words)).0.trim() == words;
-    let target = &words[2..words.len() - 2];
     let (at, left) = match alone {
         true => (&link.line, ""),
-        false => (&link.link, target.rsplit('|').next().unwrap_or(target)),
+        false => (
+            &link.link,
+            Inside::whole(words).map_or(words, |link| link.shown()),
+        ),
     };
     let mut out = body.to_owned();
     out.replace_range(at.clone(), left);

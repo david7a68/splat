@@ -1,5 +1,5 @@
-use super::links::{LinkText, NOTE_LINK, RelativePath, names_of};
-use super::{Entry, Reference, Requirements, required_references};
+use super::links::{Inside, LinkText, NOTE_LINK, RelativePath, names_of};
+use super::{Entry, Reference, Requirements, required_references, written::Written};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -78,10 +78,8 @@ pub fn world_targets(value: &Value) -> Vec<UseTarget> {
 fn world_targets_in(value: &Value, folder: &str) -> Vec<UseTarget> {
     let mut targets = Vec::new();
     if let Some(raw) = value.as_str().or_else(|| value.get("link")?.as_str()) {
-        let inside = raw
-            .strip_prefix("[[")
-            .and_then(|link| link.strip_suffix("]]"));
-        targets.extend(UseTarget::in_folder(inside.unwrap_or(raw), folder));
+        let link = Inside::whole(raw).map_or(raw, |link| link.target);
+        targets.extend(UseTarget::in_folder(link, folder));
     }
     if let Some(id) = value["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) {
         targets.push(UseTarget::Id(id));
@@ -92,31 +90,30 @@ fn world_targets_in(value: &Value, folder: &str) -> Vec<UseTarget> {
     targets
 }
 
+/// What a whole file uses. `of_body` is for its words without the properties.
 pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
-    let mut targets: Vec<UseTarget> = visible_links(text)
-        .iter()
-        .flat_map(|target| UseTarget::in_folder(target, folder))
-        .collect();
-    let mut destinations = markdown_destinations(text);
-    // The reader also accepts whitespace, balanced parentheses and
-    // reference-style links. A definition alone is not a use.
-    if text.contains("]:") || text.contains("](") {
-        use pulldown_cmark::{Event, Parser, Tag};
-        destinations.extend(
-            Parser::new(&without_comments(text)).filter_map(|event| match event {
-                Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                    Some(dest_url.into_string())
-                }
-                _ => None,
-            }),
-        );
+    let written = text.contains('[').then(|| Written::of_note(text));
+    of_written(written, folder, entry)
+}
+
+pub fn of_body(body: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
+    let written = body.contains('[').then(|| Written::of_body(body));
+    of_written(written, folder, entry)
+}
+
+fn of_written(written: Option<Written>, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
+    let mut targets = Vec::new();
+    for link in written.iter().flat_map(Written::shown) {
+        targets.extend(UseTarget::in_folder(link.inside.target, folder));
     }
-    for destination in destinations {
+    // A definition alone is not a use.
+    for path in written.iter().flat_map(Written::paths) {
+        let destination = &path.to;
         if let Some(note) = destination.strip_prefix(NOTE_LINK) {
             targets.extend(UseTarget::in_folder(note, folder));
             continue;
         }
-        let Some(link) = RelativePath::of(&destination) else {
+        let Some(link) = RelativePath::of(destination) else {
             continue;
         };
         // The note at the place it gives; else, unless it starts with `./` or `../`, the note
@@ -182,8 +179,8 @@ pub fn link_spans<'a>(
             let start = from + text[from..].find(opening)?;
             let inner = start + opening.len();
             let end = inner + text[inner..].find("]]")?;
-            if let Some(next) = text[inner..end].rfind("[[") {
-                from = inner + next;
+            if let Some(next) = text[start + 1..end].rfind("[[") {
+                from = start + 1 + next;
                 continue;
             }
             from = end + 2;
@@ -204,84 +201,6 @@ pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> 
     out
 }
 
-fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
-    let text = without_comments(text);
-    let mut fence = false;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = !fence;
-            continue;
-        }
-        if fence {
-            continue;
-        }
-        for part in line.split('`').step_by(2) {
-            each(part);
-        }
-    }
-}
-
-pub fn visible_links(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    visible_parts(text, |part| {
-        for (_, inner) in link_spans(part, "[[") {
-            let target = inner.split('|').next().unwrap_or("");
-            let target = target.trim_end_matches('\\').trim();
-            if !target.is_empty() {
-                found.push(target.to_owned());
-            }
-        }
-    });
-    found
-}
-
-pub fn markdown_destinations(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    visible_parts(text, |part| {
-        let mut rest = part;
-        while let Some(start) = rest.find("](") {
-            let inner = &rest[start + 2..];
-            let (destination, end) = match inner.strip_prefix('<') {
-                Some(angled) => match angled.find('>') {
-                    Some(end) => (&angled[..end], end + 2),
-                    None => break,
-                },
-                None => {
-                    let end = inner.find([')', ' ', '\t']).unwrap_or(inner.len());
-                    (&inner[..end], end)
-                }
-            };
-            if !destination.is_empty() {
-                found.push(destination.to_owned());
-            }
-            rest = &inner[end..];
-        }
-    });
-    found
-}
-
-pub fn without_comments(text: &str) -> String {
-    without(&without(text, "%%", "%%"), "<!--", "-->")
-}
-
-fn without(text: &str, open: &str, close: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(open) {
-        output.push_str(&rest[..start]);
-        match rest[start + open.len()..].find(close) {
-            Some(end) => rest = &rest[start + open.len() + end + close.len()..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    output.push_str(rest);
-    output
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,7 +215,10 @@ mod tests {
              [[{id}|by id]] [[srd:creatures/ash_wraith|by key]] [[#Own heading]]\n\
              [[Timeline#^t-1|Storm]]\n"
         );
-        let names = visible_links(&text);
+        let names: Vec<_> = Written::of_body(&text)
+            .shown()
+            .map(|link| link.inside.target)
+            .collect();
         assert_eq!(
             names,
             [

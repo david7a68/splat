@@ -1,5 +1,9 @@
 //! Typed World properties. A list of names is edited on one line. Links to
 use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field, world_type};
+use splat::content::{
+    links::{Inside, LinkText},
+    uses::link_spans,
+};
 
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
@@ -175,12 +179,13 @@ pub(super) fn list_items(words: &str) -> Vec<String> {
 
 pub fn named_relationship(words: &str) -> Option<(&str, &str)> {
     let words = words.trim();
-    let (name, link) = words.split_at(words.find("[[")?);
+    let (at, inside) = link_spans(words, "[[").next()?;
+    let (name, link) = words.split_at(at.start);
     let name = name.trim();
-    let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
     (!name.is_empty()
-        && !target.contains(['[', ']', '\n'])
-        && !target.split(['|', '#']).next()?.trim().is_empty())
+        && at.end == words.len()
+        && !inside.contains(['[', ']', '\n'])
+        && !LinkText::of(inside).name.is_empty())
     .then_some((name, link))
 }
 
@@ -205,7 +210,7 @@ pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<
     let values = world_field(entry, "relationships").map(splat::content::formats::one_or_many);
     let one = |held: &str| {
         let whole = held.trim();
-        let link = whole.starts_with("[[") && whole.ends_with("]]");
+        let link = Inside::whole(whole).is_some();
         let (word, link) = named_relationship(whole).unwrap_or(match link {
             true => ("", whole),
             false => (whole, ""),
@@ -224,14 +229,8 @@ pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<
 
 pub fn image_target(entry: &Entry) -> Option<&str> {
     let words = world_field(entry, "image")?.as_str()?.trim();
-    let target = words
-        .strip_prefix("![[")
-        .or_else(|| words.strip_prefix("[["))
-        .and_then(|s| s.strip_suffix("]]"))
-        .unwrap_or(words)
-        .split('|')
-        .next()?
-        .trim();
+    let link = Inside::whole(words.strip_prefix('!').unwrap_or(words));
+    let target = link.unwrap_or(Inside::of(words)).target.trim();
     (!target.is_empty()).then_some(target)
 }
 

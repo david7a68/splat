@@ -54,7 +54,9 @@ use crate::{
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
-use splat::content::{Entry, Reference, art::FORMATS, overrides::Overrides};
+use splat::content::{
+    Entry, Reference, art::FORMATS, overrides::Overrides, written::Written as Read,
+};
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
 use std::{
@@ -450,32 +452,6 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
     })
 }
 
-/// Copies the text and gives each part outside code to `plain`.
-fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {
-    let mut output = String::with_capacity(body.len());
-    let mut fence = false;
-    for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let mark = trimmed.starts_with("```") || trimmed.starts_with("~~~");
-        fence ^= mark;
-        if mark || fence {
-            output.push_str(line);
-            continue;
-        }
-        for (index, part) in line.split('`').enumerate() {
-            if index > 0 {
-                output.push('`');
-            }
-            if index % 2 == 0 {
-                plain(part, &mut output);
-            } else {
-                output.push_str(part);
-            }
-        }
-    }
-    output
-}
-
 type Written = (std::ops::Range<usize>, bool, String, Option<String>);
 
 /// Copies the text, with other words for each link that `new` changes.
@@ -495,30 +471,17 @@ fn name_and_heading(target: &str) -> (&str, &str) {
     target.split_at(target.find('#').unwrap_or(target.len()))
 }
 
+/// The links that a reader draws: the place, whether it is an embed, and the target.
 pub fn visible_links(text: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
-    let comments = crate::note_editor::comments::Commented::of(text);
-    text.contains("[[")
-        .then(|| crate::note_editor::parse(text))
-        .into_iter()
-        .flatten()
-        .filter_map(move |(event, range)| {
-            let embed = match event {
-                Event::Start(Tag::Link {
-                    link_type: LinkType::WikiLink { .. },
-                    ..
-                }) => false,
-                Event::Start(Tag::Image {
-                    link_type: LinkType::WikiLink { .. },
-                    ..
-                }) => true,
-                _ => return None,
-            };
-            if comments.holds(range.start) {
-                return None;
-            }
-            let (_, _, target, _) = each_link(&text[range.clone()]).into_iter().next()?;
-            Some((range.start, embed, target))
-        })
+    let read = text.contains("[[").then(|| Read::of_body(text));
+    let drawn = read.into_iter().flat_map(|read| {
+        let links = read.shown().filter(|link| link.drawn);
+        links.collect::<Vec<_>>()
+    });
+    drawn.map(|link| {
+        let target = link.inside.target.trim().to_owned();
+        (link.at.start - usize::from(link.embed), link.embed, target)
+    })
 }
 
 pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Option<String>)> {
@@ -562,37 +525,40 @@ pub(crate) fn first_picture(body: &str) -> Option<String> {
     body.contains("![").then(|| first_image(body)).flatten()
 }
 
-pub fn links_in(body: &str) -> Vec<String> {
-    if !body.contains("[[") {
+/// The place of each link to a note that a reader does not hide, and the name in it.
+pub fn links_in(body: &str) -> Vec<(usize, String)> {
+    named_links(body, Read::of_body)
+}
+
+/// The same for a whole file, or for its properties with their `---` lines.
+pub fn links_in_file(text: &str) -> Vec<(usize, String)> {
+    named_links(text, Read::of_note)
+}
+
+fn named_links<'a>(words: &'a str, read: fn(&'a str) -> Read<'a>) -> Vec<(usize, String)> {
+    if !words.contains("[[") {
         return Vec::new();
     }
-    let mut links = Vec::new();
-    outside_code(body, |part, _| {
-        for (_, _, target, _) in each_link(part) {
-            if splat::content::links::LinkText::of(&target)
-                .event()
-                .is_some()
-            {
-                continue;
-            }
-            let name = target.split('#').next().unwrap_or("").trim().to_lowercase();
-            if !name.is_empty() {
-                links.push(name);
-            }
-        }
+    let read = read(words);
+    let names = read.shown().filter_map(|link| {
+        let text = splat::content::links::LinkText::of(link.inside.target);
+        let named = text.event().is_none() && !text.name.is_empty();
+        named.then(|| (link.at.start, text.name.to_lowercase()))
     });
-    links
+    names.collect()
 }
 
 pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid>) -> String {
-    outside_code(text, |part, output| {
-        map_links(part, output, |(_, embed, target, words)| {
-            let (name, heading) = name_and_heading(target);
-            let id = target_id(name).filter(|_| !embed)?;
-            let words = words.as_deref().unwrap_or(target);
-            Some(format!("[[{id}{heading}|{words}]]"))
-        });
-    })
+    let read = Read::of_body(text);
+    let edits = read.links().filter_map(|link| {
+        let target = link.inside.target.trim();
+        let (name, heading) = name_and_heading(target);
+        let id = target_id(name).filter(|_| !link.embed)?;
+        let words = link.inside.label.map_or(target, str::trim);
+        let bar = link.inside.bar();
+        Some((link.at, format!("[[{id}{heading}{bar}{words}]]")))
+    });
+    splat::content::links::with_edits(text, &edits.collect::<Vec<_>>())
 }
 
 pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {

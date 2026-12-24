@@ -1452,21 +1452,13 @@ impl Library {
 
 fn broken_lines(draft: &str, entry: &Entry, index: &ContentIndex) -> Vec<usize> {
     let from = crate::lookup::NoteFile::of(entry);
-    let (mut front, mut fence) = (false, false);
-    let mut lines = Vec::new();
-    for (at, line) in draft.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed == "---" && (at == 0 || front) {
-            front = at == 0;
-        } else if front {
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = !fence;
-        } else if !fence && !presentation::hidden_provenance_line(line) {
-            let links = crate::world::links_in(line);
-            if links.iter().any(|link| index.link_is_missing(link, &from)) {
-                lines.push(at + 1);
-            }
-        }
-    }
+    let body = splat_content::split_note(draft).map_or(draft, |(_, body)| body);
+    let front = draft[..draft.len() - body.len()].lines().count();
+    let missing =
+        ContentIndex::body_links(body).filter(|(_, link)| index.link_is_missing(link, &from));
+    let mut lines: Vec<_> = missing
+        .map(|(at, _)| front + body[..at].matches('\n').count() + 1)
+        .collect();
+    lines.dedup();
     lines
 }

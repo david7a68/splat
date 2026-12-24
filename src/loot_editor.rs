@@ -328,18 +328,11 @@ pub fn missing_in(ctx: &StateContext, loot: Option<&str>) -> Vec<String> {
 }
 
 pub fn shown(line: &str) -> Option<&str> {
-    let line = line.trim();
-    if let Some(link) = wiki(line) {
-        return Some(link.label.unwrap_or(link.target));
-    }
-    let inner = line.strip_prefix('[')?;
-    let (name, rest) = inner.split_once("](")?;
-    rest.ends_with(')').then_some(name)
+    splat::content::links::shown(line.trim())
 }
 
 fn wiki(line: &str) -> Option<Inside<'_>> {
-    let inner = line.trim().strip_prefix("[[")?.strip_suffix("]]")?;
-    (!inner.contains("]]")).then(|| Inside::of(inner))
+    Inside::whole(line.trim())
 }
 
 pub fn plain(line: &str) -> String {

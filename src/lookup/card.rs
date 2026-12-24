@@ -360,12 +360,12 @@ pub fn first_words(item: &Item) -> String {
     }
     let body = crate::body_search::visible_body(&item.entry);
     // The tables of a book keep their data in comments and code.
-    let body = splat::content::uses::without_comments(&body);
-    let mut code = false;
-    let lines = body.lines().filter(|line| {
-        let fence = line.trim_start().starts_with("```");
-        code ^= fence;
-        !fence && !code
+    let body = splat::content::written::shown(&body);
+    let code = splat::content::written::Fenced::of(&body);
+    let mut end = 0;
+    let lines = body.split_inclusive('\n').filter(|line| {
+        end += line.len();
+        !code.holds(end - line.trim_start().len())
     });
     let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
     let words = lines.find(|line| {

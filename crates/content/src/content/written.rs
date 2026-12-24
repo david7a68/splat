@@ -1,0 +1,295 @@
+//! The one reader of the links in a note. The parser says what is code, what is a comment and what
+//! is the destination of a link, so that a rename, a check before a delete, a count and the reader
+//! do not disagree about one `[[link]]`.
+use super::{comments, links::Inside, note_events, uses::link_spans};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Tag};
+use std::{collections::BTreeMap, iter::once, ops::Range};
+
+pub struct Written<'w> {
+    words: &'w str,
+    code: Vec<Range<usize>>,
+    /// The comments of Obsidian and of HTML, in order and apart.
+    comments: Vec<Range<usize>>,
+    drawn: Vec<usize>,
+    paths: Vec<Path>,
+    pub tables: Vec<Range<usize>>,
+    /// By its start: a destination, and whether it stands in `<>`. Links with one definition share it.
+    pub destinations: BTreeMap<usize, (Range<usize>, bool)>,
+    pub markdown: Vec<MarkdownLink>,
+}
+
+/// A `[[link]]` that is not code.
+pub struct Link<'w> {
+    /// The brackets and the words in them, without the `!` of an embed.
+    pub at: Range<usize>,
+    pub embed: bool,
+    pub inside: Inside<'w>,
+    /// In a comment.
+    pub hidden: bool,
+    /// The parser reads a link here. It does not in a cell that a bar in the link cuts, or in HTML.
+    pub drawn: bool,
+}
+
+/// The destination of a Markdown link or picture, as the parser reads it.
+pub struct Path {
+    pub at: usize,
+    pub picture: bool,
+    pub to: String,
+}
+
+pub struct MarkdownLink {
+    pub at: Range<usize>,
+    pub label: Range<usize>,
+    /// Another name in the label would lose the definition.
+    pub label_is_key: bool,
+    /// The key of its destination.
+    pub to: usize,
+}
+
+impl<'w> Written<'w> {
+    /// One line, with its blanks: they do not make it code.
+    pub fn of_line(line: &'w str) -> Self {
+        Self::of_parts(line, once(line.len() - line.trim_start().len()..line.len()))
+    }
+
+    /// Words with no properties: a `---` at their start is a line across the page.
+    pub fn of_body(body: &'w str) -> Self {
+        Self::of_parts(body, once(0..body.len()))
+    }
+
+    /// A whole file. In its properties each line stands alone: a mark there hides nothing in the
+    /// body.
+    pub fn of_note(text: &'w str) -> Self {
+        let front = crate::split_note(text).map_or(0, |(front, _)| front.len());
+        let mut end = 0;
+        let lines = text[..front].split_inclusive('\n').filter_map(|line| {
+            end += line.len();
+            let part = end - line.trim_start().len()..end;
+            line.contains('[').then_some(part)
+        });
+        Self::of_parts(text, lines.chain(once(front..text.len())))
+    }
+
+    fn of_parts(words: &'w str, parts: impl Iterator<Item = Range<usize>>) -> Self {
+        let mut written = Self {
+            words,
+            code: Vec::new(),
+            comments: Vec::new(),
+            drawn: Vec::new(),
+            paths: Vec::new(),
+            tables: Vec::new(),
+            destinations: BTreeMap::new(),
+            markdown: Vec::new(),
+        };
+        parts.for_each(|part| written.read(part, true));
+        // A comment of Obsidian can lie around one of HTML.
+        written.comments.sort_by_key(|at| at.start);
+        written.comments.dedup_by(|next, before| {
+            let joins = next.start <= before.end;
+            if joins {
+                before.end = before.end.max(next.end);
+            }
+            joins
+        });
+        written
+    }
+
+    /// The links in their order. One with no target, or with a target over two lines, is text, and so
+    /// is `\[[text]]`. A label goes on in the next line where the parser draws the link.
+    pub fn links(&self) -> impl Iterator<Item = Link<'w>> {
+        let words = self.words;
+        let destinations = self.destinations.values().map(|(at, _)| at.clone());
+        let mut skip: Vec<_> = self.code.iter().cloned().chain(destinations).collect();
+        skip.sort_by_key(|at| at.start);
+        skip.push(words.len()..words.len());
+        let mut from = 0;
+        let parts = skip.into_iter().map(move |skipped| {
+            let part = from..skipped.start.max(from);
+            from = from.max(skipped.end);
+            part
+        });
+        let links = parts.flat_map(move |part| {
+            let start = part.start;
+            let spans = link_spans(&words[part], "[[");
+            spans.map(move |(at, inside)| (start + at.start..start + at.end, Inside::of(inside)))
+        });
+        links.filter_map(|(at, inside)| {
+            let before = &words[..at.start];
+            let slashes = before.len() - before.trim_end_matches('\\').len();
+            let drawn = |at| self.drawn.binary_search(&at).is_ok();
+            let (plain, embed) = (drawn(at.start), before.ends_with('!'));
+            let link = Link {
+                embed: embed && !plain,
+                inside,
+                hidden: holds(&self.comments, at.start),
+                drawn: plain || embed && drawn(at.start - 1),
+                at,
+            };
+            let target = !inside.target.trim().is_empty() && !inside.target.contains('\n');
+            let label = link.drawn || !words[link.at.clone()].contains('\n');
+            (slashes.is_multiple_of(2) && target && label).then_some(link)
+        })
+    }
+
+    /// The links that a reader does not hide.
+    pub fn shown(&self) -> impl Iterator<Item = Link<'w>> {
+        self.links().filter(|link| !link.hidden)
+    }
+
+    /// The destinations of the Markdown links and pictures outside comments.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        let shown = |path: &&Path| !holds(&self.comments, path.at);
+        self.paths.iter().filter(shown)
+    }
+
+    fn read(&mut self, part: Range<usize>, shown: bool) {
+        let words = self.words;
+        let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
+        let mut marks = comments::Marks::of(&words[part.clone()]).filter(|_| shown);
+        let (mut wiki_end, mut html_end) = (0, part.start);
+        for (event, own) in note_events(&words[part.clone()]) {
+            if let Some(marks) = &mut marks {
+                marks.read(&event, &own);
+            }
+            let at = within(own);
+            let picture = matches!(event, Event::Start(Tag::Image { .. }));
+            match event {
+                Event::Start(
+                    Tag::Link {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    },
+                ) => {
+                    self.drawn.push(at.start);
+                    wiki_end = at.end;
+                }
+                // Code in the label of a link is a part of the link.
+                Event::Code(_) if at.start < wiki_end => {}
+                Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
+                Event::Start(Tag::Table(_)) => self.tables.push(at),
+                Event::Html(_) | Event::InlineHtml(_) => {
+                    let from = |html_end: usize| html_end.max(at.start);
+                    while let Some(open) = words
+                        .get(from(html_end)..at.end)
+                        .and_then(|html| html.find("<!--"))
+                    {
+                        let open = from(html_end) + open;
+                        let inside = &words[open + 4..part.end];
+                        let inside =
+                            open + 4..open + 4 + inside.find("-->").unwrap_or(inside.len());
+                        html_end = part.end.min(inside.end + 3);
+                        if shown {
+                            self.comments.push(open..html_end);
+                        }
+                        self.read(inside, false);
+                    }
+                }
+                Event::Start(
+                    Tag::Link {
+                        link_type,
+                        dest_url,
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type,
+                        dest_url,
+                        ..
+                    },
+                ) => {
+                    if !picture {
+                        self.read_markdown(link_type, &dest_url, at.clone(), &part);
+                    }
+                    let (at, to) = (at.start, dest_url.into_string());
+                    self.paths.push(Path { at, picture, to });
+                }
+                _ => {}
+            }
+        }
+        let hidden = marks.into_iter().flat_map(comments::Marks::comments);
+        self.comments.extend(hidden.map(within));
+    }
+
+    fn read_markdown(
+        &mut self,
+        link_type: LinkType,
+        destination: &pulldown_cmark::CowStr<'_>,
+        at: Range<usize>,
+        part: &Range<usize>,
+    ) {
+        let words = self.words;
+        // The parser leaves the `[]` of `[label][]` out.
+        let brackets = link_type == LinkType::Collapsed
+            && !words[at.clone()].ends_with("[]")
+            && words[at.end..].starts_with("[]");
+        let at = at.start..at.end + if brackets { 2 } else { 0 };
+        let borrowed = crate::markdown_events::borrowed_range(destination, &words[part.clone()]);
+        let Some(to) = borrowed.map(|to| part.start + to.start..part.start + to.end) else {
+            return;
+        };
+        let written = match link_type {
+            LinkType::Inline => &words[at.start..to.start],
+            _ => &words[at.clone()],
+        };
+        let end = match link_type {
+            LinkType::Inline => written.rfind("]("),
+            LinkType::Reference => written.rfind("]["),
+            LinkType::Collapsed => written.len().checked_sub(3),
+            _ => written.len().checked_sub(1),
+        };
+        if let Some(end) = end {
+            self.markdown.push(MarkdownLink {
+                label: at.start + 1..at.start + end,
+                at,
+                label_is_key: !matches!(link_type, LinkType::Inline | LinkType::Reference),
+                to: to.start,
+            });
+        }
+        let angled = words[..to.start].ends_with('<');
+        self.destinations.insert(to.start, (to, angled));
+    }
+}
+
+/// The fenced code of some Markdown, with its fences.
+pub struct Fenced(Vec<Range<usize>>);
+
+impl Fenced {
+    pub fn of(words: &str) -> Self {
+        let any = words.contains("```") || words.contains("~~~");
+        let events = any.then(|| note_events(words)).into_iter().flatten();
+        let code = events.filter(|(event, _)| {
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            )
+        });
+        Self(code.map(|(_, at)| at).collect())
+    }
+
+    pub fn holds(&self, at: usize) -> bool {
+        holds(&self.0, at)
+    }
+}
+
+/// `parts` are in order and apart, so a note with many of them needs few steps for each place.
+pub(super) fn holds(parts: &[Range<usize>], at: usize) -> bool {
+    let next = parts.partition_point(|part| part.end <= at);
+    parts.get(next).is_some_and(|part| part.start <= at)
+}
+
+/// The body without its comments, as a reader shows it. A roll, a counter and a number of a rule
+/// read this, so that nothing hidden gives one.
+pub fn shown(body: &str) -> std::borrow::Cow<'_, str> {
+    if !body.contains("%%") && !body.contains("<!--") {
+        return body.into();
+    }
+    let (mut kept, mut at) = (String::with_capacity(body.len()), 0);
+    for comment in Written::of_body(body).comments {
+        kept.push_str(&body[at..comment.start]);
+        at = comment.end;
+    }
+    (kept + &body[at..]).into()
+}

@@ -6,6 +6,7 @@ use crate::lookup::{Changed, ContentIndex, Item};
 use crate::world::{InlineField, attach, edit};
 use gpui::{Context, InteractiveElement, Styled, Window};
 use kit::NewImage;
+use splat::content::links::Inside;
 use uuid::Uuid;
 
 /// The choices for a value that is a picture.
@@ -95,7 +96,7 @@ fn set(root: &mut SplatRoot, host: Host, id: Uuid, image: Option<NewImage>) {
         Ok(attached) => attached,
         Err(why) => return reader.acts.refuse(why),
     };
-    let target = embed.trim_start_matches("![[").trim_end_matches("]]");
+    let target = Inside::whole(embed.trim_start_matches('!')).map_or(&*embed, |link| link.target);
     let given = reader.give_words(field, target);
     if let Some((made, _)) = made {
         if given.is_err() {

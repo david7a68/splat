@@ -676,10 +676,7 @@ pub(crate) fn with_section(
     context: LinkContext,
 ) -> Result<String, String> {
     let invalid = "Choose a heading or a block in this note.";
-    let inside = link
-        .strip_prefix("[[")
-        .and_then(|rest| rest.strip_suffix("]]"));
-    let inside = Inside::of(inside.ok_or(invalid)?);
+    let inside = Inside::whole(link).ok_or(invalid)?;
     let heading = heading.trim();
     if heading.is_empty() || heading.contains(['[', ']', '|', '\n', '\r']) {
         return Err(invalid.to_owned());
@@ -735,9 +732,9 @@ fn write_target(
 ) -> Result<NoteLink, String> {
     let item = &index.items[note];
     let base = index.link_to_section(note, heading);
-    let inner = base.trim_start_matches("[[").trim_end_matches("]]");
-    let (target, given) = inner.split_once('|').unwrap_or((inner, inner));
-    let shown = shown.unwrap_or(given);
+    let inside = Inside::whole(&base).unwrap_or(Inside::of(&base));
+    let target = inside.target;
+    let shown = shown.unwrap_or(inside.label.unwrap_or(target));
     let link = match shown == target {
         true => format!("[[{target}]]"),
         false => format!("[[{target}|{shown}]]"),

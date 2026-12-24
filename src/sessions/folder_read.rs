@@ -504,7 +504,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
             true => Found {
                 broken,
                 text: true,
-                mentions: crate::timeline::referenced_ids(&text),
+                mentions: crate::timeline::ids_in_file(&text),
                 ..kept
             },
             false => Found {
@@ -524,7 +524,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
         note: Some(note),
         broken: false,
         text: true,
-        mentions: crate::timeline::referenced_ids(&text),
+        mentions: crate::timeline::ids_in_file(&text),
         labels: timeline_labels(&body),
         awards: awards
             .map(|block| (block.id.to_owned(), block.xp.is_some()))

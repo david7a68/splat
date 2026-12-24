@@ -3,7 +3,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
-use splat::content::Entry;
+use splat::content::{Entry, links::Inside};
 use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::note::split_note;
 use std::{
@@ -200,9 +200,7 @@ pub fn file_safe(text: &str) -> String {
 }
 
 pub fn plain_links(text: &str) -> String {
-    splat::content::uses::map_link_words(text, |inner| {
-        inner.rsplit('|').next().unwrap_or(inner).trim()
-    })
+    splat::content::uses::map_link_words(text, |inner| Inside::of(inner).shown())
 }
 
 /// Replace line `at`, only while it still holds `line`.
@@ -266,7 +264,7 @@ pub fn each_linked_name(text: &str) -> Vec<String> {
 pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     splat::content::uses::link_spans(text, "[[")
         .filter_map(|(range, inner)| {
-            let name = inner.split('|').next().unwrap_or(inner).trim();
+            let name = Inside::of(inner).target.trim();
             (!name.is_empty() && !name.starts_with("Timeline#")).then(|| (name.to_owned(), range))
         })
         .collect()

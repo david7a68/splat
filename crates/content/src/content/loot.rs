@@ -1,3 +1,5 @@
+use super::written::Fenced;
+
 pub const HEADING: &str = "Loot";
 
 pub const MAX_ROLLS: u32 = 20;
@@ -95,21 +97,17 @@ struct Line<'a> {
 }
 
 fn lines(body: &str) -> Vec<Line<'_>> {
+    let code = Fenced::of(body);
     let mut out = Vec::new();
     let mut start = 0;
-    let mut fence = false;
     for raw in body.split_inclusive('\n') {
         let text = raw.trim_end_matches(['\n', '\r']);
-        let opens = text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~");
         out.push(Line {
             start,
             end: start + raw.len(),
             text,
-            fenced: fence || opens,
+            fenced: code.holds(start + raw.len() - raw.trim_start().len()),
         });
-        if opens {
-            fence = !fence;
-        }
         start += raw.len();
     }
     out

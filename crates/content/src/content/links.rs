@@ -33,9 +33,29 @@ impl<'a> Inside<'a> {
         }
     }
 
+    /// The parts of words that are one `[[link]]` and nothing else.
+    pub fn whole(words: &'a str) -> Option<Self> {
+        let inside = words.strip_prefix("[[")?.strip_suffix("]]")?;
+        (!inside.contains("]]")).then(|| Self::of(inside))
+    }
+
+    /// The words that a reader shows.
+    pub fn shown(&self) -> &'a str {
+        self.label.unwrap_or(self.target).trim()
+    }
+
     pub fn bar(&self) -> &'static str {
         if self.escaped { "\\|" } else { "|" }
     }
+}
+
+/// The words that a reader shows for words that are one link of either kind and nothing else.
+pub fn shown(words: &str) -> Option<&str> {
+    if let Some(link) = Inside::whole(words) {
+        return Some(link.shown());
+    }
+    let (label, rest) = words.strip_prefix('[')?.split_once("](")?;
+    rest.ends_with(')').then(|| label.trim())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

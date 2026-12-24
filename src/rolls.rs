@@ -663,7 +663,7 @@ impl Reading {
 
 /// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
-    let text = &*splat::content::uses::without_comments(text);
+    let text = &*splat::content::written::shown(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
     for (at, (.., paragraph)) in dice_text::paragraphs(text).enumerate() {
         if paragraph.starts_with(['>', '|', '#', '<'])

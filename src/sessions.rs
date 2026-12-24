@@ -29,7 +29,11 @@ use crate::{
     persistence::Campaign,
 };
 use serde_yaml_ng::Value;
-use splat::content::{Entry, links};
+use splat::content::{
+    Entry,
+    links::{self, Inside},
+    uses::link_spans,
+};
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
@@ -1652,8 +1656,9 @@ struct Block<'a> {
 }
 
 fn reference(words: &str) -> Option<(&str, bool)> {
-    let (link, tail) = words.strip_prefix("[[Timeline#^")?.split_once("]]")?;
-    Some((link.split('|').next()?.trim(), tail.trim().is_empty()))
+    let (at, inside) = link_spans(words, "[[Timeline#^").next()?;
+    let id = Inside::of(inside).target.trim();
+    (at.start == 0).then(|| (id, words[at.end..].trim().is_empty()))
 }
 
 fn outline(text: &str) -> Vec<Block<'_>> {

@@ -2,6 +2,7 @@
 //! asks. The link resolver of the content index (`ContentIndex::resolve_link`) finds the note;
 use super::ContentIndex;
 use crate::world::Go;
+use splat::content::links::Inside;
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -31,18 +32,11 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
 }
 
 pub fn reference(source: &str, line: Range<usize>) -> Option<Range<usize>> {
-    let rest = source
-        .get(line.clone())?
-        .trim_start()
-        .strip_prefix("![[")?
-        .trim_start();
-    let start = line.end - rest.len();
-    let path = rest
-        .trim_end()
-        .strip_suffix("]]")?
-        .split('|')
-        .next()?
-        .trim_end();
+    let words = source.get(line.clone())?;
+    let link = Inside::whole(words.trim().strip_prefix('!')?)?.target;
+    let blanks = |words: &str| words.len() - words.trim_start().len();
+    let start = line.start + blanks(words) + "![[".len() + blanks(link);
+    let path = link.trim();
     (!path.is_empty()).then_some(start..start + path.len())
 }
 

@@ -162,16 +162,7 @@ fn item_parts(item: &str) -> (&str, Option<&str>, Option<u32>) {
 }
 
 fn unlinked(name: &str) -> &str {
-    if let Some(inner) = name.strip_prefix("[[").and_then(|n| n.strip_suffix("]]")) {
-        return inner.rsplit('|').next().unwrap_or(inner).trim();
-    }
-    if let Some(rest) = name.strip_prefix('[')
-        && let Some((shown, _)) = rest.split_once("](")
-        && name.ends_with(')')
-    {
-        return shown.trim();
-    }
-    name
+    super::links::shown(name).unwrap_or(name)
 }
 
 #[cfg(test)]

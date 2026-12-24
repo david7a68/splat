@@ -2,7 +2,7 @@ use super::*;
 use crate::content::{
     formats::comments,
     layout::{Cell, Flag, content_lines},
-    links::{Edit, with_edits},
+    links::{Edit, Inside, with_edits},
     list_formats::machine,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -431,8 +431,8 @@ fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mu
         let mut session = saved;
         for line in row.owned(Field::Session) {
             let value = labelled(&line.value).map_or("", |(_, value, _)| value);
-            let raw = value.trim_start_matches("[[").trim_end_matches("]]");
-            let target = raw.split('|').next().unwrap_or(raw).trim_end_matches(".md");
+            let target = Inside::whole(value).unwrap_or(Inside::of(value)).target;
+            let target = target.trim_end_matches(".md");
             match names.get(&target.to_ascii_lowercase()) {
                 Some(&Some(id)) if !gone => session = Some(id),
                 _ => flags.push(Flag::new(
@@ -845,7 +845,7 @@ pub fn map_words(
     // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
     // but here it is one link.
     let reads_alike = |value: &str, new: &str| {
-        let one_link = value.starts_with("[[") && value.find("]]") == Some(value.len() - 2);
+        let one_link = Inside::whole(value).is_some();
         let before = unknown_value(value);
         one_link || before.is_string() || same_shape(&before, &unknown_value(new))
     };

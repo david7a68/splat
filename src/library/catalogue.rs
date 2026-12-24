@@ -431,8 +431,10 @@ fn own_names(entry: &Entry) -> impl Iterator<Item = String> {
 fn links_as_read(text: &str) -> impl Iterator<Item = String> {
     let (_, front, body) = crate::link_rename::parts(text);
     let front = crate::link_rename::names_as_read(front);
-    let links = [&*front, body].map(crate::world::links_in);
-    links.into_iter().flatten()
+    let links = crate::world::links_in_file(&front).into_iter();
+    links
+        .chain(crate::world::links_in(body))
+        .map(|(_, name)| name)
 }
 
 fn keys_of(note: &Note) -> HashSet<(What, String)> {
