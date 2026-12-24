@@ -2120,9 +2120,16 @@ fn world_text_is_written_where_it_is_read() {
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
     shell.click("Text");
     shell.press("ctrl-end");
+    let button = shell.expect_unclipped("Sections");
     shell.type_text(" Sails at dawn.");
     expect_disk(&path, &file, "3: no write per key");
     assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    shell.expect_words("Edited");
+    let below = |shell: &mut Shell| shell.text_bounds(|words| words == "File and source");
+    let row = below(&mut shell).expect("the row below the text");
+    let title = "id:world-title-unsaved";
+    shell.expect_no_target(title, "the text saves itself in a moment");
+    assert_eq!(shell.expect_unclipped("Sections"), button, "it stays there");
     for _ in 0..3 {
         shell.update(|root, window, cx| {
             root.frame_logic(window, cx);
@@ -2138,7 +2145,9 @@ fn world_text_is_written_where_it_is_read() {
         "X3: the timer kept the typing history"
     );
     shell.press("ctrl-y ctrl-s");
-    shell.expect_words("Text saved to file");
+    shell.expect_words("Saved");
+    assert_eq!(below(&mut shell), Some(row), "a save moves nothing");
+    shell.capture("world-text__01-saved__1200x800");
     let saved = read_note(&path);
     assert_eq!(saved, format!("{file} Sails at dawn."), "2: the text only");
     shell.type_text(" Sails with [[wre");
@@ -2162,6 +2171,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.settle();
     let message = "Splat could not save before opening Obsidian.\nNot saved. Disk is full. Free some space on the disk, then try again.";
     assert!(shell.shows_text(message));
+    shell.expect_unclipped(title);
     assert_eq!(read_note(&path), saved);
     texts.fail_writes(campaign, iselle, None);
     shell.click_through(&edit);
@@ -2195,7 +2205,8 @@ fn world_text_is_written_where_it_is_read() {
     shell.press("ctrl-s");
     shell.settle();
     assert!(writing(&mut shell), "a conflict keeps the caret");
-    assert!(!shell.shows_text("Text saved to file"));
+    shell.expect_unclipped(title);
+    assert!(!shell.shows_text("Saved"));
     shell.type_text(" Still here.");
     shell.type_in("Compare changes", " And here.");
     shell.press("ctrl-s");

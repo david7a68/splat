@@ -1018,7 +1018,7 @@ fn note_row(
         // The button of the row covers words that `…` can cut, and never the status at the end.
         .only_words(status.is_none())
         .selected(selected)
-        .unsaved(root.app.world_note_unsaved(id))
+        .unsaved(root.app.world_note_marked(id))
         .drags(index.entry_file(at).map(|file| {
             let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
             (file, ghost)

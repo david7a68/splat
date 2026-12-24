@@ -160,6 +160,7 @@ pub struct Options {
     start: usize,
     end: Option<usize>,
     writing: Option<usize>,
+    fresh: bool,
     view: View,
     probe: Option<SourceProbe>,
     column: Option<ScrollHandle>,
@@ -406,6 +407,8 @@ impl Markdown {
         keeps_ctrl,
         /// The empty line that the next words go on.
         writing(usize),
+        /// The open empty line stands as the line of words that it becomes.
+        fresh,
         managed(Managed),
         entry(text),
         rules(Option<Rules>),

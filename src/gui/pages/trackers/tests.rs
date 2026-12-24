@@ -590,7 +590,7 @@ fn quick_actions_amounts_and_values() {
     shell.expect_focus("Enter room");
 
     let field = "Set value: Crowd Favor";
-    // A press must still hit the result it started on, even when leaving the field adds a result.
+    // A press on a result does not leave the field, so no new result comes under the pointer.
     press_in_view(&mut shell, "Enter room");
     press_in_view(&mut shell, field);
     shell.type_text("7");
@@ -605,6 +605,9 @@ fn quick_actions_amounts_and_values() {
     assert_eq!(shell.expect_unclipped(undo).center(), at);
     shell.release(at);
     assert_eq!(value(&mut shell, "race_clock", None), 0);
+    assert_eq!(value(&mut shell, "favor", None), 0);
+    assert_eq!(typed(&mut shell).as_deref(), Some("7"));
+    shell.press("tab");
     assert_eq!(value(&mut shell, "favor", None), 7);
     shell.click("Undo: Crowd Favor change");
     press_in_view(&mut shell, field);
@@ -815,7 +818,6 @@ fn quick_actions_amounts_and_values() {
             if leave == "ctrl-t" {
                 use crate::gui::pages::sessions::tests::note_words;
                 let note = note_words(&mut shell);
-                shell.focus_note_at(note.len());
                 shell.type_text("The gate");
                 assert_ne!(note_words(&mut shell), note);
                 shell.press("ctrl-z");

@@ -10,6 +10,7 @@ pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
+use crate::design::SaveWord;
 use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
@@ -1062,10 +1063,14 @@ fn text_state(
     let message = match (view.state, view.read_only) {
         (TextState::Conflict { disk, seen_at }, _) => Err((disk, seen_at)),
         (TextState::Writing, Some(words)) => Ok(warning(words)),
-        (TextState::Writing, None) if view.saved => {
-            let saved = theme::colors().document.saved;
-            let saved = kit::Status::new(icons::OK, "Text saved to file", saved);
-            return Some(kit::status(&saved).into_any_element());
+        // The line stays from the first letter on, so a save moves nothing below the text.
+        (TextState::Writing, None) if view.saved || view.edited => {
+            let word = match view.saved {
+                true => SaveWord::Saved,
+                false => SaveWord::Edited,
+            };
+            let word = kit::Status::of(&word.status());
+            return Some(kit::status(&word).into_any_element());
         }
         (TextState::Failed(words), _) if !root.has_draft_warning(campaign, id) => {
             let retry = host.id("world-text-retry");
@@ -1310,7 +1315,7 @@ fn acts_of(
             actions.extend(super::stories::for_note(index, at, host, cx));
         }
     }
-    if root.app.world_note_unsaved(id) && host == Host::Lookup {
+    if root.app.world_note_marked(id) && host == Host::Lookup {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
     actions
@@ -1343,7 +1348,7 @@ fn title_line(
             }));
         actions.push(show.into_any_element());
     }
-    if root.app.world_note_unsaved(id) {
+    if root.app.world_note_marked(id) {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
     let first = fight_item(root, host, item, index, cx)

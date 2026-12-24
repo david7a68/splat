@@ -1033,6 +1033,7 @@ pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> 
             return;
         };
         paint_caret(at.cursor_bounds(), at.input_bounds(), window);
+        super::results::caret_at(at.cursor_bounds(), window, cx);
     })
 }
 
