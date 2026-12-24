@@ -1623,7 +1623,7 @@ heading is not there, or when the pane shows something else. The DM's own scroll
 | `Markdown::new(id, source)` | Reader prose at `READER_MEASURE`, compact in a narrow column |
 | `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it |
 | `.read_note()` | A DM's note at `NOTE_MEASURE`: single line breaks stay. In book prose they read as spaces |
-| `.compact()`, `.full_width()`, `.wide_tables()` | Compact type at any width; fill the parent; give only tables the parent's width |
+| `.compact()`, `.full_width()`, `.wide_tables()`, `.one_width(px)` | Compact type at any width; fill the parent; give only tables the parent's width; give the headings, their lines and all tables one width |
 | `.fields()`, `.skills()` | A stat block's field rows; its Skills row |
 | `.sections(at_top)` | Each `##` heading of an entry draws as a section heading |
 | `.jump_in(&handle)`, `.lands(&landing)` | The scroll column the document is in; the pane's jump |
@@ -2766,8 +2766,9 @@ draft stays. Words whose note is gone or cannot be written wait in the pane's fo
 
 Show connections only when the note has some. Put them in a column right after the words when the text keeps
 `NOTE_MEASURE`. Four or more, or open threads, stand beside the text also when it keeps only `READER_MEASURE`.
-Otherwise put them under the text. A short list also goes there when the note has a table. **Hide** closes the
-column and **Show connections** on the title line opens it.
+Otherwise put them under the text. A short list also goes there when the note has a table. The heading
+`Connections` folds them (`kit::FoldHeading`). Under the text it stays, closed. A column goes away and gives its
+room to the text, and **Show connections** on the title line opens it.
 
 The sections are Relationships, Linked notes, Here, Residents, Members, Open threads, Recent play and History.
 Under **From other notes**, `Backlinks` holds excerpts with a link to this note and `Mentions` holds plain
@@ -4546,7 +4547,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   and offer **Copy draft text** for unsaved words.
 - Ctrl+J, the rail and `Notes` in the bar open a new line at the end of What happened for the session in play. They
   select its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
-  the caret in its section.
+  the caret at the end of its section, and on a line under a table that ends it. Later it goes to its last place.
 - The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the
   heading is missing or repeated, the DM arranges, or play has not started. Before play the footer says
   `The What happened tile takes words only in play, so Notes opened.`
@@ -4730,6 +4731,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   with its bar and state, temporary HP, AC, PP, Ins and DC. `Guest`, `By hand`, a sync state and the conditions that
   hold now follow the class; hover and the accessible name give them in full, with the sheet's conditions during a
   fight. A condition has the room first: beside one, a narrow card shows only the icon of the sync state. Use `—` for a missing number.
+  HP and its state start at the left edge of the bar, and AC and DC end at its right edge. A sheet with no value yet
+  says `Not read yet` under the name and shows no numbers.
 - The ribbon has one keyboard stop (`Keys::strip`). Left and Right move. Home and End reach the ends.
   The sheet follows after a pause. Enter goes to its tabs or the Name field of a member made by hand.
   Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
@@ -4740,7 +4743,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
   The form of a new character has no mark.
 - **Compare** stands after the cards, over `Party inventory`. It puts two tables in the place of the sheet: passive
-  scores and saves (`Str`, `Dex`), then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
+  scores and saves (`Str`, `Dex`), then senses, languages, Hit Dice and spell slots. Both have the width
+  `LIST_MEASURE`, or that of a narrower page. The best number of a column is bold when
   members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
   only its icon, so that five cards fit. A party has `Compare` from two characters on.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon

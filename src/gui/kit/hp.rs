@@ -34,7 +34,7 @@ pub fn current_color(state: HpState) -> Hsla {
 }
 
 pub const BAR_GAP: Pixels = px(2.0);
-const BAR_HEIGHT: Pixels = px(3.0);
+pub const BAR_HEIGHT: Pixels = px(3.0);
 
 fn known(value: Option<i64>) -> String {
     value.map_or_else(|| "?".to_owned(), |value| value.to_string())

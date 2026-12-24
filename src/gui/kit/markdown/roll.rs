@@ -52,7 +52,13 @@ impl Draw {
             *room == width && start.is_some() && same && laid.widths.len() == table.columns
         });
         let previous = editing.as_ref().map(|(_, laid)| laid.widths.as_slice());
-        let laid = Rc::new(table::lay_out(table, width, window, grid, previous));
+        let laid = Rc::new(table::lay_out(
+            table,
+            (width, self.doc.fill_tables),
+            window,
+            grid,
+            previous,
+        ));
         self.kept
             .update(cx, |kept, _| kept.tables.insert(at, (width, laid.clone())));
         laid

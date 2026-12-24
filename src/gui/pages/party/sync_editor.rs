@@ -527,11 +527,18 @@ pub(super) fn conditions(
         let tick = host.tick(Field::Condition(*id, name), name, *on, cx);
         tick.blocked(blocked)
     });
+    // One width makes columns of them.
+    let boxes: Vec<_> = boxes.collect();
+    let widths = boxes.iter().map(|tick| tick.width(window));
+    let width = widths.fold(Pixels::ZERO, Pixels::max).ceil();
+    let boxes = boxes
+        .into_iter()
+        .map(|tick| div().w(width).flex_none().child(tick));
     let boxes = kit::flex_row()
         .flex_wrap()
         .gap_x(L)
         .gap_y(XS)
-        .children(boxes.collect::<Vec<_>>());
+        .children(boxes);
     let columns = (LABEL, Pixels::ZERO);
     let exhaustion = editor.exhaustion.as_ref();
     let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));

@@ -412,6 +412,25 @@ fn linked_sheet_layout() {
                 view
             };
             shell.expect_unclipped("Rest party");
+            // The numbers of a card end at one edge, and only a card with a menu keeps room for it.
+            let mut part = |name: &str, part| shell.expect_unclipped(&format!("{name} {part}"));
+            let cards = ["Brannoch Vale", "Iselle Marrowind", "Kestrel Dunmoor"];
+            let ends = cards.map(|name| ["AC", "DC"].map(|it| part(name, it).right()));
+            for [ac, dc] in ends {
+                assert!((ac - dc).abs() < px(1.), "{ends:?}");
+            }
+            let next = part("Iselle Marrowind", "HP").left();
+            assert!(
+                (next - ends[0][0] - crate::gui::theme::S * 2.).abs() < px(1.),
+                "{ends:?} {next}"
+            );
+            if shell.size().width >= px(1920.) {
+                // A sheet that was never read says so once.
+                let names = ["Iselle Marrowind name", "Player 5 name"];
+                let names = names.map(|name| shell.expect_unclipped(name));
+                assert_eq!(names[0].top(), names[1].top());
+                shell.expect_no_target("Player 5 AC", "no value is known");
+            }
             assert!(ribbon.right() <= bag.left() && ribbon.bottom() <= tab.top());
             let read = "Last read 3 h ago";
             let needs = shell.read_window(|window, _| {
@@ -2146,6 +2165,22 @@ fn a_value_changes_where_it_stands() {
         assert!(shows_hp(&mut shell, "0"));
         shell.expect_words(&format!("Set Current HP of {name} to 0."));
         shell.click_through(&["Change conditions", "Poisoned"]);
+        // The conditions stand in columns.
+        let named = [
+            "Blinded",
+            "Charmed",
+            "Deafened",
+            "Exhaustion",
+            "Frightened",
+            "Grappled",
+            "Incapacitated",
+        ];
+        let named = named.map(|name| shell.expect_unclipped(name));
+        let first = named.iter().filter(|at| at.top() == named[0].top()).count();
+        assert!(first > 1 && first < named.len(), "{size}: {named:?}");
+        for (at, tick) in named.iter().enumerate() {
+            assert_eq!(tick.left(), named[at % first].left(), "{size}: {named:?}");
+        }
         shell.capture(&step("03-conditions"));
         let line = shell.expect_bounds(&format!("{name} conditions"), "the card's conditions");
         let drawn = shell.drawn_words();
@@ -3908,6 +3943,11 @@ fn compare_the_party() {
         shell.expect_words("Investigation");
         let more = crate::gui::kit::markdown::table::MORE_COLUMNS;
         shell.expect_no_target(more, "each column is in view");
+        let tables = crate::gui::kit::probe::find_all("Markdown table");
+        let [numbers, words] = tables[..] else {
+            panic!("two tables: {tables:?}");
+        };
+        assert_eq!(numbers.size.width, words.size.width, "one width");
         if height > 640. {
             shell.expect_words("Languages");
         }

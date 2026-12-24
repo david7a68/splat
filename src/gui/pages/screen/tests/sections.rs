@@ -273,7 +273,14 @@ fn a_table_in_a_section_opens_in_its_cells() {
     let words = "## People\n\n| Name | Race | Features |\n|------|------|----------|\n\
         | Gale | Elf | A silver ring |\n| Guard | Human | |\n## Plans\n\nWait.\n";
     load_session(&mut shell, words);
+    // Enter goes to the end of the section. As with Ctrl+End, that is a line under its last table.
     shell.press("alt-1 enter");
+    shell.type_text("Rest.");
+    let words = words.replace("| |\n## Plans", "| |\n\nRest.\n\n## Plans");
+    shell.expect_session_words(&words, "the line under the table");
+    let human = shell.text_bounds(|text| text == "Human").expect("the row");
+    shell.click_at(human.center());
+    shell.press("tab");
     shell.type_text("Tall");
     shell.expect_session_words(
         &words.replace("Human | |", "Human |Tall |"),

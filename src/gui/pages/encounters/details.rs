@@ -529,11 +529,25 @@ fn preparation(
     // The left edge of the viewport hides the first rule on each wrapped line.
     let mut sides = kit::flex_row().flex_wrap().gap_x(L).ml(-L);
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
-        let long = |hp: &String| hp.contains(['/', '+']) || hp.ends_with(" max");
-        let long = side
-            .iter()
-            .any(|(_, member)| member.hp.as_ref().is_some_and(long));
-        let hp_width = if long { XXL * 2.5 } else { XXL };
+        const MAX: &str = " max";
+        let hp = || side.iter().filter_map(|(_, member)| member.hp.as_ref());
+        // The heading says it once where every row has a maximum only.
+        let maximum = hp().next().is_some() && hp().all(|hp| hp.ends_with(MAX));
+        let long = |hp: &String| hp.contains(['/', '+']) || hp.ends_with(MAX);
+        let hp_width = match hp().any(long) {
+            _ if maximum => XXL * 1.5,
+            true => XXL * 2.5,
+            false => XXL,
+        };
+        let numbers = |member: &Participant| {
+            let [cr, hp, ac] = numbers(member);
+            let hp = hp
+                .strip_suffix(MAX)
+                .filter(|_| maximum)
+                .map(str::to_owned)
+                .unwrap_or(hp);
+            [cr, hp, ac]
+        };
         let has_cr = side.iter().any(|(_, member)| member.cr.is_some());
         let stats = |ty: Type, [cr, hp, ac]: [String; 3]| {
             let stat = |words: String| {
@@ -549,7 +563,10 @@ fn preparation(
                 .child(stat(ac).w(XXL))
         };
         let count = side.iter().map(|(count, _)| *count as usize).sum();
-        let names = stats(Type::Label, ["CR", "HP", "AC"].map(str::to_owned));
+        let names = stats(
+            Type::Label,
+            ["CR", if maximum { "Max HP" } else { "HP" }, "AC"].map(str::to_owned),
+        );
         let label = kit::label(side[0].1.side.clone(), count).flex_1().min_w_0();
         let mut column = kit::v_flex()
             .flex_1()

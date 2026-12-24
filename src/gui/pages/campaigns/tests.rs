@@ -383,14 +383,17 @@ fn campaign_tab_layouts() {
             });
             assert!(shown >= whole, "{shown} of {whole}");
             let list = shell.expect_unclipped("Entries in this package");
-            let first = shell.update_app(|app| app.campaign_content.found().ids[0]);
-            let source = format!("id:content-entry-file-{first}");
-            if list.size.width >= crate::gui::theme::LIST_MEASURE {
-                let path = shell.expect_unclipped(&source);
-                assert!(path.left() > list.left());
-            } else {
-                shell.expect_no_target(&source, "compact rows keep the detail");
-            }
+            // A row has no path at any width. Its hint has it.
+            let (name, path) = shell.update_app(|app| {
+                let first = app.campaign_content.found().ids[0];
+                let row = app.campaign_content.entry_row(first).unwrap();
+                (row.name, row.path)
+            });
+            let words = shell.texts().into_iter();
+            let words = words.filter(|(words, at)| *words == name && list.contains(&at.center()));
+            let title = words.map(|(_, at)| at).next().expect("the first row");
+            assert!(!shell.shows_text(&path));
+            shell.hint_at(title.center(), &path);
             let drawn = [500, 5_000].map(|count| many_changes(shell, count));
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");

@@ -193,10 +193,11 @@ fn sum(widths: &[Pixels]) -> Pixels {
 }
 
 /// Fit the columns to `available`. A column of an open table grows with the words that the DM types
-/// while there is room, and does not shrink from its `previous` width.
+/// while there is room, and does not shrink from its `previous` width. With `fill`, the columns share
+/// the room that they do not need.
 pub(super) fn lay_out(
     table: &Table,
-    available: Pixels,
+    (available, fill): (Pixels, bool),
     window: &Window,
     grid: Option<Grid>,
     previous: Option<&[Pixels]>,
@@ -244,7 +245,8 @@ pub(super) fn lay_out(
             .map(|(held, more)| *held + more * share)
             .collect()
     } else if total <= room {
-        natural
+        let spare = if fill { room - total } else { px(0.0) } / count.max(1) as f32;
+        natural.iter().map(|natural| *natural + spare).collect()
     } else {
         let share = ((room - floors) / (total - floors).max(px(1.0))).max(0.0);
         let shrunk = natural.iter().zip(&floor);

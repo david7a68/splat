@@ -197,8 +197,8 @@ pub(crate) fn render(
         };
         reader::connections_width(root, &index.items[at], index, spare)
     });
-    let beside = beside.filter(|_| !root.pages.world.hide_connections);
     root.pages.world.separate_connections = beside.is_some();
+    let beside = beside.filter(|_| !root.pages.world.hide_connections);
     let empty = index
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));

@@ -849,30 +849,19 @@ fn entries(
             .when(required, |title| {
                 let share = if show_source { 0.4 } else { 0.6 };
                 title.flex_shrink_0().max_w(relative(share))
-            })
-            .id(id("content-entry-title", entry))
-            .with_tooltip(row.name.clone());
-        let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone())
-            .min_w_0()
-            .id(id("content-entry-subtitle", entry))
-            .with_tooltip(names.unwrap_or(detail));
-        let path = show_source.then(|| {
-            let path = kit::text::path_line(Type::Small, c.muted, row.path.clone())
-                .ml_auto()
-                .min_w(width / 3.)
-                .max_w(width * 0.6)
-                .id(id("content-entry-file", entry))
-                .with_tooltip(row.path);
-            kit::target(path, format!("id:content-entry-file-{entry}"))
-        });
+            });
+        let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone()).min_w_0();
+        // The file is a fact of the entry, for the hint and the open entry.
+        let hint = [row.name.clone(), names.unwrap_or(detail), row.path].join("\n");
         let words = kit::h_flex()
             .gap(S)
             .flex_1()
             .min_w_0()
             .max_w(width)
+            .id(id("content-entry-words", entry))
+            .with_tooltip(hint)
             .child(title)
-            .child(subtitle)
-            .children(path);
+            .child(subtitle);
         Some(
             Row::new(id("content-entry-name", entry), row.name)
                 .height(height)

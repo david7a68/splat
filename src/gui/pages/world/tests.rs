@@ -1910,6 +1910,31 @@ fn a_note_is_one_page() {
         shell.capture_layout("note-page__person");
         let person = note_page(shell, "Lady Isaura Venn");
         let connections = shell.text_bounds(|words| words == "Connections");
+        // The heading folds. A column that went away comes back from the title line.
+        let beside = shell.read(|root| root.pages.world.separate_connections);
+        // Under the words, the list can lie below the view.
+        let to_end = |shell: &mut Shell| {
+            let middle = gpui::Bounds::new(gpui::Point::default(), shell.size()).center();
+            let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-4000.0)));
+            if !beside {
+                shell.scroll(middle, down, gpui::Modifiers::default());
+            }
+        };
+        to_end(shell);
+        shell.expect_words("From other notes");
+        shell.scroll_into_view("Connections");
+        shell.click("Connections");
+        to_end(shell);
+        assert!(!shell.shows_text("From other notes"));
+        if beside {
+            shell.expect_no_target("Connections", "the words have the room");
+            shell.click("Show connections");
+        } else {
+            shell.expect_no_target("Show connections", "the heading stays in its place");
+            shell.click("Connections");
+        }
+        to_end(shell);
+        shell.expect_words("From other notes");
         shell.show_note(place);
         shell.capture_layout("note-page__place");
         let place = note_page(shell, "Emberfall");

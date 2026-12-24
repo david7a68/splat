@@ -662,7 +662,7 @@ pub(crate) fn render_reader(
     if stories::empty_sections(item) {
         column = column.child(kit::help(stories::SECTION_HELP));
     }
-    let inline = !beside && (host == Host::Lookup || !root.pages.world.hide_connections);
+    let inline = !beside;
     let plain = item.is_note();
     if plain {
         column = column.children(properties(host, item));
@@ -1376,7 +1376,9 @@ fn title_line(
     if root.pages.world.list.copied_title(id) {
         actions.push(kit::secondary_text("Copied").into_any_element());
     }
-    if root.pages.world.hide_connections && connections::any(root, item, index) {
+    // Under the words, their own heading opens them.
+    let away = root.pages.world.hide_connections && root.pages.world.separate_connections;
+    if away && connections::any(root, item, index) {
         let show = kit::Button::quiet("world-show-connections", "Show connections")
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, |root| {

@@ -1,6 +1,6 @@
 //! `Compare`: the numbers and words of all members, in the place of the sheet.
 use super::{SplatRoot, kit};
-use crate::gui::theme::{S, XS};
+use crate::gui::theme::{LIST_MEASURE, S, XS};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled};
 
 pub(super) fn pane(root: &SplatRoot) -> AnyElement {
@@ -8,7 +8,7 @@ pub(super) fn pane(root: &SplatRoot) -> AnyElement {
     let make = || splat_party_page::compare(&root.app.party, &super::glances(root)).into();
     let mut kept = state.compared.borrow_mut();
     let words: gpui::SharedString = kept.get_or(super::stamp(root), make).clone();
-    let tables = kit::markdown("party-compare", words).wide_tables();
+    let tables = kit::markdown("party-compare", words).one_width(LIST_MEASURE);
     let help =
         kit::help("The best number of a column is bold. A sheet’s values are from its last read.");
     let body = kit::v_flex()
