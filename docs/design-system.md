@@ -1701,14 +1701,15 @@ other entry in place of an unsaved one (`Library::leave_draft`). The row keeps t
 menu lists the draft as `<name> in <place> · Library`, and the draft comes back in its editor when the
 DM opens the entry again. Each entry keeps one draft. A link in the entry opens in Lookup, beside the draft. A
 search shows no preview of an entry whose draft waits: `Press Enter to open “<name>”.` After a restart, the
-draft that was open opens again, and the others wait.
+draft that was open opens again, unless the DM asked for another entry meanwhile. The others wait.
 
 **An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
 empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
 editor` opens the editor at the line of the error. When only property lines are missing, `Add the missing
 lines` writes them. It keeps each line that is there and has an Undo. The kind comes from `splat_kind`, from a
 property of one kind such as `splat_spell`, or from the folder, and the name from the first heading. There is
-no button when the property and the folder disagree. A lost id becomes a new one, and the result says so. When
+no button when the property and the folder disagree. An item with contents can be a container, so without
+`splat_kind` the message asks the DM to type `item` or `container` first. A lost id becomes a new one, and the result says so. When
 another file has the same id, Splat writes nothing and names that file. A wrong line stays for the DM. A
 flagged value and a broken link have the same way to their line. A file that is not text, or that the system
 refuses, has no text to repair: the message names the cause and offers `Try again`, and there is no Source and

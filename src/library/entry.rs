@@ -84,6 +84,8 @@ fn corrections(entry: &Entry) -> Vec<Correction> {
     vitals.chain(heading).collect()
 }
 
+const ITEM_OR_CONTAINER: &str = "This item has contents, and splat_kind is missing in the properties. Type splat_kind: container when it holds them. Else type splat_kind: item.";
+
 /// The draft as the reader reads it.
 pub struct Parsed {
     pub revision: Revision,
@@ -94,8 +96,7 @@ pub struct Parsed {
     pub gaps: Vec<&'static str>,
     /// The values of the form, if the entry has one.
     pub fields: Vec<content::form::Field>,
-    /// The entry reads again with the property lines that it lost.
-    lost_lines: bool,
+    lost: Lost,
 }
 
 pub(super) const ARMOR_CLASS: &str = "Armor Class";
@@ -141,7 +142,10 @@ impl Parsed {
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
             gaps: creature.map(gaps).unwrap_or_default(),
             fields: content::form::fields(text),
-            lost_lines: entry.is_err() && lost_lines(path, text),
+            lost: match entry.is_err() {
+                true => lost_lines(path, text),
+                false => Lost::Nothing,
+            },
             entry,
         }
     }
@@ -280,6 +284,9 @@ impl Library {
             {
                 return Some(super::forms::NO_NAME.into());
             }
+        }
+        if self.parsed()?.lost == Lost::Kind {
+            return Some(ITEM_OR_CONTAINER.into());
         }
         repair_problem(&self.open_note()?.path, &self.draft).0
     }
@@ -428,11 +435,17 @@ impl Library {
         let (Some(source), Some(file)) = (self.unsaved_source(), self.open_file()) else {
             return;
         };
-        self.did(draft_object(&file), words, label, move |library, _| {
-            library
-                .restore_source(source.clone())
-                .ok_or_else(|| "Splat cannot find where this entry was.".into())
-        });
+        self.did(
+            draft_object(&file),
+            Vec::new(),
+            words,
+            label,
+            move |library, _| {
+                library
+                    .restore_source(source.clone())
+                    .ok_or_else(|| "Splat cannot find where this entry was.".into())
+            },
+        );
     }
 
     pub fn discard(&mut self) {
@@ -823,6 +836,8 @@ impl Library {
             })
         });
         let files: Vec<_> = files.collect();
+        let changing: Vec<_> = files.iter().map(|f| f.root.join(&f.path)).collect();
+        self.may_change(changing.iter().map(PathBuf::as_path))?;
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
         let edits = LinkEdits::plan(files, Renames::names(&by_name(old, new))).write();
         let details = edits.report.words();
@@ -840,6 +855,7 @@ impl Library {
         let renamed = Rc::clone(renamed);
         self.did(
             links_object(path),
+            changing,
             words,
             format!("Undo link update to {new}"),
             move |library, _| {
@@ -889,9 +905,11 @@ impl Library {
             Err(why) => self.acts.refuse(why),
             Ok(write) => {
                 let root = repair.module.path;
+                let file = root.join(&write.path);
                 self.wrote(root.clone());
                 self.did(
-                    file_object(&root.join(&write.path)),
+                    file_object(&file),
+                    vec![file],
                     write.message(),
                     format!("Undo write {}", write.path),
                     move |library, _| {
@@ -1007,7 +1025,9 @@ impl Library {
     pub fn lost_lines(&self) -> bool {
         let broken = self.open_note().is_some_and(|note| note.entry.is_none());
         let open = broken && self.editable() && self.disk.is_none();
-        open && self.parsed().is_some_and(|parsed| parsed.lost_lines)
+        open && self
+            .parsed()
+            .is_some_and(|parsed| parsed.lost == Lost::Lines)
     }
 
     pub fn add_lost_lines(&mut self) {
@@ -1072,7 +1092,13 @@ impl Library {
                 library.wrote(root.clone());
                 Ok(())
             };
-            self.did(file_object(&path), words, label.to_owned(), undo);
+            self.did(
+                file_object(&path),
+                vec![path],
+                words,
+                label.to_owned(),
+                undo,
+            );
         }
         self.acts.owned_by(shown_with);
         Ok(())
@@ -1232,6 +1258,11 @@ impl Library {
         if !first.key().current(campaigns) {
             return Err(first.changed());
         }
+        let changing = repair.copies.iter().map(|(copy, _)| copy);
+        let changing: Vec<_> = changing
+            .map(|copy| copy.key().root.join(copy.path()))
+            .collect();
+        self.may_change(changing.iter().map(PathBuf::as_path))?;
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
@@ -1251,6 +1282,7 @@ impl Library {
         self.wrote(key.root.clone());
         self.did(
             file_object(&object),
+            changing,
             words,
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
@@ -1328,6 +1360,7 @@ impl Library {
                 self.wrote(folder.clone());
                 self.did(
                     format!("choice {} {package}", campaign.id),
+                    vec![choice.file()],
                     words,
                     "Undo package choice".to_owned(),
                     move |library, campaigns| {
@@ -1408,14 +1441,14 @@ impl Library {
         let plan = CopyPlan::prepare(&source, &package.path, None, &name, "", &catalogue)?;
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         let path = note.path.clone();
+        let file = package.path.join(&path);
         self.wrote(package.path.clone());
         self.did(
-            file_object(&package.path.join(&path)),
+            file_object(&file),
+            vec![file, package.path.join(&plan.relative)],
             format!("{name} copied to {} and linked.", package.name),
             format!("Undo copy {name}"),
             move |library, _| {
-                let copy = note_path(&package.path, &plan.relative)?;
-                library.may_undo(Some(copy.as_path()))?;
                 made.undo_linked(&package.path, &path)?;
                 library.wrote(package.path.clone());
                 Ok(())
@@ -1471,6 +1504,7 @@ impl Library {
         let label = format!("Undo delete {name}");
         self.did(
             file_object(&path),
+            vec![path],
             words,
             label,
             move |library, campaigns| {

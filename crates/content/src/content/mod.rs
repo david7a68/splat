@@ -257,7 +257,8 @@ const KIND_FIELDS: [(&str, &str); 16] = [
     ("reference", "splat_reference"),
 ];
 
-fn required_field(kind: &str) -> Option<&'static str> {
+/// The property that a note of this kind has.
+pub fn required_field(kind: &str) -> Option<&'static str> {
     let mut fields = KIND_FIELDS.iter();
     fields.find(|(of, _)| *of == kind).map(|(_, field)| *field)
 }

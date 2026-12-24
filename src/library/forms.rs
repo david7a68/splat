@@ -602,6 +602,8 @@ impl Library {
         self.content_changed.folders.extend(folder);
         let object = package_object(module.id);
         let words = format!("Added “{}”{used}.", module.name);
+        let mut files = copy.notes.edits.paths();
+        files.extend(choice.as_ref().map(ChoiceWrite::file));
         let copied = Rc::new(Copied {
             copy,
             campaign: campaigns.open_at(),
@@ -611,6 +613,7 @@ impl Library {
         let offered = Rc::clone(&copied);
         self.did(
             object,
+            files,
             words,
             format!("Undo add {}", module.name),
             move |library, campaigns| library.undo_copy(&copied, campaigns),
@@ -643,6 +646,7 @@ impl Library {
         }
         let mut rosters = copied.rosters.borrow_mut();
         if let Some(rosters) = &*rosters {
+            self.may_undo(rosters.paths().iter().map(PathBuf::as_path))?;
             files.extend(rosters.inverse_files()?);
         }
         let edits = ContentEdits::write(files)?;
@@ -671,10 +675,13 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return Ok(());
         };
-        let (edits, names, unread) = copied
-            .copy
-            .notes
-            .use_in_rosters(&copied.copy.module.path, &campaign)?;
+        let (edits, names, unread) =
+            copied
+                .copy
+                .notes
+                .use_in_rosters(&copied.copy.module.path, &campaign, |files| {
+                    self.may_change(files.iter().map(PathBuf::as_path))
+                })?;
         let words = match names.len() {
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
             _ => format!(
@@ -695,11 +702,13 @@ impl Library {
             }
             return Ok(());
         }
+        let files = edits.paths();
         *copied.rosters.borrow_mut() = Some(edits);
         self.wrote(campaign.path);
         let copied = Rc::clone(copied);
         self.did(
             roster_object(id),
+            files,
             words,
             "Undo source change".into(),
             move |library, campaigns| {

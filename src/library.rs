@@ -237,20 +237,21 @@ fn entry_file(note: &Note) -> Option<EntryFile> {
 }
 
 impl Library {
-    /// Keep the result of an act on `object` with its Undo. The Undo waits for an open draft.
+    /// Keep the result of an act on `object` with its Undo. The Undo waits for an open draft and for
+    /// the drafts of `files`: every file that the Undo writes.
     fn did(
         &mut self,
         object: String,
+        files: Vec<PathBuf>,
         words: String,
         label: String,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) {
         self.leave(&object);
-        let file = PathBuf::from(&object);
         self.acts
             .done(object, words, label, move |desk: &mut World| {
                 let (library, campaigns) = desk.library();
-                library.may_undo(Some(file.as_path()))?;
+                library.may_undo(files.iter().map(PathBuf::as_path))?;
                 undo(library, campaigns)
             });
     }
@@ -262,16 +263,20 @@ impl Library {
 
     /// An Undo that changes these files waits for the open draft and for the drafts of the files.
     fn may_undo<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+        match self.may_change(files) {
+            _ if self.disk.is_some() => Err(CHANGED_FILE_FIRST.into()),
+            _ if self.dirty() => Err(UNDO_WAITS.into()),
+            waits => waits,
+        }
+    }
+
+    /// An act that writes these files waits for their drafts.
+    fn may_change<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
         let waiting = files.into_iter().find_map(|path| {
             let file = self.file_id(path)?;
             self.draft_of(&file).map(save_first)
         });
-        match waiting {
-            _ if self.disk.is_some() => Err(CHANGED_FILE_FIRST.into()),
-            _ if self.dirty() => Err(UNDO_WAITS.into()),
-            Some(why) => Err(why),
-            None => Ok(()),
-        }
+        waiting.map_or(Ok(()), Err)
     }
 
     /// Files in `folder` changed: read the notes again, here and on the other pages.
