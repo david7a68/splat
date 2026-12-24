@@ -312,7 +312,11 @@ fn encounter_list() {
     }
     shell.capture("encounter-build__file-menu__1200x800");
     shell.press("escape ctrl-c");
-    assert!(shell.clipboard_text().is_some_and(|link| link.contains("Shrine of Cinders")));
+    assert!(
+        shell
+            .clipboard_text()
+            .is_some_and(|link| link.contains("Shrine of Cinders"))
+    );
     shell.press("f2");
     shell.expect_focus("Encounter name");
     shell.press("escape");
