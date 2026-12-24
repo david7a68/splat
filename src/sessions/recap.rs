@@ -63,13 +63,10 @@ fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let lines: Vec<_> = lines
         .into_iter()
         .filter(|line| {
-            let mut prose = line.trim().trim_start_matches(['-', '*', ' ']).to_owned();
-            while let Some(start) = prose.find("[[") {
-                let Some(end) = prose[start..].find("]]") else {
-                    break;
-                };
-                prose.replace_range(start..start + end + 2, "");
-            }
+            let line = line.trim().trim_start_matches(['-', '*', ' ']);
+            let links = splat::content::uses::link_spans(line, "[[");
+            let links: Vec<_> = links.map(|(at, _)| (at, String::new())).collect();
+            let prose = splat::content::links::with_edits(line, &links);
             !prose.trim().is_empty()
         })
         .collect();

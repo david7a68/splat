@@ -2564,17 +2564,18 @@ to another file from there, write the path from the root of the campaign. The re
 old name and each file or folder that Splat could not read. **Rename and keep alias** also keeps the old name as an
 alias. A refusal shows beside the field and the dialog stays open. Rename and its Undo wait for unsaved words in
 each file that they write, and name that file. The Undo gives a file that holds the words of the rename its exact
-words back, if its links then lead to the note. In each other file it takes back only the links. A file that changed
-and had a link with the new name before the rename keeps its links. Show each file that keeps the new name on the
-note that came back. When a property or a Timeline event uses the name as plain text, name that file and move
-nothing.
+words back, if its links then lead to the note. In each other file it takes back only the links, and in them only
+the words that the rename wrote. A file that changed and had a link with the new name before the rename keeps its
+links. Show each file that keeps the new name on the note that came back. When a property or a Timeline event uses
+the name as plain text, name that file and move nothing.
 
 **Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
 first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last. Each
 link that leads only to this note becomes the words that it shows, in the same place, and a canvas card becomes a
 text card. A link that also means another note stays. Read every file again at each press. When one of these files
-cannot change or has unsaved words, name it, keep the note and write nothing. Then open the next note of the
-list, or the previous one.
+cannot change or has unsaved words, name it, keep the note and write nothing. Do the same when the words in a World
+field or in the place of a Timeline event would name another note. Then open the next note of the list, or the
+previous one.
 
 An Undo of a delete puts back the exact bytes of the note while the path is free and no other note has the ID. A
 file with links that did not change since gets its exact words back. In a note with later words in other paragraphs
