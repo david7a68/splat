@@ -20,7 +20,7 @@ pub(super) struct TimelineLinks {
     events: HashMap<String, Mentioned>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct LinkOffer {
     pub words: String,
     pub label: String,
@@ -270,6 +270,7 @@ impl Sessions {
         };
         let title = timeline::reference_label(&book.events()[at], book.shape().days[at]);
         let linked: Vec<_> = self.mentioning(event).iter().map(|(id, _)| *id).collect();
+        let offered = self.event_link_offer(book, event);
         let mut waits = None;
         let ready = |draft: &mut Draft| match draft.needs_attention() || !draft.file_unchanged() {
             true => Err(ActFault::Changed),
@@ -284,6 +285,12 @@ impl Sessions {
             self.acts.refuse(format!(
                 "No links changed. {file} changed or needs a choice first; resolve it and try again."
             ));
+            return self.acts.owned_by(event_key(event));
+        }
+        // The check above read each note again.
+        if self.event_link_offer(book, event) != offered {
+            self.acts
+                .refuse("No links changed. A note changed on disk. Read the new offer first.");
             return self.acts.owned_by(event_key(event));
         }
         let (mut written, mut failed) = (Vec::<(Uuid, String, NoteUndo)>::new(), None);
