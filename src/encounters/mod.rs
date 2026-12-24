@@ -23,7 +23,7 @@ use splat_campaign::changes::{ANY, Seen};
 use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::{Template, Templates};
+use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_session_records::walks::rows_walked;
@@ -142,6 +142,8 @@ pub struct Encounters {
     /// The read of the plan's fights, or why there is none.
     plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
+    /// The links in the session plans, for a new name.
+    plans: Revised<PlannedIn>,
 
     // Fights.
     run: Option<crate::encounter_run::Run>,
@@ -157,6 +159,8 @@ pub struct Encounters {
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
     note_words: list::NoteWords,
+    /// The name, the creatures and the sessions of each row, by its id.
+    row_words: KeyedNames<String>,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -185,6 +189,13 @@ impl Encounters {
     }
 
     // Reading.
+
+    /// The session plans as last read.
+    pub fn plans_read(&mut self, plans: &Revised<PlannedIn>) {
+        if self.plans.revision() != plans.revision() {
+            self.plans = plans.clone();
+        }
+    }
 
     pub fn busy(&self) -> bool {
         self.reading.busy()
@@ -271,7 +282,8 @@ impl Encounters {
             self.modules = campaigns.modules().to_vec();
         }
         let first = self.snapshot.is_none();
-        let read = self.reading.poll(&active, &self.modules, first, ctx);
+        let since = (!first).then(|| self.note_words.seen());
+        let read = self.reading.poll(&active, &self.modules, since, ctx);
         let holds = |basis: &Basis| basis.holds(&active, &self.modules);
         if !self.reading.busy()
             && read.is_none()
@@ -327,10 +339,7 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
-        match new.note_words.take() {
-            Some(words) => self.note_words = words,
-            None => self.note_words.follow(&new),
-        }
+        self.note_words.follow(new.notes_read.take(), &new);
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();

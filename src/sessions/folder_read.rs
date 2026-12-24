@@ -426,6 +426,11 @@ impl SessionFolder {
         Some(found.happened || self.recorded.contains(&id))
     }
 
+    /// They change when `was_played` can have another answer.
+    pub(super) fn play_facts(&self) -> (u64, usize) {
+        (self.words.revision, self.recorded.len())
+    }
+
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
         self.found(id).map_or(&[], |found| &found.labels)
     }

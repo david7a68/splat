@@ -1206,7 +1206,10 @@ impl Run {
         let mut creatures: Vec<&str> = Vec::new();
         for p in &state.participants {
             let kind = &*p.definition.name;
-            let own = Some(&*p.name).filter(|name| !name.contains(kind));
+            // `Guard 2` is a Guard, and `Rook the Guard` is found by both names.
+            let number = p.name.strip_prefix(kind).map(str::trim_start);
+            let numbered = number.is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
+            let own = (!numbered).then_some(&*p.name);
             for name in [kind].into_iter().chain(own) {
                 if !creatures.contains(&name) {
                     creatures.push(name);
@@ -5844,10 +5847,12 @@ mod tests {
         let saved = serde_json::to_value(&plain).unwrap();
         assert!(saved.get("changes").is_none() && saved.get("added_from").is_none());
         let p = slot(
-            "{name: Rival, max_hp: {add: 10}, armor_class: {set: 18}, initiative_bonus: {add: 3}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 40}, side: rivals, conditions: [Prone], note: Sealed}",
+            "{name: Rook the Guard, max_hp: {add: 10}, armor_class: {set: 18}, initiative_bonus: {add: 3}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 40}, side: rivals, conditions: [Prone], note: Sealed}",
             "{}",
         )
         .unwrap();
+        let three = started().info(PathBuf::new(), None, true).creatures;
+        assert_eq!(three, "Guard", "a number is no name");
         let dir = tempfile::tempdir().unwrap();
         let mut run = Run::new(Uuid::new_v4(), "Arena".into(), vec![p], String::new()).unwrap();
         run.play(Command::Initiative(0, Some(9)));
@@ -5855,7 +5860,12 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         for run in [close_and_reopen(&mut run, campaign), run] {
             let p = run.row(0);
-            assert_eq!((p.name.as_str(), p.side.as_str()), ("Rival", "rivals"));
+            assert_eq!(
+                (p.name.as_str(), p.side.as_str()),
+                ("Rook the Guard", "rivals")
+            );
+            let fought = run.info(PathBuf::new(), None, true).creatures;
+            assert_eq!(fought, "Guard, Rook the Guard", "the search finds both");
             assert_eq!(p.definition.name, "Guard", "the stat block is as it was");
             assert_eq!(p.definition.fields.stat("max_hp"), Some(20));
             assert_eq!(

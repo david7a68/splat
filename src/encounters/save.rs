@@ -5,7 +5,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::encounter_settings::CombatFolder;
 use crate::file_batch::{Change, FileAct};
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::file_link;
+use splat_session_records::encounters::{PlannedIn, file_link};
 
 const SEVERAL: &str = "Choose another name for this file.";
 
@@ -163,13 +163,42 @@ impl Snapshot {
         words: &mut NoteWords,
     ) -> Result<(), String> {
         let row = self.template(saved.entry()?, Some(&saved.source));
-        let notes = self.previews.get(&row.path);
-        let notes = notes.map_or("", |preview| &*preview.notes);
-        words.put(&row.path, row.seen, notes);
+        words.put(&row.path, row.seen, self.notes_at(&row.path));
         self.templates.put(row);
         self.revision = Revised::new(()).revision();
         Ok(())
     }
+}
+
+/// The file for the links that say the old name of an encounter after it got a new one, or why a link
+/// in a plan stays. `None`: each link still leads to it, or none has a sure place to go and no plan
+/// has one. The list, its Undo and the editor all ask here.
+fn old_links(
+    plans: &PlannedIn,
+    campaign: &Campaign,
+    catalogue: &Catalogue,
+    (id, path): (Uuid, &str),
+    old: &str,
+    new: &str,
+) -> Option<Result<String, String>> {
+    let file = path.trim_end_matches(".md");
+    let stem = file.rsplit('/').next().unwrap_or(file);
+    let old = old.trim();
+    if old.is_empty() || links::same_name(old, new.trim()) || links::same_name(old, stem) {
+        return None;
+    }
+    let why = if crate::lookup::another_has_name(catalogue, campaign, id, old) {
+        "More than one note has this name."
+    } else if path.contains(['#', '|', '[', ']']) {
+        "A link cannot lead to a file with # | [ ] in its path."
+    } else {
+        return Some(Ok(file.to_owned()));
+    };
+    plans.says(old).then(|| {
+        Err(format!(
+            "A session plan links “{old}” by its name. {why} Write the path of the file in that link."
+        ))
+    })
 }
 
 impl Encounters {
@@ -192,6 +221,21 @@ impl Encounters {
             self.reading.want();
         }
         Ok((campaign, catalogue))
+    }
+
+    /// What the app does with the links after this new name, or why the name must stay.
+    pub(super) fn links_to_move(
+        &self,
+        campaign: &Campaign,
+        file: (Uuid, &str),
+        old: &str,
+        new: &str,
+    ) -> Result<Option<Ask>, String> {
+        let catalogue = &self.snapshot.as_ref().ok_or(STILL_READING)?.catalogue;
+        match old_links(&self.plans, campaign, catalogue, file, old, new) {
+            Some(Err(why)) => Err(format!("Nothing was renamed. {why}")),
+            links => Ok(links.map(|links| Ask::EncounterRenamed(old.to_owned(), links))),
+        }
     }
 
     /// The campaign again after a write of its files.
@@ -233,7 +277,21 @@ impl Encounters {
         if draft.fault(snapshot).is_some() {
             return Err(None);
         }
+        let was = draft.baseline.is_some().then(|| draft.saved_form());
+        let was = was.map(|form| form.name.clone());
         draft.save(&campaign, snapshot)?;
+        if let Some(was) = was
+            && let Some(links) = old_links(
+                &self.plans,
+                &campaign,
+                &snapshot.catalogue,
+                (draft.id, &draft.path),
+                &was,
+                draft.title(),
+            )
+        {
+            self.asks.push(Ask::EncounterRenamed(was, links));
+        }
         // Save fixed the file print. Move rolls with a group leaving this editor.
         let own = draft.id;
         draft.groups.retain_mut(|group| {

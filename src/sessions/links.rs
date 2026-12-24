@@ -2,7 +2,7 @@
 //! notes name, the names that changed, and the words that a search reads.
 use super::*;
 use crate::lookup::{Written, WrittenIn};
-use crate::sessions::NoteUndo;
+use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::texts::DraftUse;
 use std::cell::RefCell;
@@ -373,6 +373,13 @@ impl Sessions {
                 ));
             }
         }
+        if let Err(why) = self.move_links(old, NewName::Name(new)) {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Each link to `old` in the session notes goes to its new place.
+    pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
         if let Some(draft) = &mut self.draft {
             let rename = |body: &mut String| crate::sessions::rename_links(body, old, new);
             if draft.body.own(|body| body.edit(rename)) {
@@ -391,10 +398,12 @@ impl Sessions {
             .collect();
         if !kept.is_empty() {
             let kept = kept.join(", ");
-            self.acts.refuse(format!(
+            let (NewName::Name(new) | NewName::File(new)) = new;
+            return Err(format!(
                 "{kept} could not be changed, and still links {old}. Change the link to {new}."
             ));
         }
+        Ok(())
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {

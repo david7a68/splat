@@ -2,7 +2,7 @@
 //! a file that changed or cannot be written is kept and named.
 use crate::file_act::{self, WriteUndo};
 use splat::content::{
-    links::{Edit, Inside, LinkText, NOTE_LINK, RelativePath, with_edits},
+    links::{Edit, Inside, LinkText, NOTE_LINK, RelativePath, same_name, with_edits},
     uses::{link_spans, map_link_words},
 };
 use std::{
@@ -374,6 +374,7 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Fo
 #[derive(Default)]
 struct Marks {
     code: Vec<Range<usize>>,
+    tables: Vec<Range<usize>>,
     destinations: BTreeMap<usize, (Range<usize>, bool)>,
     links: Vec<MarkdownLink>,
 }
@@ -422,6 +423,7 @@ impl Marks {
                 // Code in the label of a link is a part of the link.
                 Event::Code(_) if at.start < wiki_end => {}
                 Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
+                Event::Start(Tag::Table(_)) => self.tables.push(at),
                 Event::Html(_) | Event::InlineHtml(_) => {
                     if let Some(open) = words[at.clone()].find("<!--") {
                         let start = at.start + open + 4;
@@ -630,6 +632,33 @@ pub fn rename_links_with(
     let skip = Marks::of(words).without_links();
     let new = |name: &str, _: Option<&str>, _: &Range<usize>| Some((new_name(name)?, None));
     let edits = link_edits(words, &skip, false, &|_| false, new);
+    (with_edits(words, &edits), edits.len())
+}
+
+/// The words with each `[[link]]` to `old` at the file `target`. A link with no label keeps the
+/// words that the DM reads.
+pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
+    let to_old = |name: &str| same_name(name, old).then(|| target.to_owned());
+    let marks = Marks::of(words);
+    let mut edits = link_edits(
+        words,
+        &marks.without_links(),
+        Shows::Same,
+        &|_| false,
+        to_old,
+    );
+    for (at, new) in &mut edits {
+        // The heading, and the label of a link that has one.
+        let rest = words[at.end..].split("]]").next().unwrap_or_default();
+        if !rest.contains('|') {
+            // A bar alone ends the cell of a table.
+            let in_table = marks.tables.iter().any(|table| table.contains(&at.start));
+            let bar = if in_table { "\\|" } else { "|" };
+            let end = at.end + rest.len();
+            *new = format!("{new}{}{bar}{}", rest.trim_end(), &words[at.start..end]);
+            at.end = end;
+        }
+    }
     (with_edits(words, &edits), edits.len())
 }
 

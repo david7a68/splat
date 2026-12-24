@@ -888,6 +888,23 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).active(self.count)
     }
 
+    /// The press of a row that shows its details beside the list: one click chooses the row, and a
+    /// double click acts as Enter.
+    pub fn choose(
+        &self,
+        view: &mut V,
+        row: usize,
+        press: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) {
+        if press.click_count() == 2 {
+            return self.act(view, row, window, cx);
+        }
+        self.set_active(view, row);
+        (self.owner)(view).focus(window, cx);
+    }
+
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         let focus = (self.owner)(view).focus_handle(cx);
         window.focus(&focus, cx);

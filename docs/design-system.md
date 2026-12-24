@@ -470,7 +470,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().only_words(bool).selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. It ignores repeats of a held Enter. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. It ignores repeats of a held Enter. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -939,6 +939,8 @@ shows them. A page keeps no second active row or scroll for such a list.
   Use `RowCommand::copy` for a ready link and `OpenFile::commands` to put **Edit in Obsidian** and **Show file**
   together for a local note. A session with conflicting copies has no single file to open.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
+- `Keys::choose` is the press of a row that shows its details beside the list. One click chooses the row and a
+  double click acts as Enter.
   Use `indexed` when the list has no commands. One target decides which rows have the button and which
   object receives the command.
 - `Row::bind(&keys, at, view)` gives a custom row the list's focus and one action for click and Enter.
@@ -2693,9 +2695,24 @@ but no saved fight, and says how many groups stayed with the original. Delete is
 needs the encounter: `Its saved fights keep it. Delete them first.` The Undo of both checks the disk first and
 refuses when the file changed, when a saved fight uses the copy, or when the ID or the path is in use again.
 
+After a delete the next row of the same group is the choice, else the one before it, else another row of the same
+section. A section with no rows left has no choice, so the key never goes on to a fight in progress. Undo chooses
+the row that came back. Delete on a fight in progress asks first.
+
+`Rename…` (F2) asks for the name in a dialog. The file keeps its path. A link in a session note that says the old
+name gets the path, and keeps the words that the DM reads. When more than one note has the old name and a plan
+links it, the rename waits and says why. A plain note and an alias count too. Undo and Redo follow the same rule. A
+new name in the editor does the same, but the save goes on.
+`Plan in Session 8` puts a link at the end of the plan of the session in play, or of one of the two next sessions.
+Two sessions with one number also show their files. The
+encounters of the nearest one stand first under `This session` or `Next session`, then `Other encounters` by the
+day of the last change of the file. A search has no such headings.
+
 **The details.** An encounter or a group shows its actions, its roster by side with CR, HP and AC, its text and
-its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. Reserve the
-edit button’s place beside Resume even when the note is gone. When two saves share a fight ID, each
+its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. A row of a
+paused fight and a row of a ready encounter have the same three places: Resume or Start, Edit, then the menu.
+Each is a quiet icon, and the framed Resume is in the pane. A place stays empty when its act is not there.
+When two saves share a fight ID, each
 row says `Two files have this fight` and names its file relative to the campaign folder. For more copies,
 say `Several files have this fight`. A creature opens in Lookup. A group names each
 member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
@@ -3150,7 +3167,8 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
 The first roll of an action with a recharge or with uses per day spends one (`Run::use_of`). One Undo step
-has the use and the concentration that the roll starts. The attack and the save of one spell spend one use.
+has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
+so do those of a spell that its caster still holds.
 The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end

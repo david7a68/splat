@@ -2,13 +2,16 @@
 //! with a mark, and starts at its place on the road.
 use super::{
     Plan, Sessions,
-    plan::{Files, Reveal, Rows, Targets, Words},
+    plan::{AddFile, Files, Reveal, Rows, Targets, Words, plan_link_to},
+    play::Stage,
 };
 use crate::{
+    design::memo::{Memo, Revised, Revision},
     saved_runs::SavedRuns,
     sessions::{ActFault, NotShown, insert_in_plan, inserted_in, plan_section, said_of_plan},
     timeline::{self, Book, checks},
 };
+use splat_session_records::encounters::NextSession;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -29,6 +32,26 @@ pub struct RoadFight {
 /// The object of the result, for `Acts`.
 pub fn road_key(journey: &str) -> String {
     format!("road:{journey}")
+}
+
+/// The next sessions, worked out again only when one of these facts is new.
+#[derive(Default)]
+pub(super) struct Near {
+    facts: Revised<NearFacts>,
+    kept: Memo<(Revision, Revision, Revision), Arc<[NextSession]>>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct NearFacts {
+    playing: Option<Uuid>,
+    ended: usize,
+    read: (u64, usize),
+    today: String,
+}
+
+/// The object of the result of an encounter that the list put in a plan.
+fn planned_key(encounter: Uuid) -> String {
+    format!("planned:{encounter}")
 }
 
 fn read(body: &str, session: Uuid, events: &[timeline::Event], files: Files<'_>) -> Rows {
@@ -64,6 +87,84 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
 }
 
 impl Sessions {
+    /// The session in play and the two nearest that are to come. Two notes with one number also
+    /// show their files.
+    pub fn next_sessions(&mut self, book: &Book) -> Arc<[NextSession]> {
+        self.near.facts.set(NearFacts {
+            playing: self.place().map(|place| place.session),
+            ended: self.ended.len(),
+            read: self.folder_read.play_facts(),
+            today: crate::hermetic::today(),
+        });
+        let facts = self.near.facts.revision();
+        let key = (self.notes.revision(), book.shape_revision(), facts);
+        if let Some(near) = self.near.kept.get(key) {
+            return Arc::clone(near);
+        }
+        self.note_places();
+        let near = self.read_next(book);
+        Arc::clone(self.near.kept.get_or(key, || near))
+    }
+
+    fn read_next(&self, book: &Book) -> Arc<[NextSession]> {
+        let playing = self.near.facts.playing;
+        let playing = playing.and_then(|id| self.notes.iter().find(|note| note.id == id));
+        // The notes stand newest first.
+        let planned = self.notes.iter().rev();
+        let planned = planned.filter(|note| self.stage(note.id, book) == Some(Stage::Planned));
+        let near = playing.into_iter().chain(planned.take(2));
+        let root = self.campaign.as_ref().map(|campaign| &*campaign.path);
+        near.map(|note| {
+            let same = self
+                .notes
+                .iter()
+                .filter(|other| other.number == note.number);
+            let file = root.filter(|_| same.count() > 1);
+            let file = file.map(|root| crate::world::indexed_path(root, &note.path));
+            let file = file.map(|file| format!(" · {file}"));
+            NextSession {
+                id: note.id,
+                words: format!("Session {}{}", note.number, file.unwrap_or_default()),
+                playing: playing.is_some_and(|own| own.id == note.id),
+            }
+        })
+        .collect()
+    }
+
+    /// A line for an encounter at the end of the plan of `session`, from the list of encounters.
+    pub fn plan_encounter(
+        &mut self,
+        session: Uuid,
+        file: &AddFile,
+        name: &str,
+        plan: &Plan<'_>,
+    ) -> Result<(), String> {
+        let line = format!("- {}", plan_link_to(&plan.targets, false, file)?);
+        let to = self.label_of(session).unwrap_or_default();
+        let written = self.write_note(session, |body| {
+            let mut words = body.to_owned();
+            insert_in_plan(&mut words, &line)?;
+            Ok(words)
+        });
+        let mut undo =
+            written.map_err(|fault| format!("“{name}” is not in the plan. {}", fault.words()))?;
+        let key = planned_key(file.id);
+        self.acts.swap(
+            key.clone(),
+            format!("Added “{name}” to the plan of {to}."),
+            format!("Undo add {name} to the plan"),
+            move |sessions| sessions.swap_note(&mut undo),
+        );
+        self.acts.owned_by(session);
+        self.planned_encounter = Some(key);
+        Ok(())
+    }
+
+    /// The result of the last encounter that the list put in a plan.
+    pub fn planned_act(&self) -> Option<&splat_design::design::acts::Act<Self>> {
+        self.acts.of(self.planned_encounter.as_ref()?)
+    }
+
     pub fn travel(&mut self) -> &mut Travel {
         &mut self.travel
     }

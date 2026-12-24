@@ -508,7 +508,8 @@ impl Splat {
         use crate::encounters::Reveal;
         self.encounter_section = match self.encounters.reveal {
             Some(Reveal::Note(_, section) | Reveal::Run(_, section)) => section,
-            None => return,
+            // The list finds the tab of the row.
+            Some(Reveal::Row(_)) | None => return,
         };
         self.encounter_search_origin = None;
     }
