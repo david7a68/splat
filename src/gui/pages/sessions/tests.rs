@@ -497,18 +497,24 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         &format!("Fog at dawn.\n\n{empty}"),
         "both parts, with the new heading",
     );
+    // The steps come back with the note, and go again with Redo.
+    let add = "Add 1 event and 1 new note";
+    for step in ["Resume play", add, "Write what happened"] {
+        shell.expect_unclipped(step);
+    }
     more(&mut shell, "Wind at noon.");
     shell.press("ctrl-shift-z");
+    shell.expect_no_target(add, "it is in the note again");
     assert!(note_words(&mut shell).starts_with("Wind at noon.\n\nFog at dawn.\n"));
     assert_eq!(section(&mut shell, "What happened"), fight);
     assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
-    shell.click_through(&["Recent actions", "Undo add 1 event and 1 new note"]);
+    shell.click("Undo add 1 event and 1 new note");
     let words = format!("Wind at noon.\n\nFog at dawn.\n\n{empty}");
     shell.expect_note(&words, "the same act again");
 
     // Play goes on, with the new notes of its first part. A link by any words is in the note.
     let rain = "Rain.\n\n".repeat(40);
-    shell.click_through(&["Recent actions", "Resume play"]);
+    shell.click("Resume play");
     let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
     shell.reload_index(Some(hobb));
     let fight = shell.read_app(|app| {

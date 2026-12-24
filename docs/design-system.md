@@ -3702,8 +3702,8 @@ the next steps, and none of them runs by itself:
   is a newer one.
 
 Every session shows that result until the DM took its steps, closes it or plays again. The result of
-**Add 2 events and 1 new note** takes its place, with the steps that are left. When the open note waits for a
-choice, that note stays.
+**Add 2 events and 1 new note** takes its place, with the steps that are left. Its Undo gives the first result its
+steps back, and Redo takes them again. When the open note waits for a choice, that note stays.
 
 **Play session** asks first in two cases: the session was **Played** and its date is past (**New session** or
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
@@ -4418,6 +4418,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   private reminders and their actions below a rule. Its title, or its tab, is the name of the section. At the title
   of the note it is `Whole note`, because the bar has the name of the session. The tile starts at the top when the
   section changes.
+- No words stand twice on a grid. When a tile in front has **What happened**, a section that contains the log says
+  `The What happened tile has these words.` in its place. An empty log, or a tile behind a tab, changes nothing.
 - It is the one place on the screen that changes the section. **Previous section**, **Next section**, the list of
   the sections and **Open note** stand in the title line. A tile with no room for them beside a name of 160 px has
   the list alone, with the other acts first in it. Ctrl+Shift+PageUp and Ctrl+Shift+PageDown step from each tile,
@@ -4594,8 +4596,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Encounter tile
 
-- **Fights and groups** lists the open fight with its round and the way back to it, the paused fights of the
-  session in play, then the last fight that ended, then what is still to come of the plan in its order, then the other fights that ended, muted and without a button. A row
+- **Fights and groups** lists the open fight with its round and the way back to it, also when a newer one is
+  paused. Then come the paused fights of the session in play, the last fight that ended, what is still to come of
+  the plan in its order, and the other fights that ended, muted and without a button. A row
   has the name, then the second line of its **Events** row, with the difficulty before the creatures. A plan line
   whose fight is paused in this session can start one more. A long second line
   takes two lines while every row has the room. The row changes no selection on the Session page.

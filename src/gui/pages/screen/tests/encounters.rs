@@ -218,6 +218,33 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert_eq!(rows(&mut shell), fights, "the open one first");
 }
 
+/// The DM goes back to an older fight while a newer one waits.
+#[test]
+fn the_open_fight_stands_over_a_newer_paused_one() {
+    let mut shell = Shell::sized("screen-open-first", Seed::Groups, 1200., 800.);
+    shell.click("Session");
+    crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
+    let fight = |shell: &mut Shell| {
+        crate::gui::pages::run::tests_open::start(shell, "Encounters/Shrine of Cinders.md");
+        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
+        let path = shell.read_run(|run| run.path().unwrap().to_owned());
+        pause(shell);
+        path
+    };
+    let older = fight(&mut shell);
+    fight(&mut shell);
+    shell.update_and_notify(|root| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.encounters.open_saved_run(&older, &campaign);
+    });
+    shell.click("DM screen");
+    let [open, paused] = ["Back to fight", "Resume fight"].map(|act| {
+        let act = shell.expect_unclipped(&format!("{act} for {SHRINE}"));
+        act.top()
+    });
+    assert!(open < paused, "{open:?} {paused:?}");
+}
+
 /// From where the DM can start a fight on the DM screen: three acts of the tile, the bar, its menu
 /// and a reader in Lookup.
 const WAYS: [&str; 6] = ["Continue", "Start", "Resume", "bar", "menu", "Lookup"];

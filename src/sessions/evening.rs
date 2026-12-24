@@ -220,16 +220,14 @@ impl Sessions {
         }
     }
 
-    /// The DM pressed the offer. It goes when the note has it all, and the new result has the steps
-    /// that come after it.
+    /// The DM pressed the offer. The new result has the steps that come after it, and its Undo gives
+    /// the offer back.
     pub fn take_evening(&mut self, evening: &Evening, book: &Book, index: Option<&ContentIndex>) {
         match self.add_evening(evening, book, index) {
             Ok(()) => {
-                let label = button(evening).unwrap_or_default();
-                self.acts.withdraw(play::PLAY, &label);
                 let ended = self.acts.of(play::PLAY);
                 let write = ended.is_some_and(|act| act.offers.iter().any(|(to, _)| to == WRITE));
-                self.acts.settle(play::PLAY);
+                self.acts.hand_on(play::PLAY);
                 self.offer_next(evening.session, write);
             }
             Err(why) => self.acts.refuse(why),

@@ -10,6 +10,7 @@ use crate::gui::pages::sessions::{
 use crate::gui::theme::{self, Density, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, ShownGrid, TabKey};
+use crate::sessions::WHAT_HAPPENED;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled as _, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
@@ -30,6 +31,8 @@ const STEPS: [(Step, &str, &str, &str); 2] = [
     ),
 ];
 const OPEN: &str = "Open note";
+/// In the whole note, in place of the words of the log.
+const IN_ITS_TILE: &str = "The What happened tile has these words.";
 const NO_TILE: &str = "This grid has no Current section tile. Choose Arrange to add one.";
 
 /// The rows of the list. An open list keeps them, so a change of the note moves no row under the
@@ -70,6 +73,9 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let actions = actions(room, &section);
     let label = section.outline.label(section.at);
+    let log = section.outline.inside(section.at, WHAT_HAPPENED);
+    let log = log.filter(|log| !section.words[log.clone()].trim().is_empty());
+    let log = log.filter(|_| section::log_in_sight(room.root));
     let LiveSection {
         revision,
         scene,
@@ -92,6 +98,9 @@ pub(super) fn view(room: &mut Room) -> View {
             && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
         {
             prose = prose.note(note.label(), file);
+        }
+        if let Some(log) = log {
+            prose = prose.leave_out(log, IN_ITS_TILE);
         }
         let prose = section::on_task(room, prose, move |root, act, cx| {
             section::tick_scene(root, session, revision, act, cx)

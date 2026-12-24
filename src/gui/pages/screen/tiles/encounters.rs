@@ -144,9 +144,9 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             [saved] => {
                 let goes_on = rows.continues == Some(at);
                 let (rank, act) = match saved.standing {
-                    Standing::Unfinished => (0, Some(Act::Resume(saved.target()))),
-                    Standing::Ended if goes_on => (1, Some(Act::Continue(saved.target()))),
-                    Standing::Ended => (3, None),
+                    Standing::Unfinished => (1, Some(Act::Resume(saved.target()))),
+                    Standing::Ended if goes_on => (2, Some(Act::Continue(saved.target()))),
+                    Standing::Ended => (4, None),
                 };
                 let state = FightStatus::Saved(saved).summary(goes_on);
                 let encounter = Some(saved.source).filter(is_encounter);
@@ -156,12 +156,12 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                 let paths = saved
                     .iter()
                     .map(|saved| plan.saved_runs.display_path(&saved.path));
-                (1, ComingWhat::Many(paths.collect()))
+                (2, ComingWhat::Many(paths.collect()))
             }
             _ => return None,
         };
         let row = Coming {
-            key: format!("{}-{run}", if rank == 3 { "ended" } else { "continue" }),
+            key: format!("{}-{run}", if rank == 4 { "ended" } else { "continue" }),
             name: book.events()[at].title.clone(),
             what,
         };
@@ -197,9 +197,9 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             name,
             what,
         };
-        (2, row)
+        (3, row)
     });
-    // An open or a paused fight, the last fight, what is still to come, then the other fights that ended.
+    // The open fight, the paused ones, the last one, what is still to come, then the others that ended.
     let mut all: Vec<_> = started.chain(planned).collect();
     all.sort_by_key(|(rank, _)| *rank);
     all.into_iter().map(|(_, row)| row).collect()

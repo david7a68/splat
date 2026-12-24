@@ -209,6 +209,15 @@ impl Outline {
         }
     }
 
+    /// The words under the one heading `name` that stands in the section `at`.
+    pub(crate) fn inside(&self, at: usize, name: &str) -> Option<Range<usize>> {
+        let [one] = self.order.places.get(&HeadingKey::of(name))?[..] else {
+            return None;
+        };
+        let (section, part) = (self.body(at), self.body(one));
+        (one != at && section.start <= part.start && part.end <= section.end).then_some(part)
+    }
+
     pub(crate) fn label(&self, at: usize) -> String {
         self.order.label(at, &self.headings.as_slice()[at])
     }

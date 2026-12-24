@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 type UndoFn<W> = Box<dyn FnMut(&mut W) -> Result<(), String>>;
 type OfferFn<W> = Rc<dyn Fn(&mut W)>;
+type Offers<W> = Vec<(String, OfferFn<W>)>;
 /// The one line for an act that did nothing.
 const REFUSED: &str = "\0refused";
 /// The tone of a finished act that offers the next steps. A warning and a question have others.
@@ -160,9 +161,11 @@ pub struct ResultLine<W: ?Sized> {
     /// A warning or a question stays at its object while it needs the DM's attention.
     pub attention: Option<super::Tone>,
     replaced: bool,
-    pub offers: Vec<(String, OfferFn<W>)>,
+    pub offers: Offers<W>,
     /// The one button that takes something away.
     pub removal: Option<(String, OfferFn<W>)>,
+    /// The result that has the next steps now, and the steps that come back with its Undo.
+    handed: Option<(ResultOrder, Offers<W>)>,
     kind: Kind,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
@@ -182,7 +185,10 @@ impl<W: ?Sized> ResultLine<W> {
     }
 
     fn withdraw(&mut self, label: &str) {
-        self.offers.retain(|(other, _)| other != label);
+        let handed = self.handed.iter_mut().map(|(_, offers)| offers);
+        for offers in handed.chain([&mut self.offers]) {
+            offers.retain(|(other, _)| other != label);
+        }
         if self.offers.is_empty() {
             self.settle();
         }
@@ -265,11 +271,33 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
-    /// The result of `object` waits for no step any more. Its Undo stands with the older results.
-    pub fn settle(&mut self, object: &str) {
-        let acts = self.here.iter_mut();
-        acts.filter(|act| act.object == object)
-            .for_each(|act| act.settle());
+    /// The newest result has the next steps of `object` now. Its Undo gives them back.
+    pub fn hand_on(&mut self, object: &str) {
+        let Some(newest) = self.here.last().map(|act| act.id) else {
+            return;
+        };
+        let asks = |act: &&mut Act<W>| act.object == object && act.attention == Some(NEXT_STEPS);
+        for act in self.here.iter_mut().filter(asks) {
+            act.handed = Some((newest, std::mem::take(&mut act.offers)));
+            act.settle();
+        }
+    }
+
+    /// `id` was undone or done again, and the next steps go with it.
+    fn steps_follow(&mut self, id: ResultOrder) {
+        let applied = self.applied(id) == Some(true);
+        for act in &mut self.here {
+            let line = &mut act.change;
+            let Some((_, offers)) = line.handed.as_mut().filter(|(to, _)| *to == id) else {
+                continue;
+            };
+            std::mem::swap(offers, &mut line.offers);
+            if applied {
+                act.settle();
+            } else if !act.offers.is_empty() {
+                (act.attention, act.dismissed) = (Some(NEXT_STEPS), false);
+            }
+        }
     }
 
     /// A one-way Undo that expires when the owner reports a change.
@@ -364,6 +392,7 @@ impl<W: ?Sized> Acts<W> {
             replaced: false,
             offers: Vec::new(),
             removal: None,
+            handed: None,
             kind,
             waiting: None,
             run,
@@ -625,6 +654,7 @@ impl<W: ?Sized> Acts<W> {
         tried(id, !act.applied(), false);
         if act.kind == Kind::Swap {
             act.move_at(when);
+            self.steps_follow(id);
         } else {
             self.here.retain(|a| a.id != id);
         }
@@ -675,6 +705,7 @@ pub fn undo<W: ?Sized>(
         tried(id, redo, false);
         if act.kind == Kind::Swap {
             act.moved();
+            acts.steps_follow(id);
         } else {
             acts.here.remove(at);
         }
