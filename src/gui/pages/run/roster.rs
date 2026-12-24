@@ -745,6 +745,7 @@ impl States {
                 free -= need;
             } else {
                 note.shorten();
+                note.gives = false;
                 whole = false;
             }
             parts.push(note);
