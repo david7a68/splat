@@ -40,21 +40,23 @@ fn pending(query: &Query, index: Option<&ContentIndex>) -> Option<usize> {
     let at = query.suggesting()?;
     let filter = &query.filters[at];
     let resolved = filter.complete()
-        && index.is_some_and(|index| index.filter_target(filter.op, &filter.value).is_some());
+        && index.is_some_and(|index| index.takes_filter(filter.op, &filter.value));
     (!resolved).then_some(at)
 }
 
-pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> String {
+/// What the DM does next in a search that shows nothing because its filter has no value yet.
+pub(super) fn next_step(words: &str, index: Option<&ContentIndex>) -> Option<&'static str> {
     let query = Query::parse(words);
-    if let Some(at) = pending(&query, index) {
-        return match query.filters[at].op {
-            Op::In => "Choose a place.",
-            Op::Type => "Choose a note type.",
-            Op::Mentions => "Choose a note.",
-        }
-        .to_owned();
-    }
-    crate::design::no_matches(things)
+    Some(match query.filters[pending(&query, index)?].op {
+        Op::In => "Choose a place.",
+        Op::Type => "Choose a type.",
+        Op::Mentions => "Choose a note.",
+    })
+}
+
+/// Only a World note has a place or a mention. A type can be of any entry.
+fn of_world(query: &Query) -> bool {
+    query.filters.iter().any(|filter| filter.op != Op::Type)
 }
 
 /// A chip for each filter: a press takes the filter out of the words.
@@ -95,13 +97,15 @@ pub(super) fn world(
         );
     }
     (
-        controls(Host::World, field, edit, Some(keys), width, cx),
+        controls(Host::World, &[], field, edit, Some(keys), width, cx),
         bar.search_actions(menu, query.filters.len()),
     )
 }
 
+/// `ops` are the filters that the menu offers.
 pub(super) fn search(
     host: Host,
+    ops: &'static [Op],
     mut field: kit::TextField,
     keys: Option<&kit::Keys<SplatRoot>>,
     width: Pixels,
@@ -109,11 +113,12 @@ pub(super) fn search(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let edit = field.search_edit(window, cx);
-    controls(host, field, edit, keys, width, cx)
+    controls(host, ops, field, edit, keys, width, cx)
 }
 
 fn controls(
     host: Host,
+    ops: &'static [Op],
     mut field: kit::TextField,
     edit: SearchEdit,
     keys: Option<&kit::Keys<SplatRoot>>,
@@ -127,14 +132,14 @@ fn controls(
         let name = if host == Host::Canvas {
             "Filter notes on canvas"
         } else {
-            "Filter World notes"
+            "Filter the results"
         };
         let trigger = host.id("filter");
         let menu = host.id("menu");
         let count = query.filters.len();
         let button = if in_menu {
             let words = match host {
-                Host::Tile => format!("World · {count}"),
+                Host::Tile if of_world(&query) => format!("World · {count}"),
                 _ => count.to_string(),
             };
             let button = kit::Button::quiet(trigger, words).icon(icons::FILTER);
@@ -148,14 +153,16 @@ fn controls(
                 let input = input.clone();
                 item.on_click(move |_, window, cx| input.replace(words.clone(), window, cx))
             };
-            let adding = Op::ALL.map(|op| item(kit::MenuItem::new(op.label()), parsed.adding(op)));
+            let adding = ops
+                .iter()
+                .map(|&op| item(kit::MenuItem::new(op.label()), parsed.adding(op)));
             let filters = parsed.filters.iter().enumerate().filter(|_| in_menu);
             let removing = filters.map(|(at, filter)| {
                 let label = creature_filter::remove_label(&filter.label());
                 let label = kit::MenuItem::keyed(format!("remove-{at}"), label);
                 item(label.icon(icons::CLOSE), parsed.without(at))
             });
-            adding.into_iter().chain(removing).collect()
+            adding.chain(removing).collect()
         });
         field = field.trailing(button);
     }
@@ -172,7 +179,8 @@ fn controls(
         width,
     });
     if host != Host::World && !in_menu && query.filtered() {
-        let title = (host == Host::Lookup).then(|| kit::secondary_text("World notes"));
+        let world = host == Host::Lookup && of_world(&query);
+        let title = world.then(|| kit::secondary_text("World notes"));
         let row = kit::wrapping_row().gap(XS).min_w_0().children(title);
         column = column.child(row.children(chips(host, &edit, &query)));
     }

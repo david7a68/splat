@@ -113,27 +113,6 @@ pub struct Line {
 }
 
 impl Line {
-    /// Whether the line only gives the place or the group that it links to: `Part of [[Emberfall]].`
-    pub(super) fn only_places(&self) -> bool {
-        let lower = self.lower.trim_end_matches('.');
-        let [link] = &*self.links else {
-            return false;
-        };
-        let to = link.rsplit('/').next().unwrap_or(link);
-        let starts = [
-            "part of ",
-            "in ",
-            "located in ",
-            "lives in ",
-            "member of ",
-            "a member of ",
-        ];
-        starts.iter().any(|start| {
-            let rest = lower.strip_prefix(start);
-            rest.is_some_and(|name| to == name.strip_prefix("the ").unwrap_or(name))
-        })
-    }
-
     pub fn links_to(&self, keys: &[String]) -> bool {
         self.links.iter().any(|link| keys.contains(link))
     }

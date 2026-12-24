@@ -1,6 +1,8 @@
 //! The party at a glance, below the Session page while a session is played.
 use crate::gui::kit::{self, IconButton, Link, WithTooltip as _};
-use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{
+    Density, L, M, PARTY_SMALL, RunScale, S, Type, TypeExt, TypeFace as _, XS, colors,
+};
 use crate::gui::{SplatRoot, icons, theme};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
@@ -10,56 +12,66 @@ use splat_party::combat_sync::fraction;
 use splat_party::party_bar::{self, Glance, Measured, Names, Step, known};
 use std::sync::Arc;
 
-const PORTRAIT: Pixels = px(24.0);
-
 fn small(window: &Window, words: &str) -> Pixels {
     kit::measure::width(window, Type::Small, words)
 }
 
-fn max_slot(window: &Window, glance: &Glance) -> Pixels {
-    let max = known(glance.max_hp);
-    let digits = "0".repeat(3.max(max.len()));
-    small(window, &digits).max(small(window, &fraction("", &max)))
+pub(crate) fn width_at(window: &Window, ty: Type, size: f32, words: &str) -> Pixels {
+    kit::measure::shaped(window, ty.font(), px(size), words).ceil()
 }
 
-fn hp_width(window: &Window, glance: &Glance) -> Pixels {
-    let current = kit::hp::current_type(glance.hp, glance.max_hp);
-    kit::measure::width(window, current, &known(glance.hp)) + max_slot(window, glance)
+pub(crate) fn icon_width_at(window: &Window, size: f32, glyph: &str) -> Pixels {
+    kit::measure::shaped(window, Type::icons(), px(size), glyph).ceil()
+}
+
+fn max_slot(window: &Window, glance: &Glance, scale: &RunScale) -> Pixels {
+    let max = known(glance.max_hp);
+    let digits = "0".repeat(3.max(max.len()));
+    let width = |words: &str| width_at(window, Type::Small, scale.hp_max, words);
+    width(&digits).max(width(&fraction("", &max)))
+}
+
+/// The room of the present HP has the digits of the maximum, so a hit moves nothing beside it.
+fn hp_width(window: &Window, glance: &Glance, scale: &RunScale) -> Pixels {
+    let digits = known(glance.hp).len().max(known(glance.max_hp).len());
+    let current = width_at(window, Type::Strong, scale.hp, &"0".repeat(digits));
+    current + max_slot(window, glance, scale)
 }
 
 fn stat_words(label: &str, value: Option<i64>) -> String {
     format!("{label} {}", known(value))
 }
 
-pub(crate) fn count_words(count: usize) -> String {
-    format!("{count} cond.")
-}
-
-pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
+pub(crate) fn measure(window: &Window, glance: &Glance, scale: &RunScale) -> Measured {
     kit::key_list::visit(1);
-    let small = |words: &str| f32::from(small(window, words));
-    let icon = |glyph: &str| f32::from(kit::measure::icon_width(window, Type::Small, glyph));
+    let at = |size, words: &str| f32::from(width_at(window, Type::Small, size, words));
+    let (name, small) = (
+        |words: &str| at(scale.name, words),
+        |words: &str| at(scale.condition, words),
+    );
+    let icon = |glyph: &str| f32::from(icon_width_at(window, scale.condition, glyph));
     let beside = f32::from(XS);
     let named = !glance.first_name.is_empty();
     let state = kit::hp::word(glance.hp, glance.max_hp);
     let temp = |word| (glance.temp > 0).then(|| small(&kit::hp::temp_words(glance.temp, word)));
     let stats = glance.stats().into_iter();
+    let conditions = glance.condition_forms().into_iter();
+    let conditions = conditions.map(|form| {
+        let width = small(&form);
+        (form, width)
+    });
     Measured {
-        first: named.then(|| small(&glance.first_name)),
-        initial: named.then(|| small(&glance.short_name)),
-        hp: f32::from(hp_width(window, glance)),
+        conditions: conditions.collect(),
+        first: named.then(|| name(&glance.first_name)),
+        initial: named.then(|| name(&glance.short_name)),
+        hp: f32::from(hp_width(window, glance, scale)),
         temp: temp(true),
         short_temp: temp(false),
         full_word: state.map(|(glyph, word, _)| icon(glyph) + beside + small(word)),
         icon_word: state.map(|(glyph, _, _)| icon(glyph)),
         stats: stats
-            .map(|(label, value)| small(&stat_words(label, value)))
+            .map(|(label, value)| at(scale.stat, &stat_words(label, value)))
             .collect(),
-        conditions: small(&glance.condition_words()),
-        count: match glance.conditions.len() {
-            0 => 0.0,
-            count => small(&count_words(count)),
-        },
         words: format!("{} · {}", glance.name, glance.facts().swap_remove(0)),
     }
 }
@@ -70,13 +82,14 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let (glances, measured) = super::measured(root, window);
+    let (glances, widths) = super::measured(root, window);
+    let measured = widths.last().expect("the small size");
     let source = root.app.party.glance_source(&glances);
     let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
     let room = bar_width - Density::Read.control() - S;
     let more_width = |hidden: usize| small(window, &format!("{hidden} more"));
     let more = |hidden| f32::from(more_width(hidden));
-    let (step, kept) = party_bar::fit(&measured, f32::from(room), f32::from(M), more);
+    let (step, kept) = party_bar::fit(measured, f32::from(room), f32::from(M), more);
     let widths: Vec<_> = measured[..kept]
         .iter()
         .map(|item| px(item.width(step)))
@@ -177,7 +190,7 @@ fn item(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut parts = parts(glance, step, &root.app.party, window);
+    let mut parts = parts(glance, step, &PARTY_SMALL, &root.app.party, window);
     let label = std::mem::take(&mut parts.label);
     let hover = SharedString::from(std::mem::take(&mut parts.hover));
     let id = SharedString::from(format!("party-bar-{}", glance.id));
@@ -199,6 +212,10 @@ fn item(
             cx.listener(move |root, _, _, cx| _ = super::open_member(root, member.clone(), cx)),
         );
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
+}
+
+pub(crate) fn portrait_size(scale: &RunScale) -> Pixels {
+    px(scale.name * 2.0)
 }
 
 pub(crate) struct Parts {
@@ -228,6 +245,7 @@ pub(super) fn sheet_source(party: &splat_party::party::Party, glance: &Glance) -
 pub(crate) fn parts(
     glance: &Glance,
     step: Step,
+    scale: &RunScale,
     party: &splat_party::party::Party,
     window: &Window,
 ) -> Parts {
@@ -239,12 +257,13 @@ pub(crate) fn parts(
         Names::First => &glance.first_name,
     };
     let name = (!name.is_empty()).then(|| {
-        let name = kit::text(Type::Small, c.text, name.clone());
-        div().flex_none().child(name).into_any_element()
+        let name = kit::text::one_line(Type::Small, c.text, name.clone());
+        let name = name.ty_at(Type::Small, scale.name);
+        div().min_w_0().child(name).into_any_element()
     });
     let (now, max) = (glance.hp, glance.max_hp);
-    let width = hp_width(window, glance);
-    let readout = kit::hp::readout_in_slot(now, max, max_slot(window, glance));
+    let width = hp_width(window, glance, scale);
+    let readout = kit::hp::readout_in_slot(now, max, max_slot(window, glance, scale), scale);
     let hp = kit::v_flex()
         .flex_none()
         .w(width)
@@ -253,12 +272,19 @@ pub(crate) fn parts(
         .child(kit::hp::bar(now, max, glance.temp, width));
     let state = kit::hp::word(now, max).map(|(icon, word, color)| {
         let word = step.state_word.then(|| kit::text(Type::Small, color, word));
+        let word = word.map(|word| word.ty_at(Type::Small, scale.condition));
         let icon = SharedString::new_static(icon);
         let state = kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)
-            .child(div().icon_font(Type::Small).text_color(color).child(icon))
+            .child(
+                div()
+                    .icon_font(Type::Small)
+                    .text_size(px(scale.condition))
+                    .text_color(color)
+                    .child(icon),
+            )
             .children(word);
         kit::target(state, format!("{} state", glance.name)).into_any_element()
     });
@@ -274,12 +300,20 @@ pub(crate) fn parts(
             let words = gpui::StyledText::new(stat_words(label, value))
                 .with_highlights([(0..label.len(), muted)]);
             let stat = div().flex_none().whitespace_nowrap();
-            let stat = stat.ty(Type::Small).text_color(c.text).child(words);
+            let stat = stat.ty_at(Type::Small, scale.stat).text_color(c.text);
+            let stat = stat.child(words);
             kit::target(stat, format!("{} {label}", glance.name)).into_any_element()
         });
-    let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT);
+    let portrait = || {
+        kit::portrait(
+            glance.portrait.as_deref(),
+            &glance.name,
+            portrait_size(scale),
+        )
+    };
     let temp = || {
         let words = kit::hp::temp(glance.temp, step.state_word);
+        let words = words.ty_at(Type::Small, scale.condition);
         kit::target(words, format!("{} temporary HP", glance.name))
     };
     Parts {

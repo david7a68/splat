@@ -134,7 +134,7 @@ fn first_line() -> usize {
 fn check_schema(fields: &Mapping) -> Result<(), String> {
     match fields.field("splat_schema").as_u64() {
         Some(2) => Ok(()),
-        _ => Err("Unsupported content schema; expected 2".into()),
+        _ => Err("splat_schema must be 2, the format that Splat reads.".into()),
     }
 }
 
@@ -202,9 +202,11 @@ fn sequence<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn string<'a>(map: &'a Mapping, name: &str) -> Result<&'a str, String> {
-    map.field(name)
-        .as_str()
-        .ok_or_else(|| format!("{name} must be a string"))
+    map.field(name).as_str().ok_or_else(|| match map.get(name) {
+        None => format!("{name} is missing in the properties. Put the line back."),
+        Some(Value::Null) => format!("{name} has no value. Type it after the colon."),
+        Some(_) => format!("{name} must be text. Put its value in quotes."),
+    })
 }
 fn valid_part(word: &str) -> bool {
     !word.is_empty()
@@ -258,20 +260,25 @@ struct Identity {
 }
 
 fn identity(fields: &Mapping) -> Result<Identity, String> {
-    let id = Uuid::parse_str(string(fields, "splat_id")?).map_err(|_| "Invalid splat_id UUID")?;
+    let id = Uuid::parse_str(string(fields, "splat_id")?)
+        .map_err(|_| "splat_id is damaged. Put the first id back.")?;
     let name = string(fields, "splat_name")?.to_owned();
     if name.trim().is_empty() {
-        return Err("Empty splat_name".into());
+        return Err("splat_name is empty. Type the name after it.".into());
     }
     let kind = string(fields, "splat_kind")?.to_owned();
     if required_field(&kind).is_none() {
-        return Err(format!("Unknown kind {kind}"));
+        return Err(format!(
+            "Splat knows no kind “{kind}”. Correct splat_kind, for example to creature or item."
+        ));
     }
     let key = match fields.get("splat_key") {
         Some(v) => {
-            let k = v.as_str().ok_or("splat_key must be a string")?;
+            let k = v
+                .as_str()
+                .ok_or("splat_key must be text. Put its value in quotes.")?;
             if !resource_key(k) {
-                return Err("Invalid splat_key".into());
+                return Err("splat_key is not valid. Write it as in my_package:goblin, or take the line out.".into());
             }
             Some(k.into())
         }
@@ -295,15 +302,17 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     let text = crate::normalise_line_endings(text.strip_prefix('\u{feff}').unwrap_or(text));
     let rest = text
         .strip_prefix("---\n")
-        .ok_or("Missing YAML frontmatter")?;
+        .ok_or("This file must start with --- and its properties. Put them back at the top.")?;
     let end = rest
         .find("\n---\n")
         .or_else(|| rest.strip_suffix("\n---").map(str::len))
-        .ok_or("Unclosed YAML frontmatter")?;
-    let value: Value =
-        serde_yaml_ng::from_str(&rest[..end]).map_err(|e| format!("Invalid YAML: {e}"))?;
+        .ok_or(
+            "The properties at the top of this file do not end. Put a line of --- after them.",
+        )?;
+    let value: Value = serde_yaml_ng::from_str(&rest[..end])
+        .map_err(|e| format!("Splat cannot read the properties: {e}"))?;
     let Value::Mapping(fields) = value else {
-        return Err("Frontmatter must be a mapping".into());
+        return Err("The properties must be names with values, as in splat_name: Goblin.".into());
     };
     Ok(Front { text, fields, end })
 }
@@ -495,8 +504,11 @@ impl Entry {
         self.fields.field("splat_reference").as_mapping()
     }
     pub fn category(&self) -> &str {
+        // A feat, a species, a background and a class feature are rules with a category.
+        let rule = || self.fields.get("splat_rule")?.get("category");
         self.reference_metadata()
             .and_then(|m| m.get("category"))
+            .or_else(rule)
             .and_then(Value::as_str)
             .unwrap_or(&self.kind)
     }

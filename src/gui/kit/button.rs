@@ -45,6 +45,8 @@ pub struct Button {
     expanded: Option<bool>,
     compact: bool,
     small: bool,
+    /// The words say that something needs the DM.
+    warns: bool,
     full_width: bool,
     fit: bool,
     /// The label is a value: it is read as text, and it wraps.
@@ -74,6 +76,7 @@ impl Button {
             expanded: None,
             compact: false,
             small: false,
+            warns: false,
             full_width: false,
             fit: false,
             value: false,
@@ -152,7 +155,7 @@ impl Button {
 
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
-    properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, }
+    properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, warns, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -261,9 +264,15 @@ impl Button {
         let edged = self.reserve_label.is_some() || self.outside_border();
         let edges = edged.then_some(HAIRLINE_WIDTH * 2.);
         let around = [suffix, key, after, icon, edges].into_iter().flatten();
-        let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
+        // The width that a button keeps is the same at a text edge and with a fill.
+        let one_side = self.start == Start::Flush && self.reserve_label.is_none();
+        let sides = self.padding() * if one_side { 1. } else { 2. };
         let whole = words.fold(px(0.), Pixels::max) + sides;
         around.fold(whole, |sum, part| sum + part).max(self.height)
+    }
+
+    fn key_rests(&self) -> bool {
+        self.key.as_ref().is_some_and(|(_, visible)| !visible)
     }
 
     fn outside_border(&self) -> bool {
@@ -406,6 +415,7 @@ impl RenderOnce for Button {
             Kind::Primary if enabled => (c.accent_fill, None, c.on_accent),
             Kind::Primary => (clear, Some(c.field_border), c.muted),
             Kind::Secondary => (clear, Some(c.field_border), c.text),
+            Kind::Quiet if self.warns => (clear, None, c.result.warning),
             Kind::Quiet => (clear, None, c.muted),
             Kind::Destructive => (clear, Some(c.destructive), c.destructive),
         };
@@ -441,8 +451,12 @@ impl RenderOnce for Button {
             .when_some(self.expanded, super::menu::trigger);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
-        } else if self.reserve_label.is_some() {
-            button = button.w(width).justify_center();
+        } else if self.reserve_label.is_some() || self.key_rests() {
+            // At a text edge the words stay at the edge, and the room is after them.
+            let middle = self.start != Start::Flush;
+            button = button
+                .w(width)
+                .when(middle, |button| button.justify_center());
         }
         button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
         button = if self.glyph {
@@ -467,6 +481,8 @@ impl RenderOnce for Button {
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
         let suffix = self.suffix.take().map(|words| (words, true, XS));
         let key = self.key.take().map(|(key, visible)| (key, visible, S));
+        // A key that does not act now keeps its room, and the words stand in the middle of it.
+        let key = key.filter(|(_, visible, _)| *visible);
         for (key, visible, gap) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
@@ -585,9 +601,9 @@ pub fn create_untried(
         .child(form_actions(cancel, create.blocked(Some(waits))))
 }
 
-pub fn inset_toolbar(first: Button) -> gpui::Div {
-    let inset = first.lead_in();
-    toolbar(first).pl(inset)
+/// A toolbar at the edge of a pane that has no gutter. Its first words or icon stand at the edge.
+pub fn flush_toolbar(first: Button) -> gpui::Div {
+    super::h_flex().gap(S).child(first.flush())
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
@@ -684,6 +700,12 @@ impl Button {
         let mut button = Self::quiet(id, icon).name(name).density(Density::Read);
         button.glyph = true;
         button
+    }
+
+    /// The icon stands for the words, which stay the name.
+    pub fn glyph(mut self, icon: &'static str) -> Self {
+        (self.label, self.icon, self.glyph) = (icon.into(), None, true);
+        self
     }
 
     /// The list has the keyboard.

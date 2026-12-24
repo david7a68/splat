@@ -211,7 +211,12 @@ impl Sessions {
             }
             DraftAct::Reload => {
                 if draft.reload_keeping_undo().is_ok() {
-                    let words = "Reloaded from disk. Undo before you edit, open another note or change the file.";
+                    let words = match template {
+                        true => {
+                            "Reloaded from disk. Undo before you edit, open another template or change the file."
+                        }
+                        false => "Reloaded from disk. Undo before you edit or change the file.",
+                    };
                     left = Some((Left::Dropped, words, "reload"));
                 }
             }
@@ -282,9 +287,7 @@ impl Sessions {
     }
 
     pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
-        if (book.open_id())
-            .is_some_and(|run| book.of_run(run).any(|(_, event)| event.is_in(Some(id))))
-        {
+        if (book.open_id()).is_some_and(|run| book.run_is_in(run, Some(id))) {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
         } else if self.live.as_ref().is_some_and(|live| live.session == id) {
             Some("Not deleted. This session is recording. Stop the recording first.")
@@ -649,6 +652,17 @@ impl Sessions {
         edit: Edit,
     ) -> Option<(Applied, Snapshot)> {
         self.change_template(path, |body| body.edit(base, edit))
+    }
+
+    /// Words that the page put in the editor already.
+    pub fn gv_template_insert(
+        &mut self,
+        path: &Path,
+        base: BodyRevision,
+        edit: Edit,
+    ) -> Option<Snapshot> {
+        let changed = self.change_template(path, |body| body.edit_stating(base, edit));
+        changed.map(|(_, now)| now)
     }
 
     pub fn gv_template_step(&mut self, path: &Path, back: bool) -> Option<Snapshot> {

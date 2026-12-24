@@ -2,7 +2,7 @@
 use super::link_source::NoteLinks;
 use crate::world::{BUILTINS, WorldDefinition};
 use splat_content_ui::note_editor::slice;
-use splat_content_ui::note_editor::table::Size;
+use splat_note_editor::table::Size;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +12,39 @@ pub(crate) enum Command {
     GenerateNpc,
     Image,
     Table(Result<Size, &'static str>),
+    Format(&'static Format),
 }
+
+/// A block that the menu writes as Markdown.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Format {
+    word: &'static str,
+    /// Other words for it that the DM can type.
+    also: &'static str,
+    pub(super) markdown: &'static str,
+}
+
+const fn format(word: &'static str, also: &'static str, markdown: &'static str) -> Format {
+    Format {
+        word,
+        also,
+        markdown,
+    }
+}
+
+const FORMATS: &[Format] = &[
+    format("Heading 1", "h1 title", "# "),
+    format("Heading 2", "h2", "## "),
+    format("Heading 3", "h3", "### "),
+    format("Bullet list", "bullets", "- "),
+    format("Numbered list", "ordered", "1. "),
+    format("Task list", "todo checkbox", "- [ ] "),
+    format("Quote", "", "> "),
+    format("Read-aloud callout", "boxed", "> [!read-aloud]\n> "),
+    format("Secret callout", "", "> [!secret]\n> "),
+    format("Warning callout", "", "> [!warning]\n> "),
+    format("Line", "divider rule", "---\n\n"),
+];
 
 impl Command {
     pub(super) fn word(self) -> &'static str {
@@ -22,6 +54,7 @@ impl Command {
             Self::GenerateNpc => "Generate NPC",
             Self::Image => "Image from a file…",
             Self::Table(_) => "Insert table",
+            Self::Format(format) => format.word,
         }
     }
 
@@ -42,12 +75,21 @@ impl Command {
                 format!("{rows} × {columns} · First row is the header")
             }
             Self::Table(_) => "First row is the header".into(),
+            Self::Format(format) => {
+                let mark = format.markdown.lines().next().unwrap_or_default();
+                mark.trim_end().into()
+            }
         }
     }
 
     pub(super) fn matches(self, typed: &str) -> bool {
         let (typed, word) = (typed.to_lowercase(), self.word().to_lowercase());
-        word.starts_with(&typed) || word.split(' ').any(|part| part.starts_with(&typed))
+        let also = match self {
+            Self::Format(format) => format.also,
+            _ => "",
+        };
+        let mut parts = word.split(' ').chain(also.split(' '));
+        word.starts_with(&typed) || parts.any(|part| part.starts_with(&typed))
     }
 }
 
@@ -82,17 +124,19 @@ pub(super) fn table_command(typed: &str) -> Option<Command> {
     }))
 }
 
-/// `block`: the command is alone on its line, where a table can go.
+/// `block`: the command is alone on its line, where a table or a format can go.
 pub(super) fn commands(typed: &str, block: bool) -> Vec<Command> {
     if typed.contains('\n') {
         return Vec::new();
     }
     let table = table_command(typed).filter(|_| block && typed.len() <= 24);
+    let formats = FORMATS.iter().filter(|_| block).map(Command::Format);
     std::iter::once(Command::Link)
         .chain(BUILTINS.iter().map(Command::Create))
         .chain([Command::GenerateNpc, Command::Image])
         .filter(|command| command.matches(typed))
         .chain(table)
+        .chain(formats.filter(|format| format.matches(typed)))
         .collect()
 }
 
@@ -160,6 +204,21 @@ mod tests {
             assert!(Command::GenerateNpc.matches(typed), "{typed:?}");
         }
         assert!(Command::Link.matches("LIN"));
+        for (typed, rows) in [
+            ("h", 3),
+            ("h2", 1),
+            ("task", 1),
+            ("callout", 3),
+            ("rule", 1),
+        ] {
+            let found = commands(typed, true);
+            let formats = found.iter().filter(|row| matches!(row, Command::Format(_)));
+            assert_eq!((found.len(), formats.count()), (rows, rows), "{typed:?}");
+            assert!(
+                commands(typed, false).is_empty(),
+                "{typed:?} in a line of words"
+            );
+        }
         for (typed, block) in [(" ", true), ("x", true), ("4x3", false)] {
             assert!(commands(typed, block).is_empty(), "{typed:?}");
         }

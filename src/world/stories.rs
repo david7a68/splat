@@ -32,8 +32,8 @@ pub fn group(item: &Item) -> (u8, String) {
 }
 
 fn group_of(entry: &super::Entry) -> (u8, String) {
-    let status = super::status(entry).trim();
-    let stage = if status.is_empty() { "Lead" } else { status };
+    let status = super::status_words(entry);
+    let stage = if status.is_empty() { "Lead" } else { &*status };
     STAGES
         .iter()
         .enumerate()

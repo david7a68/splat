@@ -246,6 +246,17 @@ fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
     pages
 }
 
+/// A line such as `Member of [[Guild]].` that only repeats what a list says of the note. `said` has
+/// the openings of the sentences that the lists with this note prove.
+fn only_places(line: &str, names: &[String], said: &[&str]) -> bool {
+    let line = line.trim_end_matches('.').to_lowercase();
+    let mut before = names.iter().filter_map(|name| line.strip_suffix(&**name));
+    before.any(|words| {
+        let words = words.trim();
+        said.contains(&words.strip_suffix(" the").unwrap_or(words))
+    })
+}
+
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
@@ -284,7 +295,6 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     }
     let members = index.members(item.entry.id);
     listed.extend(members);
-    let listed_here = listed.clone();
     let mut groups: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
     for &position in members {
         groups
@@ -317,11 +327,23 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         .collect();
     let mut names = vec![item.entry.name.to_lowercase()];
     names.extend(super::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
+    let mut proved: std::collections::HashMap<usize, Vec<&str>> = Default::default();
+    let proofs = [
+        (&*here, &["part of", "in", "located in"][..]),
+        (residents, &["lives in"]),
+        (members, &["member of", "a member of", "part of"]),
+    ];
+    for (notes, words) in proofs {
+        for &at in notes {
+            proved.entry(at).or_default().extend(words);
+        }
+    }
     type Pages<'a> = Vec<(usize, Vec<&'a Line>)>;
     let mut groups: BTreeMap<(bool, (u8, String)), Pages> = BTreeMap::new();
     for page in mentions.chunk_by(|a, b| a.source == b.source) {
         let source = page[0].source;
         let said = listed.contains(&source);
+        let proved = proved.get(&source).map_or(&[][..], Vec::as_slice);
         let prompted = shown.iter().any(|&(story, _)| story == source);
         let summary = index.items[source].summary();
         let lines: Vec<&Line> = page
@@ -348,7 +370,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
-            .filter(|line| !(listed_here.contains(&source) && line.only_places()))
+            .filter(|line| !(line.label.is_none() && only_places(&line.text, &names, proved)))
             .collect();
         let from = &index.items[source];
         let file = crate::lookup::NoteFile::of(&from.entry);

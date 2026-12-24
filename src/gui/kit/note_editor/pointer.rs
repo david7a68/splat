@@ -6,7 +6,7 @@ use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{App, Bounds, Context, MouseDownEvent, Pixels, Point, point, px, size};
 use gpui_base::input::{SelectionUnitKind as Unit, line_range_at, word_range_at};
 use gpui_component::input::TextareaState;
-use splat_content_ui::note_editor::{NoteByte, NoteModel, Selection, Stamped, Toward};
+use splat_note_editor::{NoteByte, NoteModel, Selection, Stamped, Toward};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,7 @@ impl NoteState {
 
     /// The heights at which the text area has the byte.
     pub(super) fn open_heights(&self, cx: &App) -> Option<Range<Pixels>> {
-        self.model.seat()?;
+        self.open_seat()?;
         let area = self.input.read(cx).input_bounds();
         let (top, bottom) = (area.top(), area.bottom());
         let row = self.probe.open_row().unwrap_or(top..bottom);
@@ -126,7 +126,7 @@ impl NoteState {
     /// The byte of the note under a point: of the open block, else of the drawn block nearest.
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
         let (model, input, column) = (&self.model, self.input.read(cx), self.scroll.bounds());
-        let area = model.seat().map(|seat| (seat, input.input_bounds()));
+        let area = self.open_seat().map(|seat| (seat, input.input_bounds()));
         let open = self.open_heights(cx);
         let (top, bottom) = self.extent(self.probe.document_extent(), cx)?;
         if position.y < top {
@@ -193,7 +193,7 @@ impl NoteState {
             return Some((self.now(at)?, mark(caret)));
         }
         let at = *model.read(&hit.at)?;
-        if let Some(offset) = model.seat().and_then(|seat| seat.seat(at)) {
+        if let Some(offset) = self.open_seat().and_then(|seat| seat.seat(at)) {
             let (offset, input) = (model.shown(offset), self.input.read(cx));
             // The end of a wrapped row has the byte of the next row's start.
             if hit.line_end
@@ -225,7 +225,7 @@ impl Ed<'_, '_> {
         if matches!(self.pointer, Pointer::Pressed(held) if held.origin == origin) {
             return;
         }
-        if self.model.holding() {
+        if self.model.dragging() {
             self.settle();
         }
         if press != Press::Control {
@@ -440,9 +440,11 @@ impl Ed<'_, '_> {
         let Some(held) = self.held_drop.take() else {
             return;
         };
+        self.land();
+        let target = self.drop_target(position, self.cx);
         self.settle();
         self.cx.notify();
-        let Some((at, _)) = self.drop_target(position, self.cx) else {
+        let Some((at, _)) = target else {
             self.picker.refused = Some("The note changed. Drop it again.".to_owned());
             return;
         };
@@ -500,7 +502,7 @@ fn grip(model: &NoteModel, at: NoteByte, clicks: usize, shift: bool) -> Grip {
 
 fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) -> Option<()> {
     let grip = *model.read(grip)?;
-    let held = model.selection().filter(|_| model.holding());
+    let held = model.selection().filter(|_| model.dragging());
     let mut held = held.unwrap_or(grip.selection);
     if let Some(head) = head {
         let original = grip.unit.map(|_| grip.selection.range());

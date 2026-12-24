@@ -2,7 +2,7 @@
 use splat::content::loot::{self, Loot};
 use splat::content::sides::Role;
 pub use splat_campaign::and_list;
-use splat_campaign::encounter_run::{
+use splat_combat::encounter_run::{
     Participant, Phase, SavedRun, State, read_saved_bytes, reopen_file,
 };
 

@@ -1,20 +1,25 @@
 use super::{OnClick, button::Press, target, target_as};
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
+/// Outside running text. Links in a note are blue with a line (`markdown`).
 #[derive(IntoElement)]
 pub struct Link {
     press: Press,
     words: SharedString,
     ty: Type,
+    color: Hsla,
+    /// The words name the object that opens. Its line shows on hover and on focus only.
+    is_name: bool,
     fit: Fit,
     expanded: Option<bool>,
     opens: Option<super::link_card::Destination>,
     reveal: Option<gpui::AnyElement>,
     ring: Option<SharedString>,
+    keeps_ctrl: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -35,12 +40,21 @@ impl Link {
             press: Press::new(id, words.clone(), gpui::Role::Link),
             words,
             ty: Type::Body,
+            color: colors().text,
+            is_name: false,
             fit: Fit::Whole,
             expanded: None,
             opens: None,
             reveal: None,
             ring: None,
+            keeps_ctrl: false,
         }
+    }
+
+    /// The caller's press reads Ctrl itself, as a pin does to make a new tab.
+    pub fn keeps_ctrl(mut self, keeps: bool) -> Self {
+        self.keeps_ctrl = keeps;
+        self
     }
 
     pub fn small(mut self) -> Self {
@@ -48,9 +62,16 @@ impl Link {
         self
     }
 
+    /// A name beside words of the same size.
     pub fn strong(mut self) -> Self {
         self.ty = Type::Strong;
         self
+    }
+
+    /// Words from the object, below its name.
+    pub fn detail(mut self) -> Self {
+        self.color = colors().muted;
+        self.small()
     }
 
     pub fn width(&self, window: &Window) -> gpui::Pixels {
@@ -76,8 +97,15 @@ impl Link {
     ) -> Self {
         Self {
             opens: to,
+            is_name: true,
             ..Self::new(id, words)
         }
+    }
+
+    /// The words say what a press does, such as `Read in Lookup`. They have a quiet line at rest.
+    pub fn act(mut self) -> Self {
+        self.is_name = false;
+        self
     }
 
     pub(super) fn expanded(mut self, open: bool) -> Self {
@@ -113,7 +141,8 @@ impl RenderOnce for Link {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let label = super::markdown::select::label(self.words.clone());
-        let label = div().underline().child(label);
+        let label = div().child(label);
+        let (_, focused) = self.press.keyboard(window, cx);
         let link = div()
             .id(self.press.id.clone())
             .flex()
@@ -122,8 +151,12 @@ impl RenderOnce for Link {
             .min_w(XL)
             .rounded(RADIUS_CONTROL)
             .ty(self.ty)
-            .text_color(c.accent)
-            .hover(|s| s.text_color(c.focus))
+            .text_color(self.color)
+            .when(!self.is_name, |link| {
+                link.underline().text_decoration_color(c.field_border)
+            })
+            .when(focused, |link| link.underline())
+            .hover(|link| link.underline())
             .when_some(self.expanded, super::menu::trigger)
             .children(self.reveal);
         let link = match self.fit {
@@ -138,11 +171,20 @@ impl RenderOnce for Link {
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
             Some(to) => {
-                let (_, keyboard) = self.press.keyboard(window, cx);
+                let mut link = link;
+                if let Some(press) = self.press.on_click.take_if(|_| !self.keeps_ctrl) {
+                    link = ctrl_enter(link, to.clone());
+                    let to = to.clone();
+                    self.press.on_click = Some(std::rc::Rc::new(move |event, window, cx| {
+                        if !beside(Some(&to), event.modifiers(), window, cx) {
+                            press(event, window, cx);
+                        }
+                    }));
+                }
                 self.press.hint = None;
                 let card = super::link_card::Subject::Link(to.clone());
                 let link =
-                    super::link_card::with_card(link, &self.press.id, card, keyboard, window, cx);
+                    super::link_card::with_card(link, &self.press.id, card, focused, window, cx);
                 middle_click(link, to)
             }
             None => link,
@@ -166,11 +208,45 @@ pub(crate) fn in_row<E: InteractiveElement>(link: E) -> E {
     link.block_mouse_except_scroll()
 }
 
+/// A key press with Ctrl is no click for GPUI.
+fn ctrl_enter<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
+    link.on_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        let ctrl = key.modifiers.secondary(cx);
+        if super::Chord::Ctrl("enter").is(&key.key, key.modifiers, ctrl)
+            && beside(Some(&to), key.modifiers, window, cx)
+        {
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
     link.on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
         open_beside(&to, window, cx);
         cx.stop_propagation();
     })
+}
+
+/// Lookup shows an object, the choices among several, or the link when the index is ready.
+pub(super) fn has_place_beside(to: &super::link_card::Destination) -> bool {
+    use super::link_card::Destination::{Object, Pending, Several};
+    matches!(to, Object { .. } | Several { .. } | Pending(_))
+}
+
+/// Ctrl+click on a link to an object, or to one of several, opens it in Lookup and leaves the
+/// page. `false`: the press has its usual effect.
+pub(super) fn beside(
+    to: Option<&super::link_card::Destination>,
+    keys: gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let to = to.filter(|to| keys.secondary(cx) && has_place_beside(to));
+    if let Some(to) = to {
+        open_beside(to, window, cx);
+    }
+    to.is_some()
 }
 
 pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {

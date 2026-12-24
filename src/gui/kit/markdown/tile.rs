@@ -39,7 +39,7 @@ impl TileProse {
     }
 
     pub(crate) fn show(document: Markdown) -> AnyElement {
-        document.in_tile().into_any_element()
+        document.keeps_ctrl().in_tile().into_any_element()
     }
 
     pub(crate) fn new(id: ElementId, words: impl Into<SharedString>) -> Self {
@@ -75,6 +75,17 @@ impl TileProse {
                 .jump_in(scroll)
                 .on_note(follow),
         )
+    }
+
+    /// The words as [`Self::section`] shows them, or as [`Self::editor`] does, with no control that
+    /// takes the keyboard. The caller puts a layer over them for the pointer.
+    pub(crate) fn still(self, body: Range<usize>, edits: bool) -> AnyElement {
+        let words = self.0.start(body.start).end(body.end).still();
+        if !edits {
+            return Self::show(words.read_note());
+        }
+        let words = words.written().prose_width(Self::MEASURE).wide_tables();
+        words.into_any_element()
     }
 
     pub(crate) fn editor(id: ElementId, snapshot: Snapshot, links: NoteLinks) -> NoteEditor {

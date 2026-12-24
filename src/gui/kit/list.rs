@@ -18,8 +18,7 @@ use gpui::{
 pub struct Listed {
     /// The level in a tree, and whether the branch is open.
     tree: Option<(usize, Option<bool>)>,
-    /// The row keeps room at its end for the button of its menu.
-    pub(super) menu: bool,
+    menu: bool,
 }
 
 impl Listed {
@@ -43,6 +42,7 @@ pub struct Row {
     unsaved: bool,
     grows: bool,
     steady: bool,
+    only_words: bool,
     raised: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
@@ -64,6 +64,7 @@ impl Row {
             unsaved: false,
             grows: false,
             steady: false,
+            only_words: false,
             raised: false,
             listed: None,
             children: Vec::new(),
@@ -99,7 +100,7 @@ impl Row {
         })
     }
 
-    properties! { height(Pixels), grows, steady, selected(bool), unsaved(bool), }
+    properties! { height(Pixels), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
 
     pub fn object(
@@ -134,8 +135,11 @@ impl RenderOnce for Row {
             colors().hover
         };
         let id = self.press.id.clone();
-        // The list draws the button of the row's menu over the end of the row.
+        // The list draws the button of the row's menu over the end of the row, for the pointer and
+        // the keyboard. Words that `…` can cut use that room too, so they keep their width when the
+        // row opens. The unsaved mark stands before the button.
         let menu = self.listed.is_some_and(|listed| listed.menu);
+        let menu = menu && (!self.only_words || self.unsaved);
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()
