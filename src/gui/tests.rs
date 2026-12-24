@@ -758,7 +758,12 @@ fn the_global_keys_open_and_close_panels() {
     shell.type_text("Ambush");
     shell.press("ctrl-n");
     let name = shell.read_app(|app| app.encounters.draft_name());
-    assert_eq!(name.as_deref(), Some("Ambush"));
+    assert_eq!(name.as_deref(), Some("New encounter"));
+    let waits = shell.read_app(|app| {
+        let mut editors = app.encounters.editors();
+        editors.any(|open| open.title().is_some_and(|(_, name)| name == "Ambush"))
+    });
+    assert!(waits, "the unsaved encounter waits as a draft");
 
     // Ctrl+P and Ctrl+O search in Lookup, and Ctrl+W closes the panel that shows.
     for key in ["ctrl-p", "ctrl-o"] {

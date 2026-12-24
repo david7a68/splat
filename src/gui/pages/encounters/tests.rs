@@ -2848,6 +2848,16 @@ fn an_encounters_own_groups() {
     shell.click("New group for this encounter");
     assert_eq!(count(&mut shell), before + 1,);
     shell.type_text("Ash Hounds");
+    shell.press("enter");
+    shell.type_text("wolf");
+    assert!(
+        shell
+            .own_groups()
+            .iter()
+            .any(|(name, _)| name == "Ash Hounds"),
+        "after Enter the letters go to the search and not into the name"
+    );
+    shell.press("ctrl-a backspace");
     shell.click_through(&[
         "More actions for Shrine Reserve",
         "Make available to any encounter",
@@ -2952,6 +2962,96 @@ fn an_encounters_own_groups() {
 
 fn loot(shell: &mut Shell) -> Vec<String> {
     shell.read_app(|app| app.encounters.open.draft.as_ref().unwrap().loot.clone())
+}
+
+/// A saved encounter takes a creature at once, from each place that opens it, and Ctrl+N goes on
+/// from it to the next one.
+#[test]
+fn an_open_encounter_takes_the_first_letters() {
+    const SEARCH: &str = "Find a creature or party member";
+    let mut shell = Shell::new("encounter-first-letters", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "");
+    shell.type_text("wolf");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.search.clone()),
+        "wolf",
+        "the letters go to the search of an encounter from the list"
+    );
+    shell.press("enter");
+    assert!(shell.encounter_dirty());
+    let first = shell.draft_name();
+    shell.press("ctrl-n");
+    shell.type_text("Mill Race");
+    assert_eq!(shell.draft_name().as_deref(), Some("Mill Race"));
+    let waits = shell.read_app(|app| {
+        let mut editors = app.encounters.editors();
+        editors.any(|open| open.title().map(|(_, name)| name) == first)
+    });
+    assert!(waits, "the unsaved encounter waits as a draft");
+    shell.press("escape");
+    open_group(&mut shell, "Shrine Reserve");
+    shell.expect_focus("Find a creature");
+    shell.press("ctrl-n");
+    assert!(shell.group_members().is_some_and(|rows| rows.is_empty()));
+    // The narrow editor opens on its roster, and a later look at the search takes no keyboard.
+    let mut shell = Shell::sized("encounter-first-letters", Seed::OwnedGroups, 900.0, 640.0);
+    ready(&mut shell);
+    open_encounter(&mut shell, "");
+    shell.expect_no_target(SEARCH, "the roster is on screen first");
+    let add = shell.target_starting("Add participants");
+    shell.click(&add);
+    shell.expect_focus(&add);
+}
+
+/// Escape and Enter in the field for loot, and the search for a roll table.
+#[test]
+fn the_loot_field_says_what_its_keys_do() {
+    const FIELD: &str = "Add loot to the encounter";
+    const ITEM: &str = "id:loot-suggest-item:";
+    let mut shell = Shell::sized("loot-field-keys", Seed::Loot, 1200.0, 1400.0);
+    ready(&mut shell);
+    reads_done(&mut shell);
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    let before = loot(&mut shell);
+    let enter_on = |shell: &mut Shell, name: &str| {
+        let row = shell.expect_unclipped(name);
+        let mut texts = shell.texts().into_iter();
+        texts.any(|(words, at)| words == "Enter" && row.contains(&at.center()))
+    };
+    shell.type_in(FIELD, "veil");
+    let item = shell.target_starting(ITEM);
+    assert!(enter_on(&mut shell, "Add as text"), "Enter adds the words");
+    assert!(!enter_on(&mut shell, &item));
+    shell.press("down");
+    assert!(enter_on(&mut shell, &item), "Enter adds the marked item");
+    assert!(!enter_on(&mut shell, "Add as text"));
+    shell.capture("loot-field-keys__01-marked__1200x1400");
+    shell.press("escape");
+    assert!(shell.encounter_editor_open(), "the first Escape stays");
+    shell.expect_no_target(&item, "Escape closes the suggestions");
+    shell.expect_focus(FIELD);
+    shell.press("down");
+    shell.expect_unclipped(&item);
+    shell.press("escape");
+    shell.capture("loot-field-keys__02-closed__1200x1400");
+    shell.type_text("g");
+    let item = shell.target_starting(ITEM);
+    shell.press("escape enter");
+    shell.expect_no_target(&item, "the words are gone from the field");
+    let now = loot(&mut shell);
+    assert_eq!(now.last().map(String::as_str), Some("veilg"));
+    assert_eq!(now.len(), before.len() + 1);
+    shell.type_text("veil");
+    shell.press("escape escape");
+    assert!(!shell.encounter_editor_open(), "the second Escape leaves");
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    shell.click("Roll on a table for the encounter");
+    shell.expect_focus("Find a roll table");
+    let column = shell.expect_unclipped("Find a roll table");
+    let row = shell.expect_unclipped("Choose gems");
+    assert_eq!(row.left(), column.left(), "the row starts at its column");
+    shell.capture("loot-field-keys__03-tables__1200x1400");
 }
 
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.

@@ -268,6 +268,9 @@ fn head(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let focus = std::mem::take(&mut root.app.encounters.focus_name);
+    if focus {
+        root.app.encounters.focus_search = false;
+    }
     let page = &root.app.encounters;
     let group = which == Roster::Group;
     let (id, title, target, label) = if group {
@@ -407,6 +410,10 @@ fn body(
         .map(|row| row.number() as usize)
         .sum();
     let adding = narrow && page.pane == NarrowPane::Add;
+    // Without the search on screen, a late answer would take the keyboard from another control.
+    if form || picker.is_some() || narrow && !adding {
+        root.app.encounters.focus_search = false;
+    }
     let rows = (!adding).then(|| {
         let column = match table {
             Table::Roster => roster(root, layout, window, cx),
@@ -877,7 +884,11 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
                     let page = &mut root.app.encounters;
                     page.edit_group(id, |group| words.clone_into(&mut group.name));
                 },
-            ));
+            ))
+            .on_enter(kit::on_act(cx, move |root: &mut SplatRoot| {
+                finder::reset(root);
+                root.app.encounters.choose_destination(Some(id));
+            }));
         let add = kit::Button::quiet(name_id(format!("owned-group-add:{id}")), "Add here")
             .icon(if adding { icons::OK } else { icons::ADD })
             .density(Density::Read)

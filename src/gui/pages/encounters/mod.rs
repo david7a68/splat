@@ -164,10 +164,15 @@ pub(crate) fn render_group_in_plan(
 
 pub(super) fn new_item(root: &mut SplatRoot) {
     let page = &mut root.app.encounters;
-    if page.editor_open() || page.new_blocked().is_some() {
+    if page.new_blocked().is_some() {
         return;
     }
-    if root.app.encounter_section == crate::EncounterSection::Groups {
+    // An open editor gives way to a new one of its kind. Its unsaved words wait as a draft.
+    let group = match page.editor_open() {
+        true => page.open.group.is_some(),
+        false => root.app.encounter_section == crate::EncounterSection::Groups,
+    };
+    if group {
         page.new_group();
     } else {
         page.new_encounter();

@@ -371,7 +371,9 @@ impl Encounters {
         if !self.has_draft(id) {
             return false;
         }
-        self.return_to(Some(id))
+        let there = self.return_to(Some(id));
+        self.focus_search |= there;
+        there
     }
 
     pub(super) fn edit_file(
@@ -389,7 +391,9 @@ impl Encounters {
             read.id().expect("read a note"),
             Destination::Page,
             Some(read),
-        )
+        )?;
+        self.focus_search = true;
+        Ok(())
     }
 
     pub(super) fn create(&mut self, editor: Open, to: Destination) {
