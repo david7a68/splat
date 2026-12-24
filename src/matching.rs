@@ -34,10 +34,7 @@ impl Needle {
     }
 
     pub fn with_options(words: &str, options: FindOptions) -> Self {
-        let pattern = match options.match_case {
-            true => words.to_owned(),
-            false => folded(words).0,
-        };
+        let (pattern, _) = folded(words, options.match_case);
         Self {
             words: words.to_owned(),
             options,
@@ -52,14 +49,12 @@ impl Needle {
         let (Some(hay), false) = (text.get(within.clone()), self.words.is_empty()) else {
             return found;
         };
-        let lower = (!self.options.match_case).then(|| folded(hay));
-        let searched = lower.as_ref().map_or(hay, |(text, _)| text.as_str());
-        let byte = |at: usize| lower.as_ref().map_or(Some(at), |(_, source)| source[at]);
+        let (searched, source) = folded(hay, self.options.match_case);
         let mut from = 0;
         while let Some(at) = self.finder.find(&searched.as_bytes()[from..]) {
             let (start, end) = (from + at, from + at + self.finder.needle().len());
-            let range = byte(start)
-                .zip(byte(end))
+            let range = source[start]
+                .zip(source[end])
                 .map(|(first, last)| within.start + first..within.start + last)
                 .filter(|range| !self.options.whole_word || whole_words_at(text, range.clone()));
             from = if range.is_some() { end } else { start + 1 };
@@ -69,13 +64,19 @@ impl Needle {
     }
 }
 
-/// `hay` in lower case, and for each of its bytes (and its end) the byte of `hay` whose
-/// character's lower case starts there; `None` inside one character's lower case.
-fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
+/// `hay` as a search reads it: with plain spaces and hyphens for the ones that keep words on a line,
+/// and in lower case unless the case counts. For each of its bytes (and its end) the byte of `hay`
+/// whose character starts there; `None` inside one character.
+fn folded(hay: &str, match_case: bool) -> (String, Vec<Option<usize>>) {
     let mut folded = String::with_capacity(hay.len());
     let mut source = Vec::with_capacity(hay.len() + 1);
     for (at, letter) in hay.char_indices() {
-        folded.extend(letter.to_lowercase());
+        match letter {
+            '\u{a0}' => folded.push(' '),
+            '\u{2011}' => folded.push('-'),
+            _ if match_case => folded.push(letter),
+            _ => folded.extend(letter.to_lowercase()),
+        }
         source.push(Some(at));
         source.resize(folded.len(), None);
     }

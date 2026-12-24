@@ -34,6 +34,18 @@ fn matches_keep_whole_characters_and_words() {
             vec!["Ash", "ash"],
         ),
         ("Ash", "", options(false, false), vec![]),
+        (
+            "ghost\u{2011}lit, ghost-lit",
+            "ghost-lit",
+            options(true, false),
+            vec!["ghost\u{2011}lit", "ghost-lit"],
+        ),
+        (
+            "Ghost-lit",
+            "ghost\u{2011}lit",
+            options(false, true),
+            vec!["Ghost-lit"],
+        ),
     ] {
         let ranges = match query {
             "" => matches(text, 0..text.len(), query),

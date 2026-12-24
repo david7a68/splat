@@ -1096,3 +1096,38 @@ fn a_hold_keeps_the_seat_until_it_ends() {
         assert_eq!(model.selection(), Some(select(taken, true)));
     }
 }
+
+/// Another view of the note changes the words. The caret of this view keeps its place in them.
+#[test]
+fn the_caret_of_a_second_view_stays_at_its_words() {
+    let table = "| A | B |\n| --- | --- |\n| ash | oak |\n| fir | elm |";
+    for (source, literal, caret, new, now) in [
+        // Undo of an unquote.
+        ("ash\nelm", true, 0, "> ash\n> elm", 2),
+        ("ash", true, 0, "## ash", 3),
+        ("Ash. Elm.", true, 5, "Ash. Oak. Elm.", 10),
+        // The column of the caret goes, then the words of all cells.
+        (table, false, 33, "| A |\n| --- |\n| ash |\n| fir |", 19),
+        (
+            table,
+            false,
+            33,
+            "| Name | Cost |\n| --- | --- |\n| inn | 2 gp |\n| ale | 3 cp |",
+            42,
+        ),
+    ] {
+        let mut doc = Doc::new(source);
+        if literal {
+            doc.model.toggle_source();
+        }
+        doc.model.jump_to(caret);
+        let (start, end) = (Selection::caret(0), 0..source.len());
+        doc.words
+            .edit(doc.at, Edit::alone(end, new.into(), start, start));
+        let snapshot = doc.words.snapshot();
+        let changes = path(&snapshot, doc.at, None).unwrap();
+        doc.model.follow(&snapshot.words, 0, &changes);
+        let at = doc.model.selection().unwrap().head.get();
+        assert_eq!((&new[..at], at), (&new[..now], now), "{source:?}");
+    }
+}

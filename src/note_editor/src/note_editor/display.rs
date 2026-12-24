@@ -5,14 +5,16 @@ use super::projection::Projection;
 use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
-    common, line_end, line_start, normalise_line_endings, normalised_at, owner, segments_with,
-    slice,
+    common, line_end, line_start, normalise_line_endings, normalised_at, owner, parse,
+    segments_with, slice,
 };
+use pulldown_cmark::{Event, Tag};
 use std::{ops::Range, sync::Arc};
 
 const NOTE_CLIPBOARD: &str = "splat:markdown\n";
 pub const NO_STYLE: &str = "Select words in one paragraph or cell, outside code and marks.";
 pub const HIDDEN_WORDS: &str = "A hidden comment is in the selection. Select words beside it.";
+pub const UNDER_TABLE: &str = "A paragraph needs an empty line below the table.";
 pub const KEEPS_WORDS: &str = "This would change other words, a style or a link here.";
 
 pub struct CopiedNote<'a> {
@@ -443,6 +445,10 @@ impl NoteModel {
             selection = Selection::caret(caret);
         }
         let caret = selection.head.0.saturating_sub(range.start);
+        let gone = seat.start.0 + range.start..seat.start.0 + range.end;
+        if added.is_empty() && before.range().is_empty() && self.makes_row(&gone) {
+            return Taken::Refused(UNDER_TABLE);
+        }
         let own_line = if self.since == Since::Nested && typed {
             self.nested(&added, caret)
         } else if range.is_empty() && self.gap().is_none() {
@@ -516,9 +522,33 @@ impl NoteModel {
         })
     }
 
+    /// Without the bytes `gone`, the words after them stand right under a table, as a row of it.
+    fn makes_row(&self, gone: &Range<usize>) -> bool {
+        let above = line_start(&self.source, gone.start).saturating_sub(1);
+        let above = self.owner(above);
+        let below = &self.source[gone.end..line_end(&self.source, gone.end)];
+        let words = below.trim_start();
+        if self.source_view
+            || above.kind != BlockKind::Table
+            || above.text.end >= gone.end
+            || words.is_empty()
+            || words.starts_with('|')
+        {
+            return false;
+        }
+        // A heading or an item ends the table.
+        let rows = |text: &str| {
+            let rows = parse(text).filter(|(event, _)| *event == Event::Start(Tag::TableRow));
+            rows.count()
+        };
+        let table = self.source[above.text.clone()].trim_end();
+        rows(table) < rows(&format!("{table}\n{below}"))
+    }
+
     /// The first words `added` at the end `at` of an empty line under a list, a quote or a table: a
     /// blank line parts them, so that they are the paragraph that the DM sees. A line that can
-    /// still become a mark waits. An indented line goes on with an item.
+    /// still become a mark waits. An indented line goes on with an item. The indent goes: after a
+    /// blank line it can make the words code.
     fn parted(&self, at: usize, added: &str, caret: usize) -> Option<Edit> {
         let (start, end) = (line_start(&self.source, at), line_end(&self.source, at));
         let had = &self.source[start..at];
@@ -546,9 +576,10 @@ impl NoteModel {
         if !inside || own.text.start >= start {
             return None;
         }
+        let indent = line.len() - first.len();
         let below = end < self.source.len() && !bare_line(&self.source, end + 1);
-        let text = format!("\n{line}{}", if below { "\n" } else { "" });
-        let after = Selection::caret(at + 1 + caret);
+        let text = format!("\n{first}{}", if below { "\n" } else { "" });
+        let after = Selection::caret((at + 1 + caret).saturating_sub(indent).max(start + 1));
         Some(Edit {
             joining: Joining::NewThought,
             ..Edit::alone(start..at, text, self.selection()?, after)
@@ -562,7 +593,8 @@ fn opens_mark(line: &str) -> bool {
     if rest.len() < line.len() {
         matches!(rest, "" | "." | ")" | ". " | ") ")
     } else {
-        line.trim_matches(['-', '*', '+', '#', ' ']).is_empty()
+        line.trim_matches(['-', '*', '+', '#', ' ', '\t'])
+            .is_empty()
     }
 }
 
