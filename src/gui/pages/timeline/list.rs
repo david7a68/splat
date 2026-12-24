@@ -2,7 +2,7 @@
 use super::pickers::session_words;
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::list_place::Scroller as _;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
@@ -354,12 +354,11 @@ fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut C
         .and_then(|(_, list)| nearest(list, window.mouse_position()));
     if let Some((row, _)) = target {
         let after = row.checked_sub(1).and_then(|n| event_id(root, n));
-        if super::place(root, &drag.0, after.as_deref(), &order) {
-            focus_row(root, &drag.0, window, cx);
-        }
+        super::place(root, &drag.0, after.as_deref(), &order);
     } else {
         root.app.timeline.acts.refuse("Move cancelled.");
     }
+    focus_row(root, &drag.0, window, cx);
     cx.notify();
 }
 
@@ -702,12 +701,24 @@ fn row_element(
             first = first.child(control(super::detail::live_log(run, key, open, cx)));
         }
     }
+    // Each fact is whole. The first line is empty, so a fact with no room beside the title goes
+    // below it, out of the clip.
+    let mut facts = kit::wrapping_row()
+        .h(Type::Small.line_px())
+        .min_w_0()
+        .flex_shrink(1000.)
+        .overflow_hidden()
+        .child(div().h_full());
     for (part, color) in words.detail {
         name.push(part.clone());
-        first = first.child(
-            kit::text::one_line(Type::Small, crate::gui::theme::color(color), part).min_w_0(),
+        let color = crate::gui::theme::color(color);
+        facts = facts.child(
+            kit::text::one_line(Type::Small, color, part)
+                .flex_none()
+                .pr(S),
         );
     }
+    first = first.child(facts);
     let place = event.place.trim();
     if !place.is_empty() {
         name.push(place.to_owned());

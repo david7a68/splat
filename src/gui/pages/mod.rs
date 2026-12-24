@@ -109,11 +109,15 @@ pub(crate) fn page_empty(
 }
 
 /// Ctrl+N when no button of the page has the key, as in an editor or while the page is read.
-fn claim_new(page: Page, window: &Window, cx: &mut Context<SplatRoot>) {
-    let (words, open): (_, fn(&mut SplatRoot)) = match page {
+fn claim_new(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let (words, open): (_, fn(&mut SplatRoot)) = match root.app.page {
         Page::Sessions => ("New session or template", sessions::new_item),
         Page::Encounters => ("New encounter or group", encounters::new_item),
-        Page::Timeline => ("Choose an event to add", timeline::new_item),
+        Page::Timeline => {
+            let blocked = root.app.timeline.add_blocked();
+            let words = blocked.unwrap_or("Choose an event to add");
+            (words, timeline::new_item)
+        }
         Page::Party => (party::NEW_CHARACTER, party::new_item),
         _ => return,
     };
@@ -130,7 +134,7 @@ pub(crate) fn keys(
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
     let page = root.app.page;
-    claim_new(page, window, cx);
+    claim_new(root, window, cx);
     let shell = cx.entity();
     // The act updates the shell itself, so the shell is only read here.
     let area = area.on_action(move |_: &super::keys::NewItem, window, cx| {

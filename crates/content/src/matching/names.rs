@@ -50,6 +50,10 @@ impl NameList {
         }
     }
 
+    pub fn starts(&self, place: usize, words: &str) -> bool {
+        self.words.text(place).starts_with(words)
+    }
+
     pub fn name_fit(&self, place: usize, words: &str) -> Option<(u8, usize)> {
         if place >= self.len() {
             return None;

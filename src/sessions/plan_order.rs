@@ -189,8 +189,9 @@ fn place_event(
     ids: &[RowId],
     (from, to): (usize, usize),
 ) -> Result<RowId, &'static str> {
-    if !book.read_if_changed() || book.unreadable().is_some() {
-        return Err("Check the timeline file first. Nothing moved.");
+    book.read_if_changed();
+    if let Some(why) = book.add_blocked() {
+        return Err(why);
     }
     let shape = book.shape();
     let now = shape.of_session(Some(session)).iter();

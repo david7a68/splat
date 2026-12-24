@@ -787,7 +787,7 @@ impl Sessions {
     pub fn add_marked(&mut self, path: &Path, suggestion: &Suggestion, book: &mut Book) {
         if suggestion.text(path).is_none() {
             self.recording_changed();
-        } else if book.unreadable().is_none()
+        } else if book.add_blocked().is_none()
             && let name = self.added_to_name(Some(suggestion.source.session))
             && book.add_marker(&suggestion.source, name.as_deref())
         {

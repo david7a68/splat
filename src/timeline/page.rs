@@ -522,6 +522,15 @@ pub fn row_words(
             detail.push((words, tint));
         }
     };
+    // The last fact is the first to go in a narrow list, so what is wrong comes first.
+    add(
+        super::time_warning(event).unwrap_or_default(),
+        c.result.warning,
+    );
+    if let Some(written) = book.days_written.get(&event.id) {
+        let words = format!("{} Written as Day {written}", icons::WARN);
+        add(words, c.result.warning);
+    }
     if context && event.kind != Kind::Day && day > 0 {
         add(format!("Day {day}"), c.muted);
     }
@@ -529,10 +538,6 @@ pub fn row_words(
     if open.is_none() {
         add(summary, c.muted);
     }
-    add(
-        super::time_warning(event).unwrap_or_default(),
-        c.result.warning,
-    );
     if context || event.sessions().nth(1).is_some() {
         add(session.unwrap_or_default(), c.muted);
     }
@@ -544,10 +549,6 @@ pub fn row_words(
     if event.kind == Kind::LongRest && event.session.is_some() && event.restores {
         let status = long_rest_status(true);
         add(format!("{} {}", status.icon, status.word), status.color);
-    }
-    if let Some(written) = book.days_written.get(&event.id) {
-        let words = format!("{} Written as Day {written}", icons::WARN);
-        add(words, c.result.warning);
     }
     RowWords {
         title: event.label(day),
@@ -779,6 +780,8 @@ mod tests {
         book.edit_event(&road, |event| event.duration = "a while".into());
         let fight = book.events()[2].id.clone();
         book.edit_event(&fight, |event| event.result = "Round 2".into());
+        let gate = book.events()[5].id.clone();
+        book.days_written.insert(gate, 7);
         let words = |at, session: Option<&str>| {
             let row = row_words(
                 &book,
@@ -791,7 +794,7 @@ mod tests {
             (row.title, detail.collect::<Vec<_>>().join(" · "))
         };
         let (warn, ok) = (icons::WARN, icons::OK);
-        let late = format!("Day 1 · a while · {warn} Not counted in the day’s time");
+        let late = format!("{warn} Not counted in the day’s time · Day 1 · a while");
         for (at, session, title, detail) in [
             (0, None, "Day 1", ""),
             (1, None, "Travel", late.as_str()),
@@ -808,7 +811,12 @@ mod tests {
                 &format!("Day 1 · {ok} Full starting HP"),
             ),
             (4, None, "Day 2: Market day", ""),
-            (5, None, "Toll gate", "Day 2"),
+            (
+                5,
+                None,
+                "Toll gate",
+                &format!("{warn} Written as Day 7 · Day 2"),
+            ),
         ] {
             assert_eq!(words(at, session), (title.to_owned(), detail.to_owned()));
         }
