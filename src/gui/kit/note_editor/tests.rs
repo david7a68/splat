@@ -2485,7 +2485,7 @@ fn an_addition_has_its_own_undo() {
     for (width, height) in [(960., 640.), (1200., 800.)] {
         shell.resize(width, height);
         let line = shell.expect_unclipped("Window results");
-        let footer = shell.expect_unclipped("Source");
+        let footer = shell.expect_unclipped("Markdown");
         assert!(line.bottom() <= footer.top(), "{line:?} over {footer:?}");
         let older = shell.expect_unclipped("Earlier additions (1)");
         let undo = shell.expect_unclipped("Undo add “Brook Mill”");
