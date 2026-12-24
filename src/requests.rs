@@ -22,6 +22,8 @@ pub enum Ask {
     /// Search for a name that no note has.
     Find(String),
     Event(String),
+    /// This long rest counts for the starting HP of its session.
+    FullHp(String),
     Session(Uuid),
     /// The session whose plan opened the editor, and the file that it showed.
     BackToSession(Uuid, Option<Uuid>),

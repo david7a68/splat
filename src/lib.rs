@@ -550,9 +550,8 @@ impl Splat {
         let remembered = remembered.max(self.encounters.remembered_order());
         self.timeline.remembered_order = remembered;
         let (sessions, book) = (&mut self.sessions, &mut self.timeline);
-        let plays = sessions
-            .in_play()
-            .map(|id| sessions.ordered_by(&waits_in, id, book));
+        let plays = sessions.started.or(sessions.in_play());
+        let plays = plays.map(|id| sessions.ordered_by(&waits_in, id, book));
         let plays = plays.unwrap_or_default();
         if (sessions.started.is_some() || !plays.is_empty()) && book.play(&plays) {
             sessions.started = None;
@@ -1108,6 +1107,7 @@ impl Splat {
             Ask::Words(words) => self.in_lookup(|lookup| lookup.open_words(&words)),
             Ask::Find(words) => self.in_lookup(|lookup| lookup.search_for(&words)),
             Ask::Session(id) => self.open_session(id),
+            Ask::FullHp(rest) => self.sessions.count_rest(&mut self.timeline, &rest, true),
             Ask::BackToSession(id, file) => {
                 self.sessions.select(Some(id));
                 self.sessions.plan_view().reveal = file.map(sessions::page::Reveal::File);

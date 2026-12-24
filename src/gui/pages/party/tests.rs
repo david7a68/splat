@@ -2677,6 +2677,10 @@ enum Step {
     /// Party and a new fight have this HP. 0 is full.
     Is(i64),
     Rest,
+    /// The DM adds a rest on the Timeline page, and it does not count.
+    Notes,
+    /// The button on the result of that rest.
+    Counts,
     RestByHand,
     /// A rest from a session to come goes to this one.
     RestMoves,
@@ -2689,6 +2693,8 @@ enum Step {
     Date(&'static str),
     Play,
     EndPlay,
+    /// The button on the result of End play.
+    Resume,
     /// The DM plays a newer session of today.
     Newer,
     /// The older session has one more fight.
@@ -2759,12 +2765,37 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
             &[Rest, Breaks, Play, Mended, Is(0)],
         ),
         (
+            "that file until play ended",
+            &[Rest, Breaks, Play, EndPlay, Mended, Is(0)],
+        ),
+        (
             "a restart with that file",
             &[Rest, Breaks, Play, Restart, Mended, Play, Is(0)],
         ),
         (
             "a conflict",
             &[Rest, Conflict, Play, Is(0), Words, Is(0), UseDisk, Is(0)],
+        ),
+        (
+            "a conflict until play ended",
+            &[Rest, Conflict, Play, EndPlay, UseDisk, Is(0)],
+        ),
+        (
+            "counted in the result after play ended",
+            &[Notes, Is(12), Play, EndPlay, Counts, Is(0)],
+        ),
+        (
+            "by hand in an old session, and play of a newer one goes on",
+            &[
+                Date(PAST),
+                Newer,
+                RestByHand,
+                Is(12),
+                EndPlay,
+                Is(12),
+                Resume,
+                Is(12),
+            ],
         ),
         (
             "by hand after a fight",
@@ -2829,6 +2860,16 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                     }
                 }
                 Rest => rest = hero.rests(tonight),
+                Notes => {
+                    hero.shell
+                        .click_through(&["Timeline", "Add long rest to Timeline"]);
+                    let own = hero.shell.read_app(|app| {
+                        let id = app.timeline_page.selected.as_ref().unwrap();
+                        app.timeline.events()[app.timeline.position(id).unwrap()].session
+                    });
+                    assert_eq!(own, Some(tonight));
+                }
+                Counts => hero.shell.click("Start at full HP"),
                 RestByHand | RestMoves => {
                     let from = match step {
                         RestMoves => {
@@ -2880,6 +2921,7 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                     .shell
                     .update_app(|app| assert!(app.sessions.play_shown(tonight).is_ok())),
                 EndPlay => ends(&mut hero),
+                Resume => hero.shell.click_through(&["Session", "Resume play"]),
                 Newer => {
                     let next = hero.makes_session();
                     hero.date(next, TODAY);

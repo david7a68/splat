@@ -166,6 +166,7 @@ pub fn fixture_event() -> Event {
 const CHECK_DISK_EVERY: f64 = 1.0;
 const CHOOSE_VERSION: &str = "Choose a version of Timeline.md first.";
 const REPAIR_FILE: &str = "The timeline file must be repaired first.";
+const DISK_NOT_READ: &str = "Timeline.md on disk cannot be read. Your version stays.";
 const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as it is.";
 const EVENT_GONE: &str = "The event is no longer in the Timeline.";
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
@@ -850,8 +851,7 @@ impl Book {
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(why) => {
-                let why = format!("{FILE} on disk cannot be read. Your version stays. {why}");
-                return self.acts.refuse(why);
+                return self.acts.refuse(format!("{DISK_NOT_READ} {why}"));
             }
         };
         let mine = (self.story.clone(), self.events.clone());
@@ -948,7 +948,8 @@ impl Book {
 
     /// The file is good again, so its reason does not stay on the page.
     fn end_add_blocked(&mut self) {
-        let of_file = |why: &str| [CHOOSE_VERSION, REPAIR_FILE].contains(&why);
+        let reasons = [CHOOSE_VERSION, REPAIR_FILE, DISK_NOT_READ];
+        let of_file = |why: &str| reasons.iter().any(|of| why.starts_with(of));
         if self.add_blocked().is_none() && self.acts.refusal().is_some_and(of_file) {
             self.acts.take_refusal();
         }
@@ -1636,15 +1637,15 @@ impl Book {
     }
 
     /// A long rest that the DM only writes down heals nobody. Its result says so, with the way to
-    /// change that. `to_come`: `Sessions::is_to_come` of its session.
-    pub fn offer_full_hp(&mut self, id: &str, to_come: bool) {
+    /// change that. Play can start or end before the press, so the press asks for its order.
+    pub fn offer_full_hp(&mut self, id: &str) {
         let event = self.position(id).map(|at| &self.events[at]);
         if event.is_some_and(|e| e.kind == Kind::LongRest && e.session.is_some() && !e.restores)
             && self.acts.add_words(id, "The party’s HP stays as it is.")
         {
             let rest = id.to_owned();
             self.acts.offer_on(id, "Start at full HP", move |book| {
-                book.set_restores(&rest, true, to_come);
+                book.asks.push(Ask::FullHp(rest.clone()));
             });
         }
     }
@@ -1845,10 +1846,10 @@ impl Book {
         let gone = "This event is no longer in the timeline. Nothing moved.";
         let from = self.position(id).ok_or(gone)?;
         let (label, mut before) = (self.label(from), self.before(from));
-        let (to, mut hole) = self.move_to(from, after, None)?;
-        if to == from {
+        if after == before.as_deref() {
             return Ok(());
         }
+        let (to, mut hole) = self.move_to(from, after, None)?;
         self.touch();
         let (mut now, id) = (self.before(to), id.to_owned());
         let mut stand = self.stand(to);
@@ -2353,6 +2354,11 @@ mod tests {
         book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), *draft);
         assert!(!book.unsaved());
+        assert_eq!(
+            book.acts.refusal(),
+            None,
+            "the DM chose, so the reason ends"
+        );
         check(&campaign.book());
     }
 
@@ -3195,8 +3201,10 @@ mod tests {
         assert_eq!(undo(&mut book, "t-fight"), None);
         assert_eq!(ids(&book), ["t-day", "t-fight", "t-ferry", "t-mill"]);
 
-        // A move names the event that it goes after. A delete names none.
-        for (acts, undone, refuses, after) in [
+        // A move names the event that it goes after. A delete names none. The DM's words between
+        // two events keep their place too.
+        let words = STORY.replace("- Event: **Mill**", "They rest here.\n\n- Event: **Mill**");
+        for (story, (acts, undone, refuses, after)) in [
             (
                 &[("ferry", None), ("fight", None), ("mill", None)][..],
                 "ferry",
@@ -3221,8 +3229,17 @@ mod tests {
                 false,
                 "day ferry mill fight",
             ),
-        ] {
-            campaign.write(STORY);
+            (
+                &[("fight", Some("ferry")), ("ferry", None)],
+                "fight",
+                false,
+                "day fight mill",
+            ),
+        ]
+        .into_iter()
+        .flat_map(|case| [(STORY, case), (&*words, case)])
+        {
+            campaign.write(story);
             let mut book = campaign.book();
             for (id, after) in acts {
                 let id = format!("t-{id}");
@@ -3238,7 +3255,7 @@ mod tests {
             for (id, _) in left {
                 assert_eq!(undo(&mut book, &format!("t-{id}")), None);
             }
-            assert_eq!(book.text(), STORY, "all is taken back");
+            assert_eq!(book.text(), story, "all is taken back: {acts:?}");
         }
 
         // The event before the moved one comes back, or goes away: the move still has its Undo.

@@ -116,10 +116,11 @@ impl Sessions {
             None => self.places.remove(&campaign.id),
         };
         let last = last.map(|place| place.resume.session);
-        self.started = next.filter(|_| next != last);
         let ended = Arc::make_mut(self.ended.entry(campaign.id).or_default());
-        if let Some(next) = next {
-            ended.remove(&next);
+        // Play that ended goes on: its first start already ended the wait of the older sessions.
+        let goes_on = next.is_some_and(|next| ended.remove(&next));
+        if next.is_some() && next != last && !goes_on {
+            self.started = next;
         }
         if let Some(last) = last.filter(|last| Some(*last) != next) {
             ended.insert(last);
@@ -303,6 +304,13 @@ impl Sessions {
         session.is_some_and(|id| self.to_come_while(id, &[self.in_play()], book))
     }
 
+    /// Whether a long rest counts for the starting HP of its session, as the DM says now.
+    pub fn count_rest(&self, book: &mut Book, rest: &str, counts: bool) {
+        let session = book.position(rest).and_then(|at| book.events()[at].session);
+        let to_come = self.is_to_come(session, book);
+        book.set_restores(rest, counts, to_come);
+    }
+
     pub fn in_play(&self) -> Option<Uuid> {
         self.place().map(|place| place.session)
     }
@@ -321,7 +329,8 @@ impl Sessions {
                 && !self.to_come_while(*id, &[before, Some(plays)], book)
         };
         let past = self.place_of(plays).and_then(|at| self.past_date(at));
-        let own = place == Some(plays) || past == Some(false) && !self.play_ended(plays);
+        let own = [place, self.started].contains(&Some(plays))
+            || past == Some(false) && !self.play_ended(plays);
         let ends = |id: &Uuid| own && *id == plays || ends(id);
         let mut ordered: Vec<_> = waiting.iter().copied().filter(ends).collect();
         ordered.sort_by_key(|id| std::cmp::Reverse(self.place_of(*id)));

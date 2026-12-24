@@ -746,14 +746,17 @@ fn row_element(
         .flex_shrink(1000.)
         .overflow_hidden()
         .child(div().h_full());
-    for (part, color) in words.detail {
+    let warning = crate::design::colors().result.warning;
+    for (part, tint) in words.detail {
         name.push(part.clone());
-        let color = crate::gui::theme::color(color);
-        facts = facts.child(
-            kit::text::one_line(Type::Small, color, part)
-                .flex_none()
-                .pr(S),
-        );
+        let color = crate::gui::theme::color(tint);
+        let fact = kit::text::one_line(Type::Small, color, part).flex_none();
+        // What is wrong stays, and a long title gives it the room.
+        if tint == warning {
+            first = first.child(fact);
+        } else {
+            facts = facts.child(fact.pr(S));
+        }
     }
     first = first.child(facts);
     let place = event.place.trim();
