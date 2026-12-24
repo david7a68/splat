@@ -1032,8 +1032,7 @@ fn grid(
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let titles = arranging.then(|| std::rc::Rc::new(destinations(root, &shown.grid)));
-    let section = (!arranging).then(|| planner::section_name(root)).flatten();
-    root.pages.screen.section = section;
+    root.pages.screen.section = planner::section_name(root);
     let mut tiles = Vec::with_capacity(laid.len());
     let mut rects = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {

@@ -42,6 +42,7 @@ pub(super) struct EdgeDrag {
 }
 
 pub(super) struct TileDrag {
+    grid: Arc<Grid>,
     key: TileKey,
     from: Place,
     to: Place,
@@ -52,6 +53,14 @@ pub(super) struct TileDrag {
 }
 
 impl Drag {
+    /// The grid as the press found it. The places and the names of a drag are of this grid only.
+    fn grid(&self) -> &Arc<Grid> {
+        match self {
+            Self::Tile(drag) => &drag.grid,
+            Self::Edge(drag) => &drag.grid,
+        }
+    }
+
     pub(super) fn moves(&self, key: &TileKey) -> bool {
         match self {
             Self::Tile(drag) => drag.key == *key,
@@ -407,8 +416,10 @@ fn new_tile_menu(
     let empty = on_grid(cx, &grid.id, true, move |root, window, cx| {
         add(root, &on, None, at, window, cx);
     });
+    let room = at.map(|at| placement::place_here(grid, at, None));
     let empty = kit::MenuItem::new(Tile::EMPTY_TITLE)
         .detail(Tile::EMPTY_ABOUT)
+        .blocked(room.and_then(Result::err))
         .on_click(empty);
     let new = tabs::Destination::NewTile(grid.id.clone(), at);
     tabs::catalog(menu, new, None, grid, cx).item(empty)
@@ -787,16 +798,10 @@ fn outlined(
 pub(super) fn drop_stale_drag(root: &mut SplatRoot) {
     let screen = &root.app.screen;
     let drag = &mut root.pages.screen.arrange.drag;
-    drag.take_if(|drag| match drag {
-        Drag::Tile(drag) => {
-            let tile = screen.tile(&drag.key);
-            tile.is_none_or(|tile| tile.place != drag.from)
-        }
-        Drag::Edge(drag) => {
-            let now = screen.displayed().ok();
-            let now = now.and_then(|screen| screen.grid(&drag.grid.id));
-            now != Some(&drag.grid)
-        }
+    drag.take_if(|drag| {
+        let was = drag.grid();
+        let now = screen.displayed().ok();
+        now.and_then(|screen| screen.grid(&was.id)) != Some(was)
     });
 }
 
@@ -966,12 +971,15 @@ fn grab(
     let key = key.clone();
     cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         if acts_on(root, &key.grid, true)
-            && let Some(from) = root.app.screen.tile(&key).map(|tile| tile.place)
+            && let Ok(screen) = root.app.screen.displayed()
+            && let Some(grid) = screen.grid(&key.grid).cloned()
+            && let Some(from) = grid.tile(&key.tile).map(|tile| tile.place)
             && let Some((col, row)) = root.pages.screen.arrange.cell(event.position)
         {
             tabs::focus(root, &key, window, cx);
             root.pages.screen.arrange.hint = None;
             root.pages.screen.arrange.drag = Some(Drag::Tile(TileDrag {
+                grid,
                 key: key.clone(),
                 from,
                 to: from,
@@ -1009,18 +1017,11 @@ pub(super) fn movable(
     let body = div()
         .id(element("move", key))
         .absolute()
-        .top_0()
-        .left_0()
-        .bottom_0()
-        .right(theme::MIN_TARGET)
+        .inset_0()
         .occlude()
         .cursor_grab()
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
-    let tile = div()
-        .relative()
-        .size_full()
-        .overflow_hidden()
-        .pr(theme::MIN_TARGET);
+    let tile = div().relative().size_full().overflow_hidden();
     let body = kit::target(body, format!("move {title}"));
     tile.child(content).child(body).into_any_element()
 }
@@ -1047,6 +1048,8 @@ pub(super) fn tile_layer(
         .right_0()
         .bottom_0()
         .size(theme::MIN_TARGET)
+        // The words of the tile go under it.
+        .bg(c.page)
         .flex()
         .items_end()
         .justify_end()
