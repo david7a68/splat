@@ -16,7 +16,7 @@ use gpui::{
     px,
 };
 use splat_content_ui::note_draft::NoteBody;
-use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
+use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, UNDER_TABLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -435,7 +435,24 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "1. ash\n\ne‸lm\n\n3. fir",
         ),
         ("- [ ] e‸lm", "ctrl-1", "- [ ] e‸lm"),
-        ("«ash\n\nelm»", "ctrl-1", "«ash\n\nelm»"),
+        // Each selected line, in one step.
+        (
+            "a«sh\n\n- elm\n\n## fi»r\noak",
+            "ctrl-2",
+            "## a«sh\n\n- ## elm\n\n## fi»r\noak",
+        ),
+        ("«## ash\n\nelm\n\n# fir»", "ctrl-0", "«ash\n\nelm\n\nfir»"),
+        ("«ash\n\n## elm»", "ctrl-0", "«ash\n\nelm»"),
+        ("«Road\n===»\n\nelm", "ctrl-2", "## «Road»\n\nelm"),
+        // A blank line parts a heading that goes from the words above and below.
+        (
+            "ash\n«## Road\nIt is wet.\n\n## Gate»",
+            "ctrl-0",
+            "ash\n\n«Road\n\nIt is wet.\n\nGate»",
+        ),
+        ("«ash\nelm»", "ctrl-2 ctrl-0", "«ash\n\nelm»"),
+        ("- «## ash\n- ## elm»", "ctrl-0", "- «ash\n- elm»"),
+        ("«ash\n\n- [ ] elm»", "ctrl-1", "«ash\n\n- [ ] elm»"),
         // Backspace takes the mark of an item: the task box, then a level, then the bullet.
         (
             "- ash\n  - [ ] ‸elm\n- fir",
@@ -570,6 +587,25 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     bench.press("backspace");
     bench.expect(rows);
     assert!(bench.shows_text(super::keys::KEEPS_MARK));
+    // The empty line under a table stays: without it the words below are a row.
+    for (note, key) in [("‸Rest.", "backspace"), ("‸Rest.", "ctrl-backspace")] {
+        let note = format!("| A |\n| --- |\n| b |\n\n{note}");
+        bench.set(&note.replacen("\n\n", "\n\n\n", 1));
+        bench.press("backspace");
+        bench.expect(&note);
+        bench.press(key);
+        bench.expect(&note);
+        assert!(bench.shows_text(UNDER_TABLE), "{key}");
+    }
+    // A heading ends the table.
+    bench.set("| A |\n| --- |\n| b |\n‸\n## Elm");
+    bench.press("delete");
+    bench.expect_words("| A |\n| --- |\n| b |\n## Elm");
+    // Paragraphs without a mark stay, and no words speak of one.
+    bench.set("«ash\n\nelm»");
+    bench.press("ctrl-0");
+    bench.expect("«ash\n\nelm»");
+    assert!(!bench.shows_text(super::keys::KEEPS_MARK));
     // An item does not leave its level when a paragraph below would go into it.
     bench.set("- ash\n  - b‸irch\n\n  tail");
     bench.press("shift-tab");
@@ -608,7 +644,8 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("- ash\n  ‸", "", "elm", "- ash\n  elm‸"),
         // Blanks on the line change nothing.
         ("- ash\n‸  ", "", "Elm", "- ash\n\nElm‸  "),
-        ("> ash\n  ‸", "", "Elm", "> ash\n\n  Elm‸"),
+        ("> ash\n  ‸", "", "Elm", "> ash\n\nElm‸"),
+        ("> ash\n\t‸", "", "Elm", "> ash\n\nElm‸"),
         (
             "1. ash\n2. ‸\n3. fir",
             "tab",
@@ -1315,7 +1352,7 @@ fn the_pointer_places_selects_and_drags() {
     // Its menu keeps it, and acts on all of it.
     let hay = bench.of("hay");
     bench.right("Oats");
-    assert!(bench.has_target("Cut") && !bench.has_target("Heading 1"));
+    assert!(bench.has_target("Cut") && bench.has_target("Heading 1"));
     assert_eq!(bench.selection(), from..high);
     bench.click("Cut");
     bench.expect_words("Ash high.\n\nLast words.");
@@ -1921,6 +1958,22 @@ fn no_act_takes_the_words_of_a_closed_callout_unseen() {
         bench.press("ctrl-z");
         bench.expect_words(&words);
     }
+    // They show while an input method composes the words that go in their place.
+    let words = "> [!secret]- Pact\n> The duke pays 50 crowns.\n\nLast.";
+    bench.load(words);
+    let [from, to] = [bench.of("ast."), bench.of("Pact") + 2].map(|at| bench.at(at));
+    bench.drag(from, to);
+    bench.press("shift-down");
+    bench.compose("ふ");
+    assert!(bench.painted("50 crowns"));
+    // A phrase that ends without words puts the old ones back.
+    bench.compose("");
+    bench.expect_words(words);
+    bench.compose("ふ");
+    bench.commit("舟");
+    assert!(bench.words().contains('舟') && !bench.words().contains("50 crowns"));
+    bench.press("ctrl-z");
+    bench.expect_words(words);
     // A callout with only a title hides nothing.
     bench.load("> [!secret]- Empty\n\nLast.");
     bench.press("ctrl-a delete");
@@ -1991,6 +2044,8 @@ fn find_and_replace_in_the_note() {
     let [row, first] = ["gate watch", "barge"]
         .map(|cell| format!("Road.\n\n| A | B |\n|---|---|\n| {cell} | **gate** watch |"));
     let (row, first) = (&*row, &*first);
+    let web = "A ghost\u{2011}lit road.";
+    let both = "A ghost\u{2011}lit road, a ghost-lit gate.";
     let skipped = "Replaced 0. Skipped 1. Edit in Markdown.";
     let rest = "Replaced 1. Skipped 1. Edit in Markdown.";
     for (same, words, act, count, said, after) in [
@@ -2010,6 +2065,22 @@ fn find_and_replace_in_the_note() {
             same,
         ),
         (same, "zebra", "escape", "No matches", "", same),
+        (
+            web,
+            "ghost-lit",
+            "Replace",
+            "1 of 1",
+            "Replaced 1.",
+            "A barge road.",
+        ),
+        (
+            both,
+            "ghost-lit",
+            "Replace all",
+            "2 of 2",
+            "Replaced 2.",
+            "A barge road, a barge gate.",
+        ),
     ] {
         bench.set(&format!("‸{same}"));
         bench.press("ctrl-f");

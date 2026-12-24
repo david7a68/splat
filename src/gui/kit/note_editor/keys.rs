@@ -65,7 +65,7 @@ pub(super) enum Key {
 
 pub(super) const KEEPS_MARK: &str = "This mark must stay. Other lines would change without it.";
 pub(super) const NO_HEADING: &str =
-    "Choose one line of text. Code, tables and tasks cannot be headings.";
+    "Choose lines of text. Code, tables and tasks cannot be headings.";
 pub(super) const KEEPS_LEVEL: &str =
     "This item must stay at its level. Other lines would change with it.";
 

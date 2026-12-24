@@ -21,7 +21,7 @@ pub enum MarkdownKey {
     /// Backspace at the first letter of a heading, a quote or an item. The caret chooses only the
     /// line.
     Unmark,
-    /// The line is a heading of this level. `0`: the innermost mark around it goes.
+    /// The selected lines are headings of this level. `0`: the innermost mark around them goes.
     Level(u8),
 }
 
@@ -35,9 +35,9 @@ pub enum Declared {
         restarts: bool,
     },
     TaskGone,
-    /// The heading is a paragraph, or the item that its words look like.
+    /// Each heading is a paragraph, or the item that its words look like.
     HeadingGone,
-    /// The line is a heading of this level.
+    /// Each line is a heading of this level.
     Heading(u8),
     /// The quote in the bytes `inside` goes, with the `mark` of a callout. What it holds stays.
     QuoteGone {
@@ -115,10 +115,17 @@ pub(super) fn propose(
         MarkdownKey::Unmark => match reading.marked(selection.start)? {
             i if reading.nodes[i].kind.quote() => unquote(&reading, i)?,
             i if reading.nodes[i].kind == ITEM => unmark(&reading, selection.start)?,
-            i => unhead(&reading, i)?,
+            i => {
+                let words = title(&reading, i).start;
+                unhead(&reading, &[i], &(words..words))?
+            }
         },
-        MarkdownKey::Level(0) => plain(&reading, selection)?,
-        MarkdownKey::Level(level) => head(&reading, selection, level)?,
+        MarkdownKey::Level(0) => {
+            let headings = headings(&reading, &selection);
+            plain(&reading, selection.clone())
+                .or_else(|| unhead(&reading, &headings, &selection))?
+        }
+        MarkdownKey::Level(level) => head(&reading, &selection, level)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -617,51 +624,126 @@ fn callout_mark(reading: &Reading, i: usize) -> Range<usize> {
 }
 
 /// The words of heading `i`, without its marks or the line under it.
-fn title<'a>(reading: &Reading<'a>, i: usize) -> &'a str {
-    let raw = &reading.words[reading.nodes[i].start..reading.nodes[i].end];
+fn title(reading: &Reading, i: usize) -> Range<usize> {
+    let node = &reading.nodes[i];
+    let raw = &reading.words[node.start..node.end];
     if let Some((title, _)) = raw.rsplit_once('\n') {
-        return title;
+        return node.start..node.start + title.len();
     }
     let title = raw.trim_start_matches('#');
+    let marks = raw.len() - title.len();
     let bare = title.trim_end_matches('#');
     let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
-    if closed { bare } else { title }.trim_matches([' ', '\t'])
+    let title = if closed { bare } else { title }.trim_end_matches([' ', '\t']);
+    let words = title.trim_start_matches([' ', '\t']);
+    let end = node.start + marks + title.len();
+    end - words.len()..end
 }
 
-/// Takes the marks of a heading, or the line under it.
-fn unhead(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
-    let (words, node) = (reading.words, &reading.nodes[i]);
-    let start = line_start(words, node.start);
-    let lines = start..line_end(words, node.end);
-    let made = plain_lines(words, lines, &words[start..node.start], title(reading, i));
+/// Bytes of the note, in their order, and what goes in their place.
+type Cuts = Vec<(Range<usize>, String)>;
+
+/// All `cuts` as one. The selection stays at its letters.
+fn rewrite(words: &str, cuts: &Cuts, selection: &Range<usize>) -> Option<Rewrite> {
+    let range = cuts.first()?.0.start..cuts.last()?.0.end;
+    let (mut text, mut at) = (String::new(), range.start);
+    for (cut, new) in cuts {
+        text = text + &words[at..cut.start] + new;
+        at = cut.end;
+    }
+    let place = |at: usize| {
+        let before = cuts.iter().take_while(|(cut, _)| cut.start <= at);
+        before.fold(at, |to, (cut, new)| {
+            to + new.len() - (cut.end.min(at) - cut.start)
+        })
+    };
+    Some((range, text, place(selection.start)..place(selection.end)))
+}
+
+/// Takes the marks of these `headings`, or the lines under them. A blank line parts each one from
+/// the words above and below, which would take it in.
+fn unhead(
+    reading: &Reading,
+    headings: &[usize],
+    selection: &Range<usize>,
+) -> Option<(Rewrite, Declared)> {
+    let words = reading.words;
+    let lines = |i: usize| {
+        let node = &reading.nodes[i];
+        line_start(words, node.start)..line_end(words, node.end)
+    };
+    let mut cuts = Cuts::new();
+    for (nth, &i) in headings.iter().enumerate() {
+        let (own, title, start) = (lines(i), title(reading, i), reading.nodes[i].start);
+        let lead = &words[own.start..start];
+        let blank = format!("{}\n", as_blanks(lead).trim_end());
+        // The mark of an item parts it from the words above.
+        let marked = !after_indent(lead).is_empty();
+        if own.start > 0 && !marked && !bare_line(words, own.start - 1) {
+            cuts.push((own.start..own.start, blank.clone()));
+        }
+        cuts.push((start..title.start, String::new()));
+        cuts.push((title.end..own.end, String::new()));
+        let below = own.end + 1;
+        let next = headings.get(nth + 1).map(|&next| lines(next).start);
+        if own.end < words.len() && next != Some(below) && !bare_line(words, below) {
+            cuts.push((below..below, blank));
+        }
+    }
+    let made = rewrite(words, &cuts, selection)?;
     Some((made, Declared::HeadingGone))
 }
 
-/// Makes the line a heading of this `level`, in the item or the quote that it is in.
-fn head(reading: &Reading, selection: Range<usize>, level: u8) -> Option<(Rewrite, Declared)> {
-    let (words, line) = (reading.words, reading.line(selection.start));
-    let own = reading.marked(line.start);
-    let own = own.filter(|&i| reading.nodes[i].kind.heading());
-    let (range, text) = match own {
-        Some(i) => {
-            let node = &reading.nodes[i];
-            (node.start..line_end(words, node.end), title(reading, i))
-        }
-        None => {
-            let start = reading.words_start(line.start);
-            let text = words[start..line.end].trim_start_matches([' ', '\t']);
-            (line.end - text.len()..line.end, text)
-        }
-    };
-    if selection.end > line.end || text.contains('\n') || reading.verbatim(&range, false) {
-        return None;
-    }
+/// Makes each selected line a heading of this `level`, in the item or the quote that it is in.
+fn head(reading: &Reading, selection: &Range<usize>, level: u8) -> Option<(Rewrite, Declared)> {
+    let words = reading.words;
     let mark = format!("{} ", "#".repeat(level.into()));
-    let caret = range.start + mark.len();
-    Some(((range, mark + text, caret..caret), Declared::Heading(level)))
+    let mut cuts = Cuts::new();
+    let mut next = Some(line_start(words, selection.start));
+    while let Some(at) = next {
+        let line = reading.line(at);
+        let own = reading.marked(line.start);
+        let own = own.filter(|&i| reading.nodes[i].kind.heading());
+        let (range, text) = match own {
+            Some(i) => {
+                let node = &reading.nodes[i];
+                (node.start..line_end(words, node.end), title(reading, i))
+            }
+            None => {
+                let start = reading.words_start(line.start);
+                let text = words[start..line.end].trim_start_matches([' ', '\t']);
+                let text = line.end - text.len()..line.end;
+                (text.clone(), text)
+            }
+        };
+        // A selection that ends at the start of a line does not hold that line.
+        next = Some(range.end + 1).filter(|next| *next < selection.end);
+        let only = cuts.is_empty() && next.is_none();
+        if text.is_empty() && !only {
+            continue;
+        }
+        if words[text.clone()].contains('\n') || reading.verbatim(&range, false) {
+            return None;
+        }
+        cuts.push((range.start..text.start, mark.clone()));
+        cuts.push((text.end..range.end, String::new()));
+    }
+    let made = rewrite(words, &cuts, selection)?;
+    Some((made, Declared::Heading(level)))
 }
 
-/// Takes the innermost mark around the line: of a heading, a quote or an item.
+/// The headings of the selected lines.
+fn headings(reading: &Reading, selection: &Range<usize>) -> Vec<usize> {
+    let (words, end) = (reading.words, selection.end.max(selection.start + 1));
+    let held = |node: &Node| {
+        line_start(words, node.start) < end && selection.start <= line_end(words, node.end)
+    };
+    let nodes = reading.nodes.iter().enumerate();
+    let held = nodes.filter(|(_, node)| node.kind.heading() && held(node));
+    held.map(|(i, _)| i).collect()
+}
+
+/// Takes the innermost mark around the line: of a quote or an item. `None` for a heading.
 fn plain(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
     let i = reading.mark_around(selection.start)?;
     let node = &reading.nodes[i];
@@ -671,7 +753,7 @@ fn plain(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     match node.kind {
         ITEM => unlist(reading, node.start),
         kind if kind.quote() => unquote(reading, i),
-        _ => unhead(reading, i),
+        _ => None,
     }
 }
 
@@ -685,21 +767,31 @@ pub(super) fn level(words: &str, at: usize) -> Option<u8> {
     }
 }
 
+/// Whether no line of the selection has a mark that `Level(0)` could take.
+pub(super) fn unmarked(words: &str, selection: &Range<usize>) -> bool {
+    let reading = Reading::of(words);
+    let held =
+        |node: &Node| node.start <= selection.end && selection.start <= line_end(words, node.end);
+    let marks = |node: &Node| node.kind.container() || node.kind.heading();
+    !reading.verbatim(selection, false)
+        && !reading.nodes.iter().any(|node| marks(node) && held(node))
+}
+
 /// The first letter after the marks of the line at `at`.
 pub(super) fn words_start(words: &str, at: usize) -> usize {
     Reading::of(words).words_start(at)
 }
 
-/// Where `at` is after `edit`, which puts marks on whole lines or takes them. Its caret is at the
+/// Where `at` is after `edit`, which takes the mark of a quote or of an item. Its caret is at the
 /// first of these lines.
 pub(super) fn beside_marks(words: &str, new: &str, edit: &Edit, at: usize) -> usize {
-    let caret = edit.after.head.get();
+    let (caret, at) = (edit.after.head.get(), at.max(words_start(words, at)));
     let above = words[edit.range.start.min(at)..at].matches('\n').count();
     let next = |line: &usize| Some(line_end(new, *line) + 1).filter(|line| *line <= new.len());
     let first = Some(line_start(new, caret));
     let line = successors(first, next).nth(above).unwrap_or(new.len());
     let (rest, end) = (&words[at..line_end(words, at)], line_end(new, line));
-    // A heading can lose the signs at its end.
+    // `at` can be in the mark of a callout, which goes.
     let kept = |&len: &usize| {
         rest.get(..len)
             .is_some_and(|rest| new[line..end].ends_with(rest))

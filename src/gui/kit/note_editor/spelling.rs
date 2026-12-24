@@ -220,8 +220,6 @@ impl Ed<'_, '_> {
             let (even, columns) = (table.rectangular(), table.columns());
             Some(CellMenu::Structure(cell, even, columns))
         });
-        let one_line = |at: Range<usize>| !model.source()[at].contains('\n');
-        let words = selected.is_none_or(|range| !on_selection || one_line(range));
         let other = matches!(
             model.seat_kind(),
             Some(Managed | Code | Html | Table | Rule)
@@ -232,7 +230,7 @@ impl Ed<'_, '_> {
             format,
             link,
             mark,
-            level: (cell.is_none() && words && !other).then(|| model.level()),
+            level: (cell.is_none() && !other).then(|| model.level()),
             cell,
         };
         self.open_menu(popup);

@@ -3,7 +3,7 @@
 //! them.
 use super::history::Edit;
 use super::markdown_keys::{Declared, Proposal};
-use super::{callout::callout, comments::comments, line_end, parse};
+use super::{callout::callout, comments::comments, line_start, parse};
 use pulldown_cmark::{Event, HeadingLevel, Tag, TagEnd};
 use std::ops::Range;
 
@@ -363,7 +363,9 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
                 }
             }
             // Words that start with the mark of an item are that item, as typed words are.
-            if let Some(at) = nth_mark(&after, items).filter(|&at| own.contains(&after[at].at)) {
+            let marks = |all: &[Shown]| all.iter().filter(|shown| shown.mark()).count();
+            let made = nth_mark(&after, items).filter(|_| marks(&after) > marks(&before));
+            if let Some(at) = made.filter(|&at| own.contains(&after[at].at)) {
                 let mark = after.remove(at);
                 let digits = mark.number.map_or(0, |number| number.to_string().len());
                 before.drain(at..at + digits + 1);
@@ -379,10 +381,10 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
         }
         Heading(level) => {
             let level = HeadingLevel::try_from(usize::from(*level)).ok()?;
-            let line = edit.range.start..line_end(words, edit.range.start);
-            for shown in before.iter_mut().filter(|shown| line.contains(&shown.at)) {
+            let inside = |shown: &&mut Shown| edit.range.contains(&shown.at) && !shown.mark();
+            for shown in before.iter_mut().filter(inside) {
                 // The words around it can be one paragraph with it before.
-                shown.block = usize::MAX;
+                shown.block = usize::MAX - line_start(words, shown.at);
                 if matches!(shown.kind, None | Some(TagEnd::Heading(_))) {
                     shown.kind = Some(TagEnd::Heading(level));
                 }

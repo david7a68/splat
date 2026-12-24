@@ -569,7 +569,10 @@ impl Ed<'_, '_> {
     fn take(&mut self, reported: bool) {
         let before = self.model.selection();
         if self.composing() {
-            self.composed = true;
+            // Closed words under a phrase open while the DM composes it. Then it takes their place.
+            if !std::mem::replace(&mut self.composed, true) && self.shows_hidden() {
+                self.hint = None;
+            }
             return;
         }
         let composed = std::mem::take(&mut self.composed);

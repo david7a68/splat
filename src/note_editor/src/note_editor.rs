@@ -11,7 +11,7 @@ use splat_content_ui::note_editor::{
 };
 use std::{cell::OnceCell, ops::Range, sync::Arc};
 mod display;
-pub use display::{CopiedNote, HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, NotePaste};
+pub use display::{CopiedNote, HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, NotePaste, UNDER_TABLE};
 mod links;
 pub mod markdown_keys;
 mod reader;
@@ -432,15 +432,16 @@ impl NoteModel {
     }
 
     /// The level of the heading at the caret, and 0 for words without a mark. `None`: an item, a
-    /// quote, or a place where no key sets it.
+    /// quote, several lines, or a place where no key sets it.
     pub fn level(&self) -> Option<u8> {
         use BlockKind::{Code, Html, Managed, Table};
         if self.fresh_line().is_some() {
             return Some(0);
         }
-        let at = self.selection()?.range().start;
-        let kind = self.owner(at).kind;
+        let range = self.selection()?.range();
+        let (at, kind) = (range.start, self.owner(range.start).kind);
         let words = !matches!(kind, Code | Html | Managed | Table);
+        let words = words && !self.source[range].contains('\n');
         words.then(|| markdown_keys::level(&self.source, at))?
     }
 
@@ -906,7 +907,14 @@ impl NoteModel {
         let mut own = self.selection();
         let mut after = own;
         let mut stated = None;
+        let cell = self.active_cell();
+        let (mut cut, mut marks) = (false, None);
         for (next, states) in changes {
+            if let Some(at) = own.map(|own| own.head.0) {
+                cut |= next.at < at && at < next.at + next.old;
+                let put = next.old == 0 && next.at == at;
+                marks = put.then_some(at + next.new).or(marks);
+            }
             own = own.map(|own| next.kept(own));
             stated = states.or(stated);
             after = states.map_or(after.map(|after| next.kept(after)), |states| {
@@ -943,11 +951,22 @@ impl NoteModel {
             self.moved();
         }
         let mut after = after.unwrap_or_default().map(|at| self.in_words(at));
+        let free = stated.is_none() && after.range().is_empty();
         let table = self.table_at(after.head.0).filter(|_| cells);
-        if let Some(table) = table.filter(|_| stated.is_none() && after.range().is_empty()) {
-            // A change can put the caret between two cells: it goes back into the first.
+        if let Some(table) = table.filter(|_| free) {
+            // The caret of a cell that is gone stays in its row. A change can also put the caret
+            // between two cells: it goes back into the first.
+            let cell = cell.filter(|_| cut).and_then(|cell| {
+                let mut row = (0..=cell.column).rev().map(|at| table.cell(cell.row, at));
+                Some(row.find_map(|cell| table.words(cell))?.end)
+            });
             let mut before = (table.range.start..=after.head.0).rev();
-            after = (before.find(|at| table.at(*at).is_some())).map_or(after, Selection::caret);
+            let at = cell.or_else(|| before.find(|at| table.at(*at).is_some()));
+            after = at.map_or(after, Selection::caret);
+        } else if let Some(end) = marks.filter(|_| free) {
+            // A mark that goes in at the caret stands before the caret's word.
+            let words = markdown_keys::words_start(&self.source, after.head.0);
+            after = Selection::caret(if words == end { end } else { after.head.0 });
         }
         let cells = stated.map_or(cells, |stated| stated.cell);
         self.go_after_edit(after, cells, stated.is_some());
@@ -1048,9 +1067,23 @@ impl NoteModel {
             return Some(None);
         }
         let mut proposal = self.markdown_proposal(key);
+        // The selected lines have this level already.
+        let same =
+            |made: &markdown_keys::Proposal| made.edit.text == self.source[made.edit.range.clone()];
+        if matches!(key, Level(_)) && proposal.as_ref().is_some_and(same) {
+            return Some(None);
+        }
+        if key == Level(0) && proposal.is_none() {
+            let selection = self.selection()?.range();
+            if markdown_keys::unmarked(&self.source, &selection) {
+                return Some(None);
+            }
+        }
         if key == Unmark && proposal.is_none() && self.at_mark() {
             proposal = self.markdown_proposal(Level(0));
-        } else if let (Level(_), Some(proposal)) = (key, &mut proposal) {
+        } else if let (Level(0), Some(proposal)) = (key, &mut proposal)
+            && proposal.declared != markdown_keys::Declared::HeadingGone
+        {
             // The caret and the selected words stay as they are.
             let edit = &proposal.edit;
             let new = reader::applied(&self.source, edit);

@@ -3968,9 +3968,14 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Ctrl+[ also nest. Where Markdown cannot hold an empty item one level in, formatted text draws it there and writes
   it with the first words, typed or pasted. A space before those words changes nothing. The lines after them get the
   same indent. A caret move, a press outside the note, Source and a change of the file put the item back.
-- Ctrl+1 to Ctrl+4 make the line of the caret a heading of that level, in the item or the quote that it is in. Ctrl+0
-  makes it plain words: it takes the innermost mark of a heading, a quote or an item. The caret stays at its letter.
+- Ctrl+1 to Ctrl+4 make the line of the caret, or each selected line, a heading of that level, in the item or the
+  quote that it is in. Ctrl+0 makes it plain words: it takes the innermost mark of a heading, a quote or an item. In a
+  selection over several blocks it takes the marks of the headings, and a blank line parts each one from the words
+  beside it. The caret and the selection stay at their letters. A task, code, a table and the title of a callout
+  cannot be a heading: then nothing changes, and the editor says so.
   In a note tile of the DM screen these keys show the grids, and the menu has the levels.
+- The empty line between a table and the paragraph below it stays, because Markdown would read the paragraph as a row.
+  Backspace and Delete say so.
 - Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
   the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the caret
   before the first letter. Pasted words do not take it, and stay out of a style that the DM ended. When the words
