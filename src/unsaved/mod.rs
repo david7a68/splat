@@ -203,9 +203,6 @@ impl Splat {
         self.campaign_content.recover(drafts);
         self.encounters.recover_settings(drafts);
         self.encounters.recover(drafts);
-        if self.encounters.group_open_in_plan() {
-            self.sessions.group_session = self.encounters.open.from_session;
-        }
         if let Some(run) = self.encounters.run_mut() {
             run.recover(drafts);
         }
@@ -469,30 +466,23 @@ impl Splat {
             };
             let shown = Some(name.trim()).filter(|name| !name.is_empty());
             let shown = shown.unwrap_or(unnamed);
-            let in_plan = page.open.id() == Some(id)
-                && page.group_open_in_plan()
-                && self.sessions.group_session.is_some();
-            let home = if in_plan {
-                Page::Sessions
-            } else {
-                Page::Encounters
-            };
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                app.page = home;
-                if home == Page::Sessions {
-                    app.sessions.show_group_plan();
-                } else {
-                    app.encounters.resume_draft(id);
-                    app.encounters.refocus_draft();
-                }
+                app.page = Page::Encounters;
+                app.encounters.resume_draft(id);
+                app.encounters.refocus_draft();
             };
             rows.push(Work {
                 stuck: editor.not_saved(),
                 line: format!("{kind} “{name}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
                 lock: Lock::Copy,
-                ..Work::new(format!("encounter:{id}"), shown, home.name(), open)
+                ..Work::new(
+                    format!("encounter:{id}"),
+                    shown,
+                    Page::Encounters.name(),
+                    open,
+                )
             });
         }
         let Some(run) = page.run() else {
@@ -788,13 +778,6 @@ fn open_session(root: &mut SplatRoot, item: Session) {
         && let Some(words) = root.app.sessions.lost_scene(id).map(str::to_owned)
     {
         return root.review_lost_scene(id, words);
-    }
-    let app = &mut root.app;
-    // A group that is open in the plan stands over the Scene field of its session.
-    if matches!(item, Session::Scene(id) if app.sessions.group_session == Some(id))
-        && app.encounters.group_open_in_plan()
-    {
-        app.encounters.back();
     }
     root.app.page = Page::Sessions;
     root.app.sessions.keep_editing(item);

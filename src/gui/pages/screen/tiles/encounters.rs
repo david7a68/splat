@@ -267,21 +267,13 @@ impl Act {
 }
 
 fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
-    use crate::encounters::PlanOpen;
     let blocked = with_plan(root, |_, _, _, plan| plan.group_blocked.map(str::to_owned));
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
     root.app.sessions.gv_go_to_shown()?;
     let session = root.app.sessions.gv_selected();
-    root.app.page = match root.app.encounters.open_group_in_plan(id, session) {
-        PlanOpen::Opened => {
-            root.app.sessions.gv_group_opened();
-            crate::Page::Sessions
-        }
-        PlanOpen::Failed => crate::Page::Encounters,
-    };
-    Ok(())
+    root.app.edit_encounter(id, session)
 }
 
 fn read(root: &mut SplatRoot, id: Option<Uuid>) {

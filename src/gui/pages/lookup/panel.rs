@@ -1005,7 +1005,6 @@ fn add_target(root: &SplatRoot, file: &kit::drag::Entry) -> Option<(Roster, (uui
             Roster::Encounter
         }
         crate::Page::Encounters if encounters.editor_open() => Roster::Group,
-        crate::Page::Sessions if encounters.group_open_in_plan() => Roster::Group,
         _ => return None,
     };
     encounters.drop_adds(roster, file).ok()?;

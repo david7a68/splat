@@ -34,9 +34,6 @@ use uuid::Uuid;
 
 pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTarget as Target};
 
-/// A list longer than this gets a search.
-pub const FIGHT_SEARCH_FROM: usize = 8;
-
 /// A press in the plan that another page answers.
 #[derive(Clone, Debug)]
 pub enum PlanAct {
@@ -45,7 +42,8 @@ pub enum PlanAct {
     ContinueFight(RunTarget),
     WholeRun(PathBuf),
     NewFight,
-    NewGroup,
+    /// With its name, or none yet.
+    NewGroup(String),
     EditGroup(Uuid),
     EditEncounter(Uuid),
     AddToFight(Uuid),

@@ -279,9 +279,6 @@ impl Sessions {
     }
 
     pub fn gv_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<LastTimeView> {
-        if self.gv_editing_group_here(plan.group_open) {
-            return None;
-        }
         let session = self.see_last_time(book, plan)?;
         let preparing = self.preparing(session, book);
         let carry = preparing.then(|| self.carry_offer()).flatten();

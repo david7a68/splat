@@ -7,8 +7,8 @@ use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, PlannedFight, Reveal, RowId, Rows, Sessions, What,
-    in_party_order, planned_fight,
+    AddFile, Plan, PlanAct, PlannedFight, Reveal, RowId, Rows, Sessions, What, in_party_order,
+    planned_fight,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -34,18 +34,16 @@ pub(crate) struct State {
 
 /// The plan as the page places it: beside the note, or above it with the rows on the note's page.
 pub(super) struct Drawn {
-    /// The Add strip and the rests of the play, or the open group.
+    /// The Add strip and the rests of the play.
     pub head: Div,
-    pub rows: Option<Div>,
+    pub rows: Div,
 }
 
 impl Drawn {
     pub(super) fn beside(self, scroll: &ScrollHandle) -> Div {
-        let rows = self.rows.map(|rows| {
-            let column = kit::scroll_column("session-plan", rows).fit();
-            column.tracked(scroll)
-        });
-        kit::v_flex().size_full().child(self.head).children(rows)
+        let rows = kit::scroll_column("session-plan", self.rows).fit();
+        let column = kit::v_flex().size_full().child(self.head);
+        column.child(rows.tracked(scroll))
     }
 }
 
@@ -112,15 +110,6 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> Drawn {
     let opening = std::mem::take(&mut root.app.sessions.plan_view().opens);
-    let group_open = root.app.encounters.group_open_in_plan();
-    if root.app.sessions.gv_editing_group_here(group_open) {
-        let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        let head = plan_scope().surface(kit::v_flex());
-        return Drawn {
-            head: head.h_full().child(editor),
-            rows: None,
-        };
-    }
     let index = root.app.lookup.index();
     let rows = with_plan(root, |sessions, _, book, plan| {
         sessions.open_plan(book, plan, index.as_deref())
@@ -128,7 +117,7 @@ pub(super) fn render(
     let Some(rows) = rows else {
         return Drawn {
             head: div(),
-            rows: Some(div()),
+            rows: div(),
         };
     };
     let details = event_details(root, &rows, window, cx);
@@ -177,10 +166,7 @@ pub(super) fn render(
         .children(scene)
         // Events that open start at their first row.
         .children(opening.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
-    Drawn {
-        head,
-        rows: Some(rows),
-    }
+    Drawn { head, rows }
 }
 
 /// The Add strip and the rests of the play. It stays while **Events** is closed.
@@ -200,38 +186,10 @@ pub(super) fn head(
     kit::v_flex().flex_none().child(strip).children(rests)
 }
 
-/// What the open plan says at the foot of the page. The editor of a group has its own messages.
+/// What the open plan says at the foot of the page.
 pub(super) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let group_open = root.app.encounters.group_open_in_plan();
-    let sessions = &mut root.app.sessions;
-    if sessions.gv_editing_group_here(group_open) {
-        return Vec::new();
-    }
-    let session = sessions.gv_selected();
+    let session = root.app.sessions.gv_selected();
     let mut rows = Vec::new();
-    if group_open && sessions.gv_list_playing() == session {
-        let group = sessions
-            .group_session
-            .and_then(|id| sessions.gv_note_of(id));
-        let place = group.map_or("another session".to_owned(), |note| {
-            format!("“{}”", note.label())
-        });
-        let words = format!("A group is being assembled in the plan of {place}.");
-        let open = kit::Button::secondary("plan-group-open", "Open in Session")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| root.app.sessions.show_group_plan()));
-        let message = kit::Message::new(kit::Tone::Info, words).action(open);
-        rows.push(message.into_any_element());
-    }
-    if root.app.sessions.group_session == session {
-        rows.extend(kit::acts(
-            "plan-group-discard",
-            root.app.encounters.group_discard_in_plan(),
-            cx,
-            |root| &mut root.app.encounters,
-            |page| &mut page.acts,
-        ));
-    }
     rows.extend(timeline::file_messages(root, cx));
     rows.extend(timeline::acts(
         "plan-timeline-acts",
@@ -365,13 +323,11 @@ type FilePicker = kit::picker::Hosted<
 >;
 
 /// What an open Add menu holds: a new one first, with the reason under it when it is blocked,
-/// then the campaign's. The fights have a field, which also names a new one. The groups have it
-/// when they are many.
+/// then the campaign's. The field also names a new one.
 #[derive(IntoElement)]
 struct AddMenu {
     key: &'static str,
     group: bool,
-    field: bool,
     blocked: Option<String>,
     root: gpui::Entity<SplatRoot>,
 }
@@ -388,12 +344,15 @@ fn add_menu(
 ) -> kit::MenuButton {
     let at = usize::from(group);
     let key = ["plan-add-fight", "plan-add-group"][at];
-    let menu = with_plan(root, |sessions, _, _, plan| AddMenu {
-        key,
-        group,
-        field: !group || sessions.add_names(plan).lists[at].len() > FIGHT_SEARCH_FROM,
-        blocked: [plan.blocked, plan.group_blocked][at].map(str::to_owned),
-        root: cx.entity(),
+    let menu = with_plan(root, |sessions, _, _, plan| {
+        // The picker reads the names of this plan.
+        sessions.add_names(plan);
+        AddMenu {
+            key,
+            group,
+            blocked: [plan.blocked, plan.group_blocked][at].map(str::to_owned),
+            root: cx.entity(),
+        }
     });
     kit::MenuButton::popover(key, trigger, div().children(menu))
 }
@@ -424,6 +383,11 @@ impl AddMenu {
                 kit::picker::Pick::Row(file) => with_plan(root, |sessions, _, _, plan| {
                     sessions.gv_menu_choose(group, &file, plan)
                 }),
+                // A group needs a creature before it can be saved, so its editor opens.
+                kit::picker::Pick::Create(name) if group => {
+                    root.app.plan_act(PlanAct::NewGroup(name));
+                    None
+                }
                 kit::picker::Pick::Create(name) => Some(root.app.plan_new_fight(&name)),
                 kit::picker::Pick::Clear => None,
             };
@@ -435,7 +399,8 @@ impl AddMenu {
         };
         let source = (choices.icon(icon), self.root.clone());
         let key = id(format!("{}-picker", self.key));
-        let create = (!group && self.blocked.is_none()).then(|| "Create encounter".into());
+        let create = ["Create encounter", "Create group"][usize::from(group)];
+        let create = self.blocked.is_none().then(|| create.into());
         kit::picker::Hosted::new(key, list, source, create, pick, cx).stacked()
     }
 }
@@ -464,41 +429,39 @@ impl gpui::RenderOnce for AddMenu {
         });
         let picker = picker.read(cx).clone();
         let new = id(format!("{key}-new"));
-        let new = match group {
-            true => kit::Button::quiet(new, "New group").icon(icons::ADD),
-            false => kit::Button::quiet(new, "New encounter")
-                .icon_after(icons::NEXT)
-                .hint("Open Encounters to create a fight"),
+        let (label, hint, act) = match group {
+            true => {
+                let act = PlanAct::NewGroup(String::new());
+                ("New group", "Open Encounters to create a group", act)
+            }
+            false => {
+                let hint = "Open Encounters to create a fight";
+                ("New encounter", hint, PlanAct::NewFight)
+            }
         };
-        let act = [PlanAct::NewFight, PlanAct::NewGroup][usize::from(group)].clone();
+        let new = kit::Button::quiet(new, label);
+        let new = new.icon_after(icons::NEXT).hint(hint);
         let root = self.root;
         let new = new
             .density(Density::Read)
             .blocked(self.blocked.clone())
             .on_click(move |_, window, cx| {
                 root.update(cx, |root, cx| {
-                    if group {
-                        super::session::open_events(root, window, cx);
-                    }
                     root.app.plan_act(act.clone());
                     cx.notify();
                 });
                 kit::menu::close_open_popup(window, cx);
             });
         let why = self.blocked.map(kit::secondary_text);
-        let search = self.field.then(|| {
-            let name = ["Find or name a fight", "Find a group"][usize::from(group)];
-            div()
-                .py(XS)
-                .w(NAMES_WIDTH)
-                .child(picker.field(name, opens, cx))
-        });
+        let name = ["Find or name a fight", "Find or name a group"][usize::from(group)];
+        let search = div().py(XS).w(NAMES_WIDTH);
+        let search = search.child(picker.field(name, opens, cx));
         let list = picker.list(cx);
         kit::v_flex()
             .w(NAMES_WIDTH)
             .child(new)
             .children(why.map(|why| why.pl(S + theme::ICON_SLOT)))
-            .children(search)
+            .child(search)
             .children(list.map(|list| kit::v_flex().child(kit::rule().my(XS)).child(list)))
     }
 }

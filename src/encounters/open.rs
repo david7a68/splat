@@ -36,8 +36,6 @@ pub struct Open {
     pub from_session: Option<Uuid>,
     /// The first save links the encounter in the plan of that session.
     pub(super) plan_on_save: bool,
-    /// The group belongs to a session plan, which shows it in place of Encounters.
-    pub(super) in_plan: bool,
     pub expanded: Option<String>,
 }
 
@@ -125,16 +123,6 @@ impl Open {
             other.row_acts.move_owner(key, &mut self.row_acts);
         }
         Ok(())
-    }
-
-    fn destination(&self, in_plan: bool) -> Destination {
-        if self.in_plan && in_plan {
-            Destination::Plan(self.from_session)
-        } else if self.in_plan {
-            Destination::Page
-        } else {
-            Destination::FromSession(self.from_session)
-        }
     }
 
     /// The object that the result of a discard belongs to.
@@ -269,7 +257,6 @@ impl Open {
 /// Where an editor should appear, independently of where it was last used.
 pub(super) enum Destination {
     Page,
-    Plan(Option<Uuid>),
     FromSession(Option<Uuid>),
     Creature(CreatureField),
 }
@@ -331,19 +318,10 @@ impl Encounters {
                     .ok_or("This note is no longer in the campaign. Open it from Encounters.")?,
             )
         };
-        let plan = matches!(to, Destination::Plan(_))
-            && next.as_ref().unwrap_or(&self.open).group.is_some();
         let session = match to {
-            Destination::FromSession(session) | Destination::Plan(session) if owner == id => {
-                session
-            }
+            Destination::FromSession(session) if owner == id => session,
             _ => None,
         };
-        if plan && !self.open.in_plan {
-            self.aside = self.open.id();
-        } else if !plan {
-            self.aside = None;
-        }
         if let Some(next) = next {
             self.show(next);
         }
@@ -359,10 +337,12 @@ impl Encounters {
             }
             return Ok(());
         }
+        if self.open.plan_on_save && matches!(to, Destination::Page) {
+            return Ok(());
+        }
         if self.open.from_session != session {
             self.open.plan_on_save = false;
         }
-        self.open.in_plan = plan;
         self.open.from_session = session;
         Ok(())
     }
@@ -404,12 +384,6 @@ impl Encounters {
     }
 
     pub(super) fn leave(&mut self) {
-        let next = self.aside.take().filter(|_| self.open.in_plan);
-        if let Some(id) = next
-            && self.visit(id, Destination::Page, None).is_ok()
-        {
-            return;
-        }
         self.show(Open::default());
     }
 
@@ -419,9 +393,10 @@ impl Encounters {
         let old = self.open.id().filter(|_| self.open.kept());
         if let Some(id) = old {
             let mut was = std::mem::take(&mut self.open);
-            was.in_plan = false;
-            was.from_session = None;
-            was.plan_on_save = false;
+            // A new note for a plan still goes there with its first save.
+            if !was.plan_on_save {
+                was.from_session = None;
+            }
             was.creature = was.creature.filter(CreatureDraft::dirty);
             was.release_clean_groups(&mut self.rolls);
             self.waiting.insert(id, was);
@@ -512,13 +487,6 @@ impl Encounters {
         }
     }
 
-    /// The Encounters page is on screen: a clean group of a plan gives way to its own editor.
-    pub fn on_page(&mut self) {
-        if self.open.in_plan {
-            self.leave();
-        }
-    }
-
     /// A group may have left this encounter when it was reloaded. Check the
     /// file itself, even if no open editor lists it.
     fn check_reload(&self, id: Uuid, path: &str, expected: Option<Print>) -> Result<(), String> {
@@ -572,7 +540,7 @@ impl Encounters {
                 }
                 world.check_reload(id, &path, expected)?;
                 if world.open.id() != Some(owner) {
-                    world.visit(owner, old.destination(world.open.in_plan), None)?;
+                    world.visit(owner, Destination::FromSession(old.from_session), None)?;
                 }
                 if owner != id {
                     world.read_owned_groups();
@@ -593,7 +561,6 @@ impl Encounters {
         };
         let mut open = std::mem::take(&mut self.open);
         open.release_clean_groups(&mut self.rolls);
-        self.open.in_plan = open.in_plan;
         self.open.from_session = open.from_session;
         let id = open.id().expect("discarded editor");
         let gone = match self.fresh(&open, id) {
@@ -616,7 +583,7 @@ impl Encounters {
                 open.set(Some(draft));
                 return Err("This draft already has newer changes.".into());
             }
-            let to = draft.destination(world.open.in_plan);
+            let to = Destination::FromSession(draft.from_session);
             world.visit(id, to, Some(draft))
         });
     }
@@ -643,7 +610,6 @@ impl Encounters {
         again.map(|again| {
             Some(Open {
                 from_session: open.from_session,
-                in_plan: open.in_plan,
                 ..again
             })
         })

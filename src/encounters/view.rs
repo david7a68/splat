@@ -28,10 +28,9 @@ pub struct SyncState {
 
 impl Encounters {
     pub fn back_to(&self) -> (&'static str, &'static str) {
-        match (self.open.group.is_some(), self.open.from_session.is_some()) {
-            (true, _) if self.open.in_plan => ("Events", "Back to events"),
-            (false, true) => ("Session", "Back to session"),
-            _ => ("Encounters", "Back to encounters"),
+        match self.open.from_session {
+            Some(_) => ("Session", "Back to session"),
+            None => ("Encounters", "Back to encounters"),
         }
     }
 

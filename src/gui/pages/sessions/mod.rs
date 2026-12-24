@@ -259,7 +259,6 @@ pub(crate) fn with_plan<R>(
     };
     let blocked = encounters.plan_blocked();
     let group_blocked = encounters.plan_group_blocked();
-    let group_open = encounters.group_open_in_plan();
     let arrivals_open = encounters.run_takes_arrivals();
     let run_directory = encounters.run_directory(&campaign);
     let party = app.party.order();
@@ -275,7 +274,6 @@ pub(crate) fn with_plan<R>(
         saved_runs_revision,
         groups,
         group_blocked,
-        group_open,
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,
@@ -528,9 +526,8 @@ fn notes_view(
     session::render(root, width, window, cx)
 }
 
-pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     let focused = form::owns_save(root);
-    let group_focused = super::encounters::group_owns_save(root);
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
         return;
@@ -543,11 +540,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }
     } else if focused && sessions.gv_form_open() {
         sessions.gv_form_create(&root.app.timeline);
-    } else if !sessions.gv_form_open() || group_focused {
-        if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan()) {
-            super::encounters::save_key(root, cx);
-        } else {
-            sessions.gv_save_note();
-        }
+    } else if !sessions.gv_form_open() {
+        sessions.gv_save_note();
     }
 }

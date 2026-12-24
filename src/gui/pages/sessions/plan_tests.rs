@@ -651,18 +651,16 @@ fn the_closed_strip_adds_and_a_planned_rest_is_a_row() {
     shell.click("Undo add Long rest");
     assert_eq!(shell.event_count(), before);
     // Each of these needs a field or a row.
-    let acts: [&[&str]; 3] = [
-        &["Add a scene"],
-        &["id:plan-add-more-button", "Travel"],
-        &["Add a group", "New group"],
-    ];
+    let acts: [&[&str]; 2] = [&["Add a scene"], &["id:plan-add-more-button", "Travel"]];
     for act in acts {
         shell.click("Events");
         assert!(!open(shell));
         shell.click_through(act);
         assert!(open(shell), "{act:?} opens Events");
     }
+    shell.click_through(&["Add a group", "New group"]);
     shell.expect_focus("Group name");
+    assert_eq!(shell.page(), crate::Page::Encounters);
 }
 
 /// `Delete the saved fight` deletes the file that the row showed, with Undo, and refuses when a
@@ -1690,33 +1688,12 @@ fn plan_fight_picker_search() {
     shell.expect_note(&before, "a refused pick writes nothing");
 }
 
-/// A group assembled in the plan takes the plan's place, keeps its owner, and joins the plan
-/// when it is saved. In a fight, the plan's group goes to the fight.
+/// A new group opens in Encounters, as an encounter does. Its first save adds it to the plan, and
+/// Back goes to its row. In a fight, the plan's group goes to the fight.
 #[test]
 fn plan_group_assembly() {
-    let mut shell = Shell::new("plan-group-restart", Seed::Groups);
-    plan_open(&mut shell, "A quiet night");
-    let owner = shell.selected_session();
-    shell.click_through(&["id:plan-add-group-button", "New group"]);
-    shell.type_text("Night watch");
-    let mut shell = shell.reopen("plan-group-restart");
-    shell.show_page(Page::Sessions);
-    shell.update_and_notify(|root| root.app.sessions.show_group_plan());
-    shell.settle();
-    assert_eq!(shell.selected_session(), owner);
-    shell.expect_unclipped("Back to events");
-    assert_eq!(
-        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
-        Some("Night watch")
-    );
-
     let mut shell = Shell::new("session-plan-groups", Seed::Groups);
     let shell = &mut shell;
-    let is_open = |shell: &mut Shell| shell.read_app(|app| app.encounters.group_open_in_plan());
-    // An encounter that is open in Encounters gives its place to the group.
-    shell.click(Page::Encounters.name());
-    let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
-    shell.click(&format!("id:edit:{}", paused.display()));
     new_session_on_page(shell, "The Crossing");
     shell.choose_menu("Left panel view", "Recordings");
     shell.click("Events");
@@ -1725,95 +1702,50 @@ fn plan_group_assembly() {
     let watch = format!("{} · ", crate::fixtures::GROUP_WATCH);
     let watch = shell.target_starting(&*watch);
     shell.expect_unclipped(&watch);
+    // The name goes on to the editor, where the first letters find a creature.
+    shell.type_in("Find or name a group", "Ash Pack");
     shell.capture("session-plan__06-group-menu__1200x800");
-    shell.click("New group");
-    assert!(is_open(shell) && shell.page() == Page::Sessions);
-    shell.type_text("Ash Pack");
-    shell.press("ctrl-k");
-    shell.expect_unclipped("Back to events");
-    shell.expect_unclipped("Note text");
-    shell.press("escape");
-    shell.expect_no_target("Open in Session", "the group is open here");
-    shell.capture("session-plan-groups__01-plan-group-empty__1200x800");
-    shell.press("ctrl-shift-e ctrl-shift-e");
-    shell.expect_focus("Group name");
-    shell.click("Discard");
-    shell.expect_no_target("Back to events", "the plan is back");
-    shell.press("ctrl-z");
-    assert!(is_open(shell), "Ctrl+Z in the plan takes the discard back");
-    shell.type_in("Find a creature", "wolf");
+    shell.click("Create group “Ash Pack”");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.expect_focus("Find a creature");
+    shell.type_text("wolf");
     shell.click_through(&["Add Wolf", "Add Wolf"]);
-    shell.capture("session-plan-groups__02-plan-group-assembled__1200x800");
-
-    // Lookup adds a creature to the group that is open in the plan.
-    shell.press("ctrl-k");
-    shell.type_in(crate::lookup::SEARCH_NAME, "guard");
-    shell.wait_until("Lookup finds the Guard", |root| {
-        let first = root.app.lookup.result_row(0);
-        first.is_some_and(|row| row.title == "Guard")
-    });
-    shell.press("shift-f10");
-    shell.click("Add to Ash Pack");
-    let members = shell.read_app(|app| app.encounters.group_members().map(|m| m.len()));
-    assert_eq!(members, Some(2));
-    // Add gives the group search the keyboard. A second Escape would leave the group.
-    shell.expect_unclipped("Clear creature search");
-    shell.press("escape");
-    assert!(
-        is_open(shell),
-        "Escape clears the search before leaving the group"
-    );
-    shell.expect_no_target("Clear creature search", "the group search is empty");
-    shell.click("Close Lookup");
-    assert!(!shell.lookup_open());
-    // Ctrl+S in another session does not write the hidden group.
-    new_session(shell, "At the gate");
-    let other = note_words(shell);
+    shell.capture("session-plan-groups__01-new-group__1200x800");
+    // The group waits for its save while the DM looks at the note, also as a draft.
+    shell.click("Back to session");
+    assert!(!note_words(shell).contains("Ash Pack"));
+    shell.open_draft("Ash Pack · Encounters");
+    shell.show_page(Page::Sessions);
+    shell.open_draft("Ash Pack · Encounters");
     shell.press("ctrl-s");
-    shell.expect_note(&other, "the group is of the first session");
-    assert!(is_open(shell));
-    shell.type_in("Session picker", "The Crossing");
-    shell.press("enter");
-    shell.expect_unclipped("Back to events");
-    shell.press("ctrl-s");
-    assert!(!is_open(shell));
+    shell.click("Back to session");
+    shell.expect_focus("Ash Pack");
     shell.expect_in_note("Ash Pack", "the saved group joins the plan");
-    shell.capture("session-plan-groups__03-plan-group-saved__1200x800");
+    shell.capture("session-plan-groups__02-back-at-the-row__1200x800");
     shell.click("Ash Pack");
     shell.expect_words("2 × Wolf");
-    shell.click("Ash Pack");
-    assert!(!shell.shows_text("2 × Wolf"));
-    shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
-    assert!(!is_open(shell), "a saved group lets Back go");
-    shell.type_in("Add a scene", "The toll bridge");
-    shell.press("escape");
-    shell.click("Edit group Ash Pack");
+    shell.click_through(&["Ash Pack", "Edit group Ash Pack"]);
     shell.replace_in("Group name", "Grey Pack");
-    shell.click("Back to events");
-    assert!(!is_open(shell), "the edit waits without changing the plan");
-    shell.click("Edit group Ash Pack");
-    assert_eq!(
-        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
-        Some("Grey Pack")
-    );
-    // The row names the page that it opens: the plan, while the group is open there.
-    shell.show_page(Page::Timeline);
-    shell.open_draft("Grey Pack · Session");
-    assert!(shell.page() == Page::Sessions && is_open(shell));
-    shell.expect_unclipped("Group name");
-    // The row of the scene opens its field in the place of the group, which waits.
-    shell.open_draft("The toll bridge · Session");
-    shell.click("Plan a scene: words, a person or a place");
-    shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard("The toll bridge", "the scene is on screen");
-    shell.press("ctrl-a backspace escape");
+    shell.click("Back to session");
+    shell.expect_focus("Ash Pack");
     shell.open_draft("Grey Pack · Encounters");
-    assert_eq!(shell.page(), Page::Encounters);
-    shell.click("Group name");
-    shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard("Grey Pack", "the group waited");
+    shell.expect_unclipped("Group name");
     shell.click("Discard");
     shell.show_page(Page::Sessions);
+    shell.click_through(&["id:plan-add-group-button", "New group"]);
+    shell.expect_focus("Group name");
+    // Another session does not get the group.
+    shell.type_in("Find a creature", "wolf");
+    shell.click("Add Wolf");
+    shell.show_page(Page::Sessions);
+    let mine = shell.selected_session();
+    new_session(shell, "The Ford");
+    shell.open_draft("New group · Encounters");
+    shell.press("ctrl-s");
+    shell.expect_contains("not in the plan: its session is not open");
+    shell.show_page(Page::Sessions);
+    assert!(!note_words(shell).contains("New group"));
+    shell.update_and_notify(move |root| root.app.sessions.select(mine));
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
@@ -2679,19 +2611,12 @@ fn every_visit_finds_one_editor() {
                     }
                     _ => unreachable!(),
                 }
+                assert!(route != "plan" || app.page == Page::Encounters, "{case}");
                 let page = &mut app.encounters;
-                if app.page == Page::Encounters {
-                    page.on_page();
-                }
                 page.read_owned_groups();
                 let other = replaced && matches!(route, "list" | "row" | "Groups");
                 let expected = if other { new } else { owner };
                 assert_eq!(page.open.id(), Some(expected), "{case}");
-                assert_eq!(
-                    page.group_open_in_plan(),
-                    route == "plan" && !inside,
-                    "{case}"
-                );
                 let shown = if inside {
                     &page.group(id).unwrap().name
                 } else {

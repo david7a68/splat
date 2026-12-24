@@ -2897,10 +2897,9 @@ leaves it there. An untouched new form leaves no draft. Each draft stays local t
 switch. A draft does not block a different encounter, group or fight.
 
 Find the editor by the note’s ID. A group or creature with edits in an encounter opens with that encounter.
-A plan link belongs to the session that requested it. Leave it out if that session is no longer selected.
+A plan link belongs to the session that requested it, also while the DM looks at another page before the save. Leave it out if that session is no longer selected.
 Back visits the tab that holds the note and gives the list the keys, also after Save or Discard.
-Forward reopens the editor. Undo of a discarded group shows it where the DM used Undo, in the plan
-or on Encounters. While the list
+Forward reopens the editor. While the list
 waits for that note, the previous row takes no commands. Duplicate selects
 the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and
 resume an existing fight or save and start a new one. `Start another fight` always starts a new one.
@@ -4002,21 +4001,24 @@ creature or NPC opens in Lookup, which has **Start fight** as a button or in `�
 **Events** holds what the note cannot show in a line: first the session's Timeline events in story order, then
 the fights, groups and rests of the plan section in the order of the note. One heading with a count opens and closes
 it (Ctrl+Shift+E). Closed, it keeps the Add strip above the draft, at the same place. An add that only writes a line
-of the note leaves it closed; a scene, a new group, an event and a rest of the party in play need a field, a row or a result, and open it. Open, it has its own column, a reader's measure wide, when that much is free beside the draft. Else
+of the note leaves it closed; a scene, an event and a rest of the party in play need a field, a row or a result, and open it. Open, it has its own column, a reader's measure wide, when that much is free beside the draft. Else
 the Add strip stays above the draft, and the rows and the note are one page with one scroll.
 
 **The page moves only when the DM moves it.** When something above the text gets taller or smaller, such as a row
-that comes or an open group that closes, one line keeps its place on screen: the caret's line while the DM types,
+that comes or an open row that closes, one line keeps its place on screen: the caret's line while the DM types,
 else the first line in view while the DM reads in the note. With the plan in view, the top of the page stays. When
 the page is too short for that, it gets empty room until the keyboard leaves the note. A row that the DM adds or
 opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up goes on over the rows.
 
-**Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. The second line of a
+**Add strip.** **Fight** and **Group** list what the campaign has, with a new one first and a field that finds or names one. The second line of a
 row says whether the plan has it, its difficulty and its creatures. An encounter with unsaved changes says **Draft**
 and gives the facts of the draft, as its row in the plan does. Two files with one name show the end of their folders
 first. In **Fight** a new name has **Create encounter**: it makes an encounter with only the party and adds its row,
 and the DM stays in the plan. Its first Undo takes out the row, and the next one the file. Redo puts them back in
-turn, and refuses with the name of the file when another one has the encounter's ID by then. **Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
+turn, and refuses with the name of the file when another one has the encounter's ID by then.
+In **Group** a new name has **Create group**. A group needs a creature, so it opens in
+Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
+**Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
 Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
@@ -4034,7 +4036,7 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
-- **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
+- **Group.** **Add to fight…** and **Edit**. **Edit** opens the group in Encounters, as the one of a fight does.
 - **Planned rest.** An open task `Short rest` or `Long rest` of the plan. It has an order, and no action of its own:
   the rest of the party ticks it.
 - **Other events.** The title and the notes. A journey also has its [encounter checks](#timeline).
@@ -4044,7 +4046,7 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 A fight or a group is a link to its file in a list line of the note. The row shows the file's current name. A
 link that names several files lists them and the DM opens the right one.
 
-**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. Back from the editor of a fight, the keyboard is on its row while **Events** is open. A row alone in its part starts no drag. An event moves in the Timeline.
+**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. Back from the editor of a fight or a group, the keyboard is on its row while **Events** is open. A row alone in its part starts no drag. An event moves in the Timeline.
 A fight or group moves with all its nested lines, and no other byte changes. **Remove from plan** takes out
 the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 

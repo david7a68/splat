@@ -137,8 +137,9 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert_eq!(shell.page(), Page::Screen);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.click(&format!("Edit group for {GROUP_GOBLINS}"));
-    assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
-    shell.click_through(&["Back to events", "DM screen"]);
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.expect_unclipped("Group name");
+    shell.click_through(&["Back to session", "DM screen"]);
 
     shell.update_and_notify(|root| {
         let path = planned_path(root, SHRINE);

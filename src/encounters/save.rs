@@ -262,9 +262,6 @@ impl Encounters {
         if done {
             self.asks.push(Ask::CampaignWritten);
             self.open.row_acts.saved();
-            if self.open.in_plan {
-                self.leave();
-            }
         }
         done
     }
@@ -339,7 +336,6 @@ impl Encounters {
         let old = group.baseline.is_some().then(|| group.saved_form());
         let was = old.filter(|old| old.more.encounter.is_none());
         let was = was.map(|old| old.name.trim().to_owned());
-        let new = group.baseline.is_none();
         write(
             &campaign,
             &group.path,
@@ -349,8 +345,7 @@ impl Encounters {
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();
         let (id, name) = (group.id, group.title().to_owned());
-        if new
-            && self.open.in_plan
+        if std::mem::take(&mut self.open.plan_on_save)
             && group.for_any()
             && let Some(session) = self.open.from_session
         {

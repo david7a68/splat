@@ -1067,7 +1067,6 @@ impl Splat {
             ctx.request_repaint();
         }
         if self.page == Page::Encounters {
-            self.encounters.on_page();
             if !self.encounters.editor_open() {
                 self.reveal_encounter();
             }
@@ -1159,6 +1158,10 @@ impl Splat {
             Ask::PlanLink(session, link) => {
                 if self.sessions.gv_selected() == Some(session) {
                     self.sessions.add_saved_to_plan(link);
+                } else {
+                    let why =
+                        "Saved, but not in the plan: its session is not open. Add it from there.";
+                    self.encounters.acts.refuse(why);
                 }
             }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
@@ -1234,6 +1237,7 @@ impl Splat {
     }
 
     /// `from` is the session whose plan the editor goes back to.
+    /// An encounter or a group.
     fn edit_encounter(&mut self, id: Uuid, from: Option<Uuid>) -> Result<(), String> {
         if self.campaigns.active_id().is_some() {
             self.encounters.edit_from_plan(id, from)?;
@@ -1383,16 +1387,14 @@ impl Splat {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
             }
             PlanAct::NewFight => {
-                let _ = self.encounters.new_from_plan(session);
+                self.encounters.new_from_plan(session);
                 self.page = Page::Encounters;
             }
-            PlanAct::NewGroup => {
-                let _ = self.encounters.new_group_in_plan(session);
-                self.sessions.group_session = session;
-                self.sessions.show_group_plan();
+            PlanAct::NewGroup(name) => {
+                self.encounters.new_group_from_plan(&name, session);
+                self.page = Page::Encounters;
             }
-            PlanAct::EditGroup(id) => self.edit_plan_group(id),
-            PlanAct::EditEncounter(id) => {
+            PlanAct::EditGroup(id) | PlanAct::EditEncounter(id) => {
                 if let Err(why) = self.edit_encounter(id, session) {
                     self.sessions.acts.refuse(why);
                 }
@@ -1414,15 +1416,6 @@ impl Splat {
         let link = self.encounters.make_named(name)?;
         let added = self.sessions.add_link_to_plan(&link);
         added.map_err(|why| format!("“{name}” is in Encounters, but not in the plan. {why}"))
-    }
-
-    fn edit_plan_group(&mut self, id: Uuid) {
-        let session = self.sessions.gv_selected();
-        self.sessions.group_session = session;
-        match self.encounters.open_group_in_plan(id, session) {
-            encounters::PlanOpen::Opened => {}
-            encounters::PlanOpen::Failed => self.page = Page::Encounters,
-        }
     }
 
     fn act_on_fight(&mut self, act: encounters::ListAction) {
