@@ -479,6 +479,10 @@ impl Run {
             // Only a fight that runs has several targets.
             self.page.also.clear();
         }
+        self.page.most_rows = match old.phase {
+            Phase::Setup => 0,
+            _ => self.page.most_rows.max(old.order.len()),
+        };
         old.phase
     }
 

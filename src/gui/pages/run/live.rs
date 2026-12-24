@@ -73,7 +73,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(header::live(root, run, width, window, cx))
+        .child(header::live(root, run, width, plan.scale, window, cx))
         .child(plan.labels(order.len()))
         .child(kit::layer::scroll_room_start(px(0.)))
         .child(list)

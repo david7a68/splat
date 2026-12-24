@@ -36,6 +36,9 @@ pub struct RunPage {
     pub wants_side_closed: bool,
     /// The DM used an action in this fight, so the help on how to use one goes.
     pub acted: bool,
+    /// The most rows that the fight had before its last step. The rows keep the size that fits them,
+    /// so a creature that leaves makes no row grow, and the next one that joins makes none shrink.
+    pub most_rows: usize,
 }
 
 impl RunPage {

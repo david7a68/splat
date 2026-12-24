@@ -756,6 +756,50 @@ fn long_names_keep_the_header_and_the_roster_readable() {
     shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
 }
 
+/// The words of a name on its row.
+fn name_of(shell: &mut Shell, who: &str) -> Bounds<Pixels> {
+    let place = shell.expect_unclipped(&*format!("Name of {who}"));
+    let mut texts = shell.texts().into_iter();
+    let name = texts.find(|(words, at)| !words.trim().is_empty() && place.contains(&at.center()));
+    name.expect("the name on the row").1
+}
+
+/// Twelve rows have large type at 1920 × 1080. The thirteenth makes it smaller, and it stays so when
+/// a creature leaves: the list does not jump in both directions during a fight.
+#[test]
+fn a_creature_that_leaves_makes_no_row_grow() {
+    let mut shell = Shell::sized("fight-size", Seed::LargeRosters, 1920.0, 1080.0);
+    open_saved(&mut shell, RUN_12);
+    let large = name_of(&mut shell, HERO);
+    shell.capture_step("fight-size__01-twelve");
+    // The last row leaves as the first act of an opened fight, and the row above it stays.
+    let listed = shell.read_run(|run| run.state().listed());
+    let above = shell.read_run(|run| run.rows()[listed[10]].shown_name());
+    let place = name_of(&mut shell, &above);
+    play(&mut shell, Command::Remove(listed[11]));
+    assert_eq!(
+        name_of(&mut shell, &above),
+        place,
+        "eleven rows are as high"
+    );
+    on_run(&mut shell, Run::undo);
+    on_run(&mut shell, |run| {
+        let mut copy = run.rows()[index_in(run, HERO)].clone();
+        (copy.key, copy.name) = ("late".into(), "Late Arrival".into());
+        let state = run.fixture_state();
+        state.order.push(state.participants.len());
+        state.participants.push(copy);
+    });
+    give(&mut shell, HERO, "Prone");
+    let small = name_of(&mut shell, HERO);
+    assert!(small.size.height < large.size.height, "{small:?} {large:?}");
+    shell.capture_step("fight-size__02-thirteen");
+    let late = index(&mut shell, "Late Arrival");
+    play(&mut shell, Command::Remove(late));
+    assert_eq!(shell.read_run(|run| run.state().order.len()), 12);
+    assert_eq!(name_of(&mut shell, HERO), small, "the rows stay");
+}
+
 /// In a fight of 20 the DM reads the conditions of the creature on turn, its reminder, the act that
 /// Undo takes back, an open save and the end of the enemies, with no hover and no press.
 #[test]
@@ -933,6 +977,13 @@ fn fight_layouts() {
         assert!(trace.is_some_and(|change| change < 0));
         whole(shell, &["Bite again", "AC 15 · Bite by Cinder Wolf 1"]);
         shell.capture_step("fight-phases__10-attack-applied");
+        // Eight rows leave room for large type, and there a state that comes moves no name.
+        let few = name_of(shell, HERO);
+        let quiet = "Oren Thistlewick";
+        let still = name_of(shell, quiet);
+        give(shell, quiet, "Prone");
+        let moved = still.top() - name_of(shell, quiet).top();
+        on_run(shell, Run::undo);
         shell.press("ctrl-1");
         let next = shell.read_run(|run| (run.enter_does(), index_in(run, OTHER)));
         assert_eq!(next.0, Some(Enter::Target(next.1)), "at the same target");
@@ -1135,10 +1186,12 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__13-joined");
         shell.click("Close Add to fight");
 
-        // A name with no state is in the middle of its row.
-        let row = shell.expect_unclipped("Ghost of the Mill");
-        let name = shell.expect_unclipped("Name of Ghost of the Mill");
-        assert!((name.center().y - row.center().y).abs() <= px(2.0));
+        // A name with no state has the place of a name with one.
+        let [quiet, busy] = ["Ghost of the Mill", WOLF].map(|who| {
+            let name = shell.expect_unclipped(&format!("Name of {who}"));
+            name.center().y - shell.expect_unclipped(who).top()
+        });
+        assert!((quiet - busy).abs() <= px(0.5), "{quiet:?} and {busy:?}");
 
         // Sixteen rows, some with many states, under a sync notice.
         let undo = shell.expect_unclipped("id:run-undo");
@@ -1230,11 +1283,11 @@ fn fight_layouts() {
                 let wide =
                     |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
                 let (scale, small) = (theme::RUN_REGULAR, theme::RUN_COMPACT.name);
-                let sizes = [scale.hp, scale.name].into_iter();
+                let sizes = [theme::RUN_LARGE.hp, scale.hp, scale.name].into_iter();
                 let mut sizes = sizes.filter(|size| {
                     (wide(Type::Title, *size, &turn) - title.size.width).abs() <= px(1.0)
                 });
-                let size = sizes.next().expect("the turn has one of its two sizes");
+                let size = sizes.next().expect("the turn has one of its sizes");
                 let line = run.next_words().unwrap();
                 assert!(
                     next.size.width >= wide(Type::Name, small, &line) - px(1.0),
@@ -1255,6 +1308,7 @@ fn fight_layouts() {
             "a due save shows"
         );
         shell.capture_step("fight-phases__14-crowded");
+        let many = (shell.size().width == px(1920.0)).then(|| name_of(shell, HERO).size.height);
         let at = shell.expect_unclipped("Name of Cinder Wolf 7").center();
         shell.hint_at(at, "Cinder Wolf 7");
         shell.capture_step("fight-phases__15-hint");
@@ -1400,7 +1454,7 @@ fn fight_layouts() {
             ],
         );
         shell.capture_step("fight-phases__08-ended");
-        (panel, lookup, log, beside)
+        (panel, lookup, log, beside, (few.size.height, many, moved))
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -1419,6 +1473,17 @@ fn fight_layouts() {
         views.compact.3 && views.desktop.3 && views.full_4k.3,
         "who is next stands beside the turn"
     );
+    let few = views.map(|view| view.4.0);
+    assert!(
+        few.minimum < few.compact && few.compact < few.desktop,
+        "the names grow with the window: {few:?}"
+    );
+    assert_eq!([few.tall, few.full_4k], [few.desktop; 2]);
+    let many = views.desktop.4.1;
+    assert!(many < Some(few.desktop), "sixteen rows keep the overview");
+    let moved = views.map(|view| view.4.2);
+    let moved = [moved.minimum, moved.compact, moved.desktop, moved.full_4k];
+    assert_eq!(moved, [px(0.0); 4], "a state moves no name");
 }
 
 /// The panel's splitter: a drag and the arrows save a width, Home goes back to the natural one.
