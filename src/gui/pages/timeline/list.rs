@@ -8,7 +8,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{matching_passage, row_words, short_session};
-use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
+use crate::timeline::{Event, Kind, Moment, Shape, kind_icon, time_warning};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
@@ -243,6 +243,15 @@ pub(crate) fn render(
     let named = named_row(&scroll);
     let place = place_line(root, &rows, (first > 0).then_some(named));
     let marks = Marks::of(root);
+    let (open, book) = (&root.app.timeline_page.selected, &root.app.timeline);
+    let warned = &mut root.pages.timeline.warned;
+    // The first frame of a window has no key context to ask.
+    let drawn = window.focused(cx).is_some_and(|at| at.is_rendered(window));
+    let typing = drawn && kit::field::typing(window);
+    if !typing || warned.as_ref().map(|(id, _)| id) != open.as_ref() {
+        let at = open.as_ref().and_then(|id| Some((id, book.position(id)?)));
+        *warned = at.map(|(id, at)| (id.clone(), time_warning(&book.events()[at]).is_some()));
+    }
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
         keys.suggest(root, Some(first), false);
@@ -793,16 +802,26 @@ fn row_element(
         .overflow_hidden()
         .child(div().h_full());
     let warning = crate::design::colors().result.warning;
+    let mut wrong = Vec::new();
     for (part, tint) in words.detail {
         name.push(part.clone());
         let color = crate::gui::theme::color(tint);
-        let fact = kit::text::one_line(Type::Small, color, part).flex_none();
-        // What is wrong stays, and a long title gives it the room.
+        let fact = kit::text::one_line(Type::Small, color, part);
+        // What is wrong is always there, and a line of its own takes no room from the title.
         if tint == warning {
-            first = first.child(fact);
+            wrong.push(fact.max_w_full());
         } else {
-            facts = facts.child(fact.pr(S));
+            facts = facts.child(fact.flex_none().pr(S));
         }
+    }
+    // The rows below stay in place while the DM types.
+    let warned = time_warning(event).is_some();
+    match &root.pages.timeline.warned {
+        Some((open, false)) if open == id && warned => drop(wrong.remove(0)),
+        Some((open, true)) if open == id && !warned => {
+            wrong.insert(0, div().h(Type::Small.line_px()));
+        }
+        _ => {}
     }
     first = first.child(facts);
     let place = event.place.trim();
@@ -834,6 +853,7 @@ fn row_element(
         .py(XS)
         .items_start()
         .child(first)
+        .children(wrong)
         .children(preview(root, event))
         .children(marks.links(root, at, cx).into_iter().map(control));
     let key = ElementId::Name(format!("timeline-row-{id}").into());

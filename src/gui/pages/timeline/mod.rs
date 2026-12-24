@@ -37,6 +37,8 @@ pub struct State {
     focus_add: bool,
     held: Option<Held>,
     gaps: list::Gaps,
+    /// The open event, and whether its row had a line for its time before the DM began to type.
+    warned: Option<(String, bool)>,
     menu_focus: Option<gpui::FocusHandle>,
     /// The filters that the list showed last, and the event at its top.
     last_list: Option<(timeline::page::Filters, usize)>,
