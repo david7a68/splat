@@ -498,11 +498,10 @@ fn result(
         let words = kit::secondary_text(source.clone()).ml(XS);
         kit::target(words.min_w_0().truncate(), source)
     });
-    let facts = kit::flex_row()
+    let facts = kit::focus::cut_past_ring(kit::flex_row())
         .flex_1()
         .min_w_0()
         .items_baseline()
-        .overflow_hidden()
         // The name of the creature keeps its room.
         .child(div().flex().flex_shrink_0().max_w_full().child(link.cut()))
         .children(source);

@@ -603,7 +603,7 @@ fn preparation(
     }
     let mut body = kit::v_flex()
         .child(kit::rule())
-        .child(div().overflow_hidden().child(sides));
+        .child(kit::focus::cut_past_ring(div()).child(sides));
     if !joins.is_empty() {
         body = body.child(kit::group_heading(
             "Groups that can join",

@@ -80,12 +80,16 @@ pub(super) fn typed_row<S: AsRef<str>>(
     true
 }
 
+/// Cuts the content that is too wide. The ring and the ground of a link or a button at the text edge
+/// start `XS` before its words, so the cut does too.
+pub fn cut_past_ring<E: Styled>(element: E) -> E {
+    element.ml(-XS).pl(XS).overflow_x_hidden()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
     Border,
     OnAccent,
-    /// On a control whose icon or words start at its own edge. The ring starts before them.
-    TextEdge,
     Edge,
     None,
 }
@@ -95,7 +99,6 @@ impl Ring {
         let c = colors();
         match self {
             Self::OnAccent => stroke(c.on_accent),
-            Self::TextEdge => stroke(c.focus).w_auto().left(-XS).right_0(),
             _ => stroke(c.focus),
         }
     }
@@ -306,7 +309,7 @@ where
         element = element.child(ask_to_be_seen());
     }
     match ring {
-        Ring::Border | Ring::OnAccent | Ring::TextEdge => element.child(ring.stroke()),
+        Ring::Border | Ring::OnAccent => element.child(ring.stroke()),
         Ring::Edge => element.focus_visible(|s| s.border_color(colors().focus)),
         Ring::None => element,
     }

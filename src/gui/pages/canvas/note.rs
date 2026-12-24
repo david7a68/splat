@@ -143,7 +143,11 @@ fn warning(
             });
             let link = kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(open);
             let words = kit::secondary_text("File changed. Editing a local draft.");
-            let column = kit::v_flex().items_start().child(words).child(link);
+            let column = kit::v_flex()
+                .items_start()
+                .pl(theme::XS)
+                .child(words)
+                .child(link);
             return Some(column.into_any_element());
         }
         TextState::Missing => (

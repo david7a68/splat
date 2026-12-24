@@ -6,7 +6,7 @@
 use crate::fixtures::Seed;
 use crate::gui::harness::{self, Query, Shell};
 use crate::gui::kit::{self, probe};
-use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _};
+use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _, XS};
 use crate::history::Step;
 use crate::lookup::panel_view::Showing;
 use crate::{
@@ -1053,6 +1053,8 @@ fn world_long_lists_layout() {
             shell.expect_bounds(answer.as_str(), "an answer button")
         });
         assert!(name.bottom() <= words.top() && name.left() < words.left());
+        let clear = words.right() < answers[0].left();
+        assert!(clear, "the ring of {words:?} meets {:?}", answers[0]);
         assert!(answers[0].top() == words.top() && answers[0].right() == answers[1].right());
         let questions = rows(shell, "Where is chart");
         shell.type_in("Filter tasks and questions", "chart 12");
@@ -5651,8 +5653,8 @@ fn world_answers_stay_with_their_questions() {
         let field = shell.expect_unclipped(&format!("Your answer to {question}"));
         let words = shell.expect_unclipped(Query::link(question));
         assert!(
-            (field.left() - words.left()).abs() <= px(1.),
-            "the answer stands under its question"
+            (field.left() - words.left() - XS).abs() <= px(1.),
+            "the answer stands under the words of its question"
         );
         shell.expect_unclipped(&format!("Resolve: {question}"));
     }

@@ -628,7 +628,8 @@ pub(super) fn question_row(
     let row = row
         .items_start()
         .child(div().w(theme::XXL).flex_none().children(tick_box))
-        .child(div().flex_1().min_w_0().child(words))
+        // The ring of the words ends before the button.
+        .child(div().flex_1().min_w_0().pr(theme::S).child(words))
         .children(start);
     match answer {
         Some(draft) => {

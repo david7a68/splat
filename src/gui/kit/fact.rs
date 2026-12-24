@@ -48,7 +48,7 @@ pub fn secondary_summary(words: String) -> Div {
 /// own room, `XS`. The dot before the first fact of a line lies outside the clip.
 pub fn dotted_line(facts: impl IntoIterator<Item = impl IntoElement>) -> Div {
     let dotted = facts.into_iter().map(|fact| {
-        let dot = super::secondary_text("·").flex_none().w(S);
+        let dot = super::secondary_text("·").flex_none().w(XS).mr(XS);
         super::flex_row()
             .items_center()
             .min_w_0()
@@ -57,7 +57,8 @@ pub fn dotted_line(facts: impl IntoIterator<Item = impl IntoElement>) -> Div {
             .child(fact)
     });
     let line = super::wrapping_row().ml(-S).children(dotted);
-    gpui::div().flex_none().overflow_x_hidden().child(line)
+    // This cuts the first dot of each line.
+    super::focus::cut_past_ring(gpui::div().flex_none()).child(line)
 }
 
 /// A [`dotted_line`] that gives each fact its room and shrinks with its row.

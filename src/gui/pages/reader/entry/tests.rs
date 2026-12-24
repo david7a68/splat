@@ -10,7 +10,7 @@ use crate::gui::kit::link_card::WAIT;
 use crate::gui::kit::markdown::FOCUSED;
 use crate::gui::pages::reader::Preview;
 use crate::gui::pages::reader::tests::rest_pointer;
-use crate::gui::theme::{L, MIN_TARGET, colors};
+use crate::gui::theme::{L, MIN_TARGET, S, colors};
 use crate::library::view::{Links, NoLinks};
 use gpui::{IntoElement, ParentElement, ScrollHandle, Styled, div, point, px};
 use splat::content::Entry;
@@ -41,7 +41,9 @@ fn show(shell: &mut Shell, width: f32, entries: Vec<Entry>) -> (ScrollHandle, Op
     let preview: Preview = Rc::new(move |root, _, cx| {
         let index = root.app.lookup.index();
         let links = index.map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, |index| index as _);
-        let reader = div().id("entry-column").w(px(width)).h_full();
+        let reader = div().id("entry-column").w(px(width) + S).h_full();
+        // The room of a scroll column before the text edge.
+        let reader = reader.ml(-S).pl(S);
         let mut reader = reader.overflow_y_scroll().track_scroll(&column);
         for entry in &entries {
             let source = Source {

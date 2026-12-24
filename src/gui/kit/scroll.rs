@@ -1,10 +1,14 @@
-use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, TypeFace, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, TypeFace, colors};
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
+
+/// A column and a list cut what goes past their edge. So they start this far before the text edge:
+/// a quiet button starts `S` before its words, and a link `XS`.
+pub(super) const EDGE_ROOM: Pixels = S;
 
 /// A column that scrolls. It fills its box unless it is `fit`, and keeps its own place unless
 /// `tracked`.
@@ -66,19 +70,22 @@ impl RenderOnce for ScrollColumn {
             true => px(0.),
             false => super::results::room(&self.id, super::results::scrolled(&handle), window, cx),
         };
-        // The hover of a heading reaches a little out of the text edge.
-        let content = div().flex_none().w_full().pl(XS).pr(SCROLL_BAR_WIDTH);
+        let content = div()
+            .flex_none()
+            .w_full()
+            .pl(EDGE_ROOM)
+            .pr(SCROLL_BAR_WIDTH);
         let content = content.child(self.content);
         let column = div()
             .id(self.id.clone())
-            .ml(-XS)
+            .ml(-EDGE_ROOM)
             .pb(room)
             .overflow_y_scroll()
             .track_scroll(&handle)
             .child(content)
             .when_some(self.tail, |column, tail| {
                 let column = column.flex().flex_col();
-                column.child(tail.ml(XS).mr(SCROLL_BAR_WIDTH))
+                column.child(tail.ml(EDGE_ROOM).mr(SCROLL_BAR_WIDTH))
             });
         let frame = div()
             .id((self.id.clone(), "frame"))

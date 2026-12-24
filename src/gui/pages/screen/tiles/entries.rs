@@ -266,7 +266,7 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     let column = kit::v_flex().items_start().gap(S);
     let column = column.child(div().min_w_0().child(kit::body_text(words.clone())));
     let column = column
-        .child(kit::button::line([replace]))
+        .child(kit::button::flush_line([replace]))
         .into_any_element();
     View::body(Body::Fills(column)).warned(words)
 }

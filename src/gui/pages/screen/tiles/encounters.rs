@@ -385,7 +385,7 @@ fn row(
     let title = title.unwrap_or_else(|| {
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()
     });
-    let title = div().w_full().min_w_0().overflow_hidden().child(title);
+    let title = div().w_full().min_w_0().child(title);
     // The page of a fight closes to its row here, and what it said there comes along.
     let last = matches!(&row.what, ComingWhat::Played(_, Some(Act::Continue(_)), _));
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);

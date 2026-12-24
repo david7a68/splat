@@ -518,7 +518,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
 | Die (`d20`) | `d20::turn(id, Option<Natural>, window, cx)`, `d20::die(face, turn)`, `d20::color(face)` | A line icon of 24 px with the number in it: gold for a natural 20, muted for a natural 1. Its outline starts at the text edge. The accessible name of the line says `Natural 20` |
 | Motion (`motion`) | `motion::follow(id, &who, place, Length, begin, window, cx)`, `motion::tint(id, &what, sign, window, cx)`, `motion::entries(id, owner, keys, window, cx)`, `motion::less(bool, cx)` | Where to draw a thing on its way to its place, how strong the tint of a change still is, and how far each new row of a small list is open. See [Motion and scrolling](#motion-and-scrolling) |
-| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. |
+| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)`, `focus::cut_past_ring(element)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. The ring of a link starts `XS` before its words, and that of a quiet button `S`. A scroll column and a list of the kit leave this room (`scroll::EDGE_ROOM`). A box of your own that cuts wide content uses `cut_past_ring`, with links and `flush` buttons only |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. Two copies of one reader need a fold key of their own. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
@@ -723,7 +723,7 @@ layer. `Hosted` is the same list beside a field that the page owns.
   filled primary and `Ring::Edge` on a part with its own border. The design lint finds a ring or a
   `.focusable()` written elsewhere (`ring-by-hand`).
 - A link has the `Link` role and is at least 24 px high. A shorter word keeps `XL` of width from the
-  link's own minimum size, so two short links side by side never share a press area. An icon before the
+  link's own minimum size, so two short links share no press area when 8 px (`S`) or more is between them. An icon before the
   words is not underlined.
 - Use `Button::history` for Back and Forward in the rail and Lookup. The rail names the destination.
   Lookup names the direction and says which history it uses. A lone arrow elsewhere needs a word (the
@@ -831,7 +831,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   Right opens it. When the title is editable or holds links, the caret has its own target. The hover of
   a heading that folds, or of a title that is a menu, reaches `XS` past the words at both ends. The words
   stay at the text edge, and `kit::scroll_column` leaves that room at its left. The box of a heading and its
-  ring stay at the text edge, so a list that cuts there cuts only the ground of the hover.
+  ring stay at the text edge, so a box that cuts there cuts only the ground of the hover. A list of the kit leaves the same room as a
+  scroll column, and cuts nothing.
 - A section's heading tells a screen reader whether it is open. A section is closed at first, and then
   stays as the DM leaves it, under its id. The id does not change with the title (a count, a state
   word). A section may start open the first time (an empty campaign list's form), and its owner may open
