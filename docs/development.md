@@ -271,7 +271,9 @@ calls `cx.notify()`. The next frame routes the request.
 whether a modal layer is open (the close prompt, the copy dialog, a kit dialog or menu).
 `root.page_width(window, cx)` is the page's own width: the window less the rail, the side panel and the
 page's sides. `rail_width` and `side_width` are the shell's columns in this frame. Never compute them from
-the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
+the rail or panel tokens: the DM can drag both. The text size (`src/text_size.rs`) is one factor for the whole
+window: GPUI multiplies the scale of the screen by it, so `window.viewport_size()` is the room at that size and
+a page does nothing for it. The touchpad speed (Settings → Campaigns and account →
 This computer) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
 On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**

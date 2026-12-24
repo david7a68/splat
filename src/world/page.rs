@@ -15,6 +15,7 @@ use crate::{
         texts::DraftUse,
     },
 };
+use serde::{Deserialize, Serialize};
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
@@ -42,7 +43,7 @@ fn heading(words: &str) -> GroupKey {
     (order, words.to_owned())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum View {
     #[default]
     Reader,
@@ -51,7 +52,7 @@ pub enum View {
     Problems,
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Layout {
     #[default]
     Places,
@@ -61,7 +62,7 @@ pub enum Layout {
     Reminders,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Scope {
     pub place: Uuid,
     pub nested: bool,
@@ -75,21 +76,38 @@ struct Jump {
     target: Passage,
 }
 
-/// What the page shows. The history keeps copies of it.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// What the page shows. The history keeps copies of it, and a restart the fields of `kept`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Place {
     pub note: Option<Uuid>,
     pub view: View,
     pub layout: Layout,
+    #[serde(skip)]
     pub search: String,
+    #[serde(skip)]
     pub filter: Filter,
+    #[serde(skip)]
     pub resolved: bool,
+    #[serde(skip)]
     pub question_search: String,
+    #[serde(skip)]
     list_visit: u64,
+    #[serde(skip)]
     passage: PassageVisit,
 }
 
 impl Place {
+    /// The tab and the note, for the next time that the campaign opens.
+    pub fn kept(&self) -> Self {
+        Self {
+            note: self.note,
+            view: self.view,
+            layout: self.layout,
+            ..Self::default()
+        }
+    }
+
     /// The tab of the page, or the view that covers it.
     pub fn tab(&self) -> &'static str {
         match (self.view, self.layout) {

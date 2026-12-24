@@ -248,10 +248,10 @@ Show the active campaign, connection problems and work that needs attention.
 
 | State | Across navigation | Across restart |
 |---|---|---|
-| Active campaign, page, view and chosen column widths | Keep | Restore |
+| Active campaign, page, view, open item, text size and chosen column widths | Keep | Restore; each campaign has its own page and item |
 | Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn; Undo starts again |
 | Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
-| Library | Keep scope, section, search, entry and scroll | Restore scope and section |
+| Library | Keep scope, section, search, entry and scroll | Restore the page, its view and the open entry |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
 | Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |
 | Party | Keep the member, page and filter | Restore the member |

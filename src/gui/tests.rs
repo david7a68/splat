@@ -415,49 +415,115 @@ fn the_rail_shows_every_fault_and_draft() {
     }
 }
 
+/// The usual keys show, a group opens on demand, and the filter finds any key.
 #[test]
 fn the_keys_panel_reads_by_keyboard() {
+    const PANE: &str = "Go to the next pane, where the keyboard was";
     let mut setup = Shell::small("setup-keys", Seed::Empty);
     setup.press("f1");
-    assert!(setup.shows_text("On every page") && !setup.shows_text("In a roster or group"));
+    assert!(setup.shows_text("Everyday keys") && !setup.shows_text("In a roster or group"));
     let mut shell = Shell::new("shell-keys", Seed::Campaign);
     shell.click("Library");
     let copied = gpui::ClipboardItem::new_string("Copied notes".into());
     shell.update(move |_, _, cx| cx.write_to_clipboard(copied));
     shell.press("f1");
+    let open = |shell: &mut Shell| shell.read_window(super::keys::open);
     let scroll = shell
         .read_window(kit::menu::layer_scroll)
         .expect("the panel is open");
     let at = || -scroll.offset().y;
+    assert!(shell.shows_text("In the Library list") && !shell.shows_text(PANE));
+    shell.capture("gpui-keys__01-panel__1200x800");
+    shell.click_through(&["id:keys-On every page", "id:keys-In a note"]);
+    assert!(shell.shows_text(PANE));
     let most = scroll.max_offset().y;
-    let line = |shell: &mut Shell, words: &str| shell.text_bounds(|line| line == words).unwrap();
-    let page = line(&mut shell, "In the Library list");
-    assert!(page.top() < line(&mut shell, "On every page").top());
-    assert!(most > px(0.) && at() == px(0.));
+    assert!(most > px(0.));
+    shell.click("Find a key");
+    shell.press("pageup pageup");
+    assert_eq!(at(), px(0.));
     shell.press("down");
     assert!(at() > px(0.));
     shell.press("up");
     assert_eq!(at(), px(0.));
-    shell.press("pagedown pageup end");
+    shell.press("pagedown pagedown pagedown");
     assert_eq!(at(), most);
-    shell.capture("gpui-keys__01-panel-end__1200x800");
-    // Reading must not press Report, even after Tab once gave it the keyboard.
-    for (tab, name) in [
-        ("tab", "Report a problem"),
-        ("shift-tab", "Copy system details"),
-    ] {
-        shell.press("end space enter");
-        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-        shell.press(tab);
-        let button = shell.expect_unclipped(name);
-        assert!(scroll.bounds().contains(&button.center()), "{name}");
-    }
-    shell.press("home");
-    assert_eq!(at(), px(0.));
-    shell.press("tab enter tab enter");
+    // Reading must not press Report.
+    shell.press("enter pageup pageup pageup");
+    shell.press("shift-tab");
+    let button = shell.expect_unclipped("Copy system details");
+    assert!(scroll.bounds().contains(&button.center()));
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+    shell.press("enter");
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
+    shell.click("Find a key");
+    shell.type_text("next pane");
+    assert!(shell.shows_text(PANE) && !shell.shows_text("Go to Encounters"));
+    shell.capture("gpui-keys__02-filter__1200x800");
+    shell.type_text("zz");
+    shell.expect_words("No key has these words.");
     shell.press("escape");
-    assert!(!shell.read_window(super::keys::open));
+    assert!(open(&mut shell) && shell.shows_text("Go to Encounters"));
+    shell.press("escape");
+    assert!(!open(&mut shell));
+    // A page's key goes there from the panel.
+    shell.press("f1 ctrl-alt-2");
+    assert!(!open(&mut shell) && shell.page() == Page::Encounters);
+}
+
+/// A larger window shows more of the keys without a scroll, and never cuts the filter.
+#[test]
+fn the_keys_and_settings_layout() {
+    let hidden = super::harness::layouts("gpui-keys-layout", Seed::Campaign, |shell| {
+        shell.click("Library");
+        shell.press("f1");
+        shell.expect_unclipped("Find a key");
+        shell.capture_layout("gpui-keys");
+        let scroll = shell.read_window(kit::menu::layer_scroll).unwrap();
+        shell.press("escape");
+        shell.click("Settings");
+        shell.expect_unclipped("Text size");
+        shell.capture_layout("settings-text-size");
+        shell.click("Recording and processing");
+        shell.expect_unclipped("Speech API key");
+        shell.capture_layout("settings-recording-services");
+        scroll.max_offset().y
+    });
+    assert!(hidden.minimum >= hidden.compact && hidden.compact >= hidden.desktop);
+    assert_eq!(hidden.desktop, px(0.), "all the open groups show");
+}
+
+/// One setting changes every size together, and a press lands where the DM sees its control.
+#[test]
+fn the_text_size_changes_the_whole_window() {
+    use crate::text_size::TextSize;
+    const NAME: &str = "text-size";
+    let room = |width: f32, height: f32| gpui::size(px(width), px(height));
+    let mut shell = Shell::sized(NAME, Seed::Campaign, 1920.0, 1080.0);
+    shell.click_through(&["Settings", "Text size", "150%"]);
+    assert_eq!(shell.size(), room(1280.0, 720.0));
+    shell.capture("text-size__01-settings-150__1920x1080");
+    shell.click_on_screen("Encounters");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.capture("text-size__02-encounters-150__1920x1080");
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    assert_eq!(shell.size(), room(1280.0, 720.0), "after a restart");
+    let size = |shell: &mut Shell| shell.read_app(|app| app.text_size);
+    shell.press("ctrl-=");
+    assert_eq!(size(&mut shell), TextSize::Largest);
+    shell.press("ctrl--");
+    assert_eq!(size(&mut shell), TextSize::Larger);
+    shell.press("ctrl-0");
+    assert_eq!(shell.size(), room(1920.0, 1080.0));
+    shell.press("ctrl-=");
+    assert_eq!(size(&mut shell), TextSize::Large);
+
+    // A small window keeps the least room, and says so.
+    let mut shell = Shell::new("text-size-small", Seed::Campaign);
+    shell.click("Settings");
+    shell.press("ctrl-= ctrl-= ctrl-=");
+    assert_eq!(shell.size(), room(960.0, 640.0));
+    shell.expect_contains("This window has room for 125%.");
+    shell.capture("text-size__03-settings-limited__1200x800");
 }
 
 #[test]
@@ -529,7 +595,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("f1");
     shell.type_text("zz");
     assert_eq!(shell.lookup_query(), "Ash");
-    shell.press("escape");
+    shell.press("escape escape");
     assert!(!keys_open(&mut shell));
     shell.type_text("y");
     assert_eq!(shell.lookup_query(), "Ashy");
@@ -557,9 +623,13 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-,");
     let failing = gpui::ClipboardItem::new_string("Failing words".into());
     shell.update(move |_, _, cx| cx.write_to_clipboard(failing));
+    let page = super::keys::issue_page();
+    assert!(!shell.has_text(|text| text.contains(&page)));
     shell.click("id:settings-report-problem");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Failing words"));
-    shell.expect_contains(&super::keys::issue_page());
+    shell.expect_contains(&page);
+    shell.click("Copy address");
+    assert_eq!(shell.clipboard_text(), Some(page));
     shell.click("id:settings-report-problem-copy");
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
 
@@ -1038,7 +1108,8 @@ fn the_switcher_lists_and_changes_the_campaign() {
     shell.click("Discard");
     assert_eq!(shell.reload_line(), Shell::RELOADED);
     let emberfall = switch(&mut shell, EMBERFALL);
-    assert_eq!(shell.page(), Page::Settings);
+    assert_eq!(shell.page(), Page::Encounters, "where the DM left it");
+    shell.click("Settings");
     assert_ne!(
         shell.reload_line(),
         Shell::RELOADED,
@@ -1048,6 +1119,67 @@ fn the_switcher_lists_and_changes_the_campaign() {
     assert_eq!(read(&settings), data);
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+}
+
+/// The page, its tab and the open item come back at a start and with their campaign.
+#[test]
+fn a_campaign_opens_where_the_dm_left_it() {
+    const NAME: &str = "last-place";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    let tower = shell.flat_note("Places/Old Tower.md", "splat_type: location", "A stair.\n");
+    let file = shell.campaign().path.join("Places/Old Tower.md");
+    shell.show_page(Page::World);
+    shell.reload_index(Some(tower));
+    shell.click("Directory");
+    shell.update_and_notify(|root| root.app.world_page.press_note(tower));
+    shell.settle();
+    let world = |shell: &mut Shell| {
+        let tab = shell.read_app(|app| app.world_page.place().tab());
+        (shell.page(), tab, shell.selected_world_note())
+    };
+    let left = (Page::World, "Directory", Some(tower));
+    assert_eq!(world(&mut shell), left);
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    assert_eq!(world(&mut shell), left, "after a restart");
+
+    switch(&mut shell, HARBOR);
+    shell.click_through(&["Settings", "Recording and processing"]);
+    switch(&mut shell, EMBERFALL);
+    assert_eq!(world(&mut shell), left, "after another campaign");
+    switch(&mut shell, HARBOR);
+    assert_eq!(shell.page(), Page::Settings);
+    let tab = shell.read_app(|app| app.settings_tab);
+    assert_eq!(tab, SettingsTab::Recording);
+    switch(&mut shell, EMBERFALL);
+
+    shell.click("Library");
+    super::pages::library::tests::loaded(&mut shell);
+    shell.type_in("id:library-search", "fireball");
+    shell.click("Fireball · Spell · Level 3 · Campaign");
+    let entry =
+        |shell: &mut Shell| shell.read_app(|app| app.library.open_name().map(str::to_owned));
+    let fireball = entry(&mut shell);
+    assert_eq!(fireball.as_deref(), Some("Fireball"));
+    let mut shell = shell.restart(NAME, Exit::Crash);
+    super::pages::library::tests::loaded(&mut shell);
+    assert_eq!((shell.page(), entry(&mut shell)), (Page::Library, fireball));
+
+    super::pages::encounters::tests::ready(&mut shell);
+    shell.click("Edit Shrine of Cinders");
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    super::pages::encounters::tests::ready(&mut shell);
+    let encounter = shell.read_app(|app| app.encounters.draft_name());
+    assert_eq!(encounter.as_deref(), Some("Shrine of Cinders"));
+
+    // The page still opens when its note is gone.
+    shell.show_page(Page::World);
+    shell.click("Directory");
+    shell.update_and_notify(|root| root.app.world_page.press_note(tower));
+    shell.settle();
+    std::fs::remove_file(file).unwrap();
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    let page = (shell.page(), shell.selected_world_note());
+    assert_eq!(page, (Page::World, None));
 }
 
 /// More campaigns than the window holds. A refused press shows its row and the reason, and the
@@ -1223,6 +1355,7 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)));
 
     // A sync can make the last save before a switch fail: the campaign and both texts stay.
+    shell.click("Session");
     super::pages::sessions::tests::new_session(&mut shell, "Camp");
     let path = super::pages::sessions::tests::session_file(&mut shell);
     shell.update_app(|app| {

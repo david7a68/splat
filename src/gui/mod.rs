@@ -161,7 +161,11 @@ pub struct SplatRoot {
     dialog_origin: kit::pane_step::Detour<(Option<uuid::Uuid>, Page)>,
     window: Option<WindowPlace>,
     title: String,
-    keys_for_note: bool,
+    keys: keys::Panel,
+    /// The text size that the window draws.
+    text_size: Option<crate::text_size::TextSize>,
+    /// The place whose Report a problem the DM pressed last.
+    reported: Option<&'static str>,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -188,12 +192,14 @@ impl SplatRoot {
             undo: Default::default(),
             copied: None,
             state_retry: None,
-            places: Default::default(),
+            places: crate::places::Places::from(saved.last_places),
             keyboard: Default::default(),
             dialog_origin: Default::default(),
             window: saved.window,
             title: String::new(),
-            keys_for_note: false,
+            keys: Default::default(),
+            text_size: None,
+            reported: None,
             file_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),
@@ -313,6 +319,7 @@ impl SplatRoot {
             self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
+                self.remember(cx);
                 return true;
             }
             if !matches!(self.app.close_state, CloseState::Prompt(_)) {
@@ -344,6 +351,7 @@ impl SplatRoot {
         pages::sessions::note::leave_page_text(self);
         self.app.page = page;
         self.copied = None;
+        self.reported = None;
         cx.notify();
     }
 
@@ -404,6 +412,7 @@ impl SplatRoot {
         }
         self.poll_drafts();
         self.follow_window(window);
+        self.show_text_size(window, cx);
         self.remember(cx);
     }
 
@@ -486,7 +495,8 @@ impl SplatRoot {
             return;
         }
         let widths = kit::edge::column_widths(cx);
-        let now = self.app.ui_state_now(widths, self.window);
+        let last = self.places.last.clone();
+        let now = self.app.ui_state_now(widths, self.window, last);
         if self.app.ui_store.save(&now) {
             self.state_retry = None;
         } else {
@@ -910,6 +920,41 @@ impl SplatRoot {
         self.tabbed(header, tabs, PageTab::Settings(tab), body, window, cx)
     }
 
+    /// The window tells its observers of the new sizes, so it changes after this frame.
+    fn show_text_size(&mut self, window: &Window, cx: &mut App) {
+        let size = self.app.text_size;
+        if self.text_size.replace(size) != Some(size) {
+            let least = gpui::size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1));
+            window.defer(cx, move |window, cx| {
+                window.set_content_zoom(size.factor(), least, cx);
+            });
+        }
+    }
+
+    fn text_size_control(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        use crate::text_size::TextSize;
+        let name = "Text size";
+        let size = Some(self.app.text_size);
+        let choice = kit::Dropdown::keyed("text-size", name, TextSize::ALL, size)
+            .width(theme::CONTROL_HEIGHT * 4.0)
+            .on_select(kit::on_edit(cx, |root, size: &TextSize| {
+                root.app.text_size = *size;
+            }));
+        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page, and Ctrl+0 goes back to 100%.";
+        let limited = window.content_zoom() + 0.005 < self.app.text_size.factor();
+        let limited = limited.then(|| {
+            let percent = (window.content_zoom() * 100.0).floor();
+            kit::help(format!(
+                "This window has room for {percent}%. Make it larger to see the size that you chose."
+            ))
+        });
+        v_flex()
+            .child(kit::field(name, Some(help.into()), None, choice))
+            .children(limited)
+            .max_w(theme::READER_MEASURE)
+            .into_any_element()
+    }
+
     fn touchpad_control(&self, cx: &Context<Self>) -> AnyElement {
         use crate::touchpad::TouchpadSpeed;
         let speed = Some(self.app.touchpad_speed);
@@ -1045,6 +1090,9 @@ impl Render for SplatRoot {
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
         let previous = self.app.shown_page;
+        if self.places.arrive(&mut self.app) {
+            self.ctx.request_repaint();
+        }
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {

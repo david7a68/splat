@@ -367,6 +367,8 @@ pub struct KeyView {
     pub revision: u64,
     pub saved: bool,
     pub fits: bool,
+    /// The service needs a key, and none is saved or pasted.
+    pub needed: bool,
     pub remove: Option<KeyRow>,
     pub retry: bool,
     pub pending: Option<&'static str>,
@@ -1049,13 +1051,9 @@ impl ProcessingSettings {
                 Tone::Info,
                 "Select Save settings to switch services.".into(),
             );
-        } else if let Some(SettingsLink { words, key }) = self.problem(AudioPlan::All) {
-            let place = match key.map(|key| key.slot) {
-                Some(KeySlot::Speech) => " under Speech service to transcribe audio",
-                Some(KeySlot::Llm) => " under Transcript and summary",
-                None => "",
-            };
-            let words = words.trim_end_matches('.').replace(" in Settings", place);
+        } else if let Some(SettingsLink { words, key: None }) = self.problem(AudioPlan::All) {
+            // The field of a missing key says so itself.
+            let words = words.trim_end_matches('.').replace(" in Settings", "");
             note(Tone::Info, format!("{words}."));
         }
         notes
@@ -1165,6 +1163,7 @@ impl ProcessingSettings {
             revision: keys.revision,
             saved: key.is_some_and(|key| key.held.is_none() && key.saved == Saved::Yes),
             fits: key.is_some_and(Key::usable),
+            needed: key.is_none() && !keys.pasted() && !super::is_local(address),
             retry: failed.is_some() || held && !keys.pasted(),
             pending: keys.doing(key.map(|key| &key.service)),
             for_another: other.map(|key| {
