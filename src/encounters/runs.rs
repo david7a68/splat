@@ -12,6 +12,7 @@ use splat_session_records::saved_runs::SavedParty;
 pub const START_FIGHT: &str = "Start fight";
 pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
+pub const DELETE_FIGHT: &str = "Delete the saved fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
 

@@ -328,9 +328,9 @@ example, change `[[Encounters/Ambush|Ambush]]` to
 ## Run storage and campaign initiative
 
 In **Campaign → Rules and runs**, choose the NPC initiative rule.
-Close the run before changing the run folder. If the old folder contains runs, choose **Move runs and save**
-to keep them available. **Save without moving** leaves the files in the old
-folder and takes those runs out of the list. If the folder or a rule changes in
+Close the fight before changing the run folder. If the old folder contains saved fights, choose
+**Move fights and save** to keep them available. **Save without moving** leaves the files in the old
+folder and takes those fights out of the list. If the folder or a rule changes in
 `Campaign.md` after you edit it, Save waits: choose **Keep my changes**, or
 **Discard** to take the file's value. **Edit run folder** on Encounters goes to this field
 when Splat cannot use the folder.

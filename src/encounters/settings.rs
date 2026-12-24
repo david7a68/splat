@@ -192,7 +192,7 @@ pub(super) struct Settings {
 const RULES: &str = "Run settings";
 const HOUSE_RULE: &str = "house rule";
 const CHOOSE_CONFLICT: &str = "Keep your changes below, or discard them.";
-const CHOOSE_MOVE: &str = "Choose below to move the runs or not.";
+const CHOOSE_MOVE: &str = "Choose below to move the fights or not.";
 
 impl Settings {
     /// Meet the file as it is after a read.
@@ -276,9 +276,9 @@ impl RunsLeft {
 
     fn words(&self, saved: &str) -> String {
         let mut words = self.single.clone().unwrap_or_else(|| {
-            let runs = design::count(self.files, "saved run", "saved runs");
+            let fights = design::count(self.files, "saved fight", "saved fights");
             let are = if self.unfinished == 1 { "is" } else { "are" };
-            format!("{runs} in {saved}. {} {are} unfinished.", self.unfinished)
+            format!("{fights} in {saved}. {} {are} unfinished.", self.unfinished)
         });
         if self.unread > 0 {
             let they = if self.unread == 1 {
@@ -297,9 +297,10 @@ impl RunsLeft {
             words += " These files stay here.";
         }
         if self.duplicate {
-            words += " Resolve duplicate run IDs before moving runs.";
+            words += " Resolve duplicate fight IDs before moving fights.";
         } else if self.files > 0 {
-            words += " Move runs and save transfers this campaign’s runs. You cannot undo a move.";
+            words +=
+                " Move fights and save transfers this campaign’s fights. You cannot undo a move.";
         }
         words
             + &format!(
@@ -716,7 +717,7 @@ impl Encounters {
         }
         let target = run_directory(words, active)?;
         if target.is_file() {
-            return Err("Choose a folder for saved runs, not a file.".into());
+            return Err("Choose a folder for saved fights, not a file.".into());
         }
         let source = snapshot.runs_directory(active);
         if source.map_or(true, |source| same_folder(&source, &target)) {
@@ -849,7 +850,7 @@ impl Encounters {
             Ok(Some(left)) => {
                 let mut choices = vec![("Save without moving", NoteAct::LeaveRuns)];
                 if left.movable() {
-                    choices.insert(0, ("Move runs and save", NoteAct::MoveRuns));
+                    choices.insert(0, ("Move fights and save", NoteAct::MoveRuns));
                 }
                 notes.push(Note {
                     tone: Tone::Warning,

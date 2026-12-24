@@ -566,7 +566,7 @@ impl ReviewedRuns {
     pub(crate) fn check(&self, from: &Path, target: &Path) -> Result<(), String> {
         let files = runs_left(from, target)?;
         if files.len() != self.0.len() || files.iter().any(|file| !self.0.contains_key(file)) {
-            return Err("The run folder changed. Review its files before moving runs.".into());
+            return Err("The run folder changed. Review its files before moving fights.".into());
         }
         Ok(())
     }
@@ -606,7 +606,7 @@ pub(crate) fn move_runs(
             // The one write path: a first creation, refused where a file has the path.
             crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
                 let why = why.words(&destination);
-                format!("Could not move runs. No existing file was replaced: {why}")
+                format!("Could not move fights. No existing file was replaced: {why}")
             })?;
             copied.push((source.clone(), destination, bytes));
         }
@@ -635,7 +635,7 @@ pub(crate) fn move_runs(
     ] {
         if let Err(error) = crate::file_batch::sync_folder(folder) {
             return Ok(Some(format!(
-                "Splat copied the runs and kept the originals. The system could not confirm changes in {}. {}",
+                "Splat copied the fights and kept the originals. The system could not confirm changes in {}. {}",
                 splat_content::file_fault::shown(folder),
                 splat_content::file_fault::cause(&error)
             )));
@@ -656,7 +656,7 @@ pub(crate) fn move_runs(
         }
     }
     Ok((!warnings.is_empty())
-        .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
+        .then(|| format!("Settings saved and fights copied. {}", warnings.join(" "))))
 }
 
 fn run_storage(folder: &str) -> Result<Value, String> {

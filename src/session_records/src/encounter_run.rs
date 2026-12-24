@@ -269,6 +269,11 @@ impl DeletedRun {
         format!("Deleted the saved fight of “{}”.{unsent}", self.encounter)
     }
 
+    /// The name of the Undo, the same on each page that deletes a fight.
+    pub fn undo(&self) -> String {
+        format!("Undo delete fight “{}”", self.encounter)
+    }
+
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
         let changed = || Refusal::Changed.words(&info.path);
         let seen = info.seen.as_ref().ok_or_else(changed)?;

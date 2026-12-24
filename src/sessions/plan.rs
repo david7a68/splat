@@ -922,7 +922,7 @@ impl Sessions {
             let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
             if seen.is_some_and(|seen| Print::of(&bytes) != seen) {
                 let path = path.display();
-                return Err(format!("{path} changed. Reload the saved runs."));
+                return Err(format!("{path} changed. Reload the saved fights."));
             }
             let saved = runs::reopen_file(&path, &bytes, campaign)?;
             Ok(runs::saved_summary(&saved))
@@ -1118,7 +1118,7 @@ impl Sessions {
         self.acts.done(
             target.path.display(),
             deleted.message(),
-            format!("Undo delete run “{}”", deleted.encounter),
+            deleted.undo(),
             move |sessions| {
                 deleted.restore()?;
                 sessions.asks.push(Ask::ReadRuns);

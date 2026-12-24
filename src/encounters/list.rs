@@ -428,7 +428,6 @@ struct Now {
 }
 
 const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
-const DELETE_FIGHT: &str = "Delete the saved fight";
 const CHANGED: &str = "This encounter changed. Reload from disk before keeping it in Ready.";
 
 impl Encounters {
@@ -695,7 +694,7 @@ impl Encounters {
         self.acts.done(
             row.clone(),
             deleted.message(),
-            format!("Undo delete run “{}”", deleted.encounter),
+            deleted.undo(),
             move |world| {
                 deleted.restore()?;
                 if let Some(active) = world.active.clone() {
