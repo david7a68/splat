@@ -20,6 +20,7 @@ members = [
     "crates/cli",
     "crates/content",
     "src/campaign_packages",
+    "src/canvas",
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
@@ -39,6 +40,7 @@ default-members = [
     "crates/cli",
     "crates/content",
     "src/campaign_packages",
+    "src/canvas",
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
@@ -59,6 +61,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 gpui = { path = ".devenv/gpui" }
 
 [dependencies]
+splat-canvas = { path = "src/canvas" }
 splat-party = { path = "src/party_support" }
 splat-party-page = { path = "src/party_page" }
 splat-library-page = { path = "src/library_page" }
@@ -144,6 +147,9 @@ tikv-jemallocator = "0.7.0"
 [profile.release.package.splat]
 opt-level = "s"
 
+[profile.release.package.splat-canvas]
+opt-level = "s"
+
 [profile.release.package.splat-content-ui]
 opt-level = "s"
 
@@ -181,6 +187,9 @@ incremental = true
 opt-level = 2
 
 [profile.test.package.splat-character]
+opt-level = 2
+
+[profile.test.package.splat-canvas]
 opt-level = 2
 
 [profile.test.package.splat-content-ui]
