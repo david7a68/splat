@@ -239,7 +239,7 @@ impl Run {
 
 #[path = "encounter_run/page.rs"]
 mod page;
-pub use page::RunPage;
+pub use page::{NotesBeside, RunPage};
 
 #[derive(Default)]
 pub struct Run {
@@ -272,6 +272,8 @@ pub struct Run {
     dock: rolling::Dock,
     /// The action that waits for the review of a sheet.
     waiting: Option<rolling::Cast>,
+    /// What the last Undo put in Amount, until the DM goes on.
+    returned: Option<dock::Applied>,
     pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,

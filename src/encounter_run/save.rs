@@ -406,6 +406,10 @@ impl Run {
         self.unsaved = self.storage.is_none();
         // A number stays with its row: the row can go, and Setup can choose another one.
         if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
+            // The number of an armed action goes or stays with its targets.
+            if self.own_number().is_some() {
+                self.returned = None;
+            }
             self.leave_amount();
         }
         let keyboard = self.keyboard_in(&state);
@@ -431,6 +435,9 @@ impl Run {
                 {
                     self.take_back(id);
                 }
+            }
+            if matches!(step.numbers, dock::Applied::Field { .. }) {
+                self.returned = self.field_now();
             }
         }
         let starts_turn = step.starts_turn && self.state.phase == Phase::Running;

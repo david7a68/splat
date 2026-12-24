@@ -1,6 +1,6 @@
 //! The run's keys: one table for the dispatch here and for the Keys panel.
 use crate::encounter_run::dock::Act;
-use crate::encounter_run::{FocusTarget, Panel, Phase, Run};
+use crate::encounter_run::{FocusTarget, NotesBeside, Panel, Phase, Run};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Chord, Held};
 use gpui::{Context, KeyDownEvent, Window};
@@ -46,16 +46,17 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes. Ctrl+Enter goes to the next turn from the note too, but in a link it opens the link.",
+        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes. Ctrl+Enter goes to the next turn from each panel beside the fight too, but in a link it opens the link.",
     )]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// A field of the fight, or Lookup and Notes beside it. `digits`: it takes no words now.
+    /// A field of the fight, or a panel beside it. `next`: Ctrl+Enter is the fight's there.
+    /// `digits`: it takes no words now.
     Other {
         beside: bool,
-        in_note: bool,
+        next: bool,
         digits: bool,
     },
     Amount,
@@ -114,10 +115,8 @@ fn take_key(
     } else if beside || typing {
         Place::Other {
             beside,
-            // A picker of the note draws in the note, and its keys are its own.
-            in_note: within("NotesPanel")
-                && within("NoteEditor")
-                && !kit::note_editor::link_picker_has_keyboard(window),
+            // A picker of a note draws in the note, and its keys are its own.
+            next: !kit::note_editor::link_picker_has_keyboard(window),
             digits: !typing || within("RunEffectEmpty"),
         }
     } else if root.focus.is_focused(window)
@@ -219,19 +218,19 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         super::panel::leave(run);
         return true;
     }
-    if let Place::Other {
-        beside,
-        in_note,
-        digits,
-    } = place
-        && !(action == RunKey::Next && (!beside || in_note)
-            || action == RunKey::TypeAmount && digits)
+    if let Place::Other { next, digits, .. } = place
+        && !(action == RunKey::Next && next || action == RunKey::TypeAmount && digits)
     {
         return false;
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if letter && free && run.page.notes_open {
-        return false;
+    if letter && free {
+        match run.page.notes {
+            NotesBeside::Closed => {}
+            NotesBeside::TakesWords => return false,
+            // The words of the DM have no note to go to, and they are no commands.
+            NotesBeside::NoNote => return true,
+        }
     }
     if action == RunKey::Escape && (run.closing() || run.ending()) {
         run.dismiss_dialog();
@@ -283,8 +282,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         }
         RunKey::Next => {
             run.next_turn();
-            if matches!(place, Place::Other { in_note: true, .. }) {
-                // The keyboard never left the note, so the next word goes on in the same line.
+            if beside {
+                // The keyboard stays in the panel, so the next word goes on in the same line.
                 run.page.focus = None;
             }
         }

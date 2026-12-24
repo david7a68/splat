@@ -1178,7 +1178,8 @@ impl Run {
         if unknown.is_empty() {
             return Ok(settle(None));
         }
-        let answers = unknown.into_iter().map(Some).chain([None]);
+        // Enter takes the first answer, so it is the one that adds nothing.
+        let answers = [None].into_iter().chain(unknown.into_iter().map(Some));
         Err(answers
             .map(|when| {
                 let parts = settle(when);
@@ -1842,6 +1843,8 @@ impl Run {
         if self.armed().is_some() {
             self.waiting = Some(self.cast_now());
         }
+        // The action comes back with its number, so this does not end what Undo gave back.
+        self.returned = None;
         self.leave_amount();
         self.dock = Dock::default();
         self.clear_targets();
@@ -2684,12 +2687,12 @@ mod tests {
         let (question, choices) = run.row_menu(1).remove(0);
         assert_eq!(question, "Which applies?");
         let moved = "the goat moved 20+ feet straight toward the target immediately before the hit";
+        assert_eq!(choices[0].0, "None applies · 2d6+2 bludgeoning");
         assert!(
-            choices[0].0.contains(moved) && choices[0].0.ends_with(" · 2d8+2 bludgeoning"),
+            choices[1].0.contains(moved) && choices[1].0.ends_with(" · 2d8+2 bludgeoning"),
             "{choices:?}"
         );
-        assert_eq!(choices[1].0, "None applies · 2d6+2 bludgeoning");
-        run.row_choice(1, RowChoice::Damage(0));
+        run.row_choice(1, RowChoice::Damage(1));
         assert!(run.logged("2d8") == 1 && run.asking().is_none());
 
         // Death Glare: damage above 20 HP, none at 20, and one question for two targets that differ.
@@ -2713,8 +2716,8 @@ mod tests {
         run.set_save(2, Save::Roll(1));
         run.damage(&[1, 1, 1]);
         let row = run.asking().unwrap().row;
-        assert!(run.row_menu(row)[0].1[1].0.ends_with(" · no dice"));
-        run.row_choice(row, RowChoice::Damage(0));
+        assert!(run.row_menu(row)[0].1[0].0.ends_with(" · no dice"));
+        run.row_choice(row, RowChoice::Damage(1));
         assert_eq!(run.amount(), "3");
         // Damage that a condition settled is not for other targets.
         run.target(1, None);
@@ -3569,7 +3572,12 @@ mod tests {
                     typed = Some(None);
                     // A roll with no target goes with its action. The Log keeps it.
                     let waits = run.numbers.iter().filter(|it| it.typed || it.row.is_some());
-                    let waits: Vec<_> = waits.map(|number| number.id).collect();
+                    // The number that is still as Undo gave it back goes at the next Undo: Undo
+                    // ended it, and the DM did nothing with it.
+                    let same = run.returned.is_some() && run.returned == run.field_now();
+                    let given_back = held.filter(|_| same);
+                    let waits = waits.map(|number| number.id);
+                    let waits: Vec<_> = waits.filter(|id| Some(*id) != given_back).collect();
                     self.run.undo();
                     self.lost = waits.iter().any(|id| self.run.number_of(*id).is_none());
                 }

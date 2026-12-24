@@ -601,14 +601,10 @@ impl Run {
             return;
         }
         self.take_typed(key, Field::Effect);
-        if !typed.is_empty() {
-            // A second effect can follow. Enter in the empty field leaves it.
-            let inline = self.page.effect_open.as_deref() == Some(key);
-            let field = match inline {
-                true => RowFocus::InlineEffect,
-                false => RowFocus::OtherEffect,
-            };
-            self.focus_row(index, field);
+        let inline = self.page.effect_open.as_deref() == Some(key);
+        if !typed.is_empty() && !inline {
+            // Conditions stays open, so a second effect can follow there.
+            self.focus_row(index, RowFocus::OtherEffect);
         } else if self.state.phase == Phase::Running {
             self.page.effect_open = None;
             self.follow_with_keyboard();
