@@ -470,11 +470,7 @@ pub(crate) mod probe {
     /// check that these words are gone could never fail. So all words that enter the probe come
     /// through here, and no test has to know of the hair spaces.
     fn as_read(words: SharedString) -> SharedString {
-        use super::text::HAIR_SPACE;
-        match words.contains(HAIR_SPACE) {
-            true => words.replace(HAIR_SPACE, "").into(),
-            false => words,
-        }
+        super::text::untracked(words)
     }
 
     pub(super) fn cover() -> gpui::Canvas<()> {

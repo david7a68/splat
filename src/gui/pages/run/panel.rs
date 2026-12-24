@@ -648,11 +648,11 @@ pub(super) fn compact_actions(
         };
         let action = rolls::link_label(&armed.link);
         let title = format!("{} · {action}{mode}", actor.shown_name());
-        let words = kit::text::one_line(Type::Strong, colors().text, title.clone());
+        let words = kit::text::one_line(Type::Strong, colors().text, title);
         let line = kit::h_flex()
             .gap(theme::S)
             .min_h(px(rolls::BAR_BUTTONS + 4.0))
-            .child(super::cut("run-compact-armed", words, title).flex_1())
+            .child(words.flex_1())
             .child(armed_controls(run, &armed, false, cx));
         return kit::v_flex()
             .flex_none()

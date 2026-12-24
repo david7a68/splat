@@ -1,4 +1,4 @@
-use super::tooltip::tip;
+use super::WithTooltip as _;
 use super::{Button, IconButton, Message, OnClick, Status};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
@@ -183,12 +183,10 @@ impl SaveBar {
     }
     /// Give the reason the width of the whole header, with room for a way to the fault.
     pub fn reason_line(mut self, action: Option<Button>) -> (Self, gpui::Div) {
-        let reason = self.reason.take().map(|words| {
-            super::secondary_text(words.clone())
-                .truncate()
-                .id(SharedString::from(format!("{}-reason", self.id)))
-                .tooltip(tip(words))
-        });
+        let reason = self
+            .reason
+            .take()
+            .map(|words| super::secondary_text(words).truncate());
         let line = super::h_flex()
             .min_h(Density::Read.control())
             .gap(S)
@@ -247,9 +245,9 @@ impl RenderOnce for SaveBar {
             })
             .when(self.local_draft && self.unsaved, |word| {
                 let only = super::secondary_text("Draft only").id(part("draft-only"));
-                word.child(only.tooltip(tip(
-                    "Splat keeps a local draft. Choose Save to update the file.".into(),
-                )))
+                word.child(
+                    only.with_tooltip("Splat keeps a local draft. Choose Save to update the file."),
+                )
             });
         let why = self.reason.map(super::secondary_text);
         let room = self.steady.then(|| Type::Small.line_px());

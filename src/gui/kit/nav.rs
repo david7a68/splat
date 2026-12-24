@@ -108,7 +108,7 @@ impl RenderOnce for NavItem {
             .when(open, |item| item.bg(c.selected))
             .when(!open, |item| item.hover(|s| s.bg(c.hover)))
             .child(icon)
-            .child(label.child(self.label.clone()))
+            .child(label.child(super::markdown::select::label(self.label.clone())))
             .children(key)
             .children(mark)
             .when(!panel, |item| item.aria_selected(open))

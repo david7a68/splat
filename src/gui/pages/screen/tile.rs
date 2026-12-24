@@ -981,9 +981,7 @@ impl Room<'_, '_> {
             .flex_1()
             .min_w_0()
             .child(given.content)
-            .when_some(given.hover, |content, hover| {
-                content.tooltip(kit::tooltip::tip(hover.into()))
-            });
+            .when_some(given.hover, |content, hover| content.with_tooltip(hover));
         let act = given.act;
         let row = kit::Row::new(row_id("press", name), given.name)
             .steady()

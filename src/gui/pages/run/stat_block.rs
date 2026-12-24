@@ -162,7 +162,7 @@ pub(super) fn facts(run: &Run, index: usize) -> impl IntoElement {
         .children(name)
         .child(kit::text::one_line(Type::Small, c.text, facts));
     let whole = whole.join(" · ");
-    kit::target(super::cut("run-card-facts", line, whole.clone()), whole)
+    kit::target(line, whole)
 }
 
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {

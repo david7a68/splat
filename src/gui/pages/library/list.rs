@@ -1,6 +1,6 @@
 //! The list of the Library: the scope, the sections, the search with its filter, and the rows.
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, FOCUS_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::facts::{self, Fact, Sort};
 use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
@@ -72,14 +72,10 @@ fn section_row(
         .selected(selected)
         .children(mark.map(|(icon, tone)| kit::icon(icon, ty, tone).mr(XS)))
         .child(
-            div()
+            kit::text::one_line(ty, if selected { c.text } else { c.muted }, label.clone())
                 .flex_1()
                 .min_w_0()
-                .ty(ty)
-                .text_color(if selected { c.text } else { c.muted })
-                .truncate()
-                .opacity(strength)
-                .child(label.clone()),
+                .opacity(strength),
         )
         .children(
             count

@@ -1,3 +1,4 @@
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{FOCUS_WIDTH, L, SPLITTER_WIDTH, colors};
 use gpui::{
     AnyElement, App, CursorStyle, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
@@ -246,7 +247,7 @@ fn splitter(
         .role(Role::Splitter)
         .aria_label(SharedString::from(name.clone()))
         .aria_description(KEY_HELP)
-        .tooltip(super::tooltip::tip(KEY_HELP.into()))
+        .with_tooltip(KEY_HELP)
         .map(|band| super::drag::in_place(band, drag, |_, _, _| {}))
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() {

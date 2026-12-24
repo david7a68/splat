@@ -126,7 +126,6 @@ pub(super) fn render(
         false => c.text,
     };
     let name = kit::text::one_line(Type::Title, ink, title.clone());
-    let name = super::cut("run-panel-title", name, title.clone());
     let name = kit::target(name.flex_1(), format!("Selected: {title}"));
     let first = kit::h_flex()
         .gap(theme::XS)
@@ -254,7 +253,6 @@ fn head_line(
         return line;
     }
     let words = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
-    let words = super::cut("run-identity", words, identity.clone());
     line.child(kit::target(words, identity))
 }
 
@@ -484,8 +482,7 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         )),
         (None, Some(roll)) => {
             let (line, total) = (roll.line(), roll.total);
-            let words = kit::text::one_line(Type::Small, c.muted, line.clone());
-            let words = super::cut("run-dice-result", words, line);
+            let words = kit::text::one_line(Type::Small, c.muted, line);
             answer
                 .child(kit::target(words, format!("Rolled {total}")))
                 .child(kit::text(Type::Strong, c.text, format!("= {total}")))

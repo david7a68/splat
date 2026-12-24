@@ -2,6 +2,7 @@
 use super::parse::{self, Control};
 use super::{Draw, source, table};
 use crate::gui::icons;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{self, Button, Copied, flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::roll_table::{self, RollResult, TableAct, TableKey};
@@ -213,7 +214,7 @@ impl Draw {
             let words = format!("{ROLL_RESULT}: {result}");
             let line = kit::text::one_line(Type::Body, colors().text, result.clone())
                 .id(part("roll-result"))
-                .tooltip(kit::tooltip::tip(result.into()));
+                .with_tooltip(result);
             let line = div()
                 .min_w_0()
                 .h_full()

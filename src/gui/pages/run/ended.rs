@@ -114,8 +114,7 @@ fn top(
 ) -> gpui::Div {
     let title = run.state_words(false);
     let about = [run.state().phase.outcome_words(), run.rewards().xp_words()].join(" · ");
-    let line = kit::text::one_line(Type::Small, colors().muted, about.clone());
-    let line = super::cut("run-ended-about", line, about);
+    let line = kit::text::one_line(Type::Small, colors().muted, about);
     let go_on = !run.undo_continues() && run.continue_blocked.is_none();
     let go_on = go_on.then(|| {
         kit::Button::secondary("run-continue-fight", "Continue fight")

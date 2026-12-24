@@ -3,15 +3,11 @@
 use super::super::timeline;
 use super::recordings::open_settings;
 use super::{NoteView, SessionKey, clip_status, comparison, with_plan};
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::Clip;
 use crate::sessions::page::{LastTimeView, Panel, RecordRequest, clock};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
-    div, px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
 fn least_left() -> Pixels {
@@ -439,12 +435,8 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         check = Some(input.on_click(kit::clicked(cx, open_settings)));
     }
     let owner = (sessions.gv_selected() != Some(live.session)).then(|| live.label.clone());
-    let owner = owner.map(|label| {
-        kit::text::one_line(Type::Small, colors().muted, label.clone())
-            .max_w(L * 9.)
-            .id("recording-owner")
-            .with_tooltip(label)
-    });
+    let owner =
+        owner.map(|label| kit::text::one_line(Type::Small, colors().muted, label).max_w(L * 9.));
     let icon = status.icon_color.unwrap_or(status.color);
     let status = kit::h_flex()
         .gap(XS)

@@ -1,7 +1,6 @@
 //! The search that finds or creates the World note of a card, and Insert link.
 use super::{Mode, Placement};
 use crate::design::memo::{Revised, Revision};
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
@@ -12,8 +11,7 @@ use crate::lookup::{
 };
 use crate::world::{self, WorldType};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div,
+    AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Pixels, Styled, Window, div,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -263,10 +261,7 @@ fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected:
         let kind = kit::secondary_text(format!("{kind} ·"));
         kind.max_w(gpui::relative(0.5)).truncate().flex_none()
     });
-    let path = kit::text::path_line(Type::Small, colors().muted, entry.path.clone())
-        .min_w_0()
-        .id("canvas-found-path")
-        .with_tooltip(entry.path.clone());
+    let path = kit::text::path_line(Type::Small, colors().muted, entry.path.clone()).min_w_0();
     let title = kit::h_flex()
         .min_w_0()
         .gap(XS)

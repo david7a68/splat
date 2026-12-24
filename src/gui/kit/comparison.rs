@@ -142,9 +142,7 @@ impl RenderOnce for DraftComparison {
             super::secondary_text(summary.clone())
                 .truncate()
                 .flex_1()
-                .min_w_0()
-                .id(child("summary"))
-                .with_tooltip(summary.clone()),
+                .min_w_0(),
             summary,
         ));
         let mut headings = flex_row().gap(S).pr(SCROLL_BAR_WIDTH);

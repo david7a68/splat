@@ -4,6 +4,7 @@ use super::parse::{Cell as Words, Table};
 use super::source::{BlockSource, Editable, Look, Recorder, control};
 use super::{draw::missing_marks, draw::runs, select, words};
 use crate::gui::icons;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{self, flex_row, menu, v_flex};
 use crate::gui::theme::{
     FOCUS_WIDTH, HAIRLINE_WIDTH, M, MIN_TARGET, RADIUS_CONTROL, SCROLL_BAR_WIDTH, Type, TypeExt,
@@ -148,7 +149,7 @@ fn plus(
             }
         })
         .hover(move |style| style.bg(c.selected).text_color(c.text))
-        .tooltip(kit::tooltip::tip(name.clone()))
+        .with_tooltip(name.clone())
         .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx))
         .child(mark);
     kit::target(control(button, Some(&recorder.presses)), name).into_any_element()

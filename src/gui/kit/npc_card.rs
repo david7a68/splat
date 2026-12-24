@@ -16,20 +16,13 @@ fn name_problem(path: &Result<String, String>) -> Option<&str> {
 }
 
 fn destination(path: &Result<String, String>) -> AnyElement {
-    use super::WithTooltip as _;
-    use gpui::InteractiveElement as _;
     let c = theme::colors();
     let (words, color) = match path {
         Ok(path) => (format!("Will save {path}"), c.muted),
         Err(words) => (words.clone(), c.result.warning),
     };
     // Keep the controls within reach even with a long folder or file name.
-    kit::text(theme::Type::Small, color, words.clone())
-        .line_clamp(2)
-        .text_ellipsis()
-        .id("npc-destination")
-        .with_tooltip(words)
-        .into_any_element()
+    kit::text::lines(theme::Type::Small, color, words, 2).into_any_element()
 }
 
 pub(crate) fn controls(

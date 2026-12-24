@@ -235,8 +235,7 @@ pub(super) fn at_rest(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let words = kit::text::one_line(Type::Title, colors().text, title.clone());
-    let title = super::cut("run-phase", words, title);
+    let title = kit::text::one_line(Type::Title, colors().text, title);
     let about = kit::h_flex().h(Type::Small.line_px()).child(about);
     // Beside the acts the line keeps the height of the fight's own row. A small list has no room there.
     let (beside, under) = match width < px(theme::RUN_REGULAR.max_width) {
@@ -357,8 +356,7 @@ fn turn_row(
         kit::body_text(stops.unwrap_or("Choose Next turn to go on.")).into_any_element()
     };
     let next = next.map(|words| {
-        let line = kit::text::one_line(next_ty, next_ink(run), words.clone());
-        let line = super::cut("run-next-up", line.text_size(next_size), words);
+        let line = kit::text::one_line(next_ty, next_ink(run), words).text_size(next_size);
         // On the baseline of the turn.
         let down = measure::baseline_at(window, Type::Title, size)
             - measure::baseline_at(window, next_ty, next_size);
@@ -473,10 +471,7 @@ fn tools(
         true => wide,
         false => measure::width(window, Type::Small, &least) <= slot,
     };
-    let named = named.then(|| {
-        let words = kit::text::one_line(Type::Small, colors().muted, whole.clone());
-        super::cut("run-encounter", words, whole).flex_1()
-    });
+    let named = named.then(|| kit::text::one_line(Type::Small, colors().muted, whole).flex_1());
     let slot = kit::h_flex()
         .flex_1()
         .min_w_0()

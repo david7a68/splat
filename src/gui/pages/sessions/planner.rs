@@ -5,7 +5,7 @@ use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
     SplatRoot, icons,
-    kit::{self, RowIds as _, WithTooltip as _},
+    kit::{self, RowIds as _},
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
@@ -13,8 +13,7 @@ use crate::sessions::{
     page::play::{OnScreen, PlayQuestion, Resume, Section},
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString,
-    Styled, Window, div, px,
+    AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use std::{ops::Range, rc::Rc, sync::Arc};
@@ -1181,9 +1180,8 @@ pub(crate) fn play_bar(
             root.show_page(crate::Page::Sessions, cx);
         }));
     let mut bar = kit::button::flush_toolbar(prep);
-    let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
-    let words = words.id("play-session").min_w_0();
-    bar = bar.child(words.with_tooltip(label));
+    let words = kit::text::one_line(Type::Strong, colors().text, label);
+    bar = bar.child(words.min_w_0());
     let mut actions = Vec::new();
     if !compact {
         actions.extend(resume_part(root, cx));

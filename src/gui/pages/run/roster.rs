@@ -1402,7 +1402,7 @@ fn badge(
     let name = format!("{} · {words}", p.shown_name());
     let id = named(format!("run-row-roll-{}", p.key));
     if !(live && run.save_ruled(index)) {
-        let badge = super::cut(id, line, words);
+        let badge = line.id(id);
         return div().child(kit::named_target(badge, gpui::Role::Label, name));
     }
     let ask = on_row(cx, p, in_row(Run::ask_again));

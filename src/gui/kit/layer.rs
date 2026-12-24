@@ -26,6 +26,7 @@ pub(super) struct Layers {
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: Option<ElementId>,
     pub(super) new_act: Option<super::new_key::NewAct>,
+    pub(super) hint: Option<super::tooltip::Around>,
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
     pub(super) popup: super::menu::OpenPopup,

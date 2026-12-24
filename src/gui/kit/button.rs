@@ -1,6 +1,6 @@
 use super::focus::Ring;
 use super::message::{Choices, MessageAction};
-use super::{OnClick, target, target_as, tooltip::tip};
+use super::{OnClick, WithTooltip as _, target, target_as};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, MIN_TARGET, RADIUS_CONTROL, S, Type,
@@ -339,7 +339,7 @@ type Control = gpui::Stateful<gpui::Div>;
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
     control
         .aria_description(hint.clone())
-        .tooltip(tip(hint.clone()))
+        .with_tooltip(hint.clone())
         .when(focused, |button| {
             button
                 .relative()
@@ -559,10 +559,6 @@ impl RenderOnce for Button {
         if self.glyph {
             hint.get_or_insert_with(|| name.clone());
         } else {
-            if self.fit && !value && enabled && hint.is_none() {
-                // The button can cut its label.
-                button = button.tooltip(tip(self.label.clone()));
-            }
             if *name != self.label {
                 button = target_as(button, self.label.clone(), Some(gpui::Role::Button));
             }
@@ -607,20 +603,17 @@ pub fn create_or(
     destination: Result<String, String>,
     instead: Option<Button>,
 ) -> gpui::Div {
-    use super::WithTooltip as _;
-    let words = match &destination {
-        Ok(path) => format!("Will create {path}"),
-        Err(reason) => reason.clone(),
+    let line = match &destination {
+        Ok(path) => {
+            let words = format!("Will create {path}");
+            super::text::path_line(Type::Small, colors().muted, words)
+        }
+        Err(reason) => super::secondary_text(reason.clone()),
     };
-    let line = match destination {
-        Ok(_) => super::text::path_line(Type::Small, colors().muted, words.clone()),
-        Err(_) => super::secondary_text(words.clone()),
-    };
-    let line = line.id((create.press.id.clone(), "path"));
     let create = create.blocked(destination.err());
     super::v_flex()
         .gap(S)
-        .child(line.with_tooltip(words))
+        .child(line)
         .children(instead.map(|instead| self::line([instead])))
         .child(form_actions(cancel, create))
 }

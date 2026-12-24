@@ -2,7 +2,7 @@ use crate::SettingsForm::{self, CombatFolder, SessionFolder};
 use crate::auth::Session;
 use crate::campaigns::AddAction;
 use crate::gui::kit::{
-    self, Button, MenuButton, MenuItem, Message, Section, Status, TextField, Tone, WithTooltip as _,
+    self, Button, MenuButton, MenuItem, Message, Section, Status, TextField, Tone,
 };
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons};
@@ -134,11 +134,11 @@ fn row(
         .flex_1()
         .min_w_0()
         .child(title)
-        .child(
-            kit::text::path_line(Type::Small, c.muted, campaign.path.display().to_string())
-                .id(id("campaign-path", campaign_id))
-                .with_tooltip(campaign.path.display().to_string()),
-        )
+        .child(kit::text::path_line(
+            Type::Small,
+            c.muted,
+            campaign.path.display().to_string(),
+        ))
         .children(missing)
         .children(folder_refusal(root, campaign))
         .children(error.map(|error| kit::text(Type::Small, c.result.error, error.to_owned())));
@@ -165,13 +165,11 @@ fn row(
         }
     };
     let linked = kit::h_flex()
-        .id(id("campaign-link", campaign_id))
         .flex_1()
         .min_w_0()
         .gap(XS)
         .child(kit::icon(icon, Type::Small, c.muted))
-        .child(kit::text::one_line(Type::Small, c.muted, link.clone()).min_w_0())
-        .with_tooltip(link);
+        .child(kit::text::one_line(Type::Small, c.muted, link).min_w_0());
     let mut status = kit::h_flex()
         .h(Density::Read.control())
         .gap(S)
@@ -643,12 +641,10 @@ fn import(
         let title = kit::text::one_line(Type::Strong, c.text, name.clone());
         let mut row = kit::h_flex().gap(L).min_h(Density::Read.control()).child(
             div()
-                .id(("ddb-remote", at))
                 .w(gpui::px(column))
                 .flex_shrink_1()
                 .min_w_0()
-                .child(title)
-                .with_tooltip(name.clone()),
+                .child(title),
         );
         if let Some(owner) = linked {
             let label = campaigns.campaign_label(owner).unwrap_or_default();

@@ -1,6 +1,7 @@
 //! The list of events: one row each, drawn only while it is on screen.
 use super::pickers::session_words;
 use crate::design::memo::{Memo, Revision};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list_place::Scroller as _;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -778,7 +779,7 @@ fn row_element(
         .child(spine)
         .child(element)
         .when(event.time_not_read(), |row| {
-            row.tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into()))
+            row.with_tooltip(crate::timeline::TIME_REPAIR)
         });
     let order = book.shape();
     kit::drag::in_place(

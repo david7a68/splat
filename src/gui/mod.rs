@@ -1198,6 +1198,7 @@ fn window_surface() -> gpui::Div {
         .capture_any_mouse_down(kit::pane_step::before_press)
         .capture_any_mouse_up(kit::pane_step::before_release)
         .child(kit::pane_step::end_frame())
+        .child(kit::tooltip::forget_on_move())
         .relative()
         .size_full()
         .bg(colors().page)

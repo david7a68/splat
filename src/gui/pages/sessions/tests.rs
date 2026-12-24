@@ -1713,6 +1713,8 @@ fn typed_words_reach_the_file() {
     shell.press("ctrl-\\");
     let row = shell.target_starting(&format!("Session 1: {TITLE} · "));
     assert!(row.ends_with(super::SWITCH_BLOCKED));
+    let dim = shell.expect_unclipped(&row).center();
+    shell.hint_at(dim, super::SWITCH_BLOCKED);
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     assert_eq!(read(), saved);
     shell.press("ctrl-s");
