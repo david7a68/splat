@@ -1913,26 +1913,32 @@ impl Reader {
         }
     }
 
+    /// `link` gives a session its link of now. None: another session has the old link.
     pub fn relink_log_sessions(
         &mut self,
         campaign: Uuid,
         listing: u64,
-        mut link: impl FnMut(Uuid) -> Option<String>,
+        mut link: impl FnMut(Uuid, &str) -> Option<String>,
     ) {
         if self.links_from == Some((campaign, listing)) {
             return;
         }
         self.links_from = Some((campaign, listing));
         for log in self.logs.iter_mut().filter(|log| log.campaign == campaign) {
-            if let LogSource::Scene(scene) = &mut log.source
-                && let Some(now) = link(scene.id)
-            {
-                scene.link = now;
+            if let LogSource::Scene(scene) = &mut log.source {
+                match link(scene.id, &scene.link) {
+                    Some(now) => scene.link = now,
+                    None => log.source = LogSource::Manual,
+                }
             }
             if let Some(stamp) = &mut log.stamp
-                && let Some(now) = stamp.session.and_then(&mut link)
+                && let (Some(session), Some(old)) = (stamp.session, &stamp.link)
             {
-                stamp.link = Some(now);
+                match link(session, old) {
+                    Some(now) => stamp.link = Some(now),
+                    // The line shows the session of now, and the DM can change that.
+                    None => log.stamp = None,
+                }
             }
         }
     }
