@@ -132,9 +132,10 @@ This reference describes how Splat behaves across pages. The
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.
 - After a long rest, saved fights past Setup keep their HP. When you resume a
-  Setup saved before that rest, Splat fills the HP of linked party members
-  whose maximum HP is known. **Use the saved HP** restores their previous HP
-  and temporary HP, with Undo.
+  Setup saved before that rest, party members whose maximum HP is known start
+  with the HP that Party shows, as in a new Setup. The rest can be in an older
+  session. **Use the saved HP** restores their previous HP and temporary HP,
+  with Undo.
 
 ## Recordings and messages
 

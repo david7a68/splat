@@ -182,9 +182,7 @@ impl Encounters {
     fn open_paused(&mut self, path: &Path, active: &Campaign) -> Result<(), String> {
         let mut run = Run::open(path, active.id)?;
         self.close_ended_run(active)?;
-        if let Some(carry) = &self.carry {
-            run.rest_saved_setup(carry.rest_order);
-        }
+        run.rest_saved_setup(&self.party_now);
         self.install_run(run, RunEntry::Open);
         Ok(())
     }
@@ -671,6 +669,7 @@ impl Encounters {
             run.keep_party_synced();
         }
         run.starting_hp(automatic_hp, self.carry.as_ref());
+        run.remember_rest(self.party_now.rest_order);
         Ok(run)
     }
 

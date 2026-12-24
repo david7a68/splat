@@ -2575,15 +2575,41 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
     assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
 }
 
-/// Party, the setup of a fight that starts without Play, and Play have one number for one session.
+/// Party, a saved setup, the setup of a fight that starts without Play, Play and the fight have one
+/// number for one session.
 #[test]
 fn party_setup_and_play_give_one_number() {
+    use crate::encounter_run::{Command, Phase, Run};
     use crate::sessions::page::FormField;
+    let nim_in = |run: &Run| {
+        let mut all = run.state().participants.iter();
+        all.find(|p| p.name == "Nim Tansy").unwrap().hp()
+    };
+    let start = |app: &mut crate::Splat, name: &str| {
+        app.start_fight_with(&crate::world::StartFight {
+            name: name.into(),
+            creature: None,
+            npc: false,
+            count: 1,
+        });
+        let run = app.encounters.run_mut().expect("the setup");
+        assert!(matches!(run.state().phase, Phase::Setup));
+    };
+    let close = |app: &mut crate::Splat| {
+        app.encounters.run_mut().unwrap().save().unwrap();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.encounters.close_shown_run(&campaign, false);
+    };
+    let mut wrong = Vec::new();
     for (at, (rest_in, hp)) in [
         ("the same session", 41),
         ("an older one", 41),
         ("an older one that was played", 41),
         ("a newer one", 12),
+        (
+            "an older one, after a rest of the session and the DM's number",
+            12,
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -2602,6 +2628,9 @@ fn party_setup_and_play_give_one_number() {
             shell.settle();
             session
         });
+        if at == 4 {
+            rests(&mut shell, page);
+        }
         shell.update_app(|app| {
             if rest_in == "an older one that was played" {
                 assert!(app.sessions.play_shown(older).is_ok());
@@ -2619,29 +2648,48 @@ fn party_setup_and_play_give_one_number() {
             nim.unwrap().hp
         };
         assert_eq!(on_page(&mut shell), Some(12), "the DM's number");
-        rests(&mut shell, [page, older, older, newer][at]);
+        let saved = shell.update_app(|app| {
+            start(app, "Saved");
+            let run = app.encounters.run_mut().unwrap();
+            for row in 0..run.state().participants.len() {
+                run.apply(Command::Initiative(row, Some(10))).unwrap();
+            }
+            close(app);
+            let mut all = app.encounters.paused_runs();
+            let saved = all.find(|run| run.encounter == "Fight with Saved");
+            saved.unwrap().path.clone()
+        });
+        shell.settle();
+        rests(&mut shell, [page, older, older, newer, older][at]);
         let before = on_page(&mut shell);
-        let setup = shell.update_app(|app| {
-            app.start_fight_with(&crate::world::StartFight {
-                name: "Nim".into(),
-                creature: None,
-                npc: false,
-                count: 1,
-            });
-            let run = app.encounters.run().expect("the setup");
-            let phase = &run.state().phase;
-            assert!(matches!(phase, crate::encounter_run::Phase::Setup));
-            let mut all = run.state().participants.iter();
-            let hp = all.find(|p| p.name == "Nim Tansy").unwrap().hp();
+        let [setup, reopened] = shell.update_app(|app| {
             let campaign = app.campaigns.active_campaign().unwrap();
-            app.encounters.close_shown_run(&campaign, false);
-            hp
+            [None, Some(&saved)].map(|saved| {
+                match saved {
+                    Some(path) => app.encounters.open_saved_run(path, &campaign),
+                    None => start(app, "New"),
+                }
+                let hp = nim_in(app.encounters.run().unwrap());
+                close(app);
+                hp
+            })
         });
         shell.update_app(|app| assert!(app.sessions.play_shown(page).is_ok()));
         shell.settle();
         let played = on_page(&mut shell);
-        assert_eq!([before, setup, played], [Some(hp); 3], "{rest_in}");
+        let fight = shell.update_app(|app| {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters.open_saved_run(&saved, &campaign);
+            let run = app.encounters.run_mut().unwrap();
+            run.apply(Command::Begin).unwrap();
+            nim_in(run)
+        });
+        let all = [before, setup, reopened, played, fight];
+        if all != [Some(hp); 5] {
+            wrong.push((rest_in, hp, all));
+        }
     }
+    assert_eq!(wrong, [], "Party, setup, saved setup, Play, fight");
 }
 
 /// A rule of a common action opens under its name and the page stands still. The DM's own words

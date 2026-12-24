@@ -1,6 +1,6 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup,
+    AFTER_REST, Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, Run, RunGroup,
     hp_words,
 };
 use crate::content::{Entry, Reference};
@@ -120,7 +120,7 @@ impl Run {
         if !back.is_empty() {
             let values = hp_words(&back);
             let (words, choice) = if carried.saved {
-                (format!("{REST_LOG} Saved: {values}."), "Use the saved HP")
+                (format!("{AFTER_REST} Saved: {values}."), "Use the saved HP")
             } else {
                 let from = &carried.from;
                 (
