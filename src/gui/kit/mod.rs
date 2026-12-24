@@ -383,6 +383,10 @@ pub(crate) mod probe {
         record("Current match".into(), None, bounds, window, false);
     }
 
+    pub(super) fn note_selected(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
+        record("Selected words".into(), None, bounds, window, false);
+    }
+
     pub(super) fn target(name: SharedString, role: Option<gpui::Role>) -> gpui::Canvas<()> {
         super::on_prepaint(move |bounds, window, _| record(name, role, bounds, window, false))
     }

@@ -421,6 +421,7 @@ pub(crate) fn open(
 pub(crate) const PIN: &str = "Pin…";
 pub(crate) const PIN_MENU: &str = "Pin to DM screen…";
 pub(crate) const PIN_NAME: &str = "Pin to DM screen";
+const PIN_SECTION: &str = "Pin section…";
 
 pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(element, PIN)
@@ -445,7 +446,7 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         cx,
     )?;
     let hint = format!("Pin “{}” to the DM screen", section.heading);
-    let button = kit::Button::quiet("lookup-pin-section", "Pin section…")
+    let button = kit::Button::quiet("lookup-pin-section", PIN_SECTION)
         .density(Density::Read)
         .hint(hint)
         .blocked(unreadable.or(issue))
@@ -485,11 +486,25 @@ pub(crate) fn pin_file(
 
 /// Pin the entry of a row, from its menu.
 pub(crate) fn pin_command(root: &SplatRoot, id: uuid::Uuid) -> Option<kit::RowCommand<SplatRoot>> {
-    let (file, blocked) = pins(root, id)?;
+    let (file, _) = pins(root, id)?;
+    file_command(root, &file)
+}
+
+/// Pin what a row names, from its menu: the entry, or the one section that the row shows.
+pub(crate) fn file_command(
+    root: &SplatRoot,
+    file: &crate::lookup::EntryFile,
+) -> Option<kit::RowCommand<SplatRoot>> {
+    let (_, blocked) = pins(root, file.id)?;
+    let label = match file.heading {
+        Some(_) => PIN_SECTION,
+        None => PIN_MENU,
+    };
+    let file = file.clone();
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         pin_file(root, &file, window, cx);
     };
-    Some(kit::RowCommand::menu(PIN_MENU, press).blocked(blocked))
+    Some(kit::RowCommand::menu(label, press).blocked(blocked))
 }
 
 /// Pin a section of a note, from the menu of its heading.

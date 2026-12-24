@@ -2,6 +2,7 @@
 use super::Stamp;
 use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
+use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
@@ -209,8 +210,11 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             copy_details(root, &member, window, cx);
         };
         let copy = kit::RowCommand::menu("Copy sheet details", copy);
-        let read = root.app.party.sheet(id).is_some();
-        return Vec::from_iter(read.then_some(copy));
+        let Some(sheet) = root.app.party.sheet(id) else {
+            return Vec::new();
+        };
+        let pin = placement::pin_command(root, sheet.definition.splat_id);
+        return pin.into_iter().chain([copy]).collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -223,7 +227,8 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let member = by_hand.member(id).map(|_| {
         kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved)
     });
-    member.into_iter().collect()
+    let pin = placement::pin_command(root, id);
+    pin.into_iter().chain(member).collect()
 }
 
 /// What the import made of a sheet, for a report. The DM can change none of it here.

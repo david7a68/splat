@@ -92,8 +92,18 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     let words = "# Keep\n\n## Vault\n\nThe vault is under the keep.\n";
     fs::write(&note, words).unwrap();
     shell.reload_index(None);
+    let empty = file.read().unwrap();
     shell.press("ctrl-k");
     shell.type_text("Vault");
+    // The menu of the row pins the section that the row names, not the whole note.
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu("Pin section…"));
+    shell.press("enter");
+    let saved = file.read_to_string().unwrap();
+    assert!(saved.contains(r#""heading":"Vault""#), "{saved}");
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    file.expect_bytes(&empty, "Undo takes the pin of the row");
     shell.click("Pin section…");
     let before = file.read().unwrap();
     for changed in [
@@ -139,12 +149,19 @@ fn an_entry_that_is_pinned_is_selected() {
     shell.press("ctrl-k");
     shell.type_text("Verori");
     let to = tile(&mut shell, "Due").center();
+    let selected = || !crate::gui::kit::probe::find_all("Selected words").is_empty();
+    let line = shell.text_bounds(|text| text == "No ruler, only a law code.");
+    let line = line.expect("the words of the note");
+    let middle = |x| gpui::point(x, line.center().y);
+    shell.drag(middle(line.left() + px(2.)), middle(line.center().x));
+    assert!(selected(), "a drag over words selects them");
     let pin = shell.scroll_into_view("Pin to DM screen");
-    shell.drag(pin, to);
+    shell.hold_and_move(pin, to);
+    assert!(!selected(), "a drag of the pin selects no words");
+    shell.release(to);
     shell.settle();
+    assert!(!selected(), "and the drop selects none");
     shell.expect_tab_of("other", "Verori", "a drop on a tile adds a tab");
-    let copied = crate::gui::pages::reader::tests::copy(&mut shell);
-    assert_eq!(copied, "unchanged", "the drag selects no words");
     let held = file.read().unwrap();
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click("tab Due");
@@ -228,6 +245,22 @@ fn a_row_pins_from_its_menu() {
         file.contains("Vault") && !file.contains("Ramparts"),
         "{file}"
     );
+
+    shell.show_page(Page::Party);
+    let card = shell.target_starting("Iselle Marrowind · ");
+    pin(&mut shell, &card, "05-member");
+    shell.press("enter");
+    shell.show_page(Page::Encounters);
+    shell.click("New encounter");
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
+    let row = Query::child("encounter-results", "row-0", "id:add:");
+    let wolf = shell.target_starting(row);
+    pin(&mut shell, &wolf, "06-creature");
+    shell.press("enter");
+    let file = shell.screen_file().read_to_string().unwrap();
+    for name in ["Iselle Marrowind", "Cinder Wolf"] {
+        assert!(file.contains(&format!(r#""name":"{name}""#)), "{file}");
+    }
 }
 
 /// Two pages of tiles, one over the other: a grid that scrolls at the least window.

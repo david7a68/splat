@@ -689,7 +689,7 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
         ),
     }];
     if let Some(file) = &file {
-        commands.extend(super::super::screen::placement::pin_command(root, file.id));
+        commands.extend(super::super::screen::placement::file_command(root, file));
     }
     if let Some(file) = file
         && let Some((roster, destination)) = add_target(root, &file)
