@@ -237,7 +237,10 @@ impl Store {
         match fs::read(&self.path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("Could not read settings. Check the file and its permissions.".into()),
+            Err(error) => {
+                let why = splat_content::file_fault::on_read(&self.path)(error);
+                Err(format!("Could not read {}. {why}", self.path.display()))
+            }
         }
     }
 
@@ -323,7 +326,17 @@ mod tests {
             let mut store = Store::at(path.clone());
             assert!(store.load().is_err());
             assert!(store.save(&UserData::default()).is_err());
-            assert_eq!(fs::read_to_string(path).unwrap(), content);
+            assert_eq!(fs::read_to_string(&path).unwrap(), content);
+            // Something else has the place of the file: the words name it and the cause.
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            let error = Store::at(path.clone()).load().unwrap_err();
+            let named = format!("Could not read {}. ", path.display());
+            assert!(
+                error.starts_with(&named) && error.len() > named.len(),
+                "{error}"
+            );
+            fs::remove_dir(&path).unwrap();
         }
     }
 

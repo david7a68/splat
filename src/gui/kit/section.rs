@@ -4,7 +4,7 @@ use crate::gui::kit::v_flex;
 use crate::gui::theme::{ICON_SLOT, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*,
+    Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -120,7 +120,9 @@ impl RenderOnce for Section {
                 let body = if self.quiet {
                     v_flex().gap(S).pl(S)
                 } else {
-                    v_flex().gap(XS).pl(ICON_SLOT)
+                    // The buttons of a message reach above its words.
+                    let top = if self.warning { XS } else { px(0.) };
+                    v_flex().gap(XS).pt(top).pl(ICON_SLOT)
                 };
                 let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
                 let body = body.children(self.body).children(later);

@@ -404,12 +404,12 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.press("escape");
     // The wide bar has one button for them. During play it offers no fight of another evening.
     shell.resize(SIZES[1].0, SIZES[1].1);
-    shell.click("Paused fights (3)");
+    shell.click("Paused fights 3");
     shell.expect_unclipped(Query::menu(RUN));
     shell.capture("resume-pick__02-button__1920x1080");
     shell.press("escape");
     shell.click("Play session");
-    shell.expect_no_target("Paused fights (3)", "old fights stay in Encounters");
+    shell.expect_no_target("Paused fights 3", "old fights stay in Encounters");
     shell.resize(SIZES[0].0, SIZES[0].1);
     shell.expect_no_target(menu, "nor does the narrow bar, so it has no menu");
     shell.resize(SIZES[1].0, SIZES[1].1);
@@ -418,7 +418,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.expect_unclipped(in_table("fights-and-groups", "Open Session"));
     shell.click("End play");
     shell.click("DM screen");
-    shell.choose_menu("Paused fights (3)", RUN_12);
+    shell.choose_menu("Paused fights 3", RUN_12);
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, RUN_12));
 }

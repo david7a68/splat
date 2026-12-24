@@ -4405,7 +4405,7 @@ one session that every tile reads:
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
 - During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
-  offers each one. `Resume fight · <name>` is for one. `Paused fights (N)` is a menu with the name, the round and
+  offers each one. `Resume fight · <name>` is for one. `Paused fights N` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. Resume runs the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
 - **Play session** on the Session page opens the DM screen. A fight or a recording that starts on another page

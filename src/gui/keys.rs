@@ -186,7 +186,7 @@ fn page_sections(page: Page, new: Option<SharedString>) -> Vec<Section> {
         Page::Campaign | Page::Settings => Vec::new(),
     };
     if matches!(page, Page::World | Page::Sessions) {
-        sections.push(pages::canvas::key_section());
+        sections.extend(pages::canvas::key_sections());
     }
     let mut own = match page {
         Page::Screen | Page::Sessions => sections.remove(0),

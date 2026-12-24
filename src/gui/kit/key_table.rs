@@ -1,4 +1,4 @@
-use crate::gui::theme::{M, Type, XS, colors};
+use crate::gui::theme::{M, S, Type, colors};
 use gpui::{
     Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, SharedString, Styled, div, px,
 };
@@ -310,8 +310,8 @@ pub fn rows(section: &Section) -> gpui::Div {
             let keys = super::text(Type::Strong, c.text, keys);
             super::flex_row()
                 .items_start()
-                .gap(XS)
-                .child(keys.w(px(136.)).flex_none())
+                .gap(S)
+                .child(keys.w(px(168.)).flex_none())
                 .child(super::body_text(words).flex_1().min_w_0())
         }))
         .children(section.note.map(super::secondary_text))
