@@ -56,6 +56,8 @@ enum Kind {
 #[derive(Clone, Copy, Debug)]
 enum State {
     Applied,
+    /// The owner refused its Undo, and the reason went away then.
+    Again(ResultOrder),
     Undone(ResultOrder),
 }
 
@@ -108,13 +110,13 @@ impl<T> Step<T> {
     }
 
     pub fn applied(&self) -> bool {
-        matches!(self.state, State::Applied)
+        !matches!(self.state, State::Undone(_))
     }
 
     fn order(&self) -> ResultOrder {
         match self.state {
             State::Applied => self.id,
-            State::Undone(when) => when,
+            State::Again(when) | State::Undone(when) => when,
         }
     }
 
@@ -569,6 +571,21 @@ impl<W: ?Sized> Acts<W> {
             act.replaced = true;
             act.kind != Kind::UntilChanged && act.refused.is_none()
         });
+    }
+
+    /// The owner can do an Undo now that it refused before. Ctrl+Z takes it first.
+    pub fn try_again(&mut self, id: ResultOrder) {
+        if let Some(act) = self.here.iter_mut().find(|act| act.id == id) {
+            act.refused = None;
+            act.state = State::Again(ResultOrder::issue());
+        }
+    }
+
+    /// The reason of a refused Undo is there again, and no press of the DM met it.
+    pub fn refuse_again(&mut self, id: ResultOrder, why: impl Into<String>) {
+        if let Some(act) = self.here.iter_mut().find(|act| act.id == id) {
+            act.refused = Some(why.into());
+        }
     }
 
     /// The steps from before `when` cannot go back or forward any more.

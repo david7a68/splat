@@ -262,14 +262,10 @@ impl Screen {
     }
 
     fn same_as(&self, other: &Self) -> bool {
-        let sorted = |screen: &Self| {
-            let mut screen = screen.clone();
-            for grid in &mut screen.grids {
-                Arc::make_mut(grid).tiles.sort_by(|a, b| a.id.cmp(&b.id));
-            }
-            screen
-        };
-        sorted(self) == sorted(other)
+        let pairs = || self.grids.iter().zip(&other.grids);
+        self.grids.len() == other.grids.len()
+            && self.extra == other.extra
+            && pairs().all(|(grid, other)| grid.same_as(other))
     }
 }
 
@@ -301,6 +297,7 @@ struct Told {
 }
 
 /// The part of the layout that a step changes, as it is on one side of the step.
+#[derive(Clone)]
 enum Part {
     Name(String),
     /// Of one grid, or of the two that a tile went between.
@@ -328,7 +325,10 @@ impl Part {
                 let there = screen.grid(&key.grid).is_some();
                 there && screen.tile(key) == was.as_ref().map(|(_, tile)| tile)
             }),
-            Self::Grid(was) => grid == was.as_ref(),
+            Self::Grid(was) => match (grid, was) {
+                (Some(grid), Some(was)) => grid.same_as(was),
+                (grid, was) => grid.is_none() && was.is_none(),
+            },
             Self::Order(order) => {
                 let now = screen.grids.iter().map(|grid| &grid.id);
                 let was = order.iter().filter(|id| screen.grid(id).is_some());
@@ -336,6 +336,62 @@ impl Part {
             }
             Self::All(all, _) => screen.same_as(all),
         }
+    }
+
+    /// The layout with the other side of this step, or why it cannot go there.
+    fn turned(
+        &self,
+        other: &Self,
+        id: &str,
+        places: &[String],
+        now: &Screen,
+        undo: bool,
+    ) -> Result<Screen, String> {
+        if !self.stands(now, id) {
+            return Err("Nothing was put back. A later change replaced this one.".into());
+        }
+        if matches!(other, Self::Grid(None)) && now.grids.len() == 1 {
+            return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
+        }
+        let mut next = now.clone();
+        other.put(id, places, &mut next)?;
+        next.check(undo)?;
+        Ok(next)
+    }
+
+    /// Make this part of `screen` as it is on this side of the step. `places` has every grid, the
+    /// removed ones too.
+    fn put(&self, id: &str, places: &[String], screen: &mut Screen) -> Result<(), String> {
+        match self {
+            Self::Name(name) => screen.grid_mut(id)?.name.clone_from(name),
+            Self::Grid(grid) => {
+                screen.grids.retain(|grid| grid.id != id);
+                if let Some(grid) = grid {
+                    let place = |id: &str| places.iter().position(|other| other == id);
+                    let before = |other: &Arc<Grid>| place(&other.id) < place(id);
+                    let at = screen.grids.partition_point(before);
+                    screen.grids.insert(at, Arc::clone(grid));
+                }
+            }
+            Self::Order(order) => {
+                let place = |grid: &Arc<Grid>| order.iter().position(|id| *id == grid.id);
+                let last = order.len();
+                screen.grids.sort_by_key(|grid| place(grid).unwrap_or(last));
+            }
+            Self::Tiles(tiles) => {
+                for (key, _) in tiles {
+                    let now = &mut screen.grid_mut(&key.grid)?.tiles;
+                    now.retain(|tile| tile.id != key.tile);
+                }
+                for (key, tile) in tiles {
+                    let Some((at, tile)) = tile else { continue };
+                    let now = &mut screen.grid_mut(&key.grid)?.tiles;
+                    now.insert((*at).min(now.len()), tile.clone());
+                }
+            }
+            Self::All(all, _) => screen.clone_from(all),
+        }
+        Ok(())
     }
 }
 
@@ -368,10 +424,23 @@ struct KeyRun {
     start: Screen,
 }
 
-/// The layout when Arrange began, and as the last step of Arrange left it.
+/// An Undo that the layout refused.
+struct RefusedUndo {
+    step: ResultOrder,
+    grid: String,
+    now: Part,
+    other: Part,
+    /// The step that ended the reason. Ctrl+Z then takes this Undo first.
+    freed: Option<ResultOrder>,
+}
+
+/// The layout when Arrange began, and what the steps of Arrange made of it.
 struct Visit {
     start: Screen,
     left: Screen,
+    /// The steps since then that are not in `left`: what another page did, and what the DM did on
+    /// top of that. Their Undo and Redo stay out of it too.
+    apart: Vec<ResultOrder>,
 }
 
 /// The grid and the tiles that Undo or Redo changed.
@@ -398,6 +467,7 @@ pub struct DmScreen {
     outside: ResultOrder,
     key_run: Option<KeyRun>,
     visit: Option<Visit>,
+    refused: Vec<RefusedUndo>,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
     /// The screens of the campaigns that were open before, with their results.
@@ -448,6 +518,7 @@ impl Default for DmScreen {
             outside: ResultOrder::default(),
             key_run: None,
             visit: None,
+            refused: Vec::new(),
             revision: Revised::new(0),
             acts: Acts::default(),
             others: HashMap::new(),
@@ -500,6 +571,7 @@ impl DmScreen {
             self.key_run = None;
             self.original = None;
             self.order.clear();
+            self.refused.clear();
             self.take(bytes);
         } else if self.read.is_err() {
             self.take(bytes);
@@ -743,9 +815,8 @@ impl DmScreen {
         let order = self.order.clone();
         self.follow_order(&made.next);
         let elsewhere = !self.here;
-        self.visited(&before, elsewhere);
-
         let mut told = self.tell(&before, &order, &made);
+        let visited = !elsewhere && self.visited(&told.grid, &told.before, &told.after);
         let mut start = before;
         let last = self.key_run.take().filter(|last| {
             by == By::Arrow
@@ -753,14 +824,22 @@ impl DmScreen {
                 && last.step == ResultOrder::latest()
         });
         if let Some(last) = last.filter(|last| self.acts.retract(last.step)) {
+            // What a key of this run made free waits for the end of the run.
+            for undo in &mut self.refused {
+                undo.freed = undo.freed.filter(|step| *step != last.step);
+            }
             start = last.start;
             if start == made.next {
+                self.refused_again(last.step);
                 return Ok(());
             }
             told = self.tell(&start, &order, &made);
         }
         self.replaced(&told.object);
         let id = ResultOrder::step(HasUndo::Now);
+        if let Some(visit) = self.visit.as_mut().filter(|_| !visited) {
+            visit.apart.push(id);
+        }
         if by == By::Arrow {
             self.key_run = Some(KeyRun {
                 step: id,
@@ -783,6 +862,7 @@ impl DmScreen {
             .swap_at(id, told.object, told.words, told.label, move |screen| {
                 screen.turn(&mut step)
             });
+        self.refused_again(id);
         Ok(())
     }
 
@@ -819,48 +899,36 @@ impl DmScreen {
         }
         let id = &*step.grid;
         let now = self.read.clone().map_err(|why| why.headline())?;
-        if !step.now.stands(&now, id) {
-            return Err("Nothing was put back. A later change replaced this one.".to_owned());
-        }
-        let mut next = now.clone();
+        let turned = step
+            .now
+            .turned(&step.other, id, &self.order, &now, !step.undone);
+        self.refused.retain(|undo| undo.step != step.id);
+        let next = match turned {
+            Ok(next) => next,
+            Err(why) => {
+                if !step.undone {
+                    self.refused.push(RefusedUndo {
+                        step: step.id,
+                        grid: step.grid.clone(),
+                        now: step.now.clone(),
+                        other: step.other.clone(),
+                        freed: None,
+                    });
+                }
+                return Err(why);
+            }
+        };
         let mut turned = Turned {
             grid: step.grid.clone(),
             tiles: Vec::new(),
         };
-        match &step.other {
-            Part::Name(name) => next.grid_mut(id)?.name.clone_from(name),
-            Part::Grid(None) if next.grids.len() == 1 => {
-                return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
+        if let Part::Tiles(was) = &step.other {
+            for (key, _) in was.iter().filter(|(_, tile)| tile.is_some()) {
+                // A tile that goes back is on the other grid of the step.
+                turned.grid.clone_from(&key.grid);
+                turned.tiles.push(key.tile.clone());
             }
-            Part::Grid(None) => next.grids.retain(|grid| grid.id != id),
-            Part::Order(order) => {
-                let place = |grid: &Arc<Grid>| order.iter().position(|id| *id == grid.id);
-                next.grids
-                    .sort_by_key(|grid| place(grid).unwrap_or(order.len()));
-            }
-            Part::Grid(Some(grid)) => {
-                let place = |id: &str| self.order.iter().position(|other| other == id);
-                let before = |other: &Arc<Grid>| place(&other.id) < place(id);
-                let at = next.grids.partition_point(before);
-                next.grids.insert(at, Arc::clone(grid));
-            }
-            Part::Tiles(was) => {
-                for (key, _) in was {
-                    let now = &mut next.grid_mut(&key.grid)?.tiles;
-                    now.retain(|tile| tile.id != key.tile);
-                }
-                for (key, was) in was {
-                    let Some((at, tile)) = was else { continue };
-                    let now = &mut next.grid_mut(&key.grid)?.tiles;
-                    now.insert((*at).min(now.len()), tile.clone());
-                    // A tile that goes back is on the other grid of the step.
-                    turned.grid.clone_from(&key.grid);
-                    turned.tiles.push(key.tile.clone());
-                }
-            }
-            Part::All(all, _) => next.clone_from(all),
         }
-        next.check(!step.undone)?;
         let shows = step.shows.as_ref().and_then(|(key, tab)| {
             // Redo shows the tab that it brings.
             let new = |tab: &&Tab| self.tab(&key.with(&tab.id)).is_none();
@@ -883,7 +951,17 @@ impl DmScreen {
             self.order_back(order);
         }
         self.follow_order(&next);
-        self.visited(&now, step.elsewhere);
+        // To take back in Arrange what another page did is a step of Arrange too, if the visit
+        // had it.
+        let visit = self.visit.as_ref();
+        let apart = visit.is_some_and(|visit| visit.apart.contains(&step.id));
+        let visit = visit.filter(|_| self.here && !step.undone && !apart);
+        if visit.is_some_and(|visit| step.now.stands(&visit.left, id)) {
+            step.elsewhere = false;
+        }
+        if !step.elsewhere && !apart {
+            self.visited(id, &step.now, &step.other);
+        }
         self.key_run = None;
         self.select = shows;
         self.turned = Some(turned);
@@ -893,17 +971,45 @@ impl DmScreen {
         }
         std::mem::swap(&mut step.now, &mut step.other);
         step.undone = !step.undone;
+        self.refused_again(step.id);
         Ok(())
     }
 
-    /// A step of Arrange was written. A step of another page is not in the visit.
-    fn visited(&mut self, before: &Screen, elsewhere: bool) {
-        if let (Some(visit), Ok(now)) = (&mut self.visit, &self.read)
-            && !elsewhere
-            && visit.left == *before
-        {
-            visit.left.clone_from(now);
+    /// The step `by` changed the layout. When it ended the reason of a refused Undo, Ctrl+Z tries
+    /// that Undo first. When the reason is there again, the keys pass over that Undo again.
+    fn refused_again(&mut self, by: ResultOrder) {
+        let Ok(now) = &self.read else { return };
+        // The newest step goes last, so Ctrl+Z takes it before the others.
+        self.refused.sort_by_key(|undo| undo.step);
+        for undo in &mut self.refused {
+            let RefusedUndo { grid, other, .. } = undo;
+            match undo.now.turned(other, grid, &self.order, now, true) {
+                Ok(_) if undo.freed.is_none() => {
+                    undo.freed = Some(by);
+                    self.acts.try_again(undo.step);
+                }
+                Ok(_) => {}
+                Err(why) => {
+                    undo.freed = None;
+                    self.acts.refuse_again(undo.step, why);
+                }
+            }
         }
+    }
+
+    /// A step of Arrange was written. What another page or program does in the meantime is not in
+    /// the visit, and neither is a step on top of it. Answers if the visit has the step.
+    fn visited(&mut self, grid: &str, before: &Part, after: &Part) -> bool {
+        let Some(visit) = &mut self.visit else {
+            return false;
+        };
+        let mut left = visit.left.clone();
+        let of_visit =
+            before.stands(&left, grid) && after.put(grid, &self.order, &mut left).is_ok();
+        if of_visit {
+            visit.left = left;
+        }
+        of_visit
     }
 
     /// Arrange begins or ends.
@@ -913,6 +1019,7 @@ impl DmScreen {
         self.visit = start.map(|start| Visit {
             start: start.clone(),
             left: start.clone(),
+            apart: Vec::new(),
         });
     }
 
@@ -921,10 +1028,10 @@ impl DmScreen {
         let Some((visit, now)) = self.visit.as_ref().zip(self.read.as_ref().ok()) else {
             return Some("The DM screen is not in Arrange.");
         };
-        if visit.start == *now {
+        if visit.start.same_as(now) {
             return Some("The layout is as it was.");
         }
-        (visit.left != *now)
+        (!visit.left.same_as(now))
             .then_some("The layout also changed outside Arrange. Put the tiles back yourself.")
     }
 

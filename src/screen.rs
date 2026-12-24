@@ -244,6 +244,14 @@ enum Clash {
 }
 
 impl Grid {
+    /// The tiles count by their ids. Their order in the file says nothing.
+    fn same_as(&self, other: &Self) -> bool {
+        let mut tiles = self.tiles.iter();
+        (&self.id, &self.name, &self.extra) == (&other.id, &other.name, &other.extra)
+            && self.tiles.len() == other.tiles.len()
+            && tiles.all(|tile| other.tile(&tile.id) == Some(tile))
+    }
+
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             id: id.into(),
