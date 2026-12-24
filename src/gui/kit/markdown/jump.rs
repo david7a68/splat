@@ -1,5 +1,6 @@
 //! Scrolls a pane to a heading, a block id or an excerpt of the note its readers draw.
 use crate::gui::kit::refresh_next_frame;
+use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{App, Pixels, ScrollHandle, Window, point, px};
 use splat_content_ui::note_draft::headings::LinkHeading;
 use std::cell::RefCell;
@@ -28,6 +29,8 @@ struct Jump {
     want: Target,
     column: ScrollHandle,
     state: State,
+    /// The mark of an excerpt stays.
+    kept: bool,
 }
 
 #[derive(Default)]
@@ -66,6 +69,7 @@ impl Landing {
             want,
             column,
             state,
+            kept: false,
         });
     }
 
@@ -131,7 +135,13 @@ impl Landing {
             return;
         };
         let offset = jump.column.offset();
-        let to = offset.y - (top - jump.column.bounds().top());
+        let view = jump.column.bounds();
+        let excerpt = matches!(want, Target::Excerpt(_));
+        let below = top - view.top() - offset.y;
+        let to = match excerpt && below + Type::Prose.line_px() < view.size.height {
+            true => px(0.0),
+            false => -below,
+        };
         let to = to.clamp(-jump.column.max_offset().y, px(0.0));
         if (offset.y - to).abs() > px(0.5) {
             jump.column.set_offset(point(offset.x, to));
@@ -142,8 +152,9 @@ impl Landing {
         } else {
             State::Waiting(to)
         };
+        let ends = settled && excerpt && !jump.kept;
         drop(pending);
-        if settled && matches!(want, Target::Excerpt(_)) {
+        if ends {
             let marked = Rc::downgrade(&self.0);
             let clear = async move |cx: &mut gpui::AsyncWindowContext| {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -186,6 +197,14 @@ impl Excerpt {
         let landing = Landing::default();
         landing.ask(document, Target::Excerpt(bytes), column);
         Self(landing)
+    }
+
+    /// The mark stays while the text shows. It is of a search that found the words.
+    pub(crate) fn kept(self) -> Self {
+        if let Some(jump) = &mut self.0.0.borrow_mut().jump {
+            jump.kept = true;
+        }
+        self
     }
 
     pub(super) fn show(&self, reader: super::Markdown) -> super::Markdown {

@@ -1,6 +1,25 @@
 //! The note fields shared by character sheets and the rules interpreter.
 use serde::{Deserialize, Serialize};
 
+/// D&D Beyond condition IDs and the names used by Lookup and fights.
+pub const CONDITIONS: [(u64, &str); 15] = [
+    (1, "Blinded"),
+    (2, "Charmed"),
+    (3, "Deafened"),
+    (4, "Exhaustion"),
+    (5, "Frightened"),
+    (6, "Grappled"),
+    (7, "Incapacitated"),
+    (8, "Invisible"),
+    (9, "Paralyzed"),
+    (10, "Petrified"),
+    (11, "Poisoned"),
+    (12, "Prone"),
+    (13, "Restrained"),
+    (14, "Stunned"),
+    (15, "Unconscious"),
+];
+
 pub const ABILITIES: [&str; 6] = [
     "strength",
     "dexterity",

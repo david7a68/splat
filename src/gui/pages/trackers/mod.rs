@@ -25,6 +25,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const HERE: AskedIn = AskedIn::Trackers;
+/// The field that finds a tracker.
+const SEARCH: &str = "trackers-find";
 
 enum Jump {
     Notice(NoticeRef),
@@ -191,6 +193,11 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
+pub(crate) fn resume_draft(root: &mut SplatRoot, owner: &str) {
+    show(root, None);
+    form::resume(root, owner);
+}
+
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
@@ -294,7 +301,7 @@ pub(crate) fn render_view(
     let body = render_body(root, sides, window, cx);
     root.pages.trackers.hold.opening.set(false);
     let search = kit::TextField::search_for(
-        "trackers-find",
+        SEARCH,
         root.pages.trackers.find.clone(),
         "Find a tracker",
         "Find a tracker…",
@@ -441,26 +448,7 @@ fn setup(
 ) -> Option<(&'static str, &'static str, kit::Button)> {
     let app = &root.app;
     if app.campaigns.active_id().is_none() {
-        let add = app.campaigns.all().is_empty();
-        let label = if add {
-            "Go to campaign setup"
-        } else {
-            app.campaigns.switcher_label()
-        };
-        let button = kit::Button::secondary("trackers-campaign", label.to_owned()).on_click(
-            cx.listener(move |root, _, window, cx| {
-                if !add {
-                    return kit::menu::open_popup("active-campaign", window, cx);
-                }
-                root.app.lookup.close();
-                if root.app.content_page().is_none() {
-                    root.app.campaigns.focus_add();
-                    cx.notify();
-                } else {
-                    root.add_campaign_in_settings(cx);
-                }
-            }),
-        );
+        let button = root.campaign_first("trackers-campaign", cx);
         let words = "Open a campaign to use its trackers.";
         return Some(("No campaign open", words, button));
     }
@@ -635,7 +623,8 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .collect();
     let empty = pinned.is_empty() && more.is_empty() && due.is_empty() && scheduled.is_empty();
     if empty && !query.is_empty() {
-        column = column.child(kit::secondary_text(crate::design::no_matches("trackers")).pt(S));
+        let none = kit::NoMatches::new(SEARCH, "trackers", &root.pages.trackers.find);
+        column = column.child(div().pt(S).child(none));
     } else if empty && first && !trackers.due_incomplete() {
         column = column.child(kit::body_text("Nothing is due"));
     }

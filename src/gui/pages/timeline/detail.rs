@@ -109,7 +109,6 @@ fn header(
     root.pages.timeline.menu_focus = Some(menu_focus.clone());
     let book = &root.app.timeline;
     let (event, day) = (&book.events()[index], book.shape().days[index]);
-    let open_run = event.run.is_some() && event.run == book.open_id();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
     let menu = kit::MenuButton::icon(part(id, "menu"), more)
@@ -123,7 +122,7 @@ fn header(
         .item(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(open_run.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(id))
                 .on_click(cx.listener(move |root, _, window, cx| {
                     super::list::delete_event(root, &removed, window, cx);
                 })),
@@ -180,7 +179,7 @@ fn form(
     let start = root.app.timeline.shape().times[index];
     let words = event.title.clone();
     let title = event_field(id, "Title", |event| &mut event.title, words, cx)
-        .focus(focus_title)
+        .focus_selected(focus_title)
         .on_enter(kit::on_window_act(cx, super::leave_field));
     let numbered = (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into());
     let mut form = kit::v_flex()
@@ -464,7 +463,8 @@ fn place_field(
         PlaceHelp::None => (Vec::new(), None),
         PlaceHelp::Close(names) => (names, None),
         PlaceHelp::Exact(place, name) => {
-            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx).wrap();
+            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx);
+            let link = link.act().wrap();
             (Vec::new(), Some(link.into_any_element()))
         }
     };

@@ -148,7 +148,8 @@ fn reminder(
     ));
     if source.is_none_or(|(_, current)| current != at) {
         line = line.child(
-            kit::Link::new(key("story-open"), name.clone())
+            kit::Link::object(key("story-open"), name.clone(), None)
+                .strong()
                 .wrap()
                 .on_click(act(cx, move |root, _, index, _, _| {
                     if let Some(at) = index.position(id) {
