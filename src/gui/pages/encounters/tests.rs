@@ -881,8 +881,25 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     shell.click(&format!("Undo add {wolf}"));
     assert_eq!(last(&mut shell), (before + 1, wolf.clone(), 1));
+    let keys = |shell: &mut Shell| {
+        let rows = shell.roster_lines().into_iter();
+        rows.map(|row| row.key).collect::<Vec<_>>()
+    };
+    let kept = keys(&mut shell);
     shell.right_click(&add);
     shell.expect_unclipped("Add as a separate row");
+    shell.click("Add as a separate row");
+    // One press takes back the move of the new row, and the next press takes back the row.
+    let added = keys(&mut shell);
+    let menu = format!("id:roster-menu:{}-button", added.last().unwrap());
+    shell.scroll_into_view(&menu);
+    shell.click_through(&[&menu, "Move up"]);
+    assert_ne!(keys(&mut shell), added);
+    shell.press("ctrl-z");
+    assert_eq!(keys(&mut shell), added);
+    shell.press("ctrl-z");
+    assert_eq!(keys(&mut shell), kept, "the second press only asks");
+    shell.right_click(&add);
     shell.click("Add as a separate row");
     assert_eq!(roster_len(&mut shell), before + 2,);
     assert_eq!(last(&mut shell), (before + 2, wolf, 1));

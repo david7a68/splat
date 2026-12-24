@@ -129,15 +129,19 @@ impl Encounters {
         }
     }
 
+    /// Whether an act of this owner is on an open table. A later act on the same row can hide its
+    /// result, and Ctrl+Z still takes it back here.
+    pub fn owns_row_act(&self, owner: &str) -> bool {
+        let groups = self.all_groups().map(|group| group.key);
+        let mut open = groups.chain(self.opening(Table::Roster));
+        open.any(|key| owner.starts_with(&key.to_string()))
+    }
+
     /// The results of the open tables. Those of a table that was read again stay with that
     /// opening, and come back with it.
     pub fn row_results(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
-        let groups = self.all_groups().map(|group| group.key);
-        let open: Vec<_> = groups.chain(self.opening(Table::Roster)).collect();
-        let open: Vec<_> = open.iter().map(Uuid::to_string).collect();
-        let mine = move |object: &str| open.iter().any(|key| object.starts_with(key));
         let acts = self.open.row_acts.newest_first();
-        acts.filter(move |act| Acts::is_refusal(act) || mine(&act.object))
+        acts.filter(|act| Acts::is_refusal(act) || self.owns_row_act(&act.object))
     }
 
     /// The one way to leave a result of the open editor. A later act on the object takes the
