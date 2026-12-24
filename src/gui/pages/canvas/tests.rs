@@ -1810,6 +1810,8 @@ fn text_visits_finish_before_the_next_action() {
         shell.type_in("New canvas", "Low water");
         shell.press("enter t");
         shell.insert_text("A ferry at dusk");
+        shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+        shell.expect_no_target("id:rail-saved-drafts-trigger", "the card saves itself");
         shell.capture_step("session-canvas-text__write");
         shell.click("Add note");
         let picker = shell.expect_unclipped("New card position");
@@ -1971,7 +1973,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart("canvas-text-sync", crate::gui::harness::Exit::Crash);
-    shell.open_draft("Text card · Low water · Sunset");
+    shell.open_draft("Text card · Low water · Sunset · World");
     assert_eq!(read(&mut shell, BOARD), outside);
     shell.expect_contains("High tide");
     shell.expect_contains("Sunset");
@@ -2036,7 +2038,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart("canvas-recovered", crate::gui::harness::Exit::Crash);
-    shell.open_draft("Text card · Low water · At the bridge");
+    shell.open_draft("Text card · Low water · At the bridge · World");
     shell.click("Copy my draft");
     shell.expect_clipboard("At the bridge", "the new words survive a restart");
     shell.click("Keep draft");
@@ -2074,7 +2076,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart("canvas-recovered", crate::gui::harness::Exit::Crash);
     for words in ["At the ford", "At the bridge"] {
-        shell.open_draft(&format!("Text card · Low water · {words}"));
+        shell.open_draft(&format!("Text card · Low water · {words} · World"));
         shell.click("Copy my draft");
         shell.expect_clipboard(words, "both versions survive a board rename");
         shell.click("Keep draft");
@@ -2122,7 +2124,7 @@ fn a_text_draft_follows_a_moved_campaign() {
         shell.click(&format!("id:campaign-open-{}", campaign.id));
         assert_eq!(shell.campaign().path, away);
         let mut shell = shell.reopen("canvas-moved");
-        shell.open_draft("Text card · Low water · At the jetty");
+        shell.open_draft("Text card · Low water · At the jetty · World");
         shell.click("Copy my draft");
         shell.expect_clipboard("At the jetty", "the draft follows its campaign");
         assert_eq!(read(&mut shell, BOARD), outside);

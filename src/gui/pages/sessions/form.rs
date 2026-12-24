@@ -1,4 +1,5 @@
-//! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
+//! Create a note or edit its header in place. Enter submits the fields. Escape keeps a new session
+//! as a draft, and discards an edit of the header, with Undo.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::FormField;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
@@ -52,6 +53,8 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
         let sessions = &mut root.app.sessions;
         if sessions.gv_templates_shown() {
             sessions.new_template = None;
+        } else if sessions.gv_editing_details() {
+            sessions.gv_form_cancel();
         } else {
             sessions.leave_form();
         }

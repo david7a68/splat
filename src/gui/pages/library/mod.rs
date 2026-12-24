@@ -42,6 +42,8 @@ pub struct State {
     pub(crate) find: kit::FindHandle,
     /// Ctrl+F in the search field goes on in this entry.
     find_after_open: Option<Reading>,
+    /// An entry of Lookup opens here, and its reader takes the keyboard.
+    pub(crate) to_reader: bool,
     entry_keys: Option<kit::Keys<SplatRoot>>,
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
@@ -104,6 +106,7 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     let app = &mut root.app;
     if app.page != Page::Library {
         root.pages.library.added.clear();
+        root.pages.library.to_reader = false;
         return;
     }
     if let Some((id, name)) = app.library.renamed.take()
@@ -211,6 +214,12 @@ pub(crate) fn render(
         window,
         cx,
     );
+    if root.pages.library.to_reader && !root.app.library.waits_to_read() {
+        root.pages.library.to_reader = false;
+        if root.app.library.reading().is_some() && !root.modal_open(window, cx) {
+            root.pages.library.find.focus_reader(window, cx);
+        }
+    }
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
