@@ -237,18 +237,27 @@ impl Layout {
 
     /// Search screen space, with a full-size picker and the actual card sharing
     /// their top left. A gap narrower than the picker cannot hold the form.
-    pub fn vacancy(&self, board: &Board, selected: Option<&str>, view: Rect) -> (i32, i32) {
+    /// The view can show less than the whole card.
+    pub fn vacancy(
+        &self,
+        board: &Board,
+        selected: Option<&str>,
+        view: Rect,
+        card: (i32, i32),
+    ) -> (i32, i32) {
         let room = view.inset(S);
         if board.cards().is_empty() {
             return self.position(room.origin);
         }
-        let size = self.picker(view, None).0.size;
+        let shown = self.overlay(view, None, card).0.size;
+        let size = gpui::size(px(card.0 as f32), px(card.1 as f32));
+        let size = size.map(|v| v * self.scale.max(1.)).max(&shown);
         let occupied: Vec<_> = board
             .cards()
             .iter()
             .map(|card| self.rect(card).dilate(S))
             .collect();
-        let last = room.bottom_right() - size.into();
+        let last = room.bottom_right() - shown.into();
         let free = |at| {
             let rect = Rect::new(at, size);
             at.x >= room.left()
@@ -305,7 +314,7 @@ impl Layout {
     }
 
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
-        self.overlay(view, position, (CARD_WIDTH, CARD_HEIGHT))
+        self.overlay(view, position, super::PICKER)
     }
 
     pub fn overlay(

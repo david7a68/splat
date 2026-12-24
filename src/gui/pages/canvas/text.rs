@@ -63,7 +63,7 @@ pub(super) struct Visit {
     typed: bool,
 }
 
-fn height(window: &Window, width: i32, words: &str) -> i32 {
+pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
     let inset = (theme::S + theme::FOCUS_WIDTH) * 2.;
     let room = px(width as f32) - inset - theme::SCROLL_BAR_WIDTH;
     let lines = kit::measure::plain_lines(window, Type::ProseCompact, words, room);

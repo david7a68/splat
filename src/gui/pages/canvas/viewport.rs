@@ -22,6 +22,8 @@ pub(super) const CARD_WIDTH: i32 = 276;
 pub(super) const CARD_HEIGHT: i32 = 280;
 /// A new card takes the height of its words, up to this.
 pub(super) const CARD_MOST: i32 = 400;
+/// The room of the search for a note.
+pub(super) const PICKER: (i32, i32) = (CARD_WIDTH, CARD_HEIGHT);
 const GAP: i32 = 36;
 /// The space at the left of a new card, when it is free: the words of an arrow have room in it.
 const ARROW_GAP: i32 = 120;
@@ -113,7 +115,12 @@ impl Pull {
         root.pages.canvas.select(Some(self.source.id.clone()));
         let site = match at {
             Some(at) => Site { at, pan: None },
-            None => root.pages.canvas.tab_mut().unwrap().suggest(shifted),
+            None => root
+                .pages
+                .canvas
+                .tab_mut()
+                .unwrap()
+                .suggest(PICKER, shifted),
         };
         super::search(
             root,
@@ -188,6 +195,7 @@ impl State {
         &mut self,
         board: &Board,
         selected: Option<&str>,
+        size: (i32, i32),
         shifted: Point<Pixels>,
     ) -> Site {
         let Some(layout) = &self.layout else {
@@ -206,8 +214,8 @@ impl State {
             };
         };
         let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
-        let at = layout.vacancy(board, selected, view);
-        let (rect, _) = layout.picker(view, Some(at));
+        let at = layout.vacancy(board, selected, view, size);
+        let (rect, _) = layout.overlay(view, Some(at), size);
         let shift = rect.origin
             - (point(px(at.0 as f32), px(at.1 as f32)) * layout.scale
                 + layout.origin(&self.scroll));
@@ -1887,7 +1895,7 @@ pub(super) fn render(
             .as_ref()
             .is_some_and(|layout| !layout.picker(view(), Some(at)).1)
     {
-        let next = tab.suggest(by);
+        let next = tab.suggest(PICKER, by);
         if let Mode::Search(Placement::Add { site, .. }) = &mut root.pages.canvas.mode {
             *site = next;
         }
@@ -2189,7 +2197,9 @@ pub(super) fn render(
                             if let Some(words) = words
                                 && let Some(tab) = root.pages.canvas.tab_mut()
                             {
-                                let site = tab.suggest(Default::default());
+                                let words_height = super::text::height(window, CARD_WIDTH, &words);
+                                let size = (CARD_WIDTH, words_height.max(CARD_HEIGHT));
+                                let site = tab.suggest(size, Default::default());
                                 let state = &mut root.pages.canvas;
                                 match typed.is_some() {
                                     true => state.type_text(site, words, window),

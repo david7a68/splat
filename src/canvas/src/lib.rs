@@ -864,7 +864,8 @@ impl Board {
         })
     }
 
-    /// Each end keeps its card, its side and its mark. Only the direction changes.
+    /// The start and the end change places, each with its card and its side. A mark stays at the
+    /// start or at the end, so the arrowhead now points at the other card.
     pub fn reverse_edge(&mut self, id: &str) -> Result<(), String> {
         self.edge(id).ok_or("Choose an arrow on this canvas.")?;
         self.change(("Reversed", "reverse"), "arrow", |document| {
