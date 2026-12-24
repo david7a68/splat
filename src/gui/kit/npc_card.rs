@@ -110,19 +110,6 @@ pub(crate) fn actions(
     kit::button::line(line.map(|button| button.density(theme::Density::Read)))
 }
 
-pub(crate) fn held_row(what: &str, name: &str, show: kit::Link) -> AnyElement {
-    let c = theme::colors();
-    let status = kit::Status::new(icons::DRAFT, what.to_owned(), c.document.unsaved);
-    let row = kit::wrapping_row()
-        .gap(theme::S)
-        .pb(theme::S)
-        .child(kit::status(&status))
-        .child(kit::body_text(name.to_owned()))
-        .child(kit::text(theme::Type::Body, c.muted, "·"))
-        .child(show);
-    kit::target(row, format!("{what}: {name}")).into_any_element()
-}
-
 pub(crate) fn npc_parts(
     (name_id, reroll_id, focus_name): (ElementId, ElementId, bool),
     npc: &splat_content_ui::npc_generator::Generated,

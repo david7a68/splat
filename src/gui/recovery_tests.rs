@@ -112,17 +112,23 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     assert!(!shell.read_app(|app| app.sessions.gv_form_open()));
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
+    shell.expect_unclipped("Unsaved session: Crossing the pass");
+    shell.capture("session-new__held__1200x800");
+    shell.click("Show the session");
+    shell.expect_unclipped("Session title");
+    shell.press("escape");
     shell.click("New session");
     let form = shell.update_app(|app| app.sessions.form.clone()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
-    shell.click("Discard draft");
-    shell.click("Undo discard of new session");
+    shell.click("Discard");
+    shell.expect_words("Discarded the draft of “Crossing the pass”.");
+    shell.click("Undo discard of Crossing the pass");
     assert_eq!(
         shell.update_app(|app| app.sessions.form.clone().unwrap().date),
         "2026-03-"
     );
-    shell.click("Discard draft");
+    shell.click("Discard");
     let mut shell = shell.reopen(NAME);
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),

@@ -525,6 +525,12 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
+        .child(kit::pane_step::held_form(
+            "g-held",
+            "character",
+            "Mira",
+            press(cx, "Show draft"),
+        ))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

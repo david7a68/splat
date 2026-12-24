@@ -829,12 +829,25 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let (mut content, mut below) = (Vec::new(), None);
     match &row.kind {
         RowKind::Unread(_) => {}
-        RowKind::Draft { id, .. } => {
-            content.push(facts.child(small(&row.detail)).into_any_element());
-            let resume = kit::Button::quiet(name_id(format!("resume-draft:{id}")), "Resume")
-                .name(format!("Resume {}", row.name))
+        RowKind::Draft { id, group } => {
+            let kind = if *group {
+                "Unsaved group"
+            } else {
+                "Unsaved encounter"
+            };
+            let show = kit::Link::new(name_id(format!("resume-draft:{id}")), "Show")
+                .name(format!("Show {}", row.name))
                 .on_click(act(cx, ListAction::Draft(*id)));
-            content.push(resume.into_any_element());
+            let held = kit::pane_step::held_row(kind, &row.name, show);
+            let warning = (row.detail != "Draft").then(|| small(&row.detail));
+            content.push(
+                kit::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(held)
+                    .children(warning)
+                    .into_any_element(),
+            );
         }
         RowKind::Run {
             encounter, target, ..

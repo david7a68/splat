@@ -58,7 +58,8 @@ fn item(words: &'static str, action: ListAction, blocked: Option<&str>) -> RowIt
     let key = match words {
         _ if matches!(action, ListAction::StartDraft(_)) => Some(ItemKey::Start),
         START_FIGHT => Some(ItemKey::Start),
-        "Resume" | "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
+        _ if matches!(action, ListAction::Draft(_)) => Some(ItemKey::Enter),
+        "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
         _ => None,
     };
     RowItem {
@@ -804,7 +805,7 @@ impl Open {
         } else {
             "Draft"
         };
-        let mut items = vec![item("Resume", ListAction::Draft(id), None)];
+        let mut items = vec![item("Show", ListAction::Draft(id), None)];
         if let Some(start) = start {
             let mut action = item(start.word, ListAction::StartDraft(id), None);
             action.blocked = start.blocked().map(str::to_owned);

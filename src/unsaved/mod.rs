@@ -558,6 +558,22 @@ impl Splat {
                 })
             });
         }
+        if let Some(name) = party.by_hand.held_name() {
+            let name = if name.trim().is_empty() {
+                "New character"
+            } else {
+                name
+            };
+            rows.push(Work {
+                line: format!("The new character “{name}” is not saved."),
+                draft: key::PARTY_HELD,
+                lock: Lock::Copy,
+                ..Work::new("held-character", name, place, |root| {
+                    root.app.page = Page::Party;
+                    pages::party::show_held(root);
+                })
+            });
+        }
         let mut waits = |line: String, open: fn(&mut SplatRoot)| {
             rows.push(Work {
                 line: line.clone(),
