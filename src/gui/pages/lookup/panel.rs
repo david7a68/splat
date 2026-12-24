@@ -822,17 +822,9 @@ fn result_commands(
     }
     let entry = row.as_ref().and_then(|row| row.file.clone());
     if let Some(file) = entry
-        && let Some((_, blocked)) = placement::pins(root, file.id)
+        && let Some(pin) = placement::file_command(root, &file)
     {
-        let label = match file.heading {
-            Some(_) => "Pin section…",
-            None => placement::PIN_MENU,
-        };
-        let pin = kit::RowCommand::menu(label, {
-            let file = file.clone();
-            move |root: &mut SplatRoot, window, cx| placement::pin_file(root, &file, window, cx)
-        });
-        commands.push(pin.blocked(blocked));
+        commands.push(pin);
         if let Some((fight, blocked)) = fight_adds(root, &file) {
             let add = fight.addition(file.id);
             let label = match add {

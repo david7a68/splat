@@ -4124,8 +4124,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Placing a reference
 
-- Pin from Lookup, World, Library or the Session outline: with `Pin…` at the entry, or with
-  `Pin to DM screen…` in the menu of a row (`placement::pin_command`). A map of the grid shows each place as a button; its
+- Pin from Lookup, World, Library, Party, the creature finder or the Session outline: with `Pin…` at the entry,
+  or with `Pin to DM screen…` in the menu of a row (`placement::pin_command`). A Lookup row of a section has
+  `Pin section…` (`placement::file_command`). A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the place in words
   (`Below Clues`).
 - The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
