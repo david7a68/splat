@@ -564,7 +564,17 @@ fn encounter_list() {
     launch.click_starting("Ready to run ");
     launch.type_in("Search encounters, groups and fights by name", "Shrine");
     launch.press("ctrl-enter");
-    assert!(launch.read_app(|app| app.encounters.run().is_some()),);
+    let started = launch.read_run(|run| run.id());
+    // The fight that closes is the row that Enter resumes, not the row from before.
+    launch.click("Roll NPC initiative");
+    launch.show_page(Page::Encounters);
+    launch.replace_in("Search encounters, groups and fights by name", "");
+    launch.click("Select Bridge Ambush");
+    launch.show_page(Page::Run);
+    launch.click("Close fight");
+    assert!(!launch.read_app(|app| app.encounters.has_run()));
+    launch.press("enter");
+    assert_eq!(launch.read_run(|run| run.id()), started);
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.click_starting("Groups");

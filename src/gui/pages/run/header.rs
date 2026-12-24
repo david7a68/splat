@@ -476,7 +476,8 @@ pub(super) fn history(
         button,
         super::on_run_plain(cx, move |run| {
             run.undo();
-            if running {
+            // The Undo of an end puts the fight in play again.
+            if super::is_running(run) {
                 run.follow_with_keyboard();
             } else {
                 run.page.return_to_side();

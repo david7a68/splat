@@ -466,6 +466,8 @@ impl Run {
         self.typed.remove(&(key.to_owned(), field))
     }
 
+    /// What waits for the DM. After the end no number can be applied; the Undo of the end brings
+    /// it back.
     fn drafts(&self) -> Vec<(String, Draft)> {
         let mut drafts = Vec::new();
         for (index, p) in self.rows().iter().enumerate() {
@@ -473,7 +475,7 @@ impl Run {
             let sync = self.syncs.get(&index);
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
             let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
-            let waits = !self.waits_for(Some(&p.key)).is_empty();
+            let waits = !self.ended() && !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
                 (waits, "amount", Panel::Reference, None),
                 (typed(Field::Note), "note", Panel::Record, note),
@@ -487,7 +489,7 @@ impl Run {
                 drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
             }
         }
-        if self.untargeted().is_some() {
+        if !self.ended() && self.untargeted().is_some() {
             drafts.push(("amount with no target".to_owned(), Draft::Amount));
         }
         if self.ad_hoc.has_input() {
@@ -5699,7 +5701,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            run.pick_creature(0);
+            run.pick_creature(wolf.id);
             (run.ad_hoc.hp, run.ad_hoc.ac) = (hp.into(), ac.into());
             run.add_creature_from_form();
             let p = run.row(3 + row);
@@ -5739,7 +5741,7 @@ mod tests {
         let all = ["Cinder Wolf", "Dire Wolf", "Wolf Spider", "Wolf", "Bat"].map(named);
         let creatures = ad_hoc::RunCreatures::new(all.into());
         let found = creatures.find("wolf").into_iter();
-        let found: Vec<_> = found.map(|at| creatures.rows()[at].lower.clone()).collect();
+        let found: Vec<_> = found.map(|row| row.lower.clone()).collect();
         assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
     }
 
