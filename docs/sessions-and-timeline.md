@@ -49,7 +49,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 ## Plan a session
 
 - Open **Session** to write in the draft. Select its title or press
-  **Ctrl+Shift+O** to find another note by number, date, title or text.
+  **Ctrl+Shift+O** to find another note by number, title, date or text. The best match
+  comes first in that order, and the newest of equal matches.
 - To change the title or number, choose **Rename…** from the menu at the end of
   the header. To change the date, select it beside the title. Enter a date as
   YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the

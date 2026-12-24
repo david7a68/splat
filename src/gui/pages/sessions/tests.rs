@@ -1852,6 +1852,19 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
     );
     assert!(drawn.len() <= views.compact + 3, "{} rows", drawn.len());
     shell.capture("session-picker-many__1200x800");
+    // Each frame asks for the row of the open session, also in a search that finds them all.
+    let (list, night) = shell.read_app(|app| {
+        let sessions = &app.sessions;
+        let night = |number| sessions.place_of(uuid::Uuid::from_u128(number)).unwrap();
+        (sessions.list_of("night", Default::default()), night(700))
+    });
+    let known = |list: &crate::sessions::page::ListModel| {
+        let mut rows = list.rows.iter().enumerate();
+        rows.all(|(row, place)| list.row_of(*place) == Some(row))
+    };
+    assert!(list.rows.len() == 1_500 && known(&list));
+    let list = list.without(night);
+    assert!(list.rows.len() == 1_499 && known(&list) && list.row_of(night).is_none());
 }
 
 /// Whether the second line of a list row shows the color of a match over the color of the row.
@@ -1873,14 +1886,15 @@ fn the_list_finds_and_opens_sessions() {
     let mut shell = Shell::new("session-list", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
     let folder = session_file(&mut shell).parent().unwrap().to_path_buf();
-    let write = |id: u128, number: usize, file: &str, words: &str| {
+    let titled = |title: &str, id: u128, number: usize, file: &str, words: &str| {
         let text = format!(
-            "---\nsession_id: {}\nsession_number: {number}\nsession_title: Mill\n\
+            "---\nsession_id: {}\nsession_number: {number}\nsession_title: {title}\n\
              session_date: 2026-02-01\n---\n\n## What happened\n\n{words}\n",
             uuid::Uuid::from_u128(id)
         );
         std::fs::write(folder.join(file), text).unwrap();
     };
+    let write = |id, number, file: &str, words: &str| titled("Mill", id, number, file, words);
     for number in 2..62 {
         write(number as u128, number, &format!("{number}.md"), "Lantern.");
     }
@@ -1908,6 +1922,31 @@ fn the_list_finds_and_opens_sessions() {
     shell.type_text("gulls");
     assert_eq!(search(&mut shell), "gulls", "its words are selected");
     let field = "Search the sessions";
+    // The number comes first, then a title, then a text, each with the newest first. In a title the
+    // start of a word comes before a part of one. Enter opens the best match.
+    write(72, 72, "Session 72.md", "They meet on the road.");
+    titled("The Lamp", 73, 73, "Session 73.md", "Fog.");
+    titled("Clamp", 74, 74, "Session 74.md", "Fog.");
+    shell.refresh_sessions();
+    for (words, number) in [
+        ("3", 3),
+        ("#7", 7),
+        ("session 4", 4),
+        ("road", 1),
+        ("lam", 73),
+        ("lantern", 61),
+    ] {
+        shell.replace_in(field, words);
+        shell.press("enter");
+        let open = shell.read_app(|app| {
+            let open = app
+                .sessions
+                .gv_selected()
+                .and_then(|id| app.sessions.place_of(id));
+            app.sessions.gv_notes()[open.unwrap()].number
+        });
+        assert_eq!(open, number, "{words}");
+    }
     shell.replace_in(field, "session 70");
     let twin = |file: &str| format!("Session 70: Mill · 2026-02-01 · {file}");
     let (row, copy) = (twin("Session 70.md"), twin("Session 70 (copy).md"));
@@ -2006,9 +2045,9 @@ fn the_list_finds_and_opens_sessions() {
         "the choice comes first"
     );
     let active = |root: &crate::gui::SplatRoot| root.pages.sessions.list_keys.active(60);
-    assert_eq!(shell.read(active), Some(1));
-    shell.press("down");
     assert_eq!(shell.read(active), Some(2));
+    shell.press("down");
+    assert_eq!(shell.read(active), Some(3));
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.

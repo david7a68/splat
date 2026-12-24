@@ -493,6 +493,19 @@ fn world_search_reads_place_and_type() {
             && shell.whole_rows("world-note-") == 2,
         "only the two NPCs in Ixdoash with the word reliquary"
     );
+    // Each word can be in another part of the note. Enter opens the best match.
+    shell.replace_in("Search the world", "npc sold");
+    assert!(
+        row_shown(shell, "Rook")
+            && row_shown(shell, "Nell")
+            && shell.whole_rows("world-note-") == 2,
+        "the type of a note is a word of it"
+    );
+    shell.replace_in("Search the world", "key nell");
+    assert!(row_shown(shell, "Nell") && shell.whole_rows("world-note-") == 1);
+    shell.press("enter");
+    let nell = note_id(shell, "Nell");
+    assert_eq!(shell.selected_world_note(), Some(nell));
     shell.click_through(&["Clear world search", "Filter notes"]);
     shell.type_in("In place…", "Old Gate");
     shell.press("enter");
@@ -540,7 +553,7 @@ fn list_tools(mut shell: Shell) {
     );
     for at in 0..60 {
         shell.flat_note(
-            &format!("Crates/Crate {at}.md"),
+            &format!("Cargo/Bale {at}.md"),
             "splat_type: cargo",
             "Crates of salt, stacked high.\n",
         );
@@ -2215,6 +2228,15 @@ fn world_broken_note_repair() {
     )
     .unwrap();
     shell.reload_index(None);
+    // The search finds the file by its name, and makes no second note with that name.
+    shell.type_in("Search the world", "broken");
+    let row = shell.target_starting("NPCs/Broken.md · ");
+    shell.expect_unclipped(&row);
+    assert!(!shell.shows_text("No notes match. Try fewer words."));
+    shell.expect_no_target("Create “broken”…", "the file has this name");
+    shell.press("enter");
+    assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
+    shell.click_through(&["Close note", "Clear world search"]);
     shell.click("1 note cannot be read");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     assert!(shell.has_target("Go to line 4"), "{:?}", probe::names());
@@ -4585,7 +4607,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     let file = session_file(&mut shell);
     let source = crate::world::note_id(&crate::world::indexed_path(&shell.campaign().path, &file));
     let body = format!(
-        "# The crossing\n\n## What happened\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The foxfireglyph glowed.\n\nBeyond the ford.\n\n{}",
+        "# The crossing\n\n## What happened\n\nSilver coins fell at DC 230.\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The silver key glowed at DC 23.\n\nBeyond the ford.\n\n{}",
         "Along the road.\n\n".repeat(70),
         "The road grew dark. ".repeat(180),
         "After the crossing.\n\n".repeat(60)
@@ -4655,6 +4677,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     shell.expect_contains("The passage changed.");
 
     // Lookup leaves out the line of the template. It read the note before the campaign got another name.
+    // The row and the reader show the place with all the words, and the session opens there.
     let campaign = shell.campaign();
     let headed = shell.read_app(|app| {
         let note = app.sessions.gv_selected_note().unwrap();
@@ -4666,21 +4689,28 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
         root.app.sessions.gv_note_set(&headed);
         root.app.sessions.flush();
     });
-    shell.show_page(Page::World);
-    shell.press("ctrl-k");
-    shell.type_text("foxfireglyph");
-    let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
-    let words = words.replace(&*campaign.name, "Ash Coast");
-    shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
-        root.app.campaigns.switcher_label() == "Ash Coast"
-    });
-    shell.click("id:lookup-open");
-    shell.settle();
-    let caret = shell.update(|root, _, cx| {
-        let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
-        editor.caret(cx)
-    });
-    assert_eq!(caret, headed.find("foxfireglyph").unwrap());
+    for (search, found) in [("silver key", "silver key"), ("dc 23", "DC 23.")] {
+        shell.show_page(Page::World);
+        shell.press("ctrl-k");
+        shell.type_text(search);
+        let row = shell.read_app(|app| app.lookup.result_row(0).unwrap());
+        assert!(row.title.ends_with("The crossing"), "{}", row.title);
+        assert!(row.line.unwrap().ends_with("silver key glowed at DC 23."));
+        if search == "silver key" {
+            let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+            let words = words.replace(&*campaign.name, "Ash Coast");
+            shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
+                root.app.campaigns.switcher_label() == "Ash Coast"
+            });
+        }
+        shell.click("id:lookup-open");
+        shell.settle();
+        let caret = shell.update(|root, _, cx| {
+            let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
+            editor.caret(cx)
+        });
+        assert_eq!(caret, headed.find(found).unwrap(), "{search}");
+    }
 }
 
 fn links_to_missing_headings_end_at_once() {

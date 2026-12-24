@@ -18,13 +18,15 @@ Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
 
-In the Library, and in the lists that add a creature or an item to an encounter:
+In the Library, in Lookup, in World, and in the lists that add a creature or an item to an encounter:
 
 - An entry must have every word, each in its name, its facts or its text. `ooze that splits`
   finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read
   the text.
 - `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
   `cr 3-5` finds a range.
+- `type:spells`, or another kind, leaves out the other entries. `type:undead` does the same with a
+  creature type.
 - A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
 - Small words such as `the`, and the words of a question such as `how does`, count only when
   the name or the text has your whole search.

@@ -1183,7 +1183,7 @@ pub struct NoteFaults {
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups_filtered("", &Default::default());
+        let groups = index.world_groups(index.world_pages().iter().copied());
         let notes = groups.values().flatten().enumerate();
         let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
         let faults = rows.iter();
