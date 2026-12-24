@@ -1084,6 +1084,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("canvases/Low water.canvas", "canvas Low water"),
         ("../Canvases/Low water.canvas", "canvas Low water"),
         ("A/Low water.canvas", "no A/Low water.canvas"),
+        ("../Low water.canvas", "no ../Low water.canvas"),
         ("Low water", "no Low water"),
         // A campaign's copy wins over the entry that it was made from.
         ("Wolf", "Beasts/Grey Wolf.md"),
@@ -1138,9 +1139,14 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         let words = link.target(&index).unwrap();
         assert_eq!(leads(&index, &words, Some(&from)), leads_to);
     }
-    let gone = index.relative_link("Gone.canvas", Some(&from));
-    let missing = RelativeLink::Missing("Gone.canvas".into(), String::new());
-    assert_eq!(gone, Some(missing));
+    // A path to another folder leads to no canvas, although a canvas has the name.
+    for path in ["Gone.canvas", "../Low water.canvas"] {
+        let gone = index.relative_link(&path.replace(' ', "%20"), Some(&from));
+        assert_eq!(
+            gone,
+            Some(RelativeLink::Missing(path.into(), String::new()))
+        );
+    }
     // The folder of the sessions is beside the campaign.
     let root = dir.path();
     let session = NoteFile::session(root, &root.with_file_name("Played/1.md"));

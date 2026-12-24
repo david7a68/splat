@@ -631,7 +631,7 @@ impl PlannedEdits {
         Some((path, reason))
     }
 
-    pub(crate) fn changes(&self) -> impl Iterator<Item = (&Linking, &str)> {
+    pub fn changes(&self) -> impl Iterator<Item = (&Linking, &str)> {
         self.changes.iter().map(|(file, after)| (file, &**after))
     }
 
@@ -678,7 +678,7 @@ impl PlannedEdits {
         self.kept.entry(path.to_owned()).or_insert(reason);
     }
 
-    pub(crate) fn plan(&mut self, files: Vec<Linking>, renames: Renames<'_>) {
+    pub fn plan(&mut self, files: Vec<Linking>, renames: Renames<'_>) {
         for Linking { root, path, text } in files {
             let Renamed {
                 text: after,

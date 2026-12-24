@@ -2197,15 +2197,22 @@ fn a_definition_is_a_destination_or_text_with_links() {
     let wanted = DEFINITIONS.map(|(words, after, asks)| (words, after.to_owned(), asks));
     assert_eq!(found, wanted);
     // `[him]` alone needs more than a name, so it gets the signs `<>` and follows the next name too.
-    let [old, text] = ["NPCs/Old Hob.md", "Ask [him].\n\n[him]: Old%20Hob"];
-    let mut desk = Desk::new(&[(old, &typed(1, "Old Hob", "", "")), ("Text.md", text)]);
-    for (from, to) in [(old, "Hob"), (HOB, "Zoë"), ("NPCs/Zoë.md", "Old Hob")] {
-        desk.rename(from, to, false).unwrap();
-        assert_eq!(
-            desk.read("Text.md"),
-            text.replace("Old%20Hob", &format!("<{to}>"))
-        );
-        desk.load();
+    // So does a definition that no link in the note uses.
+    let old = "NPCs/Old Hob.md";
+    for text in ["Ask [him].\n\n[him]: Old%20Hob", "Ask.\n\n[h]: Old%20Hob"] {
+        let mut desk = Desk::new(&[(old, &typed(1, "Old Hob", "", "")), ("Text.md", text)]);
+        let mut before = text.to_owned();
+        for (from, to) in [(old, "Hob"), (HOB, "Zoë"), ("NPCs/Zoë.md", "Old Hob")] {
+            desk.rename(from, to, false).unwrap();
+            let after = text.replace("Old%20Hob", &format!("<{to}>"));
+            assert_eq!(desk.read("Text.md"), after);
+            desk.undo_file().unwrap();
+            assert_eq!(desk.read("Text.md"), before, "the Undo");
+            desk.load();
+            desk.rename(from, to, false).unwrap();
+            before = after;
+            desk.load();
+        }
     }
     // The name of the file of a canvas is a destination too.
     let map = "See [map] and [Owner].\n\n[map]: Map.canvas\n[Owner]: Map\n";

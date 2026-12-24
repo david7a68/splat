@@ -37,16 +37,39 @@ pub fn list(root: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The canvas that a link leads to, as Obsidian finds it: by the name of its file or by its path.
-pub(crate) fn linked<'a>(canvases: &'a [String], path: &str) -> Option<&'a String> {
-    let path = path.trim().strip_suffix(EXTENSION)?;
-    let name = match path.split_once('/') {
-        Some((folder, name)) if same_name(folder, FOLDER) => name,
-        _ => path,
-    };
-    let same = |canvas: &&String| same_name(canvas, name);
-    let exact = canvases.iter().find(|canvas| *canvas == name);
-    exact.or_else(|| canvases.iter().find(same))
+/// How a link leads to the file of a canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Leads {
+    ByPath,
+    /// By the name of the file, which a canvas in another folder can have too.
+    ByName,
+}
+
+/// Whether a link leads to the canvas in `file`, as Obsidian finds it. `placed`: the path that the
+/// link counts to from the folder of its note.
+pub(crate) fn leads(file: &str, path: &str, placed: Option<&str>) -> Option<Leads> {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    if same_name(path, file) || placed.is_some_and(|placed| same_name(placed, file)) {
+        return Some(Leads::ByPath);
+    }
+    same_name(path, name).then_some(Leads::ByName)
+}
+
+/// The canvas that a link leads to. The case of letters decides only between two files.
+pub(crate) fn linked<'a>(
+    canvases: &'a [String],
+    path: &str,
+    placed: Option<&str>,
+) -> Option<&'a String> {
+    let path = path.trim();
+    let own = path.strip_suffix(EXTENSION)?;
+    let own = own.rsplit('/').next().unwrap_or(own);
+    let found = canvases.iter().filter(|canvas| same_name(canvas, own));
+    let found = found
+        .filter(|canvas| relative(canvas).is_ok_and(|file| leads(&file, path, placed).is_some()));
+    let found: Vec<_> = found.collect();
+    let exact = found.iter().find(|canvas| **canvas == own);
+    exact.or(found.first()).copied()
 }
 
 pub fn path(root: &Path, name: &str) -> Result<PathBuf, String> {

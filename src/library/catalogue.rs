@@ -415,7 +415,7 @@ enum What {
     /// An id or key in its World fields.
     Points,
     CopyOf,
-    /// The words of a link in its text, in lower case.
+    /// The words of a link in its text, or the file that a path leads to, in lower case.
     Link,
     /// The heading that it is under in its book.
     Under,
@@ -444,6 +444,24 @@ fn links_as_read(text: &str) -> impl Iterator<Item = String> {
         .map(|(_, name)| name)
 }
 
+/// The files that the links by path in a note can mean, in lower case: from its folder and from the top.
+fn paths_as_read(note: &Note) -> Vec<String> {
+    use content::links::RelativePath;
+    let folder = note.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let (_, _, body) = crate::link_rename::parts(&note.text);
+    let marked = body.contains("](") || body.contains("]:");
+    let marked = marked.then(|| crate::world::checks::markdown_paths(body));
+    let marked = marked.into_iter().flatten();
+    let marked = marked.filter_map(|(_, to)| RelativePath::of(&to));
+    links_as_read(&note.text)
+        .filter_map(|link| RelativePath::wiki(&link))
+        .chain(marked)
+        .flat_map(|link| [link.placed(folder), Some(link.path)])
+        .flatten()
+        .map(|path| path.to_lowercase())
+        .collect()
+}
+
 fn keys_of(note: &Note) -> HashSet<(What, String)> {
     use content::uses::UseTarget;
     let stem = Path::new(&note.path)
@@ -463,6 +481,8 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
             );
             keys.insert((What::Link, link));
         }
+        let paths = paths_as_read(note).into_iter();
+        keys.extend(paths.map(|path| (What::Link, path)));
     }
     let Some(entry) = &note.entry else {
         keys.insert((What::Unread, String::new()));

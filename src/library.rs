@@ -20,7 +20,7 @@ use crate::{
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
     persistence::Module,
     state_context::StateContext,
-    world::file_fault::FileFault,
+    world::{file_fault::FileFault, texts::Texts},
 };
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
@@ -127,6 +127,8 @@ pub struct Reading {
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
+    /// The unsaved words of the other pages.
+    texts: Texts,
     /// What the acts left in their files.
     left: HashMap<String, Option<Vec<u8>>>,
     pub loaded: Option<Loaded>,
@@ -237,6 +239,13 @@ fn entry_file(note: &Note) -> Option<EntryFile> {
 }
 
 impl Library {
+    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+        Self {
+            texts: notes.texts().clone(),
+            ..Self::default()
+        }
+    }
+
     /// Keep the result of an act on `object` with its Undo. The Undo waits for an open draft and for
     /// the drafts of `files`: every file that the Undo writes.
     fn did(
@@ -270,13 +279,27 @@ impl Library {
         }
     }
 
-    /// An act that writes these files waits for their drafts.
+    /// An act that writes these files waits for their drafts, here and on the other pages.
     fn may_change(&self, files: &[PathBuf]) -> Result<(), String> {
         let waiting = files.iter().find_map(|path| {
             let file = self.file_id(path)?;
-            self.draft_of(&file).map(save_first)
+            let here = self.draft_of(&file).map(save_first);
+            here.or_else(|| {
+                self.waits_elsewhere(&file)
+                    .then(|| save_first(&self.name_of(&file)))
+            })
         });
         waiting.map_or(Ok(()), Err)
+    }
+
+    fn waits_elsewhere(&self, (owner, path): &FileId) -> bool {
+        matches!(owner, OwnerKey::Campaign(id) if self.texts.waits(*id, path))
+    }
+
+    fn name_of(&self, (owner, path): &FileId) -> String {
+        let loaded = self.loaded.as_ref();
+        let note = loaded.and_then(|loaded| Some(loaded.notes[loaded.file(*owner, path)?].name()));
+        note.unwrap_or(path).to_owned()
     }
 
     /// Files in `folder` changed: read the notes again, here and on the other pages.

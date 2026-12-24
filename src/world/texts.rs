@@ -798,6 +798,15 @@ impl Texts {
         self.store.borrow_mut().drafts = drafts;
     }
 
+    /// Whether a page has unsaved words in this file of the open campaign.
+    pub fn waits(&self, campaign: Uuid, path: &str) -> bool {
+        let store = self.store.borrow();
+        let mut drafts = store.drafts.iter();
+        let mut texts = store.unsaved(campaign);
+        drafts.any(|draft| !draft.words.is_empty() && draft.path == path)
+            || texts.any(|text| text.relative == path)
+    }
+
     /// The first file with unsaved words that an act cannot leave alone: the words name `target`, or
     /// the act writes the file. The path is empty for words that have no file yet.
     pub(super) fn unsaved_file(

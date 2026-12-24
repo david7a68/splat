@@ -5496,6 +5496,16 @@ fn package_folder_copied() {
     let original = package_folder(&mut shell);
     let copied = original.with_file_name("ashen-marches-copy");
     copy_folder(&original, &copied);
+    let shrine = "Shrine of Cinders";
+    let fight = shell
+        .campaign()
+        .path
+        .join(format!("Encounters/{shrine}.md"));
+    let saved = read(&fight);
+    shell.show_page(Page::Encounters);
+    crate::gui::pages::encounters::tests::open_encounter(&mut shell, shrine);
+    shell.replace_in("Encounter name", "Shrine at dusk");
+    assert!(shell.encounter_dirty());
     library(&mut shell);
     manage_packages(&mut shell);
     shell.click("Package folder");
@@ -5562,7 +5572,15 @@ fn package_folder_copied() {
     );
     let torn = shell.campaign().path.join("Encounters/Torn Page.md");
     std::fs::write(&torn, "---\nsplat_id: [\n---\n").unwrap();
+    // The editor of Encounters has a draft of a file that this act writes.
     shell.click("Use the copy in encounters");
+    let waits = format!("Save or discard the changes to “{shrine}” first.");
+    shell.expect_contains(&waits);
+    assert_eq!(read(&fight), saved);
+    shell.capture("package-folder-copied__06a-the-act-waits-for-a-draft-of-encounters__1200x800");
+    shell.update_and_notify(|root| root.app.encounters.discard());
+    assert!(!shell.encounter_dirty());
+    shell.click_through(&["Recent actions", "Use the copy in encounters"]);
     loaded(&mut shell);
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");

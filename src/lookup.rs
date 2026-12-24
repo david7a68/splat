@@ -1174,9 +1174,7 @@ impl ContentIndex {
         use splat::content::links::RelativePath;
         if let Some(link) = RelativePath::canvas(destination) {
             let placed = self.placed(&link, from);
-            let top = (!link.only_placed()).then_some(&link.path);
-            let mut paths = placed.iter().chain(top);
-            let canvas = paths.find_map(|path| world::canvas::linked(&self.canvases, path));
+            let canvas = world::canvas::linked(&self.canvases, &link.path, placed.as_deref());
             return Some(match canvas {
                 Some(name) => RelativeLink::Canvas(name.clone()),
                 None => RelativeLink::Missing(link.path, link.section),
@@ -1518,12 +1516,12 @@ impl ContentIndex {
             Leads::Own => Go::Missing(target.into()),
             Leads::One(at) => Go::Item(at, heading),
             Leads::Many(found) => Go::Many(found, heading),
-            Leads::Missing => self.canvas_or_missing(Some(link.name), link.name),
+            Leads::Missing => self.canvas_or_missing(None, link.name),
         }
     }
 
-    fn canvas_or_missing(&self, path: Option<&str>, name: &str) -> Go {
-        let canvas = path.and_then(|path| world::canvas::linked(&self.canvases, path));
+    fn canvas_or_missing(&self, placed: Option<&str>, name: &str) -> Go {
+        let canvas = world::canvas::linked(&self.canvases, name, placed);
         canvas.map_or_else(|| Go::Missing(name.into()), |name| Go::Canvas(name.clone()))
     }
 

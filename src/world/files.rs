@@ -1556,11 +1556,10 @@ impl<'a> CanvasLinks<'a> {
             section: String::new(),
         };
         let placed = link.placed_in(self.root, folder);
-        if same_name(name, file) || placed.is_some_and(|placed| same_name(&placed, file)) {
-            return Ok(true);
-        }
-        if !same_name(name, file_name(file)) {
-            return Ok(false);
+        match super::canvas::leads(file, name, placed.as_deref()) {
+            Some(super::canvas::Leads::ByPath) => return Ok(true),
+            Some(super::canvas::Leads::ByName) => {}
+            None => return Ok(false),
         }
         // The name alone must lead there before the rename and after it.
         let taken = [self.from, self.to]

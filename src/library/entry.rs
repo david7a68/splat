@@ -5,11 +5,12 @@ use crate::content_workspace::{
     repair_problem,
 };
 use crate::link_rename::{
-    LinkEdits, Linking, OwnWords, Place, Renames, Shows, by_name, kept_links,
+    LinkEdits, Linking, OwnWords, Place, PlannedEdits, Renames, Shows, by_name, kept_links,
 };
+use splat::content::links::RelativePath;
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
@@ -232,13 +233,15 @@ struct Renamed {
 
 /// `act` with the links that follow the new name of an entry: the target of a link by its name, and
 /// the words of a link by its name, its file, its id or its key where they are the old name. With
-/// another note of the name, a link by the name alone stays.
-fn renaming<T>(
+/// another note of the name, a link by the name alone stays. `beside`: the links are in the package
+/// or the campaign of the entry, where a path from the folder of a note can lead to it.
+fn renaming(
     loaded: &Loaded,
     at: usize,
+    beside: bool,
     [old, new]: [&str; 2],
-    act: impl FnOnce(Renames<'_>) -> T,
-) -> T {
+    act: impl FnOnce(Renames<'_>),
+) {
     let note = &loaded.notes[at];
     let sole = loaded.also_named(at, old, new).is_none();
     let [by_file, by_id, by_key] = loaded.exact_links(at);
@@ -249,17 +252,36 @@ fn renaming<T>(
     let id = note.entry.as_ref().map(|entry| entry.id);
     let key = note.entry.as_ref().and_then(|entry| entry.key.as_deref());
     let named = by_name(old, new);
+    // The file at the path from the folder of the link is first, as when the DM follows it.
+    let by_path = |from: &str, link: Option<RelativePath>| {
+        let Some(link) = link else { return false };
+        let top = !link.only_placed() && content::links::same_name(&link.path, file);
+        if !beside {
+            return by_file && top;
+        }
+        let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let own = |path: &String| content::links::same_name(path, file);
+        let there = |path: &String| {
+            loaded
+                .file(note.owner.key(), &format!("{path}.md"))
+                .is_some()
+        };
+        let placed = link.placed(folder).filter(|path| own(path) || there(path));
+        placed.map_or(top, |path| own(&path))
+    };
     let link = |place: Place<'_>, name: &str| {
         let new = if sole { named(place, name)? } else { None };
         let own = || {
             by_file && content::links::same_name(name.trim_end_matches(".md"), file)
                 || by_id && Uuid::parse_str(name.trim()).is_ok_and(|name| Some(name) == id)
+                || by_path(place.path, RelativePath::wiki(name))
         };
         Ok(new.or_else(|| own().then(|| name.to_owned())))
     };
-    let markdown = |_: &str, to: &str, _: bool| {
+    let markdown = |from: &str, to: &str, _: bool| {
         let to_key = to.strip_prefix("splat:");
-        let own = by_key && to_key.is_some_and(|to| Some(to) == key);
+        let own = by_key && to_key.is_some_and(|to| Some(to) == key)
+            || by_path(from, RelativePath::of(to));
         Ok(own.then(|| to.to_owned()))
     };
     let own = &OwnWords::new();
@@ -271,7 +293,27 @@ fn renaming<T>(
             true => Shows::Same,
             false => Shows::Name { old, new, own },
         },
-    })
+    });
+}
+
+/// The edits of the notes with links to an entry that got another name.
+fn link_plan(loaded: &Loaded, at: usize, names: [&str; 2]) -> PlannedEdits {
+    let owner = loaded.notes[at].owner.key();
+    let users = loaded.linking(at, names[0]).into_iter();
+    let (own, others) = users.partition::<Vec<_>, _>(|user| user.owner.key() == owner);
+    let mut edits = PlannedEdits::default();
+    for (users, beside) in [(own, true), (others, false)] {
+        let files = users.into_iter().filter_map(|user| {
+            Some(Linking {
+                root: user.owner.root()?.to_owned(),
+                path: user.path.clone(),
+                text: user.text.to_string(),
+            })
+        });
+        let plan = |renames: Renames<'_>| edits.plan(files.collect(), renames);
+        renaming(loaded, at, beside, names, plan);
+    }
+    edits
 }
 
 /// The linked entry, the warning, and the words of the button that copies it.
@@ -811,10 +853,7 @@ impl Library {
         let (Some(loaded), Some(at)) = (&self.loaded, self.open) else {
             return;
         };
-        let linking = loaded.linking(at, &old).into_iter();
-        let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-        let count = |renames: Renames<'_>| LinkEdits::count(files, renames);
-        if renaming(loaded, at, [&old, &new], count) == 0 {
+        if link_plan(loaded, at, [&old, &new]).files() == 0 {
             return;
         }
         let renamed = Rc::new(Renamed {
@@ -875,19 +914,12 @@ impl Library {
         let texts = linking.iter().map(|note| (&*note.path, &*note.text));
         let other = loaded.also_named(at, old, new).map(|other| &other.path);
         let other = other.filter(|_| LinkEdits::count(texts, Renames::names(&by_name)) > 0);
-        let files = linking.into_iter().filter_map(|note| {
-            Some(Linking {
-                root: note.owner.root()?.to_owned(),
-                path: note.path.clone(),
-                text: note.text.to_string(),
-            })
-        });
-        let files: Vec<_> = files.collect();
-        let changing: Vec<_> = files.iter().map(|f| f.root.join(&f.path)).collect();
+        let plan = link_plan(loaded, at, [old, new]);
+        let files = || plan.changes().map(|(file, _)| file);
+        let changing: Vec<_> = files().map(|f| f.root.join(&f.path)).collect();
         self.may_change(&changing)?;
-        let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let plan = |renames: Renames<'_>| LinkEdits::plan(files, renames);
-        let edits = renaming(loaded, at, [old, new], plan).write();
+        let roots: BTreeSet<_> = files().map(|file| file.root.clone()).collect();
+        let edits = plan.write();
         let mut details = edits.report.words();
         if let Some(other) = other {
             let which = format!("can mean {relative} or {other}.");

@@ -238,7 +238,7 @@ impl Line {
 
     /// The words that a list shows for the line. A link can be an id, which says nothing: a line of
     /// only such links has the names of their notes.
-    pub(crate) fn words_in(
+    pub fn words_in(
         &self,
         index: &crate::lookup::ContentIndex,
         from: &crate::lookup::NoteFile,

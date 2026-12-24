@@ -425,6 +425,7 @@ fn request(
             *lines, "line", "lines",
         )));
     let example = checks.example(first, name);
+    let from = crate::lookup::NoteFile::of(&index.items[first].entry);
     let example = example.and_then(|at| index.items[first].lines.get(at));
     let repairs = repairs(campaign, index, row, (wanted, 0), cx);
     let hidden = sources.len().saturating_sub(LINKS);
@@ -440,7 +441,7 @@ fn request(
     });
     kit::v_flex()
         .child(head)
-        .children(example.map(|line| kit::secondary_text(line.words())))
+        .children(example.map(|line| kit::secondary_text(line.words_in(index, &from))))
         .children(repairs)
         .children(more)
 }
