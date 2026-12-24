@@ -140,7 +140,9 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
         .unwrap();
     for path in [&run, &copy] {
         let short = path.strip_prefix(&root).unwrap().display().to_string();
-        let row = &ledger.rows[ledger.row_of(&format!("run:{}", path.display())).unwrap()];
+        let id = format!("run:{}", path.display());
+        let row = ledger.rows.iter().find(|row| row.id.starts_with(&id));
+        let row = row.unwrap();
         assert!(
             row.detail
                 .starts_with(&format!("Two files have this fight: {short} · ")),
@@ -358,6 +360,8 @@ fn encounter_list() {
     // The search reads an index: a key tests only the names its words can be in, and a frame
     // where nothing changed searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    let indexed = || splat_content::matching::NAMES_INDEXED.with(|indexed| indexed.replace(0));
+    indexed();
     shell.type_in("Search encounters, groups and fights by name", "group 1");
     shell.press("ctrl-,");
     shell.click("Encounters");
@@ -366,6 +370,7 @@ fn encounter_list() {
     shell.type_text("9");
     let names = tested();
     assert!((1..=150).contains(&names), "{names} of 600");
+    assert_eq!(indexed(), 0, "a search reads no note again");
     for name in ["Scale group 19", "Scale group 190", "Scale group 199"] {
         assert!(lists(&mut shell, name), "the search keeps {name}");
     }
@@ -392,6 +397,33 @@ fn encounter_list() {
         "the search keeps the rows whose names hold its words, in any case"
     );
     assert_ne!(active(&mut shell).as_ref(), Some(&own));
+    // A creature and the notes find an encounter too, and the row says which words it found.
+    let search = "Search encounters, groups and fights by name";
+    shell.press("escape");
+    shell.type_in(search, "cinder wolf");
+    assert!(lists(&mut shell, "Bridge Ambush") && !lists(&mut shell, "Shrine of Cinders"));
+    shell.press("escape");
+    shell.type_in(search, "signal");
+    assert!(!lists(&mut shell, "Bridge Ambush"));
+    assert_eq!(active(&mut shell).unwrap().1, "Shrine of Cinders");
+    let row = shell.expect_bounds("Select Shrine of Cinders", "the notes find it");
+    let texts = shell.texts();
+    let within = |(text, at): &(String, gpui::Bounds<gpui::Pixels>)| {
+        text.ends_with("signal fire goes out.") && row.contains(&at.center())
+    };
+    assert!(
+        texts.iter().any(within),
+        "the row shows the line of the notes"
+    );
+    shell.capture("encounter-build__01g-found-in-notes__1200x800");
+    for words in ["shrine signal", "ember signal", "FIRE cultist cinders"] {
+        shell.press("escape");
+        shell.type_in(search, words);
+        assert!(
+            lists(&mut shell, "Shrine of Cinders") && !lists(&mut shell, "Bridge Ambush"),
+            "{words}: one word in the name or a creature, another in the notes"
+        );
+    }
     shell.press("escape");
     assert!(lists(&mut shell, "Bridge Ambush"),);
     assert_eq!(
@@ -464,6 +496,19 @@ fn encounter_list() {
         "Session 2",
         "Back restores the selected encounter and its plans",
     );
+    for number in [6, 7, 8] {
+        session(&mut shell, number, "- [ ] [[Shrine of Cinders]]");
+    }
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in Sessions 2, 5, 6 and 2 more"]
+    );
+    shell.type_in(search, "session 8");
+    assert!(
+        lists(&mut shell, "Shrine of Cinders"),
+        "the search reads each session, also those that the row counts"
+    );
+    shell.press("escape");
     shell.click("Select Bridge Ambush");
     shell.type_in("Search encounters, groups and fights by name", "Shrine");
     shell.press("enter");
@@ -471,6 +516,11 @@ fn encounter_list() {
     assert!(!shell.read_app(|app| app.encounters.run().is_some()));
     let mut launch = Shell::new("encounter-launch", Seed::Campaign);
     ready(&mut launch);
+    launch.click("Groups");
+    launch.expect_words("A group is a set of creatures for any fight, for example a town watch.");
+    launch.expect_unclipped("Create a first group");
+    launch.capture("encounter-launch__01-no-groups__1200x800");
+    launch.click_starting("Ready to run ");
     launch.type_in("Search encounters, groups and fights by name", "Shrine");
     launch.press("ctrl-enter");
     assert!(launch.read_app(|app| app.encounters.run().is_some()),);
@@ -509,6 +559,22 @@ fn encounter_list() {
         shell.expect_unclipped("Start fight for Shrine of Cinders");
         shell.click_through(&["Select Bridge Ambush", "Groups"]);
         shell.click_starting("Ready to run ");
+        assert!(!shown(&mut shell, paused_notes) && !shown(&mut shell, notes));
+        let [hurt, next] = wolves_now(&mut shell);
+        assert!(
+            hurt.contains("HP 13/22") && hurt.contains("Prone") && !hurt.contains("Its turn"),
+            "{hurt}"
+        );
+        assert!(
+            next.contains("HP 22/22") && next.contains("Its turn") && !next.contains("Prone"),
+            "{next}"
+        );
+        shell.capture(&format!("encounter-build__01b-paused-now__{w}x{h}"));
+        shell.click("Encounter preparation");
+        // In a low window the notes lie below the fight.
+        let pane = shell.expect_bounds("Selected encounter pane", "the details");
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-600.0)));
+        shell.scroll(pane.center(), down, gpui::Modifiers::default());
         assert!(shown(&mut shell, paused_notes) && !shown(&mut shell, notes));
         shell.capture(&format!("encounter-build__01c-paused-detail__{w}x{h}"));
         shell.click("Search encounters, groups and fights by name");
@@ -533,6 +599,59 @@ fn encounter_list() {
             shell.expect_no_target("column encounters_list_panel", "Lookup stacks the details");
             shell.click("Close Lookup");
         }
+    }
+}
+
+/// What `Now` tells of the two wolves of Bridge Ambush, in the order of the fight.
+fn wolves_now(shell: &mut Shell) -> [String; 2] {
+    shell.settle();
+    let texts = shell.texts().into_iter().map(|(text, _)| text);
+    let all: Vec<_> = texts.collect();
+    let now = all.iter().position(|text| text == "Now");
+    let texts = &all[now.unwrap_or_else(|| panic!("no Now in {all:?}"))..];
+    // The HP follows the name, so each row starts one text before it.
+    let starts: Vec<_> = (1..texts.len())
+        .filter(|at| texts[*at].starts_with("HP "))
+        .map(|at| at - 1)
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([texts.len()]);
+    let rows = starts.iter().zip(ends);
+    let rows = rows.map(|(start, end)| texts[*start..end].join("\n"));
+    let wolves: Vec<_> = rows.filter(|row| row.starts_with("Cinder Wolf")).collect();
+    let wolves: Result<[String; 2], _> = wolves.try_into();
+    wolves.unwrap_or_else(|_| panic!("no two wolves in {texts:?}"))
+}
+
+/// A file can hold another fight while the first one is open. Each has its own row.
+#[test]
+fn a_file_with_another_fight_keeps_its_own_state() {
+    let mut shell = Shell::new("encounter-other-fight", Seed::Campaign);
+    ready(&mut shell);
+    let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.click_starting("id:resume:");
+    assert_eq!(shell.page(), Page::Run);
+    let bytes = std::fs::read(&path).unwrap();
+    let mut other: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    other["id"] = uuid::Uuid::from_u128(18).to_string().into();
+    other["name"] = "Second Fight".into();
+    let all = other["state"]["participants"].as_array_mut().unwrap();
+    let hurt = all.iter_mut().find(|p| p["hp"] == 13).unwrap();
+    hurt["hp"] = 5.into();
+    std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+    ready(&mut shell);
+    reload(&mut shell);
+    let ledger = ledger(&mut shell);
+    let ids = ledger.rows.iter().filter(|row| row.id.starts_with("run:"));
+    let ids: std::collections::BTreeSet<_> = ids.map(|row| &row.id).collect();
+    assert_eq!(ids.len(), 2, "each fight has its own row: {ids:?}");
+    for (name, hp) in [
+        ("Second Fight", "HP 5/22"),
+        ("Bridge Ambush", "HP 13/22"),
+        ("Second Fight", "HP 5/22"),
+    ] {
+        shell.click(&format!("Select {name}"));
+        let [hurt, _] = wolves_now(&mut shell);
+        assert!(hurt.contains(hp), "{name}: {hurt}");
     }
 }
 
@@ -562,6 +681,17 @@ fn history_opens_a_run_in_place() {
     shell.expect_bounds("Show log and rewards", "search selects History");
     shell.click("Clear encounter search");
     shell.expect_no_target("Show log and rewards", "Clear returns to Ready");
+    // Who fought finds a fight, also when its encounter is empty now or is gone.
+    shell.type_in(
+        "Search encounters, groups and fights by name",
+        "cinder wolf",
+    );
+    shell.click_starting("History ");
+    for name in ["Goblin Crossing", "Old Mill Raid"] {
+        assert!(lists(&mut shell, name), "a Cinder Wolf fought in {name}");
+    }
+    shell.click("Clear encounter search");
+    shell.click_starting("Ready to run ");
     shell.click_starting("History ");
     shell.expect_words("Final state");
     assert!(!shell.has_target("Copy rewards"));
@@ -2105,6 +2235,46 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
 fn an_encounters_own_groups() {
     let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
     ready(&mut shell);
+    shell.expect_words("Groups that can join");
+    shell.expect_words("Shrine Reserve");
+    shell.expect_unclipped("Start fight for Shrine of Cinders");
+    let join = |shell: &mut Shell| {
+        shell.settle();
+        let texts = shell.texts().into_iter().map(|(text, _)| text);
+        let join: Vec<_> = texts.filter(|text| text.contains("With it: ")).collect();
+        join.join("\n")
+    };
+    let words = join(&mut shell);
+    assert!(
+        words.contains("Goblin Warrior · XP 100 · With it: XP 500"),
+        "{words}"
+    );
+    shell.capture("encounter-owned-groups__01-list-with-groups__1200x800");
+    // Only a side against the party makes the fight harder.
+    let note = shell.note("Encounter Groups/Shrine Reserve.md");
+    let foes = std::fs::read_to_string(&note).unwrap();
+    let shrine = std::fs::read_to_string(shell.note("Encounters/Shrine of Cinders.md")).unwrap();
+    let shrine = shrine
+        .lines()
+        .find_map(|line| line.strip_prefix("splat_id: "));
+    let shrine = shrine.unwrap().trim().to_owned();
+    for (side, with_it) in [
+        ("party", "Goblin Warrior · With it: XP 400"),
+        ("Bystanders", "Goblin Warrior · With it: XP 400"),
+        ("Rivals", "Goblin Warrior · XP 100 · With it: XP 500"),
+    ] {
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Shrine Reserve\nsplat_encounter_group:\n  side: {side}\n  sides: {{Bystanders: neutral, Rivals: hostile}}\n  encounter: {{id: {shrine}}}\n  members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 2\n",
+            uuid::Uuid::from_u128(77),
+        );
+        let text = splat::content::formats::fixture("Shrine Reserve.md", &fields, "").unwrap();
+        std::fs::write(&note, text).unwrap();
+        reload(&mut shell);
+        let words = join(&mut shell);
+        assert!(words.contains(with_it), "{side}: {words}");
+    }
+    std::fs::write(&note, foes).unwrap();
+    reload(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     let hero = shell

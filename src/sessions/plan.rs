@@ -92,11 +92,10 @@ impl AddNames {
     }
 }
 
-/// What the DM chooses a fight by. The menu is narrow, so the rating leaves out its limit and the
-/// creatures have the room.
+/// What the DM chooses a fight by.
 fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
     let rating = difficulty.rating.as_ref();
-    let rating = rating.map(|rating| rating.form(false));
+    let rating = rating.map(|rating| rating.form());
     let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
     let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
     parts.join(" · ")

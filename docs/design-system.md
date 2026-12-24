@@ -2605,8 +2605,11 @@ History, each tab with its number of matches. Each tab keeps its chosen row and 
 Splat cannot read stays under In progress with its file, and History names it once. When two encounters have the
 same name, each shows its folder or file everywhere it is named.
 
-The search finds encounters, groups and fights by name. It opens the first tab with a match when the open tab
-has none. New words choose the first match, so the pane shows it and Enter acts on it. Clear returns to the
+The search finds encounters, groups and fights by name, creature, session and note. Each word can be in another
+of these. A saved fight is found by who fought in it, also when its encounter has other creatures now. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
+does not show the found words, a line below the name shows them in their place. The search opens the first tab
+with a match when the open tab has none. New words choose the best match, so the pane shows it and Enter acts on
+it. Clear returns to the
 tab where the search began, unless the DM chose a tab in the meantime, and to the row that the DM chose last.
 
 A click selects a row, and the row holds buttons for Start and Edit. The arrows move from file to file, past
@@ -2629,14 +2632,19 @@ its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by
 edit button’s place beside Resume even when the note is gone. When two saves share a fight ID, each
 row says `Two files have this fight` and names its file relative to the campaign folder. For more copies,
 say `Several files have this fight`. A creature opens in Lookup. A group names each
-member that cannot join, and says `Cannot join` only when none can. An ended fight shows its final state,
-read-only. Its log and rewards open below. `Continue fight` or its reason shows before the log, so the DM
-can tell it from `Start another fight`.
+member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
+groups of an encounter, each with the XP and the rating of the fight with it. A group on the side of the
+party or on a neutral side adds no XP. A fight in progress shows
+`Now` first: each combatant with HP and conditions, and `Its turn` on the active one. What the encounter
+was before the fight stays in the closed section `Encounter preparation`. An ended fight shows its final
+state, read-only. Its log and rewards open below. `Continue fight` or its reason shows before the log, so
+the DM can tell it from `Start another fight`.
 
 **Difficulty.** Show the rating as plain words at the end of a line that exists:
-`XP 1,050 · Moderate (up to 1,125)`. It has no icon and no colour, because a colour would be a verdict. The
-number in brackets is the limit of the word. `Above High` has none. The hover gives the budgets:
-`Budget for 5 at level 3: Low 750 · Moderate 1,125 · High 2,000`.
+`XP 1,050 · Moderate`. It has no icon and no colour, because a colour would be a verdict. The word is the
+smallest budget that holds the XP, and `Above High` has none. The roster's heading adds the room before the next
+word: `75 to High`. The encounter editor draws the three budgets as a bar in proportion below the
+heading. The hover gives the numbers: `Budget for 5 at level 3: Low 750 · Moderate 1,125 · High 2,000`.
 
 `difficulty::Scale` is the one computation. It weighs the creatures on hostile sides against the characters on
 the roster. With none there, it takes the campaign's party, and then the fallback party of Campaign → Rules and

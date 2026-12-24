@@ -97,7 +97,7 @@ pub(super) struct Finder {
 fn starting_words(after: crate::difficulty::Difficulty) -> String {
     match after.rating {
         _ if after.unknown > 0 => "XP not known".into(),
-        Some(rating) => rating.form(false),
+        Some(rating) => rating.form(),
         None => crate::difficulty::xp_words(after.xp),
     }
 }

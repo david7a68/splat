@@ -157,6 +157,8 @@ pub struct SavedRunInfo {
     pub id: Option<Uuid>,
     pub source: Uuid,
     pub encounter: String,
+    /// Who fought in it, also when the encounter has other creatures now.
+    pub creatures: String,
     pub label: String,
     pub standing: Standing,
     pub round: u64,
@@ -179,6 +181,7 @@ impl SavedRunInfo {
             standing,
             id: None,
             source: Uuid::new_v4(),
+            creatures: String::new(),
             label: String::new(),
             round: 1,
             outcome: String::new(),
