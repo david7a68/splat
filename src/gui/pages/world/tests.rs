@@ -91,7 +91,7 @@ impl Shell {
         self.update_app(|app| app.world_page.press_note(id));
     }
 
-    fn open_note(&mut self, id: Uuid) {
+    pub(crate) fn open_note(&mut self, id: Uuid) {
         self.reload_index(Some(id));
         self.show_note(id);
     }

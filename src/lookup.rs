@@ -1541,7 +1541,7 @@ impl ContentIndex {
             .filter(move |&at| self.items[at].lower == lower)
     }
 
-    fn at_location(&self, folder: Folder, path: &str) -> Option<usize> {
+    pub fn at_location(&self, folder: Folder, path: &str) -> Option<usize> {
         let [_, name] = file_keys(path);
         self.named_items(&name).find(|&at| {
             let item = &self.items[at];

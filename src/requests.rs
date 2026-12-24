@@ -66,12 +66,21 @@ pub struct SceneLog {
     pub session: SceneSession,
 }
 
-/// What the note of `session` gets from its play: Timeline events and World notes, by id.
+/// What the note of `session` gets from its play: Timeline events by id, and World notes.
 #[derive(Clone)]
 pub struct Evening {
     pub session: Uuid,
     pub events: Vec<String>,
-    pub notes: Vec<Uuid>,
+    pub notes: SeenNotes,
+}
+
+/// World notes as they were at one moment, each by its id and its file: a note without a type gets
+/// another id with a type or another file name.
+#[derive(Clone, Default)]
+pub struct SeenNotes {
+    pub notes: Vec<(Uuid, String)>,
+    /// The number of moves in Splat that came before.
+    pub moves: usize,
 }
 
 /// A file to repair in the Library, and the link in it that is wrong.

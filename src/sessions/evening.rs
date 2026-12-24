@@ -1,12 +1,12 @@
 //! What an evening of play left: the events of the session, and the World notes made meanwhile.
 //! The DM adds both to the session's note in one act.
 use super::*;
-use crate::lookup::{ContentIndex, Item, NoteFile};
+use crate::lookup::{ContentIndex, Folder, Item, NoteFile};
 use crate::sessions::{
     Headings, NotShown, WHAT_HAPPENED, add_below, bare, inserted_in, section_text,
 };
 use crate::timeline::{Event, Kind};
-use splat_content_ui::requests::Evening;
+use splat_content_ui::requests::{Evening, SeenNotes};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -17,14 +17,14 @@ const NEXT: &str = "Prepare the next session";
 /// The World notes that the campaign had when the play of `session` began.
 pub(super) struct Before {
     session: Uuid,
-    notes: HashSet<Uuid>,
+    notes: SeenNotes,
 }
 
-/// What the note does not have yet: each event and each World note, by id, with its line.
+/// What the note does not have yet: each event by id and each World note, with its line.
 #[derive(Default)]
 struct Left {
     events: Vec<(String, String)>,
-    notes: Vec<(Uuid, String)>,
+    notes: Vec<((Uuid, String), String)>,
 }
 
 /// The events of the session. A new day is no event of the evening.
@@ -89,14 +89,15 @@ fn count(events: usize, notes: usize) -> Option<String> {
 
 /// The button of the offer.
 fn button(evening: &Evening) -> Option<String> {
-    let words = count(evening.events.len(), evening.notes.len())?;
+    let words = count(evening.events.len(), evening.notes.notes.len())?;
     Some(format!("Add {words}"))
 }
 
 /// The campaign's own World notes, with or without a type. Enter on a new link makes one without.
-fn world_notes(index: &ContentIndex) -> impl Iterator<Item = &Item> {
-    let items = index.items.iter().map(AsRef::as_ref);
-    items.filter(|item| crate::world::edit::editable_text(item, index))
+fn world_notes(index: &ContentIndex) -> impl Iterator<Item = (Uuid, String)> {
+    let items = index.items.iter().map(AsRef::<Item>::as_ref);
+    let notes = items.filter(|item| crate::world::edit::editable_text(item, index));
+    notes.map(|item| (item.entry.id, item.entry.path.clone()))
 }
 
 /// Puts the lines in the section, or under a new heading, where the note shows them.
@@ -121,19 +122,44 @@ impl Sessions {
             return;
         };
         if self.before_play.is_none() {
-            let notes = world_notes(index).map(|item| item.entry.id).collect();
+            let notes = self.seen(world_notes(index).collect());
             self.before_play = Some(Rc::new(Before { session, notes }));
         }
     }
 
-    /// The World notes made since the play of `session` began.
-    fn made_in(&self, session: Uuid, index: &ContentIndex) -> Vec<Uuid> {
+    /// An act in Splat moved the file of a note.
+    pub fn follow_moved(&mut self, moved: [(Uuid, String); 2]) {
+        self.moves.push(moved);
+    }
+
+    fn seen(&self, notes: Vec<(Uuid, String)>) -> SeenNotes {
+        let moves = self.moves.len();
+        SeenNotes { notes, moves }
+    }
+
+    /// The same notes, with the moves since then. A type gives a note another id in the same file.
+    fn moved(&self, seen: &SeenNotes) -> Vec<(Uuid, String)> {
+        let mut notes = seen.notes.clone();
+        for [from, to] in self.moves.iter().skip(seen.moves) {
+            let same = |note: &&mut (Uuid, String)| note.0 == from.0 || note.1 == from.1;
+            for note in notes.iter_mut().filter(same) {
+                note.clone_from(to);
+            }
+        }
+        notes
+    }
+
+    /// The World notes made since the play of `session` began. A note with the id or the file of
+    /// one from before is that note.
+    fn made_in(&self, session: Uuid, index: &ContentIndex) -> Vec<(Uuid, String)> {
         let before = self.before_play.as_ref();
         let Some(before) = before.filter(|before| before.session == session) else {
             return Vec::new();
         };
-        let ids = world_notes(index).map(|item| item.entry.id);
-        ids.filter(|id| !before.notes.contains(id)).collect()
+        let (ids, files): (HashSet<_>, HashSet<_>) = self.moved(&before.notes).into_iter().unzip();
+        world_notes(index)
+            .filter(|(id, file)| !ids.contains(id) && !files.contains(file))
+            .collect()
     }
 
     /// What the open note does not have of `evening`. An event that moved to another session and a
@@ -145,6 +171,7 @@ impl Sessions {
         index: Option<&ContentIndex>,
     ) -> Option<Left> {
         let root = self.campaign_root()?;
+        let seen = self.moved(&evening.notes);
         let draft = self.session_draft(evening.session)?;
         let written = |heading| section_text(draft.body.as_str(), heading).unwrap_or_default();
         // A line of the note stands for one of all the events, also when only some are asked for.
@@ -155,16 +182,18 @@ impl Sessions {
             events: events.collect(),
             notes: Vec::new(),
         };
-        if let Some(index) = index.filter(|_| !evening.notes.is_empty()) {
+        if let Some(index) = index.filter(|_| !seen.is_empty()) {
             let (people, from) = (written(PEOPLE), NoteFile::session(&root, &draft.path));
             let lines = crate::world::lines::lines(&people, "", &HashMap::new());
             let named = lines
                 .iter()
                 .flat_map(|line| line.resolved_targets(index, &from));
-            let named: HashSet<_> = named.collect();
-            let notes = evening.notes.iter().filter_map(|id| {
-                let at = index.position(*id).filter(|at| !named.contains(at))?;
-                Some((*id, index.link_to(at)))
+            let mut named: HashSet<_> = named.collect();
+            // Two of the notes can lead to one file: one is gone, and the other took its name.
+            let notes = seen.into_iter().filter_map(|note| {
+                let at = index.position(note.0);
+                let at = at.or_else(|| index.at_location(Folder::Campaign, &note.1))?;
+                named.insert(at).then(|| (note, index.link_to(at)))
             });
             left.notes = notes.collect();
         }
@@ -182,11 +211,11 @@ impl Sessions {
             events: events(book, session)
                 .map(|event| event.id.clone())
                 .collect(),
-            notes: made.unwrap_or_default(),
+            notes: self.seen(made.unwrap_or_default()),
         };
         let left = self.left_of(&evening, book, index).unwrap_or_default();
         evening.events = left.events.into_iter().map(|(id, _)| id).collect();
-        evening.notes = left.notes.into_iter().map(|(id, _)| id).collect();
+        evening.notes.notes = left.notes.into_iter().map(|(note, _)| note).collect();
         if let Some(label) = button(&evening) {
             let add = move |sessions: &mut Self| {
                 sessions.asks.push(Ask::Evening(evening.clone()));
@@ -242,7 +271,7 @@ impl Sessions {
         let evening = Evening {
             session,
             events: events.collect(),
-            notes: Vec::new(),
+            notes: SeenNotes::default(),
         };
         self.add_evening(&evening, book, None)
     }
@@ -255,7 +284,7 @@ impl Sessions {
         book: &Book,
         index: Option<&ContentIndex>,
     ) -> Result<(), String> {
-        if index.is_none() && !evening.notes.is_empty() {
+        if index.is_none() && !evening.notes.notes.is_empty() {
             return Err("Splat reads the campaign’s notes. Try again in a moment.".into());
         }
         self.gv_go_to_note(evening.session)?;

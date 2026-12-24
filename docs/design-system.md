@@ -3772,10 +3772,11 @@ the next steps, and none of them runs by itself:
 - **Add 2 events and 1 new note** puts what the evening made in the note, in one act with an Undo. The session's
   Timeline events go under **What happened**, each with its result. Links to the World notes made since play
   began, with or without a type, go under **People and places**. A section that the note does not have comes at
-  its end. An event stays out when the section links it or has its line: one line stands for one event. A World
-  note stays out when the section links it by any words. The row of the event in the plan says `In notes` by the
-  same rule. The press uses the names and results of that moment. Splat remembers the new notes until the next
-  play begins, another campaign opens or Splat closes.
+  its end. A note from before play stays an old note when it gets a type, or another name in Splat, and a new
+  note stays in the offer. An event stays out when the section links it or has its line: one line stands for one
+  event. A World note stays out when the section links it by any words. The row of the event in the plan says
+  `In notes` by the same rule. The press uses the names and results of that moment. Splat remembers the new
+  notes until the next play begins, another campaign opens or Splat closes.
 - **Write what happened** puts the keyboard on a new line at the end of **What happened**.
 - **Prepare the next session** opens the New session form. Only the newest session has it, and it goes when there
   is a newer one.
