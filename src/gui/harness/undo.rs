@@ -2,6 +2,7 @@
 //! reach of the key, and Ctrl+Z straight after an act answers with that act.
 use super::Shell;
 use crate::design::ResultOrder;
+use crate::gui::kit::field;
 use crate::gui::kit::undo_key::{self, Keyboard};
 
 pub(super) struct Acts {
@@ -81,7 +82,10 @@ impl Shell {
             run.is_some_and(|run| run.step_applied(made).is_some())
         });
         // The roster steps through the fight only.
+        let edit = self.read_window(|window, _| field::next_edit(false, window));
+        let typed_since = place == Keyboard::EditedField && edit > Some(made);
         let owed = !own.contains(&place) && (place != Keyboard::Fight || of_the_fight);
+        let owed = owed && !typed_since;
         (new && owed).then_some((made, place))
     }
 

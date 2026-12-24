@@ -293,7 +293,8 @@ pub(crate) enum Keyboard {
     FindBar,
     /// A note, a document, or a field while an input method composes in it.
     Editor,
-    /// A field of one line with edits of its own.
+    /// A field of one line with edits of its own. The key takes the last edit or the last act,
+    /// whichever is newer: `SplatRoot::edit_is_newer`.
     EditedField,
     /// A form that takes the place of the page and hides what a step changes.
     Form,
@@ -336,6 +337,13 @@ impl Keyboard {
         if !passes && (super::field::typing(window) || within("Input")) {
             return Self::Editor;
         }
+        Self::around(root, window)
+    }
+
+    /// The place around a field.
+    fn around(root: &SplatRoot, window: &Window) -> Self {
+        let within = |name| super::field::in_context(name, window);
+        let on_run = root.app.page == Run;
         if super::pane_step::in_page_form(window) {
             return Self::Form;
         }
@@ -368,18 +376,73 @@ impl SplatRoot {
         if !redo && !keys::is(keys::AppKey::Undo, event, cx) {
             return;
         }
-        let taker = Keyboard::of(self, window, cx).taker();
+        let place = Keyboard::of(self, window, cx);
+        self.take_key(redo, event.is_held, place.taker(), window, cx);
+    }
+
+    /// The binding of a field comes before `undo_key`, so an act after its last edit takes the
+    /// key here.
+    pub(crate) fn undo_in_field(
+        &mut self,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if Keyboard::of(self, window, cx) != Keyboard::EditedField {
+            return;
+        }
+        if self.edit_is_newer(redo, window) {
+            // A held key does not go on from the letters to an act.
+            self.undo.held = true;
+        } else {
+            let around = Keyboard::around(self, window);
+            self.take_key(redo, false, around.taker(), window, cx);
+        }
+    }
+
+    fn take_key(
+        &mut self,
+        redo: bool,
+        held: bool,
+        taker: Taker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if taker == Taker::Place {
             return;
         }
         cx.stop_propagation();
-        if event.is_held || std::mem::replace(&mut self.undo.held, true) {
+        if held || std::mem::replace(&mut self.undo.held, true) {
             return;
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
         self.undo.notice = self.step(redo, taker, prior, cx);
         cx.notify();
+    }
+
+    /// Whether the last edit of the field with the keyboard came after each act that the key can take.
+    fn edit_is_newer(&mut self, redo: bool, window: &Window) -> bool {
+        let fight = Keyboard::around(self, window).taker() == Taker::Fight;
+        let edit = super::field::next_edit(redo, window);
+        let act = self.newest(redo, fight).map(|(act, ..)| act.order);
+        edit.is_some() && edit > act
+    }
+
+    /// The newest act that the key can take.
+    fn newest(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
+        let entries = STORES.iter().filter_map(|(site, visit)| {
+            if fight && !matches!(site, Fight) {
+                return None;
+            }
+            let mut command = Command::Find(redo, None);
+            visit(self, &mut command);
+            let Command::Find(_, Some(step)) = command else {
+                return None;
+            };
+            Some((step, *site, *visit))
+        });
+        entries.max_by_key(|entry| entry.0.order)
     }
 
     fn step(
@@ -397,20 +460,8 @@ impl SplatRoot {
         if !fight {
             self.pages.canvas.finish_text();
         }
-        let entries = STORES.iter().filter_map(|(site, visit)| {
-            if fight && !matches!(site, Fight) {
-                return None;
-            }
-            let mut command = Command::Find(redo, None);
-            visit(self, &mut command);
-            let Command::Find(_, Some(step)) = command else {
-                return None;
-            };
-            Some((step, *site, *visit))
-        });
-        let next = entries.max_by_key(|e| e.0.order);
         let verb = if redo { "redo" } else { "undo" };
-        let Some((step, site, visit)) = next else {
+        let Some((step, site, visit)) = self.newest(redo, fight) else {
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, in_view) = site.location(self, &step);

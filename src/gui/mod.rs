@@ -1438,6 +1438,16 @@ impl SplatRoot {
             }))
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             .on_key_down(cx.listener(Self::undo_key))
+            .capture_action(
+                cx.listener(|root, _: &gpui_component::input::Undo, window, cx| {
+                    root.undo_in_field(false, window, cx);
+                }),
+            )
+            .capture_action(
+                cx.listener(|root, _: &gpui_component::input::Redo, window, cx| {
+                    root.undo_in_field(true, window, cx);
+                }),
+            )
     }
 }
 

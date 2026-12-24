@@ -12,19 +12,70 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::Sizable as _;
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{Input, InputEvent, InputState, Redo, Textarea, TextareaState, Undo};
 use std::ops::Range;
 use std::rc::Rc;
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnKey = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
+/// The edits of a field, each with its words after it and its place among the acts of the app.
+#[derive(Default)]
+struct Edits {
+    done: Vec<(SharedString, ResultOrder)>,
+    /// What each Undo took, and when.
+    undone: Vec<(Vec<(SharedString, ResultOrder)>, ResultOrder)>,
+}
+
+impl Edits {
+    /// `replay`: an Undo or a Redo (true) of the field made this change.
+    fn changed(&mut self, words: &SharedString, replay: Option<bool>) {
+        match replay {
+            None => {
+                self.undone.clear();
+                self.done.push((words.clone(), ResultOrder::issue()));
+            }
+            Some(false) => {
+                let earlier = self.done.len().saturating_sub(1);
+                let stays = self.done[..earlier].iter().rposition(|(w, _)| w == words);
+                let taken = self.done.split_off(stays.map_or(0, |at| at + 1));
+                self.undone.push((taken, ResultOrder::issue()));
+            }
+            Some(true) => {
+                while let Some((again, _)) = self.undone.pop() {
+                    self.done.extend(again);
+                    if self.done.last().is_some_and(|(w, _)| w == words) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The place of the edit that the next Undo or Redo takes. With no edit left the first one
+    /// that an Undo took holds the key, so that one press too many takes no older act.
+    fn next(&self, redo: bool) -> Option<ResultOrder> {
+        let done = self.done.last().filter(|_| !redo).map(|(_, order)| *order);
+        done.or_else(|| {
+            let (taken, at) = self.undone.last()?;
+            let first = taken.first().filter(|_| !redo);
+            Some(first.map_or(*at, |(_, order)| *order))
+        })
+    }
+}
+
 struct FieldState<M: InputModeKind> {
     input: Entity<InputBaseState<M>>,
     last: SharedString,
-    /// The field has edits to step through. Words from outside end them, and so does an Enter or a
-    /// leave that puts the words in the app's history.
-    edited: bool,
+    /// The edits to step through. Words from outside end them, and so does an Enter or a leave that
+    /// puts the words in the app's history.
+    edits: Edits,
+    /// The field has one line, so its edits have a place among the acts.
+    one_line: bool,
+    /// The change that comes now is an Undo or a Redo (true) of the field.
+    replay: Option<bool>,
+    /// The page has the last key. Words that it brings, such as the next date, are an edit.
+    page_key: bool,
     on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
     // A press that gave a number the keyboard. Selection waits for release so a drag wins.
@@ -44,10 +95,6 @@ impl<M: InputModeKind> FieldState<M> {
             window,
             |this: &mut Self, input, event: &InputEvent, window, cx| {
                 let now = input.read(cx).value();
-                if matches!(event, InputEvent::Change) && !this.edited {
-                    this.edited = true;
-                    cx.notify();
-                }
                 match event {
                     InputEvent::Blur => {
                         if let Some(on_blur) = this.on_blur.clone()
@@ -67,6 +114,11 @@ impl<M: InputModeKind> FieldState<M> {
                         if let Some(change) = &this.on_change {
                             change(&now, window, cx);
                         }
+                        // After an act that the change itself makes.
+                        if this.one_line {
+                            this.edits.changed(&now, this.replay);
+                            cx.notify();
+                        }
                     }
                     _ => {}
                 }
@@ -75,7 +127,10 @@ impl<M: InputModeKind> FieldState<M> {
         Self {
             input,
             last: SharedString::default(),
-            edited: false,
+            edits: Edits::default(),
+            one_line: false,
+            replay: None,
+            page_key: false,
             on_change: None,
             on_blur: None,
             first_press: None,
@@ -92,11 +147,15 @@ impl<M: InputModeKind> FieldState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let own = std::mem::take(&mut self.page_key) || own;
         if *words == self.last {
             return;
         }
         self.last = words.clone();
-        self.edited = own;
+        match own {
+            true => self.edits.changed(words, None),
+            false => self.edits = Edits::default(),
+        }
         self.input.update(cx, |input, cx| match own {
             true => {
                 input.replace_all(words.clone(), window, cx);
@@ -109,7 +168,7 @@ impl<M: InputModeKind> FieldState<M> {
 
     /// The app's history has these words now, so Ctrl+Z goes there and not to the old edits.
     fn end_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.edited = false;
+        self.edits = Edits::default();
         self.input.update(cx, |input, cx| {
             let (caret, reversed) = (input.selected_range(), input.is_selection_reversed());
             input.set_value(input.value(), window, cx);
@@ -199,6 +258,8 @@ struct FieldSettings {
     keeps_on_escape: bool,
     trailing: Option<AnyElement>,
     list_keys: Option<OnKey>,
+    /// `list_keys` changes the words, as a step of a date does. The change is an edit of the DM.
+    keys_edit: bool,
     list_copy: Option<OnCopy>,
 }
 
@@ -299,6 +360,7 @@ impl TextField {
         tight,
         masked,
         keeps_on_escape,
+        keys_edit,
         name(text),
         warning(Option<SharedString>),
         disabled(bool),
@@ -410,6 +472,7 @@ impl RenderOnce for TextField {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
             state.number = set.number;
+            state.one_line = true;
             state.show(&value, set.focus == Some(FieldFocus::Typed), window, cx);
         });
         let input = state.read(cx).input.clone();
@@ -495,8 +558,16 @@ impl RenderOnce for TextField {
         let composing = input.read(cx).is_composing();
         let mut context = input_context(TYPING, composing);
         if !composing {
-            let edited = state.read(cx).edited;
-            context.add(if edited { EDITED } else { UNEDITED });
+            let edits = &state.read(cx).edits;
+            let next = [false, true].map(|redo| edits.next(redo));
+            if next == [None, None] {
+                context.add(UNEDITED);
+            }
+            for (name, order) in EDITED.into_iter().zip(next) {
+                if let Some(order) = order {
+                    context.set(name, order.word());
+                }
+            }
         }
         if escape.is_some() {
             context.add("OwnEscape");
@@ -527,6 +598,10 @@ impl RenderOnce for TextField {
                 });
         }
         frame = frame.key_context(context);
+        let (undo, redo) = (state.clone(), state.clone());
+        frame = frame
+            .capture_action(move |_: &Undo, _, cx| replays(&undo, false, cx))
+            .capture_action(move |_: &Redo, _, cx| replays(&redo, true, cx));
         let words = div()
             .relative()
             .flex_1()
@@ -552,9 +627,10 @@ impl RenderOnce for TextField {
             None => frame.w_full(),
         };
         if let Some(keys) = set.list_keys {
-            let input = input.clone();
+            let (input, state) = (input.clone(), state.clone());
             frame = frame.capture_key_down(move |event, window, cx| {
                 if !input.read(cx).is_composing() {
+                    state.update(cx, |state, _| state.page_key = set.keys_edit);
                     keys(event, window, cx);
                 }
             });
@@ -1176,7 +1252,8 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 
 const TYPING: &str = "SplatTextField";
 const UNEDITED: &str = "SplatUneditedField";
-const EDITED: &str = "SplatEditedField";
+/// The place of the edit that Undo takes next, and of the one that Redo takes.
+const EDITED: [&str; 2] = ["SplatFieldUndo", "SplatFieldRedo"];
 const COMPOSING: &str = "Composing";
 
 pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
@@ -1194,8 +1271,22 @@ pub(super) fn unedited(window: &Window) -> bool {
     in_context(UNEDITED, window)
 }
 
+/// The place among the acts of the edit that the field with the keyboard takes next.
+pub(crate) fn next_edit(redo: bool, window: &Window) -> Option<ResultOrder> {
+    let stack = window.context_stack();
+    let words = stack.iter().find_map(|c| c.get(EDITED[usize::from(redo)]));
+    words.and_then(|words| ResultOrder::of_word(words))
+}
+
 pub(super) fn edited(window: &Window) -> bool {
-    in_context(EDITED, window)
+    EDITED.iter().any(|name| in_context(name, window))
+}
+
+/// The changes of this press come after it, in the same turn.
+fn replays(state: &Entity<FieldState<InputMode>>, redo: bool, cx: &mut App) {
+    state.update(cx, |state, _| state.replay = Some(redo));
+    let state = state.downgrade();
+    cx.defer(move |cx| cx.defer(move |cx| drop(state.update(cx, |state, _| state.replay = None))));
 }
 
 pub(crate) fn composing(window: &Window) -> bool {

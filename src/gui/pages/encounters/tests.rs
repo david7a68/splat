@@ -3300,6 +3300,12 @@ fn the_encounters_loot_list() {
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
     let before = loot(&mut shell);
+    // Enter empties the field, and that is no edit after the act.
+    shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.press("enter");
+    assert_eq!(loot(&mut shell).len(), before.len() + 1);
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), before, "Ctrl+Z takes the loot");
     shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");

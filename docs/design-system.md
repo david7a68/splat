@@ -1175,10 +1175,12 @@ place of the page (`pane_step::page_form`, or `saved_page_form` for a saved char
 always names the action and asks. For an inventory count or package Apply, the second press also opens
 the page to show the reply. A plan shows the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A note editor, a document
-and a Find field keep their own keys. So does a text field once the DM edits it, also after its edits are
-stepped back. When Enter or leaving the field puts its value in the shared history, the edits of the field
-end (`FieldState::end_edits`). An act without an Undo, such as a roll in **Dice**, does not end them. A text field of one line with no edits passes both keys on, for example the
-title that takes the keyboard after **Start Day**. On Run, a running fight
+and a Find field keep their own keys. A text field of one line shares them: the key takes what the DM did
+last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). The words and the keyboard
+stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
+An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared
+history, or the app writes other words in it, the edits of the field end (`FieldState::end_edits`). A field
+with no edits passes both keys on, for example the title that takes the keyboard after **Start Day**. On Run, a running fight
 has both keys to itself while the keyboard is in the roster, the dock or Amount. In the panel beside it
 (Lookup, Trackers, Notes), in setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
