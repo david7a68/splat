@@ -2737,6 +2737,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         assert!(open.is_some());
         assert_eq!(active, open);
     };
+    let listed = names(&mut shell);
     for from_row in [true, false] {
         let names = names(&mut shell);
         let at = names.iter().position(|name| name == "Brannoch Vale");
@@ -2769,6 +2770,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
 
     // The last row gives the keyboard to the row before it, and the only row to the search.
     let all = names(&mut shell);
+    assert_eq!(all, listed, "Undo leaves the list at all kinds");
     let [.., before, last] = &all[..] else {
         panic!("two rows: {all:?}")
     };
@@ -3571,7 +3573,7 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         loaded(&mut shell);
         shell.expect_library_entry("Spell Progression");
         shell.expect_target(
-            "Spell Progression · Rule · Campaign",
+            "Spell Progression · Rule",
             &format!("{name}: the new entry's row is in view"),
         );
         shell.click("Markdown editor");
@@ -3947,8 +3949,13 @@ fn an_entry_of_the_campaign_gets_a_new_name() {
     shell.click("Undo rename Marshal Varra");
     loaded(&mut shell);
     assert!(!new.exists());
-    assert_eq!((read(&old), read(&rule)), (before, words));
+    assert_eq!((read(&old), &read(&rule)), (before, &words));
     shell.expect_library_entry("Captain Varra");
+    shell.press("ctrl-shift-z");
+    loaded(&mut shell);
+    assert!(!old.exists() && new.exists(), "Redo gives the new name");
+    assert_eq!(read(&rule), words.replace("Captain", "Marshal"));
+    shell.expect_library_entry("Marshal Varra");
 }
 
 #[test]

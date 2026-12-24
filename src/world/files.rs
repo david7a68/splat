@@ -552,6 +552,12 @@ impl Files {
         Ok((campaign.clone(), fresh(&self.texts, index)?))
     }
 
+    /// The note with the words of its open text, which would save themselves in a moment.
+    pub fn saved(&self, id: Uuid) -> Result<Note, String> {
+        let (_, index) = self.fresh()?;
+        Note::of(&index, id).ok_or_else(|| "This note changed or moved. Try again.".into())
+    }
+
     /// A refused act shows the file as it is now.
     fn read_again(&mut self, path: &str) {
         if let Some(campaign) = &self.campaign {
@@ -897,6 +903,19 @@ impl Files {
         to: &str,
         retitle: Option<bool>,
     ) -> Result<(), String> {
+        let moved = self.make_move(campaign, index, note, to, retitle)?;
+        self.keep_move(campaign, note.id, moved);
+        Ok(())
+    }
+
+    fn make_move(
+        &self,
+        campaign: &Campaign,
+        index: &ContentIndex,
+        note: &Note,
+        to: &str,
+        retitle: Option<bool>,
+    ) -> Result<Moved, String> {
         writable(&campaign.path, &note.path)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
@@ -905,41 +924,60 @@ impl Files {
         target.settled(&self.texts, index, campaign.id, &writes)?;
         move_retitled(&campaign.path, &note.path, to, &before, &after)?;
         self.texts.moved(campaign, Some(note.id), to);
-        let moved = Moved {
+        Ok(Moved {
             from: note.path.clone(),
             to: to.to_owned(),
             name: note.name.clone(),
-            retitled: retitle.is_some(),
+            retitle,
             links: edits.write(),
             before,
             after,
-        };
-        self.keep_move(campaign, note.id, moved);
-        Ok(())
+        })
     }
 
-    fn keep_move(&mut self, campaign: &Campaign, from: Uuid, moved: Moved) {
+    /// The pages and the watch follow a file to its new name.
+    fn follow_move(&mut self, campaign: &Campaign, [from, id]: [Uuid; 2], moved: &Moved) {
+        self.moved_files(campaign, moved);
+        let path = moved.to.clone();
+        self.went.push(Went::Moved { from, to: id, path });
+        let file = campaign.path.join(&moved.to);
+        let object = Self::object(campaign, id);
+        self.watch
+            .keep(&object, [(file, Some(moved.after.clone()))]);
+    }
+
+    /// Undo gives the old name back. Redo is a new rename: words and links that came since the
+    /// Undo stay, and follow it.
+    fn keep_move(&mut self, campaign: &Campaign, from: Uuid, mut moved: Moved) {
         let id = if from == note_id(&moved.from) {
             note_id(&moved.to)
         } else {
             from
         };
-        self.moved_files(campaign, &moved);
-        let path = moved.to.clone();
-        self.went.push(Went::Moved { from, to: id, path });
+        self.follow_move(campaign, [from, id], &moved);
         let object = Self::object(campaign, id);
-        let file = campaign.path.join(&moved.to);
-        self.watch
-            .keep(&object, [(file, Some(moved.after.clone()))]);
-        let label = if moved.retitled {
+        let label = if moved.retitle.is_some() {
             format!("Undo rename {}", path_and_stem(&moved.to).1)
         } else {
             "Undo rename file".to_owned()
         };
         let kept = moved.links.report.short().unwrap_or_default();
         let list = moved.links.report.list();
-        let (words, now) = (moved.words(), object.clone());
-        self.acts.done(object.clone(), words, label, move |files| {
+        let (words, now, mut undone) = (moved.words(), object.clone(), false);
+        self.acts.swap(object.clone(), words, label, move |files| {
+            if undone {
+                let (campaign, index) = files.fresh()?;
+                let at = index.at_file(from, &moved.from);
+                let note = at.and_then(|at| Note::seen(&index.items[at]));
+                let note = note.filter(|note| note.name == moved.name);
+                let note =
+                    note.ok_or_else(|| batch::Refusal::Changed.words(Path::new(&moved.from)))?;
+                moved = files.make_move(&campaign, &index, &note, &moved.to, moved.retitle)?;
+                files.follow_move(&campaign, [from, id], &moved);
+                files.say_kept(now.clone(), &moved.links.report);
+                undone = false;
+                return Ok(());
+            }
             let campaign = files.campaign.clone().ok_or("Open the campaign first.")?;
             let index = files.index.as_ref().ok_or("Open the campaign first.")?;
             let index = index.checked()?;
@@ -957,6 +995,7 @@ impl Files {
                 link_rename::kept_links(&mut files.acts, now.clone(), String::new());
             }
             files.say_kept(owner, &report);
+            undone = true;
             Ok(())
         });
         link_rename::kept_links(&mut self.acts, object, kept);
@@ -1001,14 +1040,15 @@ struct Moved {
     name: String,
     before: String,
     after: String,
-    retitled: bool,
+    /// The note takes the name of its file, and `true` keeps the old name as an alias.
+    retitle: Option<bool>,
     links: LinkEdits,
 }
 
 impl Moved {
     fn words(&self) -> String {
         let (from, to) = (path_and_stem(&self.from).1, path_and_stem(&self.to).1);
-        let words = if self.retitled {
+        let words = if self.retitle.is_some() {
             format!("Renamed “{from}” to “{to}”. Moved the file to {}.", self.to)
         } else {
             format!("The file is now {to}.md.")

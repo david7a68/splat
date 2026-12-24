@@ -7,6 +7,9 @@ use crate::world::files::{Note, Rename};
 use crate::{gui::kit, persistence::Campaign};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, prelude::FluentBuilder};
 
+/// Words that wait for the DM. Text that saves itself in a moment is saved by the command.
+const UNSAVED: &str = "Save or discard the unsaved changes first.";
+
 struct Command {
     action: kit::RowAction,
     label: &'static str,
@@ -20,12 +23,25 @@ impl Command {
         if self.reason.is_some() || root.app.campaigns.active_id() != Some(self.campaign) {
             return;
         }
-        root.app.world_page.press_note(self.note.id);
+        let id = self.note.id;
+        root.app.world_page.press_note(id);
+        let mut note = self.note.clone();
+        if root.app.world_note_unsaved(id) {
+            let saved = root.app.world_page.files.saved(id);
+            let saved = saved.and_then(|note| match root.app.world_note_unsaved(id) {
+                true => Err(UNSAVED.into()),
+                false => Ok(note),
+            });
+            match saved {
+                Ok(saved) => note = saved,
+                Err(why) => return root.app.world_page.acts.refuse(why),
+            }
+        }
         if self.action == kit::RowAction::Rename {
-            ask_name(root, self.note.clone());
+            ask_name(root, note);
         } else {
             protect(root);
-            root.app.world_page.files.delete(&self.note, false);
+            root.app.world_page.files.delete(&note, false);
         }
     }
 }
@@ -43,10 +59,7 @@ pub(crate) fn ask_name(root: &mut SplatRoot, note: Note) {
 fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
     let (campaign, index) = super::world(root)?;
     let note = Note::of(&index, id)?;
-    let reason = root
-        .app
-        .world_note_unsaved(id)
-        .then_some("Save or discard the unsaved changes first.");
+    let reason = root.app.world_note_marked(id).then_some(UNSAVED);
     let command = |action, label| Command {
         action,
         label,

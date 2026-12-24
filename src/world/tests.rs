@@ -167,6 +167,12 @@ impl Desk {
         self.undo_act(id)
     }
 
+    /// Presses the key of the newest file act that can go this way. The answer is a refusal.
+    fn key_file(&mut self, redo: bool) -> Option<String> {
+        let id = self.files.acts.next(redo).unwrap().id;
+        design::acts::undo(&mut self.files, |files| &mut files.acts, id)
+    }
+
     fn undo_act(&mut self, id: design::ResultOrder) -> Result<(), String> {
         design::acts::undo(&mut self.files, |files| &mut files.acts, id);
         let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
@@ -1666,6 +1672,20 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.read(quay), r#"{"title":"From sync"}"#);
     let other = desk.item("Other.md").entry.id;
     assert_eq!(texts.words(campaign, other).as_deref(), Some("Unsent"));
+
+    // Redo is a new rename. It keeps the words that came since the Undo, and their links follow.
+    desk.put("Later.md", "After [[Hob]].\n");
+    desk.put(HOB, &format!("{raw}New.\r\n"));
+    desk.load();
+    assert_eq!(desk.key_file(true), None);
+    desk.load();
+    assert!(!desk.exists(HOB) && desk.read(new).starts_with(after.trim_end()));
+    assert!(desk.read(new).contains("New."), "{}", desk.read(new));
+    assert_eq!(desk.read("Later.md"), "After [[Rook]].\n");
+    assert_eq!(desk.read("Paths.md"), moved);
+    assert_eq!(desk.key_file(false), None);
+    assert_eq!(desk.read("Later.md"), "After [[Hob]].\n");
+    assert!(desk.exists(HOB) && !desk.exists(new));
 }
 
 fn campaign_note(more: &str) -> String {

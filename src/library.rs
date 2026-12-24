@@ -758,15 +758,17 @@ impl Library {
         }
     }
 
-    /// The list goes to the section of an entry. A filter that this section kept and that hides the
-    /// entry is cleared.
+    /// The list goes to the section of an entry, unless it shows all kinds: then the DM keeps the
+    /// place in it. A filter that the section kept and that hides the entry is cleared.
     fn follow_section(&mut self, at: usize) {
         let Some(loaded) = &self.loaded else { return };
         let note = &loaded.notes[at];
-        self.view.section = match note.is_manifest() || note.has_own_page() {
-            true => Section::All,
-            false => note.section(),
-        };
+        if self.view.section != Section::All {
+            self.view.section = match note.is_manifest() || note.has_own_page() {
+                true => Section::All,
+                false => note.section(),
+            };
+        }
         let filtered = !note.is_manifest() && !note.has_own_page();
         if filtered && !loaded.index().passes(at, &self.view.filter()) {
             self.view.set_filter(Default::default());
