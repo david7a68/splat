@@ -1083,6 +1083,15 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.put(ford, &endings(&desk.read(ford)));
     undo(&mut desk.reader);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
+    // The template gives the new note the alias that the link has.
+    let alias = "---\naliases: ['The {{title}}']\n---\n";
+    desk.put("Sessions/Templates/Location.md", alias);
+    let by_alias = place("[[The Old Ford]]");
+    desk.put(HOB, &by_alias);
+    desk.load();
+    make(&mut desk);
+    let now = (desk.exists(ford), desk.read(HOB));
+    assert_eq!(now, (true, by_alias), "the link leads there by the alias");
 }
 
 #[test]
@@ -1824,6 +1833,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock) [ask](splat-note:Gate(East)#Wall)\n";
     // Only the reader of the link can tell that this names the file.
     let key = "The [key][e].\n\n[e]: Notes%2FG%61te(East).md\n";
+    let wall = "The [wall](Notes/Gate\\(East\\).md#Wall).\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
     let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
     let played = format!(
@@ -1845,6 +1855,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         (from, &typed(9, "East Gate", "splat_type: location", "")),
         ("Map.md", map),
         ("Ref.md", key),
+        ("Wall.md", wall),
         ("Routes/Ferry.md", ferry),
         ("Notes/Key.md", "[[./Gate(East).md#Lock|key]]"),
         (book, timeline),
@@ -1863,7 +1874,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     desk.files.rename_file(&desk.note(from));
     assert!(desk.exists("Notes/East Gate.md") && !desk.exists(from));
     let result = &desk.files.acts.newest_first().next().unwrap().words;
-    let all = "The file is now East Gate.md. Links in 7 files now name it.";
+    let all = "The file is now East Gate.md. Links in 8 files now name it.";
     let unread = outside.map(|_| format!("Kept {}: ", in_sessions("13.md")));
     if let Some(file) = &unread {
         assert!(result.starts_with(file), "{result}");
@@ -1898,6 +1909,10 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         "The [key][e].\n\n[e]: Notes%2FEast%20Gate.md\n"
     );
     assert_eq!(
+        desk.read("Wall.md"),
+        "The [wall](Notes/East%20Gate.md#Wall).\n"
+    );
+    assert_eq!(
         desk.read("Routes/Ferry.md"),
         ferry.replace("../Notes/Gate(East)", "../Notes/East Gate")
     );
@@ -1913,12 +1928,14 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     assert_eq!(
         (
             desk.read("Map.md"),
+            desk.read("Wall.md"),
             desk.read("Routes/Ferry.md"),
             desk.read(book),
             [desk.read(night), desk.read(fourteen)]
         ),
         (
             map.into(),
+            wall.into(),
             ferry.into(),
             timeline.into(),
             [played.into(), met.into()]
@@ -1960,6 +1977,19 @@ fn each_changed_link_leads_to_the_note_after_a_rename() {
     }
     let go = desk.index.relative_link("NPCs/Rook.md#Log", Some(&from));
     assert_eq!(go, Some(RelativeLink::Note(at, "#Log".into())));
+    // A link to another note leads to this one after the rename: the result names its file.
+    let crew = "NPCs/Crew.md";
+    let mut desk = Desk::hob(&[("Places/Rook.md", "Another.\n"), (crew, "[it](Rook.md)\n")]);
+    desk.rename(HOB, "Rook", false).unwrap();
+    assert_eq!(desk.read(crew), "[it](Rook.md)\n");
+    assert_eq!(
+        desk.kept_files(),
+        [format!(
+            "Kept {crew}: “Rook.md” led to Places/Rook.md, and now it leads to {new}."
+        )]
+    );
+    desk.undo_file().unwrap();
+    assert_eq!(desk.read(crew), "[it](Rook.md)\n", "the DM's link stays");
     // The space needs `<…>`, which the `>` of the folder would end.
     let map = "[x](splat-note:a>b/Hob)\n";
     let gate = typed(9, "Red Rook", "splat_type: location", "");
@@ -2058,7 +2088,7 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
     // can hold a link.
     let words = &*file(
         "",
-        "  - Check at 6h: 3 · They meet: [[Hob]]\n  - Weather: By [[Hob]]: rain\n",
+        "  - Check at 6h: 3 · They meet: [[Hob]]\n  - Weather: By [[Hob]]: rain\n  - Scout: [[Hob]] # night watch\n",
     );
     let mut desk = Desk::hob(&[(book, words)]);
     desk.rename(HOB, "Rook, the Red", false).unwrap();
@@ -2066,6 +2096,8 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
         desk.read(book),
         words.replace("[[Hob]]", "[[Rook, the Red]]")
     );
+    desk.undo_file().unwrap();
+    assert_eq!(desk.read(book), words);
 }
 
 /// Another rename, an outside edit and a new link came since. The Undo takes back its own links.

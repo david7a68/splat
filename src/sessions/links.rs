@@ -354,11 +354,8 @@ impl Sessions {
 
     /// The unsaved words of the session notes and of the Timeline's events.
     pub fn draft_uses(&self, root: &Path, book: &Book) -> Vec<DraftUse> {
-        let of = |path: &Path, words: String| DraftUse {
-            field: None,
-            note: None,
-            path: crate::world::indexed_path(root, path),
-            words,
+        let of = |path: &Path, words: String| {
+            DraftUse::in_file(crate::world::indexed_path(root, path), words)
         };
         let drafts = self.draft.iter().chain(&self.template_draft);
         let drafts = drafts.filter(|draft| draft.unsaved());

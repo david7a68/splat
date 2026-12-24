@@ -1313,13 +1313,12 @@ impl ContentIndex {
         world_link(value, exact, named)
     }
 
-    /// Whether the value of a World field leads to a new note with this file and name, once it is there.
-    pub(crate) fn will_lead_to(&self, value: &Value, path: &str, name: &str) -> bool {
-        let new = world::note_entry(path, name, String::new());
+    /// Whether the value of a World field leads to this new note, once it is there.
+    pub(crate) fn will_lead_to(&self, value: &Value, new: &Entry) -> bool {
         let named = |words: &str| {
             let item = |at: usize| (Some(at), &self.items[at].entry, self.items[at].is_private());
             let items = self.named_items(words).map(item);
-            items.chain([(None, &new, true)]).collect()
+            items.chain([(None, new, true)]).collect()
         };
         world_link(value, |to| self.position_of(to).map(Some), named) == Some(None)
     }

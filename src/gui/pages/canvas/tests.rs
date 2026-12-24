@@ -4451,6 +4451,29 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     shell.expect_contains("The arrow is no longer on this canvas.");
     shell.expect_target("Save label", "the DM's words stay in the form");
     assert_eq!(read(&mut shell, BOARD), gone);
+    // A label with the name of a note is no link, so a rename does not wait for it.
+    let card = |id: &str, file: &str, x: i32| json!({"id": id, "type": "file", "file": file, "x": x, "y": 0, "width": 276, "height": 280});
+    let cards = [
+        card("reach", REACH, 0),
+        card("quay", "Notes/Old quay.md", 312),
+    ];
+    let edge = json!({"id": "trip", "fromNode": "reach", "toNode": "quay"});
+    let quiet = json!({"nodes": cards, "edges": [edge]}).to_string();
+    write(&mut shell, BOARD, &quiet);
+    shell.click("Cancel");
+    shell.focus_window_again();
+    shell.click_through(&["Fallow Reach → Old quay", "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "Mara Venn");
+    shell.press("escape");
+    shell.expect_target("Resume label", "the label is not saved");
+    assert_eq!(shell.update(|root, _, _| rename_mara(root)), None);
+    assert_eq!(read(&mut shell, BOARD), quiet);
+    let named = format!("Kept {BOARD}: An unsaved arrow label still says Mara Venn.");
+    let warned = shell.read_app(|app| {
+        let mut acts = app.world_page.files.acts.newest_first();
+        acts.any(|act| act.words.contains(&named))
+    });
+    assert!(warned, "the result of the rename names the canvas");
 }
 
 #[test]

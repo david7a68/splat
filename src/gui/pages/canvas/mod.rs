@@ -332,11 +332,12 @@ impl State {
         self.active.open.iter().flat_map(|(name, tab)| {
             let labels = tab.labels.iter().filter(|form| form.unfinished());
             labels.map(move |form| DraftUse {
-                field: None,
-                note: None,
-                path: format!("Canvases/{name}.canvas"),
+                label: Some(form.words.to_string()),
                 // With the saved words: an emptied label is an edit too.
-                words: format!("{}\n{}", form.was, form.words),
+                ..DraftUse::in_file(
+                    format!("Canvases/{name}.canvas"),
+                    format!("{}\n{}", form.was, form.words),
+                )
             })
         })
     }

@@ -166,12 +166,10 @@ impl State {
         if matches!(&self.mode, Mode::Text(v) if matches!(v.save, Save::Dirty(_))) {
             self.finish_text();
         }
-        self.text_drafts(campaign).map(|card| super::DraftUse {
-            field: None,
-            note: None,
-            path: format!("Canvases/{}.canvas", card.board),
+        self.text_drafts(campaign).map(|card| {
             // Clearing a card is an edit too.
-            words: format!("{}\n", card.words),
+            let words = format!("{}\n", card.words);
+            super::DraftUse::in_file(format!("Canvases/{}.canvas", card.board), words)
         })
     }
 

@@ -225,6 +225,7 @@ impl RelativePath {
     }
 }
 
+/// The words of a destination, without its `%20` and its `\(`.
 pub fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(decoded_bytes(text).map(|(_, byte)| byte).collect()).ok()
 }
@@ -235,12 +236,19 @@ fn decoded_bytes(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     std::iter::from_fn(move || {
         let start = at;
         let byte = *bytes.get(at)?;
-        let escaped = (byte == b'%')
-            .then(|| text.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        at += if escaped.is_some() { 3 } else { 1 };
-        Some((start, escaped.unwrap_or(byte)))
+        let (len, byte) = match byte {
+            b'%' => text
+                .get(at + 1..at + 3)
+                .and_then(|hex| Some((3, u8::from_str_radix(hex, 16).ok()?))),
+            b'\\' => {
+                let next = bytes.get(at + 1).filter(|next| next.is_ascii_punctuation());
+                next.map(|next| (2, *next))
+            }
+            _ => None,
+        }
+        .unwrap_or((1, byte));
+        at += len;
+        Some((start, byte))
     })
 }
 

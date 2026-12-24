@@ -598,12 +598,8 @@ impl WorldPage {
     pub fn draft_uses(&self) -> Vec<DraftUse> {
         let index = self.reader.index.as_deref();
         let repairs = self.repairs.iter().filter_map(Repair::snapshot);
-        let repairs = repairs.map(|(path, (_, words))| DraftUse {
-            field: None,
-            note: None,
-            path: path.to_owned(),
-            words: words.to_owned(),
-        });
+        let repairs =
+            repairs.map(|(path, (_, words))| DraftUse::in_file(path.to_owned(), words.to_owned()));
         let answers = self.answers.iter().map(|draft| &draft.tick);
         let answers = answers
             .filter(|tick| !tick.answer.is_empty())

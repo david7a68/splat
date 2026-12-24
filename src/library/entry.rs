@@ -765,7 +765,7 @@ impl Library {
         let (Some(loaded), Some(at)) = (&self.loaded, self.open) else {
             return;
         };
-        if !loaded.can_rename_links(at, &old, &new) {
+        if loaded.also_named(at, &old, &new).is_some() {
             return;
         }
         let linking = loaded.linking(&old).into_iter();
@@ -825,8 +825,12 @@ impl Library {
         let loaded = loaded.ok_or("Wait for the Library to load.")?;
         let at = loaded.file(*owner, relative);
         let unchanged = || std::fs::read_to_string(path).is_ok_and(|text| text == *saved);
-        if !at.is_some_and(|at| loaded.can_rename_links(at, old, new)) || !unchanged() {
-            return Err(LINKS_NOT_CHANGED.into());
+        let at = at.filter(|_| unchanged()).ok_or(LINKS_NOT_CHANGED)?;
+        if let Some(other) = loaded.also_named(at, old, new) {
+            let other = &other.path;
+            return Err(format!(
+                "No links were changed. A link can mean {relative} or {other}. Rename one of them first."
+            ));
         }
         let files = loaded.linking(old).into_iter().filter_map(|note| {
             Some(Linking {

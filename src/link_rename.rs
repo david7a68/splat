@@ -387,10 +387,11 @@ impl Renames<'_> {
                 let name = if label.is_empty() { name } else { "" };
                 edits.push((link.at.start..link.label.start, name.to_owned()));
                 edits.push((link.label.end..link.at.end, String::new()));
-            } else if !link.label_is_key
-                && let Some(name) = asked.label(self.shows, path, label, &link.label)
-            {
-                edits.push((link.label.clone(), name.to_owned()));
+            } else if let Some(name) = asked.label(self.shows, path, label, &link.label) {
+                edits.push(match link.label_is_key {
+                    true => (link.label.start..link.at.end, format!("{name}][{label}]")),
+                    false => (link.label.clone(), name.to_owned()),
+                });
             }
         }
         if !matches!(self.shows, Shows::Text) {
@@ -590,9 +591,7 @@ pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
         // The heading, and the label of a link that has one.
         let rest = words[at.end..].split("]]").next().unwrap_or_default();
         if !rest.contains('|') {
-            // A bar alone ends the cell of a table.
-            let in_table = read.tables.iter().any(|table| table.contains(&at.start));
-            let bar = if in_table { "\\|" } else { "|" };
+            let bar = read.bar(at.start);
             let end = at.end + rest.len();
             *new = format!("{new}{}{bar}{}", rest.trim_end(), &words[at.start..end]);
             at.end = end;
@@ -754,10 +753,10 @@ fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
 }
 
 pub(crate) fn escaped_paths(body: &str, add: &mut dyn FnMut(&str)) {
-    if body.contains('%') && (body.contains("](") || body.contains("]:")) {
+    if body.contains(['%', '\\']) && (body.contains("](") || body.contains("]:")) {
         for (at, _) in Read::of_body(body).destinations.into_values() {
             let destination = &body[at];
-            if !destination.contains('%') {
+            if !destination.contains(['%', '\\']) {
                 continue;
             }
             let path = match RelativePath::of(destination) {
@@ -1127,6 +1126,11 @@ mod tests {
             format!("| [[{id}\\|x]] |"),
             "a bar in a table keeps its mark"
         );
+        assert_eq!(
+            crate::world::redirect_links("| a |\n| --- |\n| [[Hob]] |", |_| Some(id)),
+            format!("| a |\n| --- |\n| [[{id}\\|Hob]] |"),
+            "a new bar in a table gets the mark"
+        );
     }
 
     #[test]
@@ -1250,8 +1254,8 @@ mod tests {
                 "---\na: '[[Lee''s|Lee''s]]'\nb: '[[Lee''s|Old Lee]]'\n---\n[[Lee's|Lee's]] [[Lee's|old]] [[New|Old]]",
             ),
             (
-                "[Old](Old.md), [Old Lee](Old.md), [Old](New.md), [Old][a] and [Old]\n\n[a]: Old.md\n[old]: Old.md",
-                "[Lee's](Lee's.md), [Old Lee](Lee's.md), [Old](New.md), [Lee's][a] and [Old]\n\n[a]: Lee's.md\n[old]: Lee's.md",
+                "[Old](Old.md), [Old Lee](Old.md), [Old](New.md), [Old][a], [Old][] and [Old]\n\n[a]: Old.md\n[old]: Old.md",
+                "[Lee's](Lee's.md), [Old Lee](Lee's.md), [Old](New.md), [Lee's][a], [Lee's][Old] and [Lee's][Old]\n\n[a]: Lee's.md\n[old]: Lee's.md",
             ),
         ] {
             assert_eq!(renamed_in(before, "A.md", renames).text, after);

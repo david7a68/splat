@@ -27,11 +27,9 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     drafts.extend(root.pages.canvas.protect_text(campaign.id));
     drafts.extend(root.pages.canvas.label_uses());
     let library = app.library.draft_words();
-    drafts.extend(library.map(|(file, words)| DraftUse {
-        field: None,
-        note: None,
-        path: crate::world::indexed_path(&campaign.path, &file),
-        words: words.to_owned(),
+    drafts.extend(library.map(|(file, words)| {
+        let path = crate::world::indexed_path(&campaign.path, &file);
+        DraftUse::in_file(path, words.to_owned())
     }));
     app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [

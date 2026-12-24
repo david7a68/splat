@@ -72,8 +72,8 @@ impl Creation {
                 item.entry.path
             ));
         }
-        let mut held = held(&item.entry, key).iter();
-        let link = match held.any(|link| index.will_lead_to(link, &path, title)) {
+        let new = note_entry(&path, title, String::new());
+        let link = match finds(index, &item.entry, key, &new) {
             true => None,
             false => Some(new_note_link(index, title, &path)?),
         };
@@ -99,6 +99,12 @@ pub(super) fn held<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
     })
 }
 
+/// Whether a link of the value leads to the new note.
+fn finds(index: &ContentIndex, entry: &Entry, key: &str, new: &Entry) -> bool {
+    let mut links = held(entry, key).iter();
+    links.any(|link| index.will_lead_to(link, new))
+}
+
 /// Whether the new note would be in itself, when it goes into `place`. `note` goes into it for the
 /// value `in`, and so does each note with a link that will lead to it.
 pub fn place_loops(
@@ -108,14 +114,13 @@ pub fn place_loops(
     place: Uuid,
 ) -> bool {
     let path = new_entry_path(Some(index), &new.name, &new.kind);
-    let title = entry_title(&new.name);
+    let new = note_entry(&path, entry_title(&new.name), String::new());
     let mut above = index.position(place);
     while let Some(at) = above {
         let entry = &index.items[at].entry;
-        let mut into = held(entry, "in").iter();
         if (key == "in" && entry.id == note)
             || index.in_place_loop(entry.id)
-            || into.any(|link| index.will_lead_to(link, &path, title))
+            || finds(index, entry, "in", &new)
         {
             return true;
         }
@@ -159,10 +164,11 @@ fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<Str
 
 /// A note that the write of a value makes, after the checks of the disk.
 pub(super) struct PlannedNote {
+    id: Uuid,
     relative: String,
     name: String,
     kind: WorldType,
-    place: Option<Value>,
+    text: String,
     /// The name of that place.
     within: Option<String>,
 }
@@ -179,13 +185,23 @@ impl PlannedNote {
         let relative = planned_entry(campaign, Some(index), &new.name, &new.kind)?;
         let place = |id| SuggestedPlace::picked(index, id)?.checked_link(campaign, index);
         let place = new.place.map(|id| place(id).ok_or(PLACE_CHANGED));
+        let place = place.transpose()?.map(|place| ("in", place));
         let within = new.place.and_then(|id| SuggestedPlace::picked(index, id));
+        let id = crate::hermetic::new_uuid();
+        let text = new_text(campaign, id, place, &new.name, &new.kind, "")?;
+        // The template can give the note another name that the value has.
+        let made = Entry::parse(&relative, &text).ok();
+        let entry = index.position(note).map(|at| &index.items[at].entry);
+        let found = made.zip(entry);
+        let found = found.is_some_and(|(made, entry)| finds(index, entry, key, &made));
+        let link = link.filter(|_| !found);
         let planned = Self {
+            id,
             within: within.map(|place| place.name),
             relative,
             name: new.name,
             kind: new.kind,
-            place: place.transpose()?,
+            text,
         };
         Ok((link, planned))
     }
@@ -205,16 +221,13 @@ impl PlannedNote {
         texts: &texts::Texts,
         campaign: &Campaign,
     ) -> Result<MadeNote, String> {
-        let place = self.place.map(|place| ("in", place));
-        let id = crate::hermetic::new_uuid();
         let made = create_at(
             campaign,
-            id,
+            self.id,
             self.relative,
-            place,
             &self.name,
             &self.kind,
-            "",
+            self.text,
         )?;
         texts.file_written(&campaign.path.join(&made.relative));
         Ok(made)
