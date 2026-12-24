@@ -1271,6 +1271,14 @@ fn places_groups_and_events_connect_from_both_ends() {
             &new_world("Horn Rings", "  type: lore", "Rings on horns.\n"),
         ),
         (
+            "Lore/Rings of brass.md",
+            &new_world(
+                "Horn Rings of Brass",
+                "  type: lore",
+                "# Horn Rings of Brass\n\nCopies.\n",
+            ),
+        ),
+        (
             "Factions/Guild.md",
             &new_world(
                 "Guild",

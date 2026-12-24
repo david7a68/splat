@@ -5,7 +5,7 @@ use crate::gui::pages::canvas;
 use crate::lookup::{ContentIndex, Item};
 use crate::world::files::{Note, Rename};
 use crate::{gui::kit, persistence::Campaign};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Window};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, prelude::FluentBuilder};
 
 struct Command {
     action: kit::RowAction,
@@ -32,9 +32,11 @@ impl Command {
 
 /// Ask for the new name of the note.
 pub(crate) fn ask_name(root: &mut SplatRoot, note: Note) {
-    let words = note.name.clone();
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
     let files = &mut root.app.world_page.files;
-    (files.rename, files.error) = (Some(Rename { note, words }), None);
+    (files.rename, files.error) = (Some(Rename::new(note, &index)), None);
     root.pages.world.focus_rename = true;
 }
 
@@ -192,7 +194,7 @@ pub(crate) fn dialog(
     let files = &root.app.world_page.files;
     let form = files.rename.as_ref()?;
     let focus = std::mem::take(&mut root.pages.world.focus_rename);
-    let status = form.path(index);
+    let (status, keeps_name) = (form.path(index), form.keeps_name());
     let field = kit::TextField::new("world-rename-name", form.words.clone())
         .name("New name")
         .focus_selected(focus)
@@ -203,7 +205,7 @@ pub(crate) fn dialog(
                 words.clone_into(&mut form.words);
             }
         }))
-        .on_enter(on_key(cx, |root, _, _, _, _| submit(root, false)))
+        .on_enter(on_key(cx, move |root, _, _, _, _| submit(root, keeps_name)))
         .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
     let result = match (&files.error, &status) {
         (Some(reason), _) => kit::Message::new(kit::Tone::Error, reason.clone())
@@ -215,26 +217,43 @@ pub(crate) fn dialog(
         }
         (_, Err(reason)) => kit::body_text(reason.clone()).into_any_element(),
     };
+    let unlinked = keeps_name.then(|| {
+        let use_it = match form.unlinked {
+            1 => "1 note uses".to_owned(),
+            count => format!("{count} notes use"),
+        };
+        let old = &form.note.name;
+        let words = format!("{use_it} “{old}” without a link. An alias keeps them connected.");
+        kit::body_text(words)
+    });
     let blocked = status.err();
+    let act = |keep_alias: bool| {
+        let (id, label) = match keep_alias {
+            true => ("world-rename-alias", "Rename and keep alias"),
+            false => ("world-rename-save", "Rename"),
+        };
+        let button = match keep_alias == keeps_name {
+            true => kit::Button::primary(id, label),
+            false => kit::Button::secondary(id, label),
+        };
+        button
+            .when(keep_alias, |button| {
+                button.hint("Keep the old name as an alias for this note.")
+            })
+            .blocked(blocked.clone())
+            .on_click(kit::clicked(cx, move |root| submit(root, keep_alias)))
+    };
     let dialog = kit::Dialog::new("world-rename", format!("Rename “{}”", form.note.name))
         .child(kit::secondary_text(form.note.path.clone()))
         .child(kit::field("New name", None, None, field))
         .child(result)
+        .children(unlinked)
         .action(
             kit::Button::secondary("world-rename-close", "Cancel")
                 .on_click(kit::clicked(cx, close)),
         )
-        .action(
-            kit::Button::secondary("world-rename-alias", "Rename and keep alias")
-                .hint("Keep the old name as an alias for this note.")
-                .blocked(blocked.clone())
-                .on_click(kit::clicked(cx, |root| submit(root, true))),
-        )
-        .action(
-            kit::Button::primary("world-rename-save", "Rename")
-                .blocked(blocked)
-                .on_click(kit::clicked(cx, |root| submit(root, false))),
-        )
+        .action(act(!keeps_name))
+        .action(act(keeps_name))
         .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
     Some(dialog.present(window, cx))
 }

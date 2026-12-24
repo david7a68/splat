@@ -35,12 +35,15 @@ pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an 
 pub type GroupKey = (u8, String);
 
 const PLACES: &str = "Places";
+/// What a search finds outside the stories or the reminders that the list groups.
+const OTHERS: &str = "Other notes";
 
-/// The heading of a group of the places.
+/// The heading of a group that is neither a type nor a stage.
 fn heading(words: &str) -> GroupKey {
     let order = match words {
         PLACES => 1,
         "No place" => 2,
+        OTHERS => u8::MAX,
         _ => 4,
     };
     (order, words.to_owned())
@@ -1785,7 +1788,7 @@ fn groups_of(
     let mut stories = Filter::default();
     stories.toggle(Facet::WorldType, "Storyline");
     let own = match layout {
-        Layout::Storylines => &stories,
+        Layout::Storylines if search.is_empty() => &stories,
         _ => filter,
     };
     let (notes, answer) = index.world_found(search, own);
@@ -1795,30 +1798,29 @@ fn groups_of(
     };
     let mut groups = WorldGroups::new();
     match layout {
-        Layout::Storylines => {
-            for at in found() {
+        Layout::Storylines | Layout::Reminders => {
+            let own_group = |at: usize| {
                 let item = &index.items[at];
-                let kept = |facets| filter.matches(facets);
-                if world::stories::is_story(item) && index.world_facets_of(at).is_some_and(kept) {
-                    let group = groups.entry(world::stories::group(item)).or_default();
-                    group.push((at, 0));
+                if layout == Layout::Storylines {
+                    let kept = |facets| filter.matches(facets);
+                    let kept = index.world_facets_of(at).is_some_and(kept);
+                    return (kept && world::stories::is_story(item))
+                        .then(|| world::stories::group(item));
                 }
-            }
-        }
-        Layout::Reminders => {
+                let named = item.is_private() && world::is_world(item);
+                (named && index.stories.at(at).next().is_some()).then(|| index.world_group_key(at))
+            };
             let mut add = |at: usize| {
-                let item = &index.items[at];
-                if item.is_private() && world::is_world(item) {
-                    let group = groups.entry(index.world_group_key(at)).or_default();
-                    group.push((at, 0));
+                // The list says how to group the notes. A search finds each note.
+                let other = || (!search.is_empty()).then(|| heading(OTHERS));
+                if let Some(group) = own_group(at).or_else(other) {
+                    groups.entry(group).or_default().push((at, 0));
                 }
             };
-            if plain {
+            if plain && layout == Layout::Reminders {
                 index.stories.places().for_each(add);
             } else {
-                found()
-                    .filter(|&at| index.stories.at(at).next().is_some())
-                    .for_each(&mut add);
+                found().for_each(&mut add);
             }
         }
         Layout::Within(scope) => {

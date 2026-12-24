@@ -241,8 +241,19 @@ impl MentionMatcher {
         });
         let hits = self.matcher.iter();
         let hits = hits.flat_map(|matcher| matcher.find_overlapping_iter(text));
-        let by_name = hits
+        let mut hits: Vec<_> = hits
             .filter(|hit| matching::whole_words_at(text, hit.range()))
+            .collect();
+        // A name inside a longer name is not a mention: `Varra Black` does not name `Varra`.
+        hits.sort_unstable_by_key(|hit| (hit.start(), std::cmp::Reverse(hit.end())));
+        let mut named_to = 0;
+        hits.retain(|hit| {
+            let own = hit.end() > named_to;
+            named_to = named_to.max(hit.end());
+            own
+        });
+        let by_name = hits
+            .into_iter()
             .flat_map(|hit| self.names[hit.pattern().as_usize()].iter().copied());
         by_link.chain(by_name).filter(|&at| at != source).collect()
     }

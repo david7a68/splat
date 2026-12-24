@@ -916,6 +916,7 @@ mod tests {
                 files.rename = Some(Rename {
                     note: Note::of(&index, hob.id).unwrap(),
                     words: "Rook".into(),
+                    unlinked: 0,
                 });
                 files.submit_rename(true);
                 assert_eq!(files.error, None);

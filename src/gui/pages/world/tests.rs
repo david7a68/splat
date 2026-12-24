@@ -695,10 +695,10 @@ fn list_tools(mut shell: Shell) {
     shell.press("enter");
     shell.settle();
     shell.expect_world_note(ferry, "Enter opens the only match");
-    group_by(&mut shell, "Stories");
-    shell.expect_words("No notes match “Ferry”.");
-    group_by(&mut shell, "Types");
-    assert!(row_shown(&mut shell, "Ferry"), "each group has the search");
+    for group in ["Stories", "Types"] {
+        group_by(&mut shell, group);
+        assert!(row_shown(&mut shell, "Ferry"), "{group} has the search");
+    }
     shell.update_app(|app| app.world_page.at.search = "clue".into());
     shell.update_app(|app| {
         app.world_page.at.search = "".into();
@@ -5499,6 +5499,28 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     }
     shell.expect_world_note(story, "the tab comes back with its story");
     shell.expect_unclipped("Journal");
+    // The list groups the stories by stage. Its search still finds each note.
+    for list in ["Journal", "Reminders"] {
+        shell.click(list);
+        shell.replace_in("Search the world", "twin");
+        assert!(row_shown(&mut shell, "Twin"), "{list} finds a place");
+        shell.replace_in("Search the world", "court");
+        let [court, seal] = ["Court", "The seal"].map(|name| {
+            assert!(row_shown(&mut shell, name), "{list} finds {name}");
+            let id = note_id(&mut shell, name);
+            let row = format!("id:world-note-{}", id.as_u128() as u64);
+            shell.expect_unclipped(&row).top()
+        });
+        let others = shell.expect_unclipped("Other notes 1").top();
+        let (own, other) = match list {
+            "Journal" => (seal, court),
+            _ => (court, seal),
+        };
+        assert!(own < others && others < other, "the notes of {list} first");
+        shell.click("Clear world search");
+    }
+    shell.click("Journal");
+    shell.show_note(story);
     let linked = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         let item = &index.items[index.position(story).unwrap()];
@@ -5736,6 +5758,39 @@ fn world_file_commands() {
     assert_eq!(std::fs::read(&path).ok(), Some(note));
     linked("[[Ash]] and [[Ash#Door]].");
     assert_eq!(shell.selected_world_note(), Some(ash));
+    // Words with the name and no link need the alias, so Enter keeps it.
+    let watch = root.join("Watch.md");
+    for (words, line, kept) in [
+        ("Odd waits.\n\nOdd left.", true, true),
+        ("[[Odd]] waits.", false, false),
+    ] {
+        let odd = shell.flat_note("NPCs/Odd.md", "splat_type: npc", "Waits.\n");
+        std::fs::write(&watch, words).unwrap();
+        shell.reload_index(None);
+        shell.open_note(odd);
+        shell.choose_menu("More actions for Odd", "Rename…");
+        let said = "1 note uses “Odd” without a link. An alias keeps them connected.";
+        assert_eq!(shell.has_text(|text| text == said), line, "{words}");
+        if line {
+            for (width, height) in [(1920., 1080.), (960., 640.)] {
+                shell.resize(width, height);
+                shell.expect_unclipped("Rename and keep alias");
+                shell.capture_step("world-rename-unlinked");
+            }
+        }
+        shell.replace_in("New name", "Ode");
+        shell.press("enter");
+        let aliases = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let item = &index.items[index.position(odd).unwrap()];
+            let aliases = crate::world::aliases(&item.entry);
+            (aliases.contains(&"Odd"), index.mentions_of(odd).len())
+        });
+        assert_eq!(aliases, (kept, 1), "{words}");
+        std::fs::remove_file(root.join("NPCs/Ode.md")).unwrap();
+        std::fs::remove_file(&watch).unwrap();
+        shell.reload_index(None);
+    }
     // The id of a note that Splat did not write comes from its path. The list follows the new one.
     std::fs::write(root.join("Pier.md"), "# Pier\n").unwrap();
     let una = "splat_type: npc\nsplat_in: '[[Pier]]'";

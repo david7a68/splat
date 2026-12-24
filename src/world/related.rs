@@ -1,7 +1,7 @@
 //! What other pages say about the one on show. A fact has one home, and these lists bring it
 use super::lines::{Line, SourceLine};
 use super::{Role, WorldType, date_words, stories, type_group, type_label, world_type};
-use crate::lookup::{ContentIndex, Item, Mention};
+use crate::lookup::{ContentIndex, Item, Mention, NoteFile};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -257,6 +257,25 @@ fn only_places(line: &str, names: &[String], said: &[&str]) -> bool {
     })
 }
 
+fn leads_to(line: &Line, item: &Item, index: &ContentIndex, from: &NoteFile) -> bool {
+    let mut targets = line.resolved_targets(index, from);
+    targets.any(|at| index.items[at].entry.id == item.entry.id)
+}
+
+/// How many notes have the name of `item` in a line with no link to it. A rename changes only links,
+/// so without an alias these notes no longer lead to it.
+pub fn named_without_link(item: &Item, index: &ContentIndex) -> usize {
+    let name = item.entry.name.to_lowercase();
+    let pages = index.lines_about(item.entry.id);
+    let pages = pages.chunk_by(|a, b| a.source == b.source).filter(|page| {
+        let from = &index.items[page[0].source];
+        let file = NoteFile::of(&from.entry);
+        let mut lines = page.iter().filter_map(|m| Some(&from.lines[m.line?]));
+        lines.any(|line| line.names(&name) && !leads_to(line, item, index, &file))
+    });
+    pages.count()
+}
+
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
@@ -373,11 +392,8 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
             .filter(|line| !(line.label.is_none() && only_places(&line.text, &names, proved)))
             .collect();
         let from = &index.items[source];
-        let file = crate::lookup::NoteFile::of(&from.entry);
-        let linked = |line: &Line| {
-            line.resolved_targets(index, &file)
-                .any(|at| index.items[at].entry.id == item.entry.id)
-        };
+        let file = NoteFile::of(&from.entry);
+        let linked = |line: &Line| leads_to(line, item, index, &file);
         if lines.is_empty() {
             if !said && !prompted {
                 let mut said = page.iter().filter_map(|m| m.line);

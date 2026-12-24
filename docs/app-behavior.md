@@ -177,6 +177,8 @@ This reference describes how Splat behaves across pages. The
   **Always use this one** to remember it.
 - In World, **Rename** updates matching canvas cards, and the links in the
   text cards. **Rename and keep alias** also saves the old name as an alias.
+  Notes that use the old name without a link stay in **Connections** only with
+  the alias, so Enter keeps it when there are such notes.
   Both actions and **Update links** in Library update links and embeds that
   use the old name. They keep the link text, heading and block. A note that
   changed on disk since Splat read it keeps its words and is named in the
