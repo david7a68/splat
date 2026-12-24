@@ -1908,12 +1908,14 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     });
     assert!(words.contains("Rain{{number}}!"), "{words}");
     shell.capture("templates-ways__field__1200x800");
-    // World fills fewer fields, also for a type that the DM named.
+    // World fills all but the number, also for a type that the DM named.
     shell.world_entry("Orders/Ash Hand.md", "secret_order", "");
     shell.reload_index(None);
     let fields = |shell: &mut Shell| {
         shell.click("Insert field");
         let found = ["Time", "Number"].map(|field| shell.has_target(field));
+        // The rail has a `Campaign` too.
+        shell.expect_unclipped(Query::menu("Campaign"));
         shell.press("escape");
         found
     };

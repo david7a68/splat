@@ -294,30 +294,17 @@ pub(crate) fn render_view(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let panel = tile.is_none();
-    let back = root.app.lookup.trackers_hold_something().then(|| {
-        kit::Button::quiet("trackers-back", "Back")
-            .icon(icons::HISTORY_BACK)
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.lookup.back_from_trackers()
-            }))
-    });
     let close = kit::IconButton::new("trackers-close", icons::CLOSE, "Close Trackers panel")
         .on_click(kit::clicked(cx, |root| root.app.lookup.close()));
-    let titled = panel || back.is_some();
     let mut sign = due_sign(root, cx);
-    let title = kit::h_flex()
-        .gap(S)
-        .min_h(Density::Read.control())
-        .children(panel.then(|| kit::text(Type::Heading, colors().text, "Trackers")))
-        .children(back)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .when(titled, |slot| slot.children(sign.take())),
-        )
-        .children(panel.then_some(close));
+    let title = panel.then(|| {
+        kit::h_flex()
+            .gap(S)
+            .min_h(Density::Read.control())
+            .child(kit::text(Type::Heading, colors().text, "Trackers"))
+            .child(div().flex_1().min_w_0().children(sign.take()))
+            .child(close)
+    });
     let sides = if panel { M } else { px(0.0) };
     let body = render_body(root, sides, window, cx);
     root.pages.trackers.hold.opening.set(false);
@@ -352,10 +339,10 @@ pub(crate) fn render_view(
         .when(panel, |view| view.pt(M))
         .child(
             kit::v_flex()
-                .gap(S)
+                .gap(XS)
                 .px(sides)
                 .pb(S)
-                .children(titled.then_some(title))
+                .children(title)
                 .child(search),
         )
         .child(kit::rule())
@@ -442,7 +429,7 @@ fn due_sign(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Stateful<
         .gap(S)
         .h(Density::Read.control());
     if let Some(row) = hidden {
-        let words = format!("{} is due", row.short);
+        let words = row.is_due();
         let id = row.notice.id.clone();
         let show = kit::Button::quiet("trackers-show-due", "Show")
             .density(Density::Read)
