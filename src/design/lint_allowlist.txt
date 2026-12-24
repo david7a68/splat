@@ -1,12 +1,14 @@
 # `path rule count`, each a decision with its reason. See src/design/lint.rs.
 
 # Each suppression of a ban gives its reason in the code: the files of `file_batch`, the writers
-# outside every campaign folder, one parse of Markdown, and the owners of an open draft or a new note.
+# outside every campaign folder, one parse of Markdown, one writer of YAML, and the owners of an
+# open draft or a new note.
 crates/campaign/src/file_batch.rs ban-allow 4
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 1
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
+crates/content/src/content/yaml.rs ban-allow 1
 crates/content/src/markdown_events.rs ban-allow 1
 src/content_ui/src/file_act.rs ban-allow 2
 src/content_workspace.rs ban-allow 1
