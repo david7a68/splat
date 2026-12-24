@@ -167,15 +167,15 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&[
         "Discard draft",
         "id:close-draft-review",
-        "Drafts saved locally",
+        "id:rail-saved-drafts-trigger",
     ]);
     shell.click_starting("Thread · Esen");
     shell.replace_in("Thread", "[[Esen]] waits here.");
-    shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
+    shell.click_through(&["id:rail-saved-drafts-trigger", "Discarded drafts"]);
     shell.click_starting("Undo discard of Thread");
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click("Thread · Ira");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
@@ -193,7 +193,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.expect_bounds("Thread · Esen", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
@@ -204,6 +204,32 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
             .contains("- [ ] [[Esen]] waits here."),
         "keep the sibling edit through Undo"
     );
+
+    // The Scene field of a session whose note went away has no page.
+    shell.click_through(&["Session", "Events"]);
+    shell.type_in("Add a scene", "The toll bridge");
+    let text = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    shell.refresh_sessions();
+    let review = |shell: &mut Shell| {
+        shell.click("id:rail-saved-drafts-trigger");
+        shell.click_starting("Review Scene draft · ");
+    };
+    review(&mut shell);
+    shell.capture("unfinished-session__scene-review__1200x800");
+    shell.click("Copy draft");
+    shell.expect_clipboard("The toll bridge", "the words of the scene");
+    shell.click_through(&["Discard draft", "Undo discard of Scene draft"]);
+    review(&mut shell);
+    shell.click("id:close-draft-review");
+    std::fs::write(&file, text).unwrap();
+    shell.refresh_sessions();
+    shell.show_page(crate::Page::Timeline);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Scene draft · Session 1");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The toll bridge", "Undo put the words back");
 }
 
 #[test]
@@ -212,7 +238,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     const NOTE: &str = "Watch the door";
     let mut shell = Shell::new(NAME, Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
@@ -278,7 +304,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         assert_eq!(run.typed(&key, Field::Note), Some(NOTE));
         assert_eq!(run.state().log, log, "recovery never submits the note");
     });
-    shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
+    shell.click_through(&["Ember Cultist", "Edit", "Add note"]);
     assert!(shell.read_run(|run| run.typed(&key, Field::Note).is_none()));
     // The Library has not loaded yet. Closing must retain its pending recovery.
     let mut shell = shell.reopen(NAME);
@@ -308,6 +334,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     );
     shell.press("ctrl-s");
     assert!(shell.read_app(|app| app.library.disk.is_some()));
+    assert!(shell.rail_warns(), "its file took no save");
     assert_eq!(shell.library_draft(), draft);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
 }
@@ -330,7 +357,7 @@ fn thread_write_fault_leads_back_to_the_editor() {
     shell.click("Draft not saved");
     shell.expect_words("Thread · Ira");
     shell.press("escape");
-    shell.click("Unsaved changes");
+    shell.click("1 draft");
     shell.capture("thread-fault__menu__960x640");
     shell.press("end enter");
     assert!(
@@ -338,10 +365,10 @@ fn thread_write_fault_leads_back_to_the_editor() {
         "the fault panel opens the thread by keyboard"
     );
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
-    std::fs::remove_dir(local).unwrap();
+    std::fs::remove_dir(&local).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
-    assert!(
-        shell.has_target("Drafts saved locally"),
-        "a retry confirms the local copy"
-    );
+    shell.expect_no_target("Draft not saved", "a retry confirms the local copy");
+    shell.expect_unclipped("1 draft");
+    let copy = std::fs::read_to_string(local).unwrap();
+    assert!(copy.contains("[[Ira]] owes a chart."), "{copy}");
 }

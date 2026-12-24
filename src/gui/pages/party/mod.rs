@@ -43,8 +43,10 @@ pub struct State {
     last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
+    /// The sheet whose Hit Dice open after its read.
+    dice_for: Option<splat_party::party::SheetOwner>,
     /// The keyboard goes back to `New character…` when the form closes.
-    form_origin: kit::pane_step::Detour<()>,
+    form_origin: Option<kit::pane_step::Origin>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -75,6 +77,7 @@ impl State {
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     inventory::poll(root);
     sheet::poll(root);
+    rest::open_dice(root);
     let here = root.app.page == crate::Page::Party;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
 }
@@ -374,13 +377,13 @@ pub(crate) fn render(
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let form = root.app.party.by_hand.opened_new();
-    let page = root.focus.clone();
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let state = &mut root.pages.party;
     if form {
-        state.form_origin.stands_for(&add);
+        state.form_origin = Some(kit::pane_step::Origin::control(&add));
+    } else if let Some(origin) = state.form_origin.take() {
+        origin.resume(&root.focus, window, cx);
     }
-    state.form_origin.show((), form, &page, window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -403,7 +406,7 @@ pub(crate) fn render(
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
     let context = kit::v_flex()
-        .w((room * 0.25).clamp(px(184.), READER_MEASURE))
+        .w((room * 0.23).clamp(px(184.), READER_MEASURE))
         .flex_none()
         .min_h(Type::Small.line_px() * 2.)
         .justify_center()

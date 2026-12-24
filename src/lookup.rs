@@ -806,7 +806,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     }
 }
 
-fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
+pub(crate) fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
     let fields = entry.fields.get("splat_world");
     let words = splat::content::formats::WORLD_FIELDS
         .iter()

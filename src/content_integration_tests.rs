@@ -71,7 +71,7 @@ fn each_window_has_one_world_store() {
     other.restore();
     other.collect_drafts(&mut Default::default(), &ctx);
     assert_eq!(shown(&other), words());
-    other.flush_for_close();
+    other.save_texts();
     assert_eq!(shown(&other), [const { None }; 4]);
     let (header, _) = saved.split_once("## Appearance\n").unwrap();
     assert_eq!(read(harbour), format!("{header}From Lookup"));
@@ -93,7 +93,7 @@ fn each_window_has_one_world_store() {
     failing.set(Some((path(broken), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
     texts.edited(campaign.id, pending, Place::World, "Low water");
-    other.flush_for_close();
+    other.save_texts();
     failing.set(None);
     assert_eq!(
         ids.map(read),

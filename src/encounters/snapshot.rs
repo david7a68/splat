@@ -34,12 +34,24 @@ pub struct Creature {
 }
 
 impl Creature {
-    pub fn can_repeat(&self) -> bool {
-        !self.linked && self.stat.is_none() && self.unavailable.is_none()
+    pub fn stat_id(&self) -> Uuid {
+        self.stat.unwrap_or(self.id)
     }
 
-    pub(super) fn synced(&self) -> bool {
-        matches!(self.member, Some(Source::Linked { .. }))
+    pub fn kind(&self) -> String {
+        use splat_content::content::creature_filter::Facet;
+        let Some(facts) = &self.facets else {
+            return String::new();
+        };
+        let sizes = facts.values(Facet::Size).collect::<Vec<_>>().join(" or ");
+        let types = facts.values(Facet::Type).collect::<Vec<_>>().join(" or ");
+        format!("{sizes} {}", types.to_lowercase())
+            .trim()
+            .to_owned()
+    }
+
+    pub fn can_repeat(&self) -> bool {
+        !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
     pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
@@ -103,11 +115,13 @@ impl Runs {
         self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, ANY)));
         let read = folder.map_err(RunFolderFault::Setting).and_then(|folder| {
             let mut files = self.index.files();
-            let all = self.unread.is_some() || self.rows.is_empty();
-            match how {
-                Again::First => files.list(&folder, campaign.id).map(Some),
-                Again::Changes { written } => files.changes(&folder, campaign.id, written || all),
-            }
+            let all = match how {
+                Again::First => true,
+                Again::Changes { written } => {
+                    written || self.unread.is_some() || self.rows.is_empty()
+                }
+            };
+            files.changes(&folder, campaign.id, &campaign.path, all)
         });
         let Some(read) = read.transpose() else { return };
         self.missing = None;
@@ -228,7 +242,7 @@ pub(super) struct Snapshot {
     pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
-    pub finder: OnceLock<search::Index>,
+    pub finder: OnceLock<crate::matching::shelf::Shelf>,
     by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,
@@ -425,16 +439,12 @@ impl Snapshot {
                 .map_or(!row.overrides.is_empty(), Overrides::changes_creature);
             let none = Mapping::new();
             let member = match (entry, overrides) {
-                (Some(entry), Ok(changes)) => {
-                    let synced = self.creature(entry.id).is_some_and(|c| c.synced());
-                    let live = plan.combat_sync && synced;
-                    Participant::new(
-                        entry,
-                        side,
-                        &changes,
-                        if live { &none } else { &row.initial },
-                    )
-                }
+                (Some(entry), Ok(changes)) => Participant::new(
+                    entry,
+                    side,
+                    &changes,
+                    self.starting(row, plan.combat_sync).unwrap_or(&none),
+                ),
                 _ => Participant {
                     creature: entry.map(|entry| entry.id),
                     name: row.name(self),
@@ -507,13 +517,24 @@ impl Snapshot {
         self.options.directory(campaign)
     }
 
+    /// The sheet takes precedence over saved starting values only while the row syncs.
+    pub(super) fn starting<'a>(&self, row: &'a Row, sync: bool) -> Option<&'a Mapping> {
+        if sync
+            && let Some(id) = row.id_in(&self.catalogue)
+            && self.creature(id).is_some_and(|c| c.character.is_some())
+        {
+            return None;
+        }
+        Some(&row.initial)
+    }
+
     pub fn creature(&self, id: Uuid) -> Option<&Arc<Creature>> {
         self.by_id.get(&id).map(|&at| &self.creatures[at])
     }
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
-        self.creature(id).and_then(|row| row.stat).unwrap_or(id)
+        self.creature(id).map_or(id, |row| row.stat_id())
     }
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {

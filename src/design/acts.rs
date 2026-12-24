@@ -126,6 +126,13 @@ pub struct ResultLine<W: ?Sized> {
     run: Option<UndoFn<W>>,
 }
 
+impl<W: ?Sized> ResultLine<W> {
+    /// Nothing changed the object after this act, so its Undo can work.
+    pub fn stands(&self) -> bool {
+        !self.replaced
+    }
+}
+
 /// Keep the result and its step together. Call swap once after a change. Capture the object
 /// and its old and expected values. Check before writing, then exchange those values on
 /// success. Register a new store in the window's table so both keys can reach it.
@@ -292,6 +299,17 @@ impl<W: ?Sized> Acts<W> {
         if let Some(newest) = self.here.last_mut() {
             newest.owner = Some(owner.to_string());
         }
+    }
+
+    /// Move an owner's results with it, including the original order and the Undo payloads.
+    pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
+        let owner = owner.to_string();
+        let mine = self
+            .here
+            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        to.here.extend(mine);
+        to.here.sort_by_key(|act| act.id);
+        to.ended = to.ended.max(self.ended);
     }
 
     /// One more button on the newest result.

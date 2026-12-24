@@ -352,9 +352,7 @@ impl SplatRoot {
                 self.app.open_campaign(CampaignTab::Packages)
             }
             CampaignList => {
-                let lock = pages::settings::campaign_list::list_lock(self);
-                if lock.is_some() || !self.can_leave_campaign() {
-                    let reason = lock.or_else(|| self.app.blocked_switch())?;
+                if let Err(reason) = self.leave_for_list() {
                     self.app.campaigns.acts.blocked(id, reason);
                     return (!here).then(|| reason.into());
                 }
