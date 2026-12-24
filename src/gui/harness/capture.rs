@@ -43,7 +43,11 @@ pub(crate) fn create_output(name: &str) -> std::fs::File {
     std::fs::File::create(&path).unwrap_or_else(|error| panic!("cannot create {path:?}: {error}"))
 }
 
-fn record(name: &str) {
+/// The cases that are right as they are. The list can only get shorter.
+const KNOWN: &str = include_str!("layout_known.txt");
+
+#[track_caller]
+fn record(name: &str, layer: bool) {
     static REPORT: LazyLock<Mutex<std::fs::File>> = LazyLock::new(|| {
         let file = match *MODE {
             Mode::Review => "captures.jsonl",
@@ -51,12 +55,19 @@ fn record(name: &str) {
         };
         Mutex::new(create_output(file))
     });
+    let found = layout::take(layer);
     let row = serde_json::json!({
         "capture": format!("{name}.png"),
         "test": std::thread::current().name(),
-        "findings": layout::take()
+        "findings": &found
     });
     writeln!(REPORT.lock().unwrap(), "{row}").expect("write the capture report");
+    let faults = layout::faults(name, &found, KNOWN);
+    assert!(
+        faults.is_empty(),
+        "See `The layout check` in docs/development.md.\n{}",
+        faults.join("\n")
+    );
 }
 
 pub(crate) fn png(pixels: &RgbaImage) -> Vec<u8> {
@@ -153,7 +164,8 @@ impl Shell {
                 .unwrap_or_else(|error| panic!("{name}: could not save capture: {error}"));
             self.profile.write_us += profile::micros(started);
         }
-        record(name);
+        let layer = self.with_window(|window, cx| crate::gui::kit::layer_open(window, cx));
+        record(name, layer);
         image
     }
 }

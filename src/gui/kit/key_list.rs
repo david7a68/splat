@@ -1670,7 +1670,6 @@ impl<V: 'static> Keys<V> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
-        use gpui_component::scroll::ScrollableElement as _;
         let id = ElementId::from(id);
         self.follow(view);
         let active = self.active(view);
@@ -1712,7 +1711,9 @@ impl<V: 'static> Keys<V> {
         let body = |frame: gpui::Stateful<Div>| {
             let frame = frame.border_0().relative().child(before).child(line);
             frame.child(after).when(most > Pixels::ZERO, |line| {
-                line.pb(SCROLL_BAR_WIDTH).horizontal_scrollbar(&scroll)
+                let line = line.pb(SCROLL_BAR_WIDTH);
+                let bar = super::scroll::Bar::new(&scroll);
+                super::scroll::barred(line, &id, &bar, gpui::Axis::Horizontal)
             })
         };
         let role = gpui::Role::ListBox;

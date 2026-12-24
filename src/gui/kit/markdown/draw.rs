@@ -514,7 +514,7 @@ impl Draw {
             }));
         let control = source::control(control, self.presses.as_ref());
         let control = focus::tab_stop(control, &focus, Ring::Border, window, cx);
-        Some(kit::target(control, name))
+        Some(kit::target_as(control, name, Some(gpui::Role::CheckBox)))
     }
 
     fn embed(self: &Rc<Self>, embed: &parse::Embed, cx: &mut App) -> AnyElement {
@@ -645,7 +645,7 @@ impl Draw {
         if focused {
             control = kit::target(control, format!("{FOCUSED}{name}"));
         }
-        let control = kit::target(control, name);
+        let control = kit::target_as(control, name, Some(gpui::Role::Button));
         if heading {
             const TITLE: &str = "fold-title";
             let end = measure::runs_width(window, p.size, title, &runs(&p.words.looks));
@@ -1067,7 +1067,11 @@ impl Draw {
             if self.doc.column.is_some() {
                 figure = focus::tab_stop(figure, &focus, Ring::Border, window, cx);
             }
-            column = column.child(kit::target(figure, name.clone()));
+            column = column.child(kit::target_as(
+                figure,
+                name.clone(),
+                Some(gpui::Role::Button),
+            ));
         }
         column.into_any_element()
     }

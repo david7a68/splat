@@ -127,7 +127,38 @@ impl RenderOnce for ScrollColumn {
                     cx,
                 )
             })
-            .vertical_scrollbar(&bar)
+            .map(|frame| barred(frame, &self.id, &bar, gpui::Axis::Vertical))
+    }
+}
+
+/// Each scroll bar of the app. The layout check reads how much it hides.
+pub(super) fn barred<E: ScrollableElement>(
+    frame: E,
+    id: &ElementId,
+    bar: &Bar<impl ScrollbarHandle + Clone + 'static>,
+    axis: gpui::Axis,
+) -> E {
+    #[cfg(test)]
+    let frame = frame.child({
+        let (id, bar) = (id.clone(), bar.clone());
+        super::on_paint(move |bounds, window, _| {
+            let view = bar.viewport_bounds();
+            let mut hides = bar.content_size() - view.size;
+            // The empty space at the end hides nothing.
+            hides.height -= bar.empty.get();
+            match axis {
+                gpui::Axis::Vertical => hides.width = px(0.),
+                gpui::Axis::Horizontal => hides.height = px(0.),
+            }
+            if bounds.intersects(&window.content_mask().bounds) {
+                super::probe::layout::bar(&id, hides, view);
+            }
+        })
+    });
+    let _ = id;
+    match axis {
+        gpui::Axis::Vertical => frame.vertical_scrollbar(bar),
+        gpui::Axis::Horizontal => frame.horizontal_scrollbar(bar),
     }
 }
 
@@ -286,6 +317,7 @@ pub(crate) fn plane(
         px(0.0)
     };
     let cover = || div().absolute().inset_0();
+    let id = id.into();
     let viewport = cover()
         .right(SCROLL_BAR_WIDTH)
         .bottom(bottom)
@@ -297,7 +329,7 @@ pub(crate) fn plane(
         }))
         .child(
             div()
-                .id(id)
+                .id(id.clone())
                 .size_full()
                 .overflow_scroll()
                 .track_scroll(handle)
@@ -311,12 +343,17 @@ pub(crate) fn plane(
         .relative()
         .size_full()
         .child(viewport)
-        .child(cover().bottom(bottom).vertical_scrollbar(&Bar::new(handle)))
+        .child(barred(
+            cover().bottom(bottom),
+            &id,
+            &Bar::new(handle),
+            gpui::Axis::Vertical,
+        ))
         .when(horizontal, |frame| {
             let hint = div().id("plane-pan-hint").absolute().bottom_0();
             let hint = hint.w_full().h(SCROLL_BAR_WIDTH).with_tooltip(pan_hint);
             let bar = cover().right(SCROLL_BAR_WIDTH).child(hint);
-            frame.child(bar.horizontal_scrollbar(handle))
+            frame.child(barred(bar, &id, &Bar::new(handle), gpui::Axis::Horizontal))
         })
 }
 
@@ -547,7 +584,7 @@ impl RenderOnce for Sideways {
             .child(before)
             .child(
                 super::flex_row()
-                    .id(self.id)
+                    .id(self.id.clone())
                     .w_full()
                     .overflow_x_scroll()
                     // A step with no sideways part is the page's: GPUI would else turn it sideways.
@@ -558,7 +595,7 @@ impl RenderOnce for Sideways {
             .child(after)
             // Takes a sideways step first, so the page never also turns it into a step down.
             .child(ScrollableMask::new(gpui::Axis::Horizontal, &handle))
-            .horizontal_scrollbar(&handle)
+            .map(|frame| barred(frame, &self.id, &Bar::new(&handle), gpui::Axis::Horizontal))
     }
 }
 

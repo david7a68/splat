@@ -1,0 +1,63 @@
+# `capture kind name`: the cases of the layout check that are right as they are, each group with its
+# reason. See `The layout check` in docs/development.md. The list can only get shorter.
+
+# The title of a card gives no hint while the DM moves the card.
+session-canvas__narrow-fit__1200x800 cut Mara Venn
+world-canvas__drag__1920x1080 cut Lighthouse above the cliffs of the northern shore
+
+# The bar hides a part of a line of words or of a control, so the DM needs it. The words are the
+# DM's own, or a book's, and another text has another height.
+fight-phases__19-note-alone__1920x1080 bar run-recent-log-a182618d-134e-8e65-b9f8-49aa2b411b42
+library-author__05-moved-to-another-package__960x640 bar library-comparison-(Package(34ce11bc-b112-86e9-9b7b-bea4e7ffa1e8), "Rules/Ash Ex
+library-conflict__layout__960x640 bar library-comparison-(Package(34ce11bc-b112-86e9-9b7b-bea4e7ffa1e8), "Rules/Ash Ex
+library-scope__05-compare-in-lookup__1200x800 bar lookup-entry-9400796030193696626-body
+party-read__stale__1200x800 bar party-stats-9100002-body
+reader-tables__01-wide-table-in-library__960x640 bar library-reader-Campaign(1a5cb3f6-58ca-8ef1-b69d-d8a278931ad1)-Rules/Spell Progre
+screen-preview__01-pinned-member__1920x1080 bar lookup-entry-9400796030193696626-body
+world-face-place__layout__1200x800 bar world-reader-10885647837122084802-body
+world-faces-row__1200px bar world-reader-10885647837122084802-body
+world-faces-row__1920px bar world-reader-10885647837122084802-body
+
+# The bar hides the edge of the last control. The count of copied entries gives the dialog its height.
+copy-review__layout__960x640 bar copy-entry-body
+copy-review-no-name__layout__960x640 bar copy-entry-body
+
+# The bar hides the edge of the last field. The place of the name in the note gives the form its height.
+session-npc-card__960x640 bar session-note-21e6fdd8-6744-68db-1b57-aebc6b5b2382-page-npc-fields
+session-npc-discard__layout__960x640 bar session-note-21e6fdd8-6744-68db-1b57-aebc6b5b2382-page-npc-fields
+
+# The bar hides the link `Choose actions…`. The DM gives the tile its height.
+screen-add-tab__layout__960x640 bar screen-tile-table-quick-pane-body
+screen-crowded__layout__960x640 bar screen-tile-table-quick-pane-body
+
+# The list has 12 rows with two lines each at their smallest height, and the message `Not applied`
+# takes the rest of the room.
+run-spells__10-recharge-spent__1200x800 bar run-roster
+
+# The empty end of the page is partly below the view, and the DM can write there.
+note-results__01-added__1200x800 bar session-note-0bc8171d-4f3f-b096-2fa7-b327a1c3868d-page-column
+
+# A fault to repair: the end of a plain note in Lookup has empty space that needs no bar.
+roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-9887256020660903412-body
+
+# The last line of the note is empty, and the DM can type there.
+session-namesakes__layout__960x640 bar session-note-467f99ee-4857-8d35-e3ff-cb593f81d762-page-column
+session-notebook__actions__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__All sessions__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__date__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__Outline__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__Recordings__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__reference__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+session-notebook__rename__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
+
+# The DM opened the older results, and they stay until the DM closes them.
+screen-results__01-four__1920x1080 result Long rest
+screen-results__01-four__1920x1080 result Rest party (long, full HP)
+screen-results__01-four__1920x1080 result Rest party (short, no Hit Dice)
+screen-results__01-four__1920x1080 result Short rest
+
+# The result stands above the button that the DM pressed. The grid can scroll, and the result goes
+# after eight seconds.
+screen-result-clear__960x640 result Add tab
+screen-result-clear__960x640 result Tab actions for Quick actions
+screen-result-clear__960x640 result tab Quick actions

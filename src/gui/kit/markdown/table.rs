@@ -152,7 +152,12 @@ fn plus(
         .with_tooltip(name.clone())
         .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx))
         .child(mark);
-    kit::target(control(button, Some(&recorder.presses)), name).into_any_element()
+    kit::target_as(
+        control(button, Some(&recorder.presses)),
+        name,
+        shown.then_some(gpui::Role::Button),
+    )
+    .into_any_element()
 }
 
 pub(super) struct Laid {

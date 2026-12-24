@@ -6,7 +6,6 @@ use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use splat_content::content::creature_filter::{Facet, Filter, challenge_value};
 use splat_content_ui::creature_filter::{
     chips, choose_challenge, facet_word, filter_word, range_words,
@@ -303,11 +302,9 @@ fn menu(
 }
 
 fn scroll(id: &ElementId, rows: impl IntoElement, window: &Window) -> AnyElement {
-    div()
-        .id(child(id, "facts"))
-        .max_h(window.viewport_size().height * 0.6)
-        .overflow_y_scrollbar()
-        .child(div().pr(SCROLL_BAR_WIDTH).child(rows))
+    super::v_flex()
+        .max_h(window.viewport_size().height * 0.7)
+        .child(super::scroll_column(child(id, "facts"), rows).fit())
         .into_any_element()
 }
 

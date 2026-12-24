@@ -401,7 +401,7 @@ impl RenderOnce for Segmented {
                     let make = move |window: &mut Window, cx: &mut App| make(index, window, cx);
                     segment = super::menu::name_menu(segment, menu, make, window, cx);
                 }
-                let segment = target(segment, words.clone());
+                let segment = super::target_as(segment, words.clone(), Some(gpui::Role::Tab));
                 target(segment, element_name(&id))
             });
         let toggle = toggle.map(|toggle| div().ml(XS).child(toggle));

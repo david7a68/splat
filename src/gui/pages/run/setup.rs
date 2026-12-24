@@ -278,7 +278,10 @@ fn row(
             format!("Name of {name}"),
         ))
         .on_click(select(cx));
-    let label = kit::target(kit::target(label, row_name), name.clone());
+    let label = kit::target(
+        kit::target_as(label, row_name, Some(gpui::Role::Button)),
+        name.clone(),
+    );
     let focus = kit::focus::own_stop(&id("row"), window, cx);
     if run.page.focus == Some(FocusTarget::Roster) && run.key_row() == index {
         window.focus(&focus, cx);

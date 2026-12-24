@@ -192,7 +192,7 @@ pub fn tile(id: ElementId, roll: Roll<'_>) -> Tile {
         .children(view.facts.clone().map(kit::fact::secondary_summary))
         .role(gpui::Role::Button)
         .aria_label(view.label.clone());
-    let element = kit::target(element, view.name.clone());
+    let element = kit::target_as(element, view.name.clone(), Some(gpui::Role::Button));
     roll.tile(id, element)
 }
 
@@ -250,7 +250,7 @@ pub fn spell<'a>(
             .aria_label(format!("Roll {}", roll.view.label))
             .child(part(format!("{branch}Roll {bonus}")))
             .children(damage.map(part));
-        let line = kit::target(line, name.clone());
+        let line = kit::target_as(line, name.clone(), Some(gpui::Role::Button));
         if !reader {
             roll.view.name.clone_from(&view.name);
             roll.view.rules = view.rules.clone();

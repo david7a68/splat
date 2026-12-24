@@ -715,7 +715,8 @@ impl RenderOnce for TextField {
         } else {
             frame
         };
-        target(target(frame, name), element_name(&self.id))
+        let frame = super::control_as(frame, &self.id, name, gpui::Role::TextInput);
+        target(frame, element_name(&self.id))
     }
 }
 
@@ -1007,7 +1008,7 @@ impl RenderOnce for TextEditor {
         }
         frame = tab_keys(frame, set.indent);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
-        let frame = target(frame, name);
+        let frame = super::control_as(frame, &self.id, name, gpui::Role::TextInput);
         target(frame, element_name(&self.id))
     }
 }
