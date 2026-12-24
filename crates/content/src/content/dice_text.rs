@@ -201,25 +201,39 @@ fn signed_number(text: &str) -> Option<(i64, usize)> {
     Some((if negative { -value } else { value }, start + length))
 }
 
-pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
-    let sides = text
-        .get(at..)?
-        .trim_start_matches(|c: char| c.is_ascii_digit())
-        .strip_prefix('d')?;
+/// The length of the die that `text` starts with: `d6`.
+fn die(text: &str) -> Option<usize> {
+    let sides = text.strip_prefix('d')?;
     let length = digits(sides);
-    let rest = &sides[length..];
-    if length == 0 || rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
-        return None;
-    }
-    if let Some(raw) = rest.trim_start_matches(' ').strip_prefix(['+', '-', '−']) {
-        let number = raw.trim_start_matches(' ');
-        let n = digits(number);
-        if n != 0 {
-            return Some(text.len() - number.len() + n);
+    let word = sides[length..].starts_with(|c: char| c.is_ascii_alphabetic());
+    (length > 0 && !word).then_some('d'.len_utf8() + length)
+}
+
+/// The end of the dice that start at `at`: `8d6`, `2d8 + 5` or `2d6 + 1d4`. None also for dice
+/// with a part that no roll here can have, such as `6d6 × 10`: a part of them is a wrong roll.
+pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
+    let at = at + digits(text.get(at..)?);
+    let mut end = at + die(&text[at..])?;
+    loop {
+        let rest = text[end..].trim_start_matches(' ');
+        if rest.starts_with('×') {
+            return None;
         }
+        let Some(term) = rest.strip_prefix(['+', '-', '−']) else {
+            return Some(end);
+        };
+        let term = term.trim_start_matches(' ');
+        let count = digits(term);
+        let after = &term[count..];
+        let sides = die(after);
+        if count == 0 {
+            return sides.is_none().then_some(end);
+        }
+        if sides.is_none() && after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        end = text.len() - after.len() + sides.unwrap_or_default();
     }
-    let end = text.len() - rest.len();
-    Some(end)
 }
 
 fn word_before(text: &str, at: usize) -> &str {
@@ -827,6 +841,37 @@ mod tests {
         assert!(hit_damage(spells).is_empty());
         // Words that hold a d are not dice.
         assert!(find("The dragon's 3rd head and d6x", "x").is_empty());
+    }
+
+    #[test]
+    fn dice_are_read_whole_or_not_at_all() {
+        let rolls = |text: &str| -> Vec<String> {
+            let rolls = loose(text, "Spell").into_iter();
+            let rolls = rolls.map(|(at, link)| match link {
+                RollLink::Dice { dice, .. } => format!("{} = {dice}", &text[at]),
+                RollLink::Damage { parts, .. } => format!("{} = {}", &text[at], parts[0].dice),
+                other => panic!("{other:?}"),
+            });
+            rolls.collect()
+        };
+        for (text, roll) in [
+            ("It regains 2d6 + 1d4 Hit Points.", "2d6 + 1d4 = 2d6+1d4"),
+            (
+                "Roll 1d8 + 2d4 \u{2212} 1, then rest.",
+                "1d8 + 2d4 \u{2212} 1 = 1d8+2d4-1",
+            ),
+            (
+                "Hit: 12 (2d6 + 1d4 + 3) Fire damage.",
+                "12 (2d6 + 1d4 + 3) = 2d6+1d4+3",
+            ),
+            ("It takes 2d8 + 5 Fire damage.", "2d8 + 5 = 2d8+5"),
+            ("Roll 1d6 - the lowest wins.", "1d6 = 1d6"),
+        ] {
+            assert_eq!(rolls(text), [roll], "{text}");
+        }
+        for text in ["Fly 6d6 × 10 feet.", "Roll 2d6 + d4.", "Roll 2d6 + 1dX."] {
+            assert_eq!(rolls(text), [""; 0], "{text}");
+        }
     }
 
     #[test]

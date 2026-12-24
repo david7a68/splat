@@ -36,6 +36,8 @@ pub(crate) enum Rules {
     Own,
     /// A book printed it. The names of conditions, and those after `See also`, are links.
     Printed,
+    /// As `Printed`, for words whose dice roll elsewhere.
+    Names,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1137,13 +1139,14 @@ impl Reader<'_> {
         if self.link.is_some() || head || own_line || self.note.get(range.clone()) != Some(text) {
             return Vec::new();
         }
-        let dice = dice_text::loose(text, self.inputs.entry);
+        let dice = (rules != Rules::Names).then(|| dice_text::loose(text, self.inputs.entry));
         let dice = dice
             .into_iter()
+            .flatten()
             .map(|(at, link)| (at, LinkTarget::Roll(link)));
         let mut found: Vec<_> = dice.collect();
         // The bold words that start a paragraph are its title.
-        let printed = rules == Rules::Printed && self.strong == 0;
+        let printed = rules != Rules::Own && self.strong == 0;
         if let Some(index) = self.inputs.index.filter(|_| printed) {
             let names = index.rule_links(text, self.inputs.from).into_iter();
             found.extend(names.map(|(at, target)| (at, LinkTarget::Note(target))));
