@@ -81,9 +81,12 @@ pub(super) fn render(
     };
     let field_width = (width - SCROLL_BAR_WIDTH - M).min(FORM_WIDTH);
     let form = form(root, id, index, field_width, notes, window, cx);
-    let inside = kit::pane_step::reader(div().pr(M).pt(M).child(form));
+    // The space under the last field is the foot of the column.
+    let inside = kit::pane_step::reader(div().pr(M).pt(M).child(form.mb(-L)));
     let scroll = &root.pages.timeline.form;
-    let scroller = kit::scroll_column(part(id, "form"), inside).tracked(scroll);
+    let scroller = kit::scroll_column(part(id, "form"), inside)
+        .foot(L)
+        .tracked(scroll);
     let aside_width = width - FORM_WIDTH - SCROLL_BAR_WIDTH - L - M;
     let aside = aside.map(|notes| div().w(aside_width).flex_none().pt(M).child(notes));
     let body = kit::flex_row()

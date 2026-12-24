@@ -116,6 +116,7 @@ pub(super) fn render(
     let jump = &mut root.pages.world.jump;
     let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
+        .foot(theme::L)
         .find(&jump.find, "Find in note")
         .reads()
         .messages(footer)
@@ -586,7 +587,6 @@ pub(crate) fn render_reader(
     let mut column = kit::v_flex()
         .w_full()
         .relative()
-        .pb(theme::L)
         .children(choices.flatten())
         .child(kit::markdown::select::entry(
             host.id(("world-entry", id.as_u128() as u64)),
