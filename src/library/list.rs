@@ -169,7 +169,11 @@ pub struct Rows {
 
 impl Rows {
     pub fn id(&self, row: usize) -> Option<String> {
-        Some(format!("{:?}#{}", self.load, self.found.note(row)?))
+        Some(self.note_id(self.found.note(row)?))
+    }
+
+    pub fn note_id(&self, at: usize) -> String {
+        format!("{:?}#{at}", self.load)
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
@@ -267,7 +271,7 @@ impl Library {
 
     /// Search again when the words, the filter or the notes changed. Only the DM's own change opens
     /// another best match. An entry that the DM opened stays while the list holds it.
-    pub(super) fn find_rows(&mut self) {
+    pub(super) fn find_rows(&mut self, pending: Option<&str>) {
         let query = self.query();
         let Some(loaded) = &self.loaded else { return };
         let old = self.found.as_ref();
@@ -314,6 +318,10 @@ impl Library {
             && self.open_note().is_some_and(|note| !note.is_manifest());
         let about_stays = self.about_open() && !self.best_opens;
         if self.draft_holds() || self.search.busy() || about_stays || linked {
+            return;
+        }
+        // A late answer can move the row. Only a missing choice gives way to the best match.
+        if pending.and_then(|id| self.rows()?.row_of(id)).is_some() {
             return;
         }
         let row = self.leading_row().or((!plain).then_some(0));
@@ -557,16 +565,23 @@ impl Library {
                     Scope::All => String::new(),
                     _ => format!(" in {}", scope_words(campaigns, scope)),
                 };
-                format!("No {entries} match these filters{place}. Remove a filter.")
+                let words = match view.searching() {
+                    true => format!("“{}” and ", view.search.trim()),
+                    false => String::new(),
+                };
+                format!("No {entries} match {words}these filters{place}. Remove a filter.")
             }
-            None => match self.hidden() {
-                Some((index::HiddenBy::Kind, _)) => {
-                    format!("No matches in {}.", view.section.label())
-                }
-                Some(_) => format!("No matches in {}.", scope_words(campaigns, scope)),
-                None if view.searching() => design::no_matches("entries"),
-                None => "No entries in this section.".into(),
-            },
+            None if view.searching() => {
+                let things = match self.hidden() {
+                    Some((index::HiddenBy::Kind, _)) => {
+                        format!("entries in {}", view.section.label())
+                    }
+                    Some(_) => format!("entries in {}", scope_words(campaigns, scope)),
+                    None => "entries".to_owned(),
+                };
+                design::none_match(&things, &view.search)
+            }
+            None => "No entries in this section.".into(),
         }
     }
 

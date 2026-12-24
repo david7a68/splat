@@ -16,6 +16,8 @@ pub(crate) struct Place {
     campaign: Option<Uuid>,
     item: Item,
     card: Option<Box<CardVisit>>,
+    /// An entry of Lookup opened on its own page from here. The way back shows Lookup again.
+    lookup: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +232,13 @@ impl Places {
         }
     }
 
+    /// Lookup gives the page of its entry the room.
+    pub(crate) fn left_lookup(&mut self) {
+        if let Some(here) = &mut self.here {
+            here.lookup = true;
+        }
+    }
+
     pub(crate) fn card(&self) -> Option<&CardVisit> {
         self.here.as_ref()?.card.as_deref()
     }
@@ -274,7 +283,17 @@ impl Places {
         let moved = kept.is_some();
         self.last.extend(kept);
         let same = |here: &Place| (here.campaign, &here.item) == (now.campaign, &now.item);
-        if self.here.as_ref().is_some_and(same) {
+        if let Some(here) = self.here.as_mut().filter(|here| same(here)) {
+            // The entry did not open, or it stood here already: this visit goes on.
+            here.lookup = false;
+            return moved;
+        }
+        // Revealing another row can update the stored scroll position before a pause
+        // opens that row. It is still part of the same walk through the list.
+        if matches!(self.arrival, Arrival::Preview(_))
+            && self.here.as_ref().is_some_and(|here| here.holds(&now))
+        {
+            self.here = Some(now);
             return moved;
         }
         let next = preview.map_or(Arrival::Visit, Arrival::Preview);
@@ -362,6 +381,11 @@ impl Places {
         for _ in 0..=offset {
             let here = self.here.take();
             self.here = self.trail.go(step, here, |_| Some(())).map(|(at, ())| at);
+        }
+        if let Some(here) = &mut self.here
+            && std::mem::take(&mut here.lookup)
+        {
+            app.in_lookup(crate::lookup::Lookup::show);
         }
         self.trail.retain(|place| place.title(app).is_some());
         true
@@ -536,6 +560,7 @@ impl Splat {
             campaign: self.campaigns.active_id(),
             item: self.current_item(),
             card: None,
+            lookup: false,
         })
     }
 
@@ -657,6 +682,7 @@ mod tests {
             campaign: Some(Uuid::from_u128(7)),
             item: Item::Page(Page::Timeline),
             card: None,
+            lookup: false,
         }));
         visit(&mut app, &mut places, &[Page::Party]);
         assert!(!places.go(Step::Back, None, &mut app));

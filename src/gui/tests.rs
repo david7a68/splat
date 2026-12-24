@@ -459,12 +459,10 @@ fn the_keys_panel_reads_by_keyboard() {
         // Enter in the filter does nothing.
         shell.press("enter");
         shell.press(keys);
-        shell.expect_focus(name);
-        shell.press("pageup pageup pageup");
+        let button = shell.expect_unclipped(name);
+        assert!(scroll.bounds().contains(&button.center()), "{name}");
+        shell.press("pageup pageup pageup enter space");
         assert_eq!(at(), px(0.), "{name}");
-        // The end shows the address, if a press asked for it.
-        shell.press("enter space pagedown pagedown pagedown");
-        assert_eq!(at(), most, "{name}");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
         assert!(!address(&mut shell), "{name}");
         // The filter is the first stop again.
@@ -474,7 +472,7 @@ fn the_keys_panel_reads_by_keyboard() {
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
     assert!(!address(&mut shell));
     shell.press("shift-tab enter");
-    assert!(address(&mut shell), "it scrolls into view");
+    assert!(address(&mut shell));
     shell.click("Find a key");
     shell.type_text("next pane");
     assert!(shell.shows_text(PANE) && !shell.shows_text("Go to Encounters"));
@@ -638,6 +636,17 @@ fn the_global_keys_open_and_close_panels() {
     assert!(shell.library_search().is_empty() && shell.lookup_open());
     shell.press("escape escape");
     assert!(!shell.lookup_open());
+    // Ctrl+Tab steps the tabs of the page from a field that is in no pane with tabs.
+    shell.type_in("id:library-search", "Captain Varra");
+    let varra = shell.target_starting("Captain Varra · ");
+    shell.click_through(&[&varra, "id:library-search"]);
+    for (key, source) in [("ctrl-tab", true), ("ctrl-shift-tab", false)] {
+        shell.click("id:library-search");
+        shell.expect_focus("Search the Library");
+        assert_eq!(shell.library_source_open(), !source, "before {key}");
+        shell.press(key);
+        assert_eq!(shell.library_source_open(), source, "{key}");
+    }
     // Report a problem never replaces the words the DM copied.
     shell.click("id:library-search");
     shell.press("ctrl-,");
@@ -693,6 +702,28 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-n");
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some("Ambush"));
+
+    // Ctrl+P and Ctrl+O search in Lookup, and Ctrl+W closes the panel that shows.
+    for key in ["ctrl-p", "ctrl-o"] {
+        shell.press(key);
+        assert!(shell.lookup_open(), "{key}");
+        shell.press("ctrl-w");
+        assert!(!shell.lookup_open(), "Ctrl+W after {key}");
+    }
+    shell.press("ctrl-/");
+    assert!(keys_open(&mut shell), "Ctrl+/ shows the keys");
+    shell.press("ctrl-/ f5");
+    shell.expect_words("Splat reads the files again.");
+    shell.click("DM screen");
+    shell.press("ctrl-j");
+    assert!(shell.read_app(|app| app.sessions.notes_open));
+    shell.press("ctrl-w");
+    assert!(!shell.read_app(|app| app.sessions.notes_open));
+    // Before play, the DM screen has a new session.
+    shell.press("ctrl-n");
+    assert_eq!(shell.page(), Page::Sessions);
+    shell.expect_unclipped("Session title");
+    shell.press("escape");
 
     // On a page with a main act in its header, the key presses that act. Both say so.
     let help = |shell: &mut Shell, act: Option<&str>| {
@@ -804,6 +835,26 @@ fn a_side_panel_moves_no_list() {
                 root.app.world_page.set_filter(part.clone());
             });
             moved.extend(moves(shell, "id:world-note-", state));
+            if part.is_empty() {
+                let words = format!("label:Filter {}", crate::gui::icons::DOWN);
+                let words = shell
+                    .expect_bounds(&words, "the words of the filter")
+                    .left();
+                let field = shell.expect_unclipped("id:world-search").left();
+                assert_eq!(
+                    words, field,
+                    "{state}: Filter starts under the search field"
+                );
+            }
+            if layout == Layout::Storylines {
+                let beside = |shell: &mut Shell, part: Filter| {
+                    shell.update_and_notify(|root| root.app.world_page.set_filter(part.clone()));
+                    shell.expect_unclipped("Reminders").left()
+                };
+                let filtered = beside(shell, filter(Facet::WorldType, "NPC"));
+                let all = beside(shell, Filter::default());
+                assert_eq!(filtered, all, "a filter moves no control beside it");
+            }
         }
         shell.show_page(Page::Library);
         let package = shell.read_app(|app| app.campaigns.modules()[0].id);
@@ -1271,15 +1322,25 @@ fn each_campaign_keeps_its_own_drafts() {
     super::pages::encounters::tests::ready(&mut shell);
     shell.type_in("New encounter", "The crossing");
     shell.click("Back to encounters");
+    shell.show_page(Page::Party);
+    shell.type_in("New character…", "Mira");
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved character: Mira");
     shell.update_and_notify(|root| root.checkpoint());
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
     assert!(!locked(&mut shell));
     let harbor = switch(&mut shell, HARBOR);
     assert_ne!(harbor, emberfall);
+    shell.show_page(Page::Party);
+    shell.expect_no_target("Show the character", "Mira belongs to Emberfall");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
+    shell.show_page(Page::Party);
+    shell.click("Show the character");
+    assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Mira"));
+    shell.click("id:party-hand-discard");
     super::pages::encounters::tests::ready(&mut shell);
-    shell.click("Resume The crossing");
+    shell.click("Show The crossing");
     let encounter = |shell: &mut Shell| shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(encounter(&mut shell).as_deref(), Some("The crossing"));
     shell.click("Discard");
@@ -1826,7 +1887,7 @@ fn draft_ash_rule(shell: &mut Shell, words: &str) {
     shell.click("Library");
     super::pages::library::tests::loaded(shell);
     super::pages::library::tests::scope(shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(words);
     assert!(shell.library_dirty());
@@ -2393,4 +2454,54 @@ fn a_list_keeps_its_place_after_a_visit() {
     assert_eq!(shell.page(), Page::Timeline);
     let selected = shell.read_app(|app| app.timeline_page.selected.clone());
     assert_eq!(selected.as_deref(), Some(event.as_str()));
+}
+
+/// A search with no match says its words. Clear is under the line, and Escape goes from the empty
+/// search to the list.
+#[test]
+fn a_search_with_no_match_is_cleared_under_its_line() {
+    let mut shell = Shell::new("gpui-no-match", Seed::Campaign);
+    shell.expect_index();
+    for (page, field, things) in [
+        (
+            Page::Encounters,
+            "Search encounters, groups and fights by name",
+            "encounters",
+        ),
+        (Page::Library, "Search the Library", "entries"),
+        (Page::Timeline, "Search the timeline", "events"),
+    ] {
+        shell.show_page(page);
+        if page == Page::Library {
+            shell.wait_until("the Library is read", |root| root.app.library.settled());
+        }
+        if page == Page::Timeline {
+            shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+        }
+        shell.type_in(field, "zzqq");
+        shell.expect_words(&format!("No {things} match “zzqq”."));
+        for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
+            shell.resize(width, height);
+            shell.expect_unclipped("Clear the search");
+            shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
+        }
+        // The button, or the first Escape, empties the search. The next Escape goes to the list.
+        for clear in ["the button", "Escape"] {
+            shell.replace_in(field, "zzqq");
+            match clear {
+                "Escape" => shell.press("escape"),
+                _ => shell.click("Clear the search"),
+            }
+            shell.expect_no_target("Clear the search", clear);
+            shell.expect_focus(field);
+        }
+        shell.press("escape");
+        let field = shell.expect_unclipped(field);
+        let focused = super::kit::probe::focused();
+        assert!(
+            focused.is_none_or(|(at, _)| !field.contains(&at.center())),
+            "{things}: the keyboard is in the list"
+        );
+        shell.expect_unclipped("Keyboard row");
+    }
 }

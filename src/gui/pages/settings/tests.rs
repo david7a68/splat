@@ -263,6 +263,9 @@ fn remove_campaign_and_undo() {
     add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
     let count = shell.read_app(|app| app.campaigns.all().len());
+    shell.right_click(&format!("id:campaign-edit-{}", second.id));
+    shell.expect_unclipped("Rename…");
+    shell.press("escape");
     shell.click(&format!("id:campaign-more-{}", second.id));
     shell.capture("settings__13-campaign-row-menu__1200x800");
     shell.click("Remove from Splat");
@@ -814,6 +817,10 @@ fn signed_in_remote_list_and_link() {
     add_from_switcher(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
     shell.type_text("Local draft");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.campaigns.form_open));
+    add_from_switcher(&mut shell);
+    expect_local_draft(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);
@@ -952,7 +959,7 @@ fn campaign_copy_registered() {
     shell.click("Discard");
     assert!(shell.has_target("Undo discard of Campaign details"));
     if !shell.has_target("Undo add campaign") {
-        shell.click("id:campaigns-older");
+        shell.click("Recent actions");
     }
     shell.click("Undo add campaign");
     assert_eq!(shell.campaign().id, active.id);

@@ -112,17 +112,23 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     assert!(!shell.read_app(|app| app.sessions.gv_form_open()));
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
+    shell.expect_unclipped("Unsaved session: Crossing the pass");
+    shell.capture("session-new__held__1200x800");
+    shell.click("Show the session");
+    shell.expect_unclipped("Session title");
+    shell.press("escape");
     shell.click("New session");
     let form = shell.update_app(|app| app.sessions.form.clone()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
-    shell.click("Discard draft");
-    shell.click("Undo discard of new session");
+    shell.click("Discard");
+    shell.expect_words("Discarded the draft of “Crossing the pass”.");
+    shell.click("Undo discard of Crossing the pass");
     assert_eq!(
         shell.update_app(|app| app.sessions.form.clone().unwrap().date),
         "2026-03-"
     );
-    shell.click("Discard draft");
+    shell.click("Discard");
     let mut shell = shell.reopen(NAME);
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),
@@ -239,7 +245,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     let mut shell = Shell::new(NAME, Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click_through(&["Ember Cultist", "Edit"]);
-    shell.type_in("DM note", NOTE);
+    shell.type_in("Note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
             run.state().participants[run.page.selected].key.clone(),
@@ -266,7 +272,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.click("Library");
     loaded(&mut shell);
     scope(&mut shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());
     let before = std::fs::read_to_string(&file).unwrap();
     shell.press("ctrl-end");

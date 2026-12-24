@@ -94,11 +94,13 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 
 1. In **Party**, select **New character** and type the name.
 2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
-   initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
+   initiative modifier and passive scores. Select **Guest** to show that word beside the
+   character. Delete the character when the player leaves.
    To leave an empty form, press Escape.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
 
-Select **Delete character** to remove the note. Undo in the Party footer puts it back.
+Select **Delete character** to remove the note. Undo in the Party footer puts it back. To remove
+a linked character, remove it from the D&D Beyond campaign, then select **Refresh party**.
 
 To bring in other players later, choose **Connect D&D Beyond**. If you are signed in,
 choose **Open Link and folder** to link this campaign.
@@ -112,10 +114,12 @@ first. In the Session party bar, select a name to open that character. If the ba
 1. Open **Party** and select a character. When the party does not fit in the window, use
    **Find member** to search by name, class or condition.
    **Fight** shows conditions in the open fight. **Sheet** shows the last read from D&D Beyond.
-2. Choose **Sync** to see when Splat last read the sheet, whether you can
-   edit it, and which changes need review. When you are signed out or combat sync is off, it
-   shows the values from the last read. The tab and its open sections stay open when you
-   select another character.
+2. Select an underlined value to change it: HP, conditions, Inspiration, slots, uses, coins, an
+   item or a companion. Type a number and press Enter. Press Escape to leave the value as it
+   was. **Undo** takes the change back. During a fight, change the HP and conditions in the
+   fight. When you cannot change a value, the same press says why.
+   The words at the end of the tab row say if the sheet has your changes. Select them to see
+   which changes need review, and to send a rest.
    In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
    under them says whether the HP is from the open fight or from the sheet, and when Splat last
    read the sheet. **Open in Party** goes to the character.
@@ -137,16 +141,15 @@ character with spells, choose **Filters** to add preparation, ritual or concentr
 The filter stays when you clear the field. Choose **All spells** to end it.
 Your words stay in the field when you change to **Equipment** and back.
 Select a spell to read it, and press Escape to close it.
-In a larger window, equipment and then the background stand beside the actions and spells. Choose
-**Sheet coins and items** to change them on **Sync**.
+In a larger window, equipment and then the background stand beside the actions and spells.
 
 To report a problem with a sheet, right-click the character and choose **Copy sheet details**.
 
-Open **Unsent sheet changes** to review edits. **Open Sync** shows the affected sheet, where
+Open **Unsent sheet changes** to review edits. **Open sheet** shows the affected sheet, where
 you can compare the values. **Discard** has an Undo, but it cannot take back a change that
 already reached D&D Beyond.
 
-At 0 HP, select **Restore to life…** on the **Sync** tab. Check the name, then choose
+At 0 HP, select the words at the end of the sheet's tab row, then **Restore to life…**. Check the name, then choose
 **Restore 1 HP** or **Restore full HP** to send the change to D&D Beyond.
 
 ### Replace a locally edited sheet

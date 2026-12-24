@@ -75,6 +75,11 @@ fn a_quick_action_is_the_trackers_own_act() {
     result_at_footer(&mut shell, "Undo: Enter room");
     shell.press("f6 ctrl-z");
     assert_eq!(clock(&mut shell), 0, "Undo from another tile");
+    shell.press("ctrl-shift-z");
+    assert_eq!(clock(&mut shell), 10, "Redo from another tile");
+    result_at_footer(&mut shell, "Undo: Enter room");
+    shell.capture("screen-quick__redo__1920x1080");
+    shell.press("ctrl-z");
     shell.press("ctrl-t");
     shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
     shell.type_text("Lap time");
@@ -169,10 +174,10 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     let first = shell.selected_session().unwrap();
     let before = fs::read(&ledger).ok();
     ask(&mut shell, "6");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(newer)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
     shell.press("enter");
     assert_eq!(fs::read(&ledger).ok(), before, "neither session gets it");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(first)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(first).is_ok()));
     // The rule changes while the field is open.
     ask(&mut shell, "4");
     let minus = words.replace(
@@ -193,7 +198,9 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.press("escape");
     changed(&mut shell, &words);
     // A change of grid ends the field, before the keys that follow it.
-    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
+    shell.click("Arrange");
+    super::arrange::add_grid(&mut shell);
+    shell.click("Done");
     shell.press("ctrl-1");
     ask(&mut shell, "17");
     shell.pointer_batch(vec![
@@ -412,6 +419,7 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_no_target("Undo: Bell done", "B is newer");
     shell.click("Undo: Crowd loves it");
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "A stays");
+    shell.click("Recent actions");
     result_at_footer(&mut shell, "Undo: Bell done");
     shell.click("Undo: Bell done");
     shell.press("ctrl-t alt-2 down delete");
@@ -444,6 +452,62 @@ fn the_due_tile_is_the_trackers_due_list() {
     for id in ["due", "quick"] {
         shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
     }
+
+    // Done goes after Crowd loves it. The Bell must be due there, even if it is due at the end.
+    for name in ["screen-due-redo", "screen-due-reordered"] {
+        let mut shell = race(name, SIZES[1]);
+        bell_proposes_favor(&mut shell);
+        let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+        shell.click(CISTERN);
+        shell.press("ctrl-t");
+        shell.click("Crowd loves it");
+        shell.press("ctrl-t");
+        let before = favor(&mut shell);
+        click_in(&mut shell, "due", "Done: Bell");
+        assert_eq!(favor(&mut shell), before + 1);
+        shell.click("Undo: Bell done");
+        let saved = fs::read_to_string(&ledger).unwrap();
+        let changed = if name == "screen-due-redo" {
+            saved.replacen("add: 20", "add: 10", 1)
+        } else {
+            let mut outside = shell.read_app(|app| app.trackers.ledger.clone());
+            outside.changes.swap(0, 1);
+            outside.render(&saved).unwrap()
+        };
+        assert_ne!(changed, saved);
+        fs::write(&ledger, &changed).unwrap();
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Trackers.md changed.");
+        assert_eq!(favor(&mut shell), before);
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), changed);
+    }
+
+    // The Bell has closed, but was open at the place where the roll belongs.
+    let mut shell = race("screen-due-before-done", SIZES[1]);
+    bell_proposes_favor(&mut shell);
+    shell.click(CISTERN);
+    shell.press("ctrl-t");
+    shell.click("Roll Rival Track");
+    shell.press("ctrl-t");
+    click_in(&mut shell, "due", "Done: Bell");
+    let recorded = shell.read_app(|app| app.trackers.ledger.clone());
+    shell.update_and_notify(|root| {
+        let t = &mut root.app.trackers;
+        let roll = t
+            .acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == Some("Undo: Rival Track roll"))
+            .unwrap()
+            .id;
+        assert_eq!(crate::design::acts::undo(t, |t| &mut t.acts, roll), None);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.trackers.ledger.changes.len()),
+        recorded.changes.len() - 1
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), recorded);
+    assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1));
 }
 
 #[test]
@@ -547,7 +611,9 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
-    shell.click_through(&["Add to Timeline", "Show event"]);
+    shell.click("Recent actions");
+    shell.click(Query::under("current-result", "Add to Timeline"));
+    shell.click("Show event");
     assert_eq!(shell.page(), Page::Timeline);
     shell.click(&undo);
     shell.click("DM screen");

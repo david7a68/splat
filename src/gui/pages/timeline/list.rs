@@ -213,10 +213,17 @@ pub(crate) fn render(
                 root.app.timeline_page.filters = Default::default();
             },
         ));
+        let filters = &root.app.timeline_page.filters;
+        if !filters.search.trim().is_empty() {
+            let more = filters.kind != 0 || filters.session.is_some();
+            return kit::NoMatches::new(super::SEARCH, "events", &filters.search)
+                .link(more.then_some(all))
+                .into_any_element();
+        }
         return kit::empty_state(
             icons::TIMELINE,
             crate::design::no_matches!(heading "events"),
-            "Clear the search and filters to see the whole timeline.",
+            "Clear the filters to see the whole timeline.",
             Some(all),
         )
         .into_any_element();
@@ -500,7 +507,10 @@ pub(super) fn delete_event(
 ) {
     let row = row_of(root, id);
     let app = &mut root.app;
-    app.timeline.remove(id, app.sessions.mentioning(id));
+    if !app.timeline.remove(id, app.sessions.mentioning(id)) {
+        cx.notify();
+        return;
+    }
     if app.timeline_page.selected.as_deref() == Some(id) {
         app.timeline_page.select(None);
     }
@@ -523,7 +533,6 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let rows = view(root);
     let (at, book) = (rows[row], &root.app.timeline);
     let (events, event) = (book.events(), &book.events()[at]);
-    let open_run = event.run.is_some() && event.run == book.open_id();
     let move_one = |up: bool, action, words| {
         let order = book.shape();
         let next = if up { at.checked_sub(1) } else { Some(at + 1) };
@@ -540,6 +549,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
     let anchor = super::Held::after(id.to_owned(), book);
+    let renamed = id.to_owned();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     vec![
         kit::RowCommand::keyed(
@@ -547,6 +557,13 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             super::copy_words(false, event.kind),
             move |root: &mut SplatRoot, window, cx| super::copy_event(root, &copied, window, cx),
         ),
+        kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+            root.app
+                .timeline_page
+                .open_match(renamed.clone(), &root.app.timeline);
+            root.app.timeline_page.focus_title = true;
+            cx.notify();
+        }),
         kit::RowCommand::keyed(
             kit::RowAction::Alternate,
             "Add event after…",
@@ -561,7 +578,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             "Delete event",
             move |root: &mut SplatRoot, window, cx| delete_event(root, &removed, window, cx),
         )
-        .blocked(open_run.then_some("This fight is open. Close it first.")),
+        .blocked(book.delete_blocked(id)),
     ]
 }
 

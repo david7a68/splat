@@ -132,7 +132,7 @@ pub fn subtitle(entry: &Entry) -> String {
     }
     if entry.kind == "world" {
         let kind = crate::world::type_label(&crate::world::world_type(entry));
-        return match crate::world::status(entry) {
+        return match &*crate::world::status_words(entry) {
             "" => kind,
             status => format!("{kind} · {status}"),
         };

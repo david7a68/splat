@@ -27,7 +27,7 @@ pub mod theme;
 mod touchpad;
 
 use crate::gui::kit::{flex_row, v_flex};
-use crate::lookup::Place;
+use crate::lookup::{Place, Showing};
 use crate::state_context::StateContext;
 use crate::ui_state::{Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
@@ -40,7 +40,12 @@ use splat_content_ui::requests;
 use std::time::{Duration, Instant};
 use theme::{M, S, colors};
 
-actions!(splat, [ToggleLookup, Dismiss, Save]);
+actions!(splat, [ToggleLookup, LookUpSelection, Dismiss, Save]);
+
+/// Look these words up.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = splat, no_json)]
+pub struct LookUp(pub gpui::SharedString);
 
 /// Show or hide the session list, else the session's side panel.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
@@ -166,8 +171,6 @@ pub struct SplatRoot {
     text_size: Option<crate::text_size::TextSize>,
     /// The place whose Report a problem the DM pressed last.
     reported: Option<&'static str>,
-    /// The address that the press shows scrolls into view once.
-    reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -202,7 +205,6 @@ impl SplatRoot {
             keys: Default::default(),
             text_size: None,
             reported: None,
-            reveal_report: Default::default(),
             file_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),
@@ -255,6 +257,7 @@ impl SplatRoot {
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
             kit::roll_link::dismiss(&ctx, window);
+            kit::roll_link::leave_place(&ctx, window, cx);
             if matches!(&*key.key, "enter" | "escape") || key.modifiers.control {
                 ctx.set(recovery::SUBMITTED, ());
             }
@@ -276,6 +279,8 @@ impl SplatRoot {
                                 .unwrap_or(false));
             if took {
                 cx.stop_propagation();
+            } else {
+                kit::link_card::key_pressed(window, cx);
             }
         });
         let activation = cx.observe_window_activation(window, |root, window, cx| {
@@ -322,6 +327,7 @@ impl SplatRoot {
             self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
+                self.app.world_page.rest_scroll();
                 self.remember(cx);
                 return true;
             }
@@ -397,9 +403,9 @@ impl SplatRoot {
             kit::pane_step::request(show.into(), window, cx);
         }
         app.route_rolls(ctx);
-        let preview = app.number_preview().map(|roll| roll.answer.as_str());
+        let rolled = app.number_preview().cloned();
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
-        kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
+        kit::roll_link::show(ctx, rolled, run.and_then(|run| run.card_roll()));
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
@@ -590,6 +596,17 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Goes to Lookup's search with the words that the DM selected. With none it is Ctrl+K.
+    fn look_up(&mut self, selected: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        self.lookup_key(window, cx);
+        if let Some(words) = crate::lookup::search_words(selected) {
+            self.app.lookup.search_for(words);
+        }
+    }
+
     fn place_lookup(&mut self, window: &Window, cx: &App) {
         let host = pages::screen::lookup_host(self, window, cx);
         self.app.lookup.host = host;
@@ -609,9 +626,17 @@ impl SplatRoot {
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -621,7 +646,26 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Ctrl+W, from any place. The words in the panel stay as its close button keeps them.
+    fn close_panel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        // The same order as `side_column`: close the panel that shows.
+        if self.lookup_beside() {
+            self.app.lookup.close();
+            window.focus(&self.focus, cx);
+        } else if self.notes_beside() {
+            self.app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else {
+            return cx.propagate();
+        }
+        cx.notify();
+    }
+
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }
@@ -685,10 +729,16 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if kit::field::has_own_escape(window)
-            || (left.is_none() && self.page_field_beside_panel(window, cx))
-            || pages::canvas::takes_escape(self, window, cx)
-        {
+        if kit::field::has_own_escape(window) || pages::canvas::takes_escape(self, window, cx) {
+            return false;
+        }
+        // A search in the Lookup tile is also a field on the page beside Notes.
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        if in_lookup && self.escape_in_lookup(true, window, cx) {
+            cx.notify();
+            return true;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -700,10 +750,9 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let close_notes =
             self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
-        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
+        if !in_lookup && !close_notes && self.escape_in_lookup(false, window, cx) {
             cx.notify();
             return true;
         }
@@ -755,12 +804,20 @@ impl SplatRoot {
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
             app.lookup.reader.many = None;
         } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup && !trackers && app.lookup.showing() == Showing::Generated {
+            app.lookup.hide_generated();
         } else if in_lookup
             && !app.lookup.reader.takes_escape()
             && !kit::field::typing(window)
             && app.lookup.reading_tracker_history()
         {
             pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else if in_lookup
+            && !trackers
+            && app.lookup.place() == Place::Tile
+            && !app.lookup.reader.takes_escape()
+        {
+            return pages::screen::leave_lookup(self, window, cx);
         } else {
             return false;
         }
@@ -768,7 +825,8 @@ impl SplatRoot {
     }
 
     fn page_field_beside_panel(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+        (self.focus.contains_focused(window, cx)
+            || pages::run::beside_has_keyboard(self, window, cx))
             && kit::field::typing(window)
             && (self.notes_beside() || self.lookup_beside())
     }
@@ -943,7 +1001,7 @@ impl SplatRoot {
             .on_select(kit::on_edit(cx, |root, size: &TextSize| {
                 root.app.text_size = *size;
             }));
-        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page, and Ctrl+0 goes back to 100%.";
+        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page. Outside a note, Ctrl+0 goes back to 100%.";
         let limited = window.content_zoom() + 0.005 < self.app.text_size.factor();
         let limited = limited.then(|| {
             let percent = (window.content_zoom() * 100.0).floor();
@@ -1092,6 +1150,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
+        kit::results::begin(window, cx);
         let previous = self.app.shown_page;
         if self.places.arrive(&mut self.app) {
             self.ctx.request_repaint();
@@ -1126,22 +1185,33 @@ impl Render for SplatRoot {
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
+        // On a very wide window the panel ends before the window does.
+        let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         let side = side.zip(column).map(|(side, column)| {
-            let side = div()
+            let head = pages::run::beside(self, column.width(room, cx), window, cx);
+            let side = v_flex()
                 .size_full()
                 .border_l(theme::HAIRLINE_WIDTH)
+                .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
-                .child(side);
+                .children(head)
+                .child(div().flex_1().min_h_0().child(side));
             column.render(room, side, window, cx)
         });
-        let row = flex_row().flex_1().min_h_0().max_w(room);
+        pages::run::end_draw(self);
+        let results = kit::results::Overlay {
+            width: self.page_width(window, cx),
+            screen: self.app.page == crate::Page::Screen,
+        };
+        let row = flex_row().relative().flex_1().min_h_0().max_w(room);
         let main = v_flex()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .bg(c.page)
             .children(strip)
-            .child(row.child(page).children(side))
+            .child(row.child(page).children(side).child(results))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
@@ -1197,6 +1267,7 @@ impl SplatRoot {
             .key_context("SplatRoot")
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
+                kit::roll_link::leave_place(&ctx, window, cx);
                 kit::link_card::pressed(window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();
@@ -1227,6 +1298,13 @@ impl SplatRoot {
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
                 root.lookup_key(window, cx);
             }))
+            .on_action(cx.listener(|root, words: &LookUp, window, cx| {
+                root.look_up(&words.0, window, cx);
+            }))
+            .on_action(cx.listener(|root, _: &LookUpSelection, window, cx| {
+                let words = kit::markdown::select::words(window, cx).unwrap_or_default();
+                root.look_up(&words, window, cx);
+            }))
             .on_action(cx.listener(|root, pane: &ToggleSessionPane, window, cx| {
                 root.session_key(pane.list, window, cx);
             }))
@@ -1253,6 +1331,7 @@ impl SplatRoot {
         places::listeners(keys::listeners(surface, cx), cx)
             .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
+            .on_key_down(cx.listener(pages::rename_key))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {
                     if event.modifiers.alt != alt {

@@ -86,9 +86,10 @@ pub fn render(
         .child(switcher)
         .child(kit::gap(S))
         .children(nav)
-        .children(review)
-        .children(live);
-    let statuses = div().flex_1().min_h_0();
+        .children(review);
+    // The statuses stand together at the foot, over the panels.
+    let statuses = v_flex().flex_1().min_h_0().justify_end().py(S);
+    let statuses = statuses.children(live.map(|live| div().flex_none().child(live)));
     div()
         .id("rail")
         .flex()
@@ -99,7 +100,7 @@ pub fn render(
         .border_r(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .child(top.flex_none())
-        .child(statuses.child(kit::scroll_column("rail-statuses", slot)))
+        .child(statuses.child(kit::scroll_column("rail-statuses", slot).fit()))
         .child(lower_group(root, shown, window, cx).flex_none())
 }
 
@@ -232,22 +233,7 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let roll = app.number_preview().cloned();
     facts = facts.children(drafts(root, window, cx));
-    if let Some(roll) = roll {
-        let status = Status::new(icons::DICE, roll.total, c.accent);
-        let hint = format!("Show the roll for {}. {}", roll.entry, roll.detail);
-        let link = status_link("rail-preview", status).hint(hint);
-        let shown = v_flex()
-            .min_w_0()
-            .child(secondary_text(format!("Roll · {}", roll.entry)).pl(XS))
-            .child(details_on(
-                "rail-roll-detail",
-                link,
-                kit::body_text(roll.detail),
-            ));
-        facts = facts.child(shown);
-    }
     (live, faults.child(facts))
 }
 
@@ -300,11 +286,20 @@ fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> 
 }
 
 /// The account and its state, which lead to the account's settings. A DM who plays without
-/// D&D Beyond has no line.
+/// D&D Beyond has no line, but a fight that syncs its sheets says that the account is missing.
 fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
     let app = &root.app;
     let (account, state) = (app.settings.account(), app.settings.status());
+    let fight = app
+        .encounters
+        .run()
+        .filter(|run| pages::run::is_running(run));
     let hint = match account {
+        Account::NotConnected
+            if fight.is_some_and(crate::encounter_run::Run::sync_waits_for_account) =>
+        {
+            "Connect it to sync the sheets of this fight."
+        }
         Account::NotConnected => return None,
         Account::RemovalFailed | Account::Failed => {
             "Open Campaigns and account to see what failed and try again."
@@ -385,7 +380,7 @@ fn lower_group(
     let on_session = app.page == Page::Sessions;
     let waiting = app.notes_gave_way && !on_session;
     let open = app.sessions.notes_open && !on_session;
-    let notes = NavItem::new("nav-notes", icons::DRAFT, "Notes")
+    let notes = NavItem::new("nav-notes", icons::NOTES, "Notes")
         .key("Ctrl+J")
         .selected(open && !waiting)
         .waiting(waiting)
@@ -395,6 +390,8 @@ fn lower_group(
             app.sessions.notes_hint()
         } else if waiting {
             "Return to Notes (Ctrl+J)".to_owned()
+        } else if app.page == Page::Screen {
+            "Write in What happened, in its tile or beside the page (Ctrl+J)".to_owned()
         } else {
             "Open or close this session’s notes beside the page (Ctrl+J)".to_owned()
         })
@@ -421,6 +418,7 @@ fn lower_group(
     v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
+        .children(kit::results::history(window, cx))
         .child(lookup)
         .child(trackers)
         .child(notes)

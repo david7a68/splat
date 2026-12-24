@@ -32,8 +32,9 @@ mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
+use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
@@ -59,6 +60,7 @@ mod world {
 pub use gui::gallery::run as run_gallery;
 
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Run a command when there are arguments, else the window. One window for each computer.
@@ -92,7 +94,7 @@ struct Splat {
     touchpad_speed: touchpad::TouchpadSpeed,
     text_size: text_size::TextSize,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
+    rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -159,7 +161,7 @@ impl Default for Splat {
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             text_size: Default::default(),
             shown_page: Default::default(),
-            rail_preview: None,
+            rolled: None,
             notes_gave_way: false,
             close_state: CloseState::Open,
             file_writes: Default::default(),
@@ -399,7 +401,9 @@ impl Splat {
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
+        self.world_page.restore(saved.world_places.clone());
         self.screen_kept = saved.dm_screen.clone();
+        self.lookup.restore_recent(&saved.lookup_recent);
         self.page = saved
             .page
             .as_deref()
@@ -439,7 +443,9 @@ impl Splat {
             party_sync_off: self.party.sync_off.clone(),
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
+            world_places: self.world_page.left(),
             dm_screen: self.screen_kept.clone(),
+            lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
             session_places: self.sessions.places.clone(),
             open_run: run.and_then(|run| {
@@ -614,6 +620,7 @@ impl Splat {
         self.lookup.reader.beside_editor =
             self.page == Page::Encounters && self.encounters.editor_open();
         let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
+        let last_session = self.sessions.last_link(&self.timeline);
         let day = self.timeline.shape().day_now();
         let run = self.encounters.run();
         let sides = run.map(|run| run.side_names());
@@ -622,6 +629,7 @@ impl Splat {
         for reader in self.readers() {
             reader.played.clone_from(&played);
             reader.played_id = played_id;
+            reader.last_session.clone_from(&last_session);
             reader.day = day;
             reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;
@@ -675,16 +683,14 @@ impl Splat {
         &mut self,
         index: &lookup::ContentIndex,
         add: &world::AddToFight,
-    ) -> Option<String> {
-        let stat_block = &index.items[index.position(add.stat_block)?].entry;
-        let npc = add
-            .npc
-            .then(|| index.position(add.entry))
-            .flatten()
-            .map(|position| &index.items[position].entry);
-        let run = self.encounters.run_mut()?;
-        run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc)
-            .err()
+    ) -> Result<(), String> {
+        let entry = |id| Ok::<_, String>(&index.items[index.one_file(id)?].entry);
+        let stat_block = entry(add.stat_block)?.clone();
+        let npc = add.npc.then(|| entry(add.entry)).transpose()?;
+        let Some(run) = self.encounters.run_mut() else {
+            return Ok(());
+        };
+        run.add_entry_to_fight(std::sync::Arc::new(stat_block), npc)
     }
 
     fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
@@ -840,14 +846,16 @@ impl Splat {
         }
     }
 
-    fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        Some(&self.rail_preview.as_ref()?.1)
+    /// The last roll outside a fight, until the next one or another page.
+    fn number_preview(&self) -> Option<&Arc<rolls::NumberPreview>> {
+        Some(&self.rolled.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
         let campaign = self.campaigns.active_id();
-        self.rail_preview.take_if(|(id, _)| *id != campaign);
+        let hidden = rolls::take_hidden(ctx);
+        self.rolled.take_if(|(id, _)| hidden || *id != campaign);
         let mut run = self.encounters.run_mut().filter(|_| self.page == Page::Run);
         if let Some((caster, spell)) = rolls::take_cast(ctx)
             && let Some(run) = &mut run
@@ -857,12 +865,12 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
-        self.rail_preview = match run.filter(|_| ask.roller.is_some()) {
+        self.rolled = match run.filter(|_| ask.roller.is_some()) {
             Some(run) => {
                 run.roll_link(ask);
                 None
             }
-            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+            None => rolls::preview(ctx, &ask).map(|roll| (campaign, Arc::new(roll))),
         };
     }
 
@@ -913,7 +921,7 @@ impl Splat {
         library::SeenAround {
             on_page: self.page == Page::Library,
             campaign: self.campaigns.active_id(),
-            in_lookup: self.lookup.current_id(),
+            in_lookup: self.lookup.current_id().filter(|_| self.lookup.open),
         }
     }
 
@@ -961,7 +969,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();
@@ -1026,7 +1041,7 @@ impl Splat {
             }
             Ask::AddToFight(add) => {
                 if let Some(index) = self.lookup.index()
-                    && let Some(why) = self.add_from_reader(&index, &add)
+                    && let Err(why) = self.add_from_reader(&index, &add)
                 {
                     let run = self.encounters.run();
                     return Err(run.map_or(why.clone(), |run| refused_join(run, why)));
@@ -1048,6 +1063,11 @@ impl Splat {
                     let reader = &mut self.lookup.reader;
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
+            }
+            Ask::Evening(evening) => {
+                let index = self.lookup.index();
+                let (book, index) = (&self.timeline, index.as_deref());
+                self.sessions.take_evening(&evening, book, index);
             }
             Ask::PlanLink(session, link) => {
                 if self.sessions.gv_selected() == Some(session) {
@@ -1235,8 +1255,14 @@ impl Splat {
     }
 
     pub(crate) fn continue_run(&mut self) {
-        if let Some(run) = self.encounters.run_mut() {
+        // The DM screen can open and continue the fight before the first poll.
+        self.recover_fight_event();
+        if let Some(run) = self.encounters.run_mut().filter(|run| run.ended()) {
+            let ended = run.timeline_fact();
             run.unend(&mut self.timeline);
+            if !run.ended() {
+                self.timeline.open_fight = Some(ended);
+            }
         }
     }
 
@@ -1282,6 +1308,13 @@ impl Splat {
             PlanAct::ReadEntry(id) => self.open_in_lookup(id),
             PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
         }
+    }
+
+    /// Makes an encounter with only a name, and adds it to the open plan.
+    pub(crate) fn plan_new_fight(&mut self, name: &str) -> Result<(), String> {
+        let link = self.encounters.make_named(name)?;
+        let added = self.sessions.add_link_to_plan(&link);
+        added.map_err(|why| format!("“{name}” is in Encounters, but not in the plan. {why}"))
     }
 
     fn edit_plan_group(&mut self, id: Uuid) {
@@ -1420,6 +1453,14 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        // The index of another campaign would make each note of this one a new note.
+        let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
+            let read = index.campaign.as_ref().map(|campaign| campaign.id);
+            read.is_some() && read == open.as_ref().map(|campaign| campaign.id)
+        };
+        if let Some(index) = self.lookup.index().filter(of_open) {
+            self.sessions.follow_evening(&index);
+        }
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();
@@ -1453,13 +1494,7 @@ impl Splat {
         if fact == self.timeline.open_fight {
             return;
         }
-        // A failed first write may be the only record of this run's event.
-        if self.timeline.open_fight.is_none()
-            && let Some(drafts) = self.recovery.drafts_mut()
-            && drafts.campaign() == self.campaigns.active_id()
-        {
-            self.timeline.recover(drafts);
-        }
+        self.recover_fight_event();
         let before = self.timeline.open_fight.take();
         if let Some(fact) = &fact {
             let road = self.road_of_entering_fight(fact);
@@ -1474,6 +1509,16 @@ impl Splat {
             self.timeline.save();
         }
         self.timeline.open_fight = fact;
+    }
+
+    fn recover_fight_event(&mut self) {
+        // A failed first write may be the only record of this run's event.
+        if self.timeline.open_fight.is_none()
+            && let Some(drafts) = self.recovery.drafts_mut()
+            && drafts.campaign() == self.campaigns.active_id()
+        {
+            self.timeline.recover(drafts);
+        }
     }
 
     fn sync_party(&mut self, ctx: &StateContext) {
@@ -1501,7 +1546,7 @@ impl Splat {
             return None;
         }
         let left = std::mem::replace(&mut self.shown_page, self.page);
-        self.rail_preview = None;
+        self.rolled = None;
         self.sessions.clear_notice();
         match left {
             // Sync never stays paused behind a question that no page shows.

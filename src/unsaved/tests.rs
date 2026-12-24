@@ -63,7 +63,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Library => {
             shell.click("Library");
             crate::gui::pages::library::tests::scope(shell, "Ashen Marches");
-            shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+            shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
             shell.press("ctrl-end");
             shell.type_text(" More ash.");
             Case {
@@ -207,7 +207,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Run => {
             open_saved(shell, RUN);
             shell.click_through(&["Ember Cultist", "Edit"]);
-            shell.type_in("DM note", "Watch the door");
+            shell.type_in("Note", "Watch the door");
             shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
             Case {
                 lock: Some("Pause the fight to change campaigns."),
@@ -359,7 +359,7 @@ fn unfinished_work_follows_its_editor() {
     shell.click_through(&["Prep", "Open in Encounters"]);
     assert_eq!(shell.page(), Page::Encounters);
     shell.click("Back to encounters");
-    shell.expect_unclipped("Resume Ashfall Crossing");
+    shell.expect_unclipped("Show Ashfall Crossing");
 }
 
 /// The words of a row, the field that shows its work, and the DM's words in it.
@@ -433,7 +433,7 @@ fn each_row_opens_its_own_work() {
     open_saved(shell, RUN);
     shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", "Watch the door");
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Encounters);
     for (button, name) in [
         ("New encounter", "Ashfall Crossing"),
@@ -480,7 +480,7 @@ fn each_row_opens_its_own_work() {
     shell.update_app(|app| {
         app.sessions.flush();
         let beta = app.sessions.gv_selected().unwrap();
-        assert!(app.sessions.gv_start_play(beta));
+        assert!(app.sessions.play_shown(beta).is_ok());
         app.sessions.gv_edit_details();
         app.sessions.gv_form_set(FormField::Title, "Beta at night");
         app.sessions.leave_form();
@@ -513,6 +513,7 @@ fn each_row_opens_its_own_work() {
 
     shell.show_page(Page::Timeline);
     shell.update_and_notify(|root| root.app.open_in_lookup(ira));
+    shell.edit_fields();
     shell.choose_menu("id:lookup-world-add-field", "Relationships");
     shell.type_text("Waits for");
     shell.click_through(&["Lookup", "Generate NPC"]);

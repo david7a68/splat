@@ -251,6 +251,7 @@ Show the active campaign, connection problems and work that needs attention.
 | Active campaign, page, view, open item, text size and chosen column widths | Keep | Restore; each campaign has its own page and item |
 | Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn; Undo starts again |
 | Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
+| World | Keep the open note, its scroll and the list | Restore the open note, the view and the folds of each campaign |
 | Library | Keep scope, section, search, entry and scroll | Restore the page, its view and the open entry |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
 | Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |
@@ -392,7 +393,7 @@ a change with the [GUI tests](development.md#gui-tests).
 | T5.4 | Creature results stay smooth at about 340 rows |
 | T5.5 | `Edit run folder` works with an encounter draft open |
 | T5.6 | With sync on, the roster shows what the party has now. With it off, the roster says nothing reaches D&D Beyond |
-| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low (up to 2,800)`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
+| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
 | T6.1 | Prose line length ≤ 75 characters at 1200x800 and 1920x1080; reader usable at 960x640 |
 | T6.2 | Back after a link returns to the prior entry and scroll in 1 |
 | T6.3 | A list of 100,000 notes scrolls as fast as a short one |

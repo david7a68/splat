@@ -43,6 +43,7 @@ pub(super) struct OpenPopup {
     drawn: bool,
     first_stop: bool,
     stand_in: Option<super::layer::Anchor>,
+    writing: Option<(FocusHandle, super::OnAct)>,
 }
 
 fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
@@ -66,11 +67,21 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     popup.drawn = false;
     popup.outside.clear();
     popup.triggers.clear();
+    popup.writing = None;
     if std::mem::take(&mut popup.first_stop)
         && let Some(frame) = popup.frame_focus.clone()
         && frame.is_focused(window)
     {
         step_in(&frame, true, window, cx);
+    }
+}
+
+/// The field of the open layer that has the keyboard. A press outside closes the layer before the
+/// field can say that the DM left it, so the layer says it.
+pub(super) fn writes_in(field: &FocusHandle, left: super::OnAct, window: &Window, cx: &mut App) {
+    let popup = state(window, cx);
+    if popup.open.is_some() {
+        popup.writing = Some((field.clone(), left));
     }
 }
 
@@ -109,8 +120,13 @@ pub fn press_outside(
     let switch = button == gpui::MouseButton::Left
         && popup.open.is_some()
         && popup.triggers.iter().any(|hit| hit.is_hovered(window));
+    let writing = state(window, cx).writing.take();
+    let writing = writing.filter(|(field, _)| field.is_focused(window));
     for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {
         dismiss(window, cx);
+    }
+    if let Some((_, left)) = writing {
+        window.defer(cx, move |window, cx| left(window, cx));
     }
     window.refresh();
     !switch
@@ -134,6 +150,25 @@ pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
 
 pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).is_some()
+}
+
+/// A row with its own controls can also open their menu from anywhere on the row.
+pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
+    let keyed = menu.clone();
+    row.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+        open_popup(menu.clone(), window, cx);
+        cx.stop_propagation();
+    })
+    .on_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        let ctrl = key.modifiers.secondary(cx);
+        if super::key_table::find(super::ROW_KEYS, &key.key, key.modifiers, ctrl)
+            == Some(super::RowAction::Menu)
+        {
+            open_popup(keyed.clone(), window, cx);
+            cx.stop_propagation();
+        }
+    })
 }
 
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
@@ -180,11 +215,9 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to, cx);
 }
 
-/// The layer that opens now gives the keyboard to this control of its own, not to its first one.
-pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if open(window, cx).is_some_and(|popup| popup.focus_in) {
-        give_keyboard(control, window, cx);
-    }
+/// True one time while a layer opens: the caller gives the keyboard to a field of the layer.
+pub fn takes_keyboard(window: &Window, cx: &mut App) -> bool {
+    std::mem::take(&mut state(window, cx).focus_in)
 }
 
 /// The focused element left the window. A visible layer keeps the keyboard.
@@ -780,6 +813,7 @@ enum MenuTrigger {
     Link(super::Link),
     Button(super::Button),
     Status(super::status::StatusLink),
+    Value(super::Value),
 }
 
 impl MenuButton {
@@ -838,6 +872,7 @@ impl MenuButton {
                 let glyph = self.status_glyph();
                 link.width(window) + XS + super::measure::icon_width(window, Type::Small, glyph)
             }
+            MenuTrigger::Value(_) => px(0.0),
         }
     }
 
@@ -894,6 +929,17 @@ impl MenuButton {
         button
     }
 
+    /// A layer of any content, on a value that the page shows.
+    pub fn value(
+        id: impl Into<ElementId>,
+        trigger: super::Value,
+        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        let mut button = Self::from_trigger(id, MenuTrigger::Value(trigger));
+        button.popover = Some(Box::new(make));
+        button
+    }
+
     pub fn in_field(mut self, field: super::TextField) -> Self {
         self.field = Some(field);
         self.match_width = true;
@@ -930,6 +976,7 @@ impl RenderOnce for MenuButton {
                 link.opens(open, glyph).on_click(toggle).into_any_element()
             }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
+            MenuTrigger::Value(value) => value.expanded(open).on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
             }

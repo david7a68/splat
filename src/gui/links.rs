@@ -1,6 +1,7 @@
 //! Links to the campaign's notes and Timeline events, as every note editor finds and writes them,
 //! and the unfinished names and characters that belong to a note.
 use super::{SplatRoot, kit};
+use crate::design::ResultOrder;
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
@@ -13,9 +14,9 @@ use kit::{Made, NewNote, NoteKey, NoteLink, PickerRow};
 use splat::content::links::{Inside, LinkText, RelativePath};
 use splat_content::recovery::key;
 use splat_content_ui::note_draft::headings::{self, LinkHeading, link_heading_words};
-use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
+use splat_note_editor::LinkContext;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -43,7 +44,7 @@ pub(crate) enum Host {
 
 enum Card {
     Held(NpcCard),
-    Discarded(Uuid, Rc<Generated>),
+    Discarded(Uuid, Rc<Generated>, ResultOrder),
 }
 
 pub(crate) type NameKey = (Host, WorldType, String);
@@ -153,10 +154,12 @@ impl Drafts {
                 cards.remove(host);
                 return None;
             }
-            (Some(Card::Held(now)), NpcAction::Discard(id)) if now.id == id => {
-                Card::Discarded(id, Rc::new(now.draft.borrow().current().clone()))
-            }
-            (Some(Card::Discarded(now, npc)), NpcAction::UndoDiscard(id)) if *now == id => {
+            (Some(Card::Held(now)), NpcAction::Discard(id)) if now.id == id => Card::Discarded(
+                id,
+                Rc::new(now.draft.borrow().current().clone()),
+                ResultOrder::issue(),
+            ),
+            (Some(Card::Discarded(now, npc, _)), NpcAction::UndoDiscard(id)) if *now == id => {
                 let card = NpcCard::new((**npc).clone());
                 cards.insert(host.clone(), Card::Held(card.clone()));
                 return Some(card);
@@ -885,11 +888,11 @@ impl CampaignLinks {
         self.index.strong_count() == 0
     }
 
-    /// The rows for the typed words. `near`: the notes of tonight.
-    pub fn offers(&self, near: &[NoteKey], words: &str) -> Offers {
+    /// The rows for the typed words in the note `from`. `near`: the notes of tonight.
+    pub fn offers(&self, near: &[NoteKey], from: Option<&NoteFile>, words: &str) -> Offers {
         let (index, events) = (self.index(), self.events.upgrade());
         index.map_or_else(Offers::default, |index| {
-            Offers::new(&index, events.as_deref(), near, words)
+            Offers::new(&index, events.as_deref(), near, from, words)
         })
     }
 
@@ -1067,11 +1070,11 @@ impl CampaignLinks {
         }
     }
 
-    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
+    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>, ResultOrder)> {
         let (host, drafts) = self.owner.as_ref()?;
         match drafts.cards.borrow().get(host)? {
             Card::Held(_) => None,
-            Card::Discarded(id, card) => Some((*id, card.clone())),
+            Card::Discarded(id, card, order) => Some((*id, card.clone(), *order)),
         }
     }
 
@@ -1169,7 +1172,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
         };
         let file = offers::session_file(root, Some(self.0));
         let near = offers::near(root, file.as_ref(), ("", ""));
-        Offers::new(&index, None, &near, words)
+        Offers::new(&index, None, &near, None, words)
     }
 
     fn count(&self, found: &Offers) -> usize {
@@ -1409,7 +1412,7 @@ mod tests {
         outside(&mut shell, move |cx| asks.prepare(cx));
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         let row = |words: &str, id: &str| {
-            let mut rows = links.offers(&[], words).rows.into_iter();
+            let mut rows = links.offers(&[], None, words).rows.into_iter();
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };

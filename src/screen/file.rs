@@ -51,38 +51,29 @@ struct FileTab {
     fields: Map<String, Value>,
 }
 
-const TOP_ROWS: u32 = 3;
-const BOTTOM_ROWS: u32 = 4;
-pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
+/// The rows of the starter. Each part of the evening has all of them.
+pub const STARTER_ROWS: u32 = 7;
 
+/// The scene has the most room: the DM reads from it. The tools are at the right.
 pub fn built_in() -> Screen {
-    let log = Kind::Section(Section::log());
-    let mut grid = Grid::new("table", "Table");
-    let cols = super::COLUMNS / 3;
     let view = |kind| vec![Tab::new("view", kind)];
-    for (id, col, row, rows, tabs) in [
-        ("party", 0, 0, TOP_ROWS, view(Kind::Party)),
-        ("current-scene", cols, 0, TOP_ROWS, view(Kind::CurrentScene)),
-        (
-            "what-happened",
-            cols,
-            TOP_ROWS,
-            BOTTOM_ROWS,
-            vec![Tab::new("view", log), Tab::new("rolls", Kind::Rolls)],
-        ),
-        (
-            "fights-and-groups",
-            0,
-            TOP_ROWS,
-            BOTTOM_ROWS,
-            view(Kind::Encounters),
-        ),
-        ("lookup", cols * 2, 0, STARTER_ROWS, view(Kind::Lookup)),
-    ] {
+    let mut log = view(Kind::Section(Section::log()));
+    log.push(Tab::new("rolls", Kind::Rolls));
+    let tile = |id, part, (row, end), tabs| {
+        let cols = super::COLUMNS / 3;
+        let (col, rows) = (part * cols, end - row);
         let span = Span { cols, rows };
-        grid.tiles
-            .push(Tile::new(id, Place { col, row, span }, tabs));
-    }
+        Tile::new(id, Place { col, row, span }, tabs)
+    };
+    let all = STARTER_ROWS;
+    let mut grid = Grid::new("table", "Table");
+    grid.tiles = vec![
+        tile("party", 0, (0, 4), view(Kind::Party)),
+        tile("fights-and-groups", 0, (4, all), view(Kind::Encounters)),
+        tile("current-scene", 1, (0, all), view(Kind::CurrentScene)),
+        tile("what-happened", 2, (0, 3), log),
+        tile("lookup", 2, (3, all), view(Kind::Lookup)),
+    ];
     Screen {
         grids: vec![Arc::new(grid)],
         extra: Map::new(),
