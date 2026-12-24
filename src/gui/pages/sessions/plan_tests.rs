@@ -2196,9 +2196,9 @@ fn planner_moves_through_the_sections() {
         shell.expect_in_note("Slow.\n\n## New section\n\n## Tower", "after the subtree");
         shell.undo_to_note(SECTIONS, "a new section is a text step");
 
-        // Lookup closes at a change of section unless the DM keeps it open.
+        // Lookup stays open at a change of section, as at a change of page.
         shell.press("ctrl-k");
-        shell.click_through(&["Keep Lookup open", "Tower"]);
+        shell.click("Tower");
         assert!(shell.lookup_open());
         let up = shell.expect_unclipped("Move section up");
         assert_eq!(
@@ -2206,7 +2206,7 @@ fn planner_moves_through_the_sections() {
             shell.expect_unclipped("Move section down").center().y
         );
         shell.capture(&format!("planner__04-lookup__{dims}"));
-        shell.click_through(&["Keep Lookup open", "Crossing"]);
+        shell.click_through(&["Close Lookup", "Crossing"]);
         assert!(!shell.lookup_open());
 
         // Two sections of one name are told apart, and the outline's row follows a move.

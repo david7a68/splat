@@ -158,7 +158,7 @@ pub(crate) fn npc_parts(
     let problem = name_problem(path).map(|why| why.to_owned().into());
     let name = kit::TextField::new(name_id, npc.name.clone())
         .name("NPC name")
-        .focus(focus_name)
+        .focus_selected(focus_name)
         .warning(problem.clone())
         .on_change(on_name)
         .on_enter(move |window, cx| save(window, cx));

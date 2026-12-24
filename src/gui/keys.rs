@@ -1,6 +1,6 @@
 //! The app's keys and the Keys panel. GPUI binds each row's keys to its action, so a key without a
 //! row cannot exist.
-use super::{Dismiss, Save, ToggleLookup, live_rolls};
+use super::{Dismiss, LookUpSelection, Save, ToggleLookup, live_rolls};
 use crate::gui::kit::key_table::{self, Bound, Section, bindings};
 use crate::gui::kit::{self, Chord, KeyRow, RowAction};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
@@ -24,6 +24,7 @@ kit::key_table::actions! {
         Lookup [Chord::Ctrl("k")] =>
             "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
+        LookUpSelection [Chord::CtrlShift("k")] => "Look up the selected words",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On the DM screen, write in the What happened tile, and press again to go back. On Session, go to What happened. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
@@ -108,6 +109,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Save => vec![(Box::new(Save), root)],
         AppKey::Escape => vec![(Box::new(Dismiss), root)],
         AppKey::Lookup => vec![(Box::new(ToggleLookup), None)],
+        AppKey::LookUpSelection => vec![(Box::new(LookUpSelection), None)],
         AppKey::Find => vec![(Box::new(kit::find::Find), None)],
         AppKey::Replace => vec![(Box::new(kit::find::FindReplace), None)],
         AppKey::Settings => vec![(Box::new(OpenPage(Page::Settings)), None)],

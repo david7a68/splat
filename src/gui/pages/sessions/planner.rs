@@ -701,9 +701,6 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
-                    if !root.pages.lookup.keep_open {
-                        root.app.lookup.close();
-                    }
                     jump_to_heading(root, super::NoteView::Page, base, *at, window, cx);
                 }
                 Line::Link(name) => {

@@ -19,7 +19,6 @@ actions!(lookup, [Back, Forward,]);
 #[derive(Default)]
 pub struct State {
     campaign: Option<uuid::Uuid>,
-    pub(crate) keep_open: bool,
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     pub(crate) panel_focus: Option<FocusHandle>,
     /// The keyboard was in Lookup when it drew.
@@ -209,9 +208,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
             ..Default::default()
         };
         root.pages.trackers = Default::default();
-    }
-    if !app.lookup.open {
-        root.pages.lookup.keep_open = false;
     }
     app.sessions.follow_written(
         &app.timeline,

@@ -115,6 +115,7 @@ pub(super) fn render(
     let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
         .find(&jump.find, "Find in note")
+        .reads()
         .messages(footer)
         .child(body);
     let open = session_open(root, Host::World, item, cx);

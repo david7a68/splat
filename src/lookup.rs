@@ -85,6 +85,21 @@ impl Written {
     }
 }
 
+/// The words of a selection that a search can use: its first line with words, and not a whole
+/// paragraph.
+pub fn search_words(selected: &str) -> Option<&str> {
+    const LONGEST: usize = 80;
+    let line = selected
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let Some((end, _)) = line.char_indices().nth(LONGEST) else {
+        return Some(line);
+    };
+    let line = &line[..end];
+    Some(line.rsplit_once(' ').map_or(line, |(words, _)| words))
+}
+
 pub(crate) fn next_made() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

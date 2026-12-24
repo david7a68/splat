@@ -52,6 +52,10 @@ pub(super) fn layer(
     if let Some(list) = open.list.clone() {
         column = column.children(list.list(cx)).children(hints(&open, cx));
     }
+    let selection = matches!(open.stage, Stage::Selection { .. });
+    if selection {
+        column = column.child(note("Ctrl+K again searches everything in Lookup."));
+    }
     match open.stage.clone() {
         Stage::Npc(Ok(npc)) => {
             let shortcut = picker.focus.contains_focused(window, cx);
@@ -74,6 +78,9 @@ pub(super) fn layer(
         .id(child(id, "links"))
         .when(card, |layer| {
             layer.on_action(picker.on(|ed, _: &crate::gui::Save| ed.save_npc()))
+        })
+        .when(selection, |layer| {
+            layer.on_action(picker.on(|ed, _: &crate::gui::ToggleLookup| ed.links_look_up()))
         })
         .relative()
         .occlude()

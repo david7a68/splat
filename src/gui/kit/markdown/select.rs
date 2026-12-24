@@ -674,11 +674,20 @@ pub(crate) fn cancel(window: &Window, cx: &mut App) {
     state(window, cx).step(Event::Cancel);
 }
 
+/// The words that are selected in a reader, unless a field has the keyboard.
+pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
+    if kit::field::typing(window) {
+        return None;
+    }
+    match &state(window, cx).gesture {
+        Gesture::Selected(press, head) => press.copy(*head),
+        _ => None,
+    }
+}
+
 pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
     if !layer::open(window, cx)
-        && !kit::field::typing(window)
-        && let Gesture::Selected(press, head) = &state(window, cx).gesture
-        && let Some(text) = press.copy(*head)
+        && let Some(text) = words(window, cx)
     {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     } else {

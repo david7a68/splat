@@ -32,6 +32,7 @@ This reference describes how Splat behaves across pages. The
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
+  Press Ctrl+Shift+K to look the selected words up instead.
   Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
   search. Escape or the **Close** button closes the panel. Escape in a history opened from
   Trackers returns to the tracker first. From Trackers, Ctrl+K returns to Lookup.
