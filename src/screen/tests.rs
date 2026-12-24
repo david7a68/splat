@@ -320,12 +320,19 @@ fn removed_grids_go_back_to_their_places() {
     }
 
     // The move goes back while the other grid is away.
-    let file = with_grids(&["a", "b", "c"]);
+    let file = with_grids(&["a", "b", "c", "d"]);
     let mut desk = Desk::new(Some(&file));
     desk.screen.move_grid("a", true).unwrap();
     desk.screen.remove_grid("b").unwrap();
     assert_eq!(desk.undo("Moved grid “a”."), None);
     assert_eq!(desk.undo("Removed grid “b”."), None);
+    assert_eq!(desk.disk().as_ref(), Some(&file));
+
+    // The other grid was away at the move, and is back before the move goes back.
+    desk.screen.remove_grid("a").unwrap();
+    desk.screen.move_grid("c", false).unwrap();
+    assert_eq!(desk.undo("Removed grid “a”."), None);
+    assert_eq!(desk.undo("Moved grid “c”."), None);
     assert_eq!(desk.disk(), Some(file));
 
     // Two of one name: each result keeps the number that its grid had at the act.
