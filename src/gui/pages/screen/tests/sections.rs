@@ -711,7 +711,15 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.expect_session_words("## NPCs\nx\n## Loot\nGold\n", "never the next heading");
     load_session(&mut shell, "## What happened\n## Loot\nGold\n");
     shell.expect_tile_text("happened", "Nothing under “What happened” yet", "empty");
-    shell.press("alt-2 enter");
+    let words = shell.text_bounds(|text| text.starts_with("Nothing under “What happened”"));
+    shell.click_at(words.unwrap().center());
+    shell.type_text("Fog.");
+    shell.expect_session_words(
+        "## What happened\nFog.\n## Loot\nGold\n",
+        "a click opens it",
+    );
+    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    shell.press("alt-1 alt-2 enter");
     shell.type_text("Fog.");
     shell.expect_session_words("## What happened\nFog.\n## Loot\nGold\n", "Write here");
     // The events so far go in with one press while the section is empty and the caret elsewhere.
@@ -722,6 +730,16 @@ fn a_heading_that_is_not_there_can_be_added() {
         app.timeline.add(crate::timeline::Kind::LongRest, session);
     });
     shell.capture("screen-section-missing__02-events__1920x1080");
+    shell.click("Arrange");
+    shell.expect_tile_text(
+        "happened",
+        "Nothing under “What happened” yet",
+        "in Arrange",
+    );
+    for link in ["Write here", "Add the events so far"] {
+        shell.expect_no_target(link, "Arrange takes no words");
+    }
+    shell.click("Done");
     shell.click("Add the events so far");
     let now = session_words(&mut shell);
     let words = crate::sessions::section_text(&now, "What happened");

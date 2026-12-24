@@ -528,13 +528,25 @@ pub(crate) fn pin_file(
 /// Pin the entry of a row, from its menu.
 pub(crate) fn pin_command(root: &SplatRoot, id: uuid::Uuid) -> Option<kit::RowCommand<SplatRoot>> {
     let (file, _) = pins(root, id)?;
-    file_command(root, &file)
+    command(root, &file, None)
 }
 
 /// Pin what a row names, from its menu: the entry, or the one section that the row shows.
 pub(crate) fn file_command(
+    root: &mut SplatRoot,
+    file: &crate::lookup::EntryFile,
+) -> Option<kit::RowCommand<SplatRoot>> {
+    let issue = match dragged(root, file) {
+        Some(Kind::Section(section)) => super::tiles::section::pin_issue(root, &section),
+        _ => None,
+    };
+    command(root, file, issue)
+}
+
+fn command(
     root: &SplatRoot,
     file: &crate::lookup::EntryFile,
+    issue: Option<&'static str>,
 ) -> Option<kit::RowCommand<SplatRoot>> {
     let (_, blocked) = pins(root, file.id)?;
     let label = match file.heading {
@@ -545,7 +557,7 @@ pub(crate) fn file_command(
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         pin_file(root, &file, window, cx);
     };
-    Some(pin_item(label, press).blocked(blocked))
+    Some(pin_item(label, press).blocked(blocked.or(issue)))
 }
 
 /// The command to pin a row, in its place in the menu.

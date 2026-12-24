@@ -4735,7 +4735,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
   or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
   With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
-  Where no name has room, a mark in the conditions' colour stands beside the player's name. Hover names them all.
+  Passive Perception goes after them, before the last name of a condition. Where no name has room, a mark in
+  the conditions' colour stands beside the player's name. Hover names them all.
 - Enter or a press opens the sheet in Lookup and leaves the keyboard on the row. A player that Lookup cannot
   read opens in Party. When Lookup is a tab of the same tile, Back returns to the row. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
   sheet can take one, and the party's rests. When no party rest can start, one **Rest party** says why.

@@ -90,11 +90,20 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     write_screen(&mut shell, LOOKUP_GRIDS);
     let file = shell.screen_file();
     let note = shell.campaign().path.join("Keep.md");
-    let words = "# Keep\n\n## Vault\n\nThe vault is under the keep.\n";
+    let words =
+        "# Keep\n\n## Vault\n\nThe vault is under the keep.\n\n> ## Crypt\n>\n> Old bones.\n";
     fs::write(&note, words).unwrap();
     shell.reload_index(None);
     let empty = file.read().unwrap();
     shell.press("ctrl-k");
+    shell.type_text("Vault");
+    // A tile shows no heading that stands in a quote. The menu says so before the map opens.
+    shell.press("ctrl-a");
+    shell.type_text("Crypt");
+    shell.right_click("id:lookup-result-0");
+    shell.expect_unclipped(Query::menu("Pin section…"));
+    shell.expect_contains("This heading is gone. Choose another section.");
+    shell.press("escape ctrl-k ctrl-a");
     shell.type_text("Vault");
     // The menu of the row pins the section that the row names, not the whole note.
     shell.right_click("id:lookup-result-0");

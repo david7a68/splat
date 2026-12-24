@@ -407,6 +407,31 @@ pub struct DmScreen {
     pub show: Option<TabKey>,
     /// Arrange goes to what the last Undo or Redo changed.
     pub turned: Option<Turned>,
+    /// The tiles that went to another grid since the page looked, each with its key there.
+    pub moved: Vec<(TileKey, TileKey)>,
+}
+
+/// The tiles that one act took to another grid. A tile keeps its tabs there, but it can have
+/// another id.
+fn moved(before: &Screen, now: &Screen) -> Vec<(TileKey, TileKey)> {
+    let new = |from: &Screen, to: &Screen| -> Vec<(TileKey, Vec<Tab>)> {
+        let tiles = to.grids.iter().flat_map(|grid| {
+            let key = |tile: &Tile| TileKey {
+                grid: grid.id.clone(),
+                tile: tile.id.clone(),
+            };
+            grid.tiles
+                .iter()
+                .map(move |tile| (key(tile), tile.tabs.clone()))
+        });
+        tiles.filter(|(key, _)| from.tile(key).is_none()).collect()
+    };
+    let (gone, mut came) = (new(now, before), new(before, now));
+    let pairs = gone.into_iter().filter_map(|(from, tabs)| {
+        let at = came.iter().position(|(_, there)| *there == tabs)?;
+        Some((from, came.swap_remove(at).0))
+    });
+    pairs.collect()
 }
 
 impl Default for DmScreen {
@@ -429,6 +454,7 @@ impl Default for DmScreen {
             select: None,
             show: None,
             turned: None,
+            moved: Vec::new(),
         }
     }
 }
@@ -592,7 +618,11 @@ impl DmScreen {
             (None, None) => Ok(()),
         };
         let Err(refusal) = written else {
+            let before = self.read.clone();
             self.take(bytes);
+            if let (Ok(before), Ok(now)) = (&before, &self.read) {
+                self.moved.extend(moved(before, now));
+            }
             return Ok(());
         };
         self.read_file();

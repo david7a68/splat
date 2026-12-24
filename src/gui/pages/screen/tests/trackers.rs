@@ -240,6 +240,12 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.capture("screen-quick-amount__01-refused__1920x1080");
     shell.press("escape");
     changed(&mut shell, &words);
+    // The rule has no action of that name any more: the question ends, and the keys work.
+    ask(&mut shell, "8");
+    changed(&mut shell, &words.replace("Fight minute", "Fight round"));
+    assert_eq!(asking(&mut shell), None);
+    assert!(!shell.shows_text("Number keys paused"));
+    changed(&mut shell, &words);
     // A change of grid ends the field, before the keys that follow it.
     shell.click("Arrange");
     super::arrange::add_grid(&mut shell);
@@ -773,6 +779,27 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click("DM screen");
     shell.press("f6 ctrl-z");
     assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
+
+    // A pinned section beside Lookup in one tile. Escape in a history goes back to Trackers.
+    let rules = note(&mut shell);
+    let words = fs::read_to_string(&rules).unwrap();
+    fs::write(rules, format!("{words}\n## Prizes\n\nA silver key.\n")).unwrap();
+    shell.focus_window_again();
+    let pin = r#""tabs": [{ "id": "pin", "kind": "section", "note": "Tournament.md", "heading": "Prizes" }, "#;
+    let beside = lookup.replace(r#""tabs": ["#, pin);
+    write_screen(&mut shell, &format!("{}{beside} ] }} ] }}", &file[..none]));
+    shell.click("tab Prizes");
+    shell.expect_tile_text("none", "A silver key.", "the pin");
+    click_in(&mut shell, "none", "Open note");
+    shell.press("ctrl-t");
+    shell.click("History of Elapsed race time");
+    shell.press("alt-4 escape");
+    assert!(
+        shell.trackers_open(),
+        "not to the pin that opened the note before"
+    );
+    shell.expect_focus("History of Elapsed race time");
+    shell.press("ctrl-t");
 
     // The words fit inside the tile, but the outer grid can hide them below its edge.
     let deep = lookup.replace(r#""row": 4"#, r#""row": 30"#);

@@ -13,7 +13,7 @@ use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
 use crate::sessions::page::{NOTE_WAITS, play::OnScreen};
 use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{AnyElement, Context, ParentElement, SharedString, Window, div, prelude::*};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -695,12 +695,28 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             View::empty(REPEATED, action).warned(REPEATED)
         }
         (Found::Missing { add }, ..) => missing(room, section, draft.map(|_| add), source.name),
+        // Arrange takes no words, and its links do nothing.
+        (Found::Empty { .. }, ..) if draft.is_some() && room.arranging => {
+            View::empty(format!("Nothing under “{}” yet.", section.heading), None)
+        }
         (Found::Empty { .. }, ..) if draft.is_some() => {
             let write = open_link(room, section, "write-here", "Write here");
             let links = kit::wrapping_row().gap_x(theme::L).children(write);
             let links = links.children(add_events(room, section, session));
+            // The links take their own clicks.
+            let action = Some(links.occlude().into_any_element());
             let words = format!("Nothing under “{}” yet.", section.heading);
-            View::empty(words, Some(links.into_any_element()))
+            let nothing = tile::body(Body::Empty { words, action });
+            let (key, section) = (room.key.clone(), section.clone());
+            let write = room.on(move |root, _: &gpui::ClickEvent, window, cx| {
+                open(root, &key, &section, false, window, cx);
+            });
+            let bare = source.conflict.is_none() && source.notice.is_none();
+            let area = div().id(room.id("empty")).w_full().cursor_text();
+            let area = area
+                .when(bare, |area| area.min_h(room.body_height))
+                .child(nothing);
+            View::body(Body::Content(area.on_click(write).into_any_element()))
         }
         (Found::Empty { .. }, ..) if session.is_some() => {
             View::empty(format!("Nothing under “{}” yet.", section.heading), None)

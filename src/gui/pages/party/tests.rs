@@ -4197,6 +4197,11 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         let bar = shown(shell);
         temps(shell);
         shell.click("DM screen");
+        tile(shell, 2, 3);
+        assert!(
+            shell.has_text(|text| text.starts_with("Poiso")),
+            "a condition comes before passive Perception"
+        );
         let [small, tile] = [2, 4].map(|cols| {
             tile(shell, cols, 6);
             shell.capture_layout(&format!("party-tile-{cols}-columns"));
