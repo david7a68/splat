@@ -325,6 +325,10 @@ impl Ed<'_, '_> {
                 && model.open_cell(cell, offset.get())
             {
                 return Some(model.stamp(offset));
+            } else if selection.head == model.window().end()
+                && let Some(line) = model.line_under_table()
+            {
+                model.open_line(line);
             } else {
                 model.set_typing_caret(selection.head);
             }

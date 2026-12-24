@@ -103,20 +103,23 @@ impl Vocabulary {
             .clone()
     }
 
-    pub(crate) fn change(&mut self, entry: &Entry, package: bool, add: bool) {
-        let mut take = |text: &str| {
-            words(text, |_, word| {
-                let word = key(word);
-                if add {
-                    *self.0.entry(word).or_default() += 1;
-                } else if let Some(count) = self.0.get_mut(&word) {
-                    *count -= 1;
-                    if *count == 0 {
-                        self.0.remove(&word);
-                    }
+    /// The words of `text` become known, or go again.
+    pub(crate) fn take(&mut self, text: &str, add: bool) {
+        words(text, |_, word| {
+            let word = key(word);
+            if add {
+                *self.0.entry(word).or_default() += 1;
+            } else if let Some(count) = self.0.get_mut(&word) {
+                *count -= 1;
+                if *count == 0 {
+                    self.0.remove(&word);
                 }
-            })
-        };
+            }
+        })
+    }
+
+    pub(crate) fn change(&mut self, entry: &Entry, package: bool, add: bool) {
+        let mut take = |text: &str| self.take(text, add);
         take(&entry.name);
         for alias in formats::aliases(entry) {
             take(alias);

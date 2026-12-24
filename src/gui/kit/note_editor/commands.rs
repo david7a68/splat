@@ -32,7 +32,7 @@ const fn format(word: &'static str, also: &'static str, markdown: &'static str) 
     }
 }
 
-const FORMATS: &[Format] = &[
+const LINES: &[Format] = &[
     format("Heading 1", "h1 title", "# "),
     format("Heading 2", "h2", "## "),
     format("Heading 3", "h3", "### "),
@@ -40,6 +40,9 @@ const FORMATS: &[Format] = &[
     format("Numbered list", "ordered", "1. "),
     format("Task list", "todo checkbox", "- [ ] "),
     format("Quote", "", "> "),
+];
+
+const BOXES: &[Format] = &[
     format("Read-aloud callout", "boxed", "> [!read-aloud]\n> "),
     format("Secret callout", "", "> [!secret]\n> "),
     format("Warning callout", "", "> [!warning]\n> "),
@@ -130,13 +133,18 @@ pub(super) fn commands(typed: &str, block: bool) -> Vec<Command> {
         return Vec::new();
     }
     let table = table_command(typed).filter(|_| block && typed.len() <= 24);
-    let formats = FORMATS.iter().filter(|_| block).map(Command::Format);
-    std::iter::once(Command::Link)
-        .chain(BUILTINS.iter().map(Command::Create))
-        .chain([Command::GenerateNpc, Command::Image])
-        .filter(|command| command.matches(typed))
+    let named = |command: &Command| command.matches(typed);
+    let formats = |formats: &'static [Format]| {
+        let formats = formats.iter().filter(|_| block);
+        formats.map(Command::Format).filter(named)
+    };
+    let makes = BUILTINS.iter().map(Command::Create);
+    let makes = makes.chain([Command::GenerateNpc, Command::Image]);
+    let link = [Command::Link].into_iter().filter(named);
+    link.chain(formats(LINES))
         .chain(table)
-        .chain(formats.filter(|format| format.matches(typed)))
+        .chain(formats(BOXES))
+        .chain(makes.filter(named))
         .collect()
 }
 

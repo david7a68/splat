@@ -87,6 +87,10 @@ impl Item {
         {
             words.change(&self.entry, !self.is_private(), add);
         }
+        // The DM knows a name that a note links, also before that name has a note.
+        for name in self.lines.iter().flat_map(Line::links) {
+            words.take(name.rsplit('/').next().unwrap_or(name), add);
+        }
     }
 
     /// Other notes can name it, so its page lists them.

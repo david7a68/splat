@@ -8,7 +8,12 @@ use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
 use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
-use splat_content_ui::note_editor::history::{LinkEdit, Snapshot, path};
+use splat_content_ui::note_editor::{
+    floor_boundary,
+    history::{Edit, LinkEdit, Snapshot, path},
+    slice,
+};
+use std::ops::Range;
 
 pub(super) struct Added {
     id: ResultOrder,
@@ -40,7 +45,27 @@ impl Written {
             self.range = change.covering(self.range.clone());
         }
         self.base = now.revision;
-        now.words.get(self.range.clone()) == Some(self.link.as_str())
+        if let Some(range) = self.find(&now.words, &self.link) {
+            (self.range, self.taken_back) = (range, false);
+        } else if now.after_step()
+            && let Some(range) = self.find(&now.words, &self.replaced)
+        {
+            (self.range, self.taken_back) = (range, true);
+        } else {
+            return self.taken_back;
+        }
+        true
+    }
+
+    /// `text` at the link's place. A step of Undo or Redo goes over the link, or puts its marks
+    /// around the words, so the text can start before the place that is left.
+    fn find(&self, words: &str, text: &str) -> Option<Range<usize>> {
+        let first = floor_boundary(words, self.range.start.saturating_sub(text.len()));
+        let near = slice(words, first..self.range.end + text.len());
+        let is_at = |at: &usize| words.get(*at..).is_some_and(|rest| rest.starts_with(text));
+        let start = Some(self.range.start).filter(is_at);
+        let start = start.or_else(|| near.find(text).map(|at| first + at))?;
+        Some(start..start + text.len())
     }
 }
 
@@ -84,10 +109,16 @@ impl Ed<'_, '_> {
             Err(UnmakeError::Ended(why)) => added.end(why),
             Ok(()) => {
                 let link = added.written.take();
-                let taken = link.and_then(|link| {
-                    self.write_exact(link.range, &link.replaced, LinkEdit::UndoFile)
+                let taken = link.is_some_and(|link| {
+                    if link.taken_back {
+                        self.edited(Some(Edit::end_redo()));
+                        self.flush();
+                        return true;
+                    }
+                    let taken = self.write_exact(link.range, &link.replaced, LinkEdit::UndoFile);
+                    taken.is_some()
                 });
-                if taken.is_some() {
+                if taken {
                     return;
                 }
                 added.end(added.words_changed(false));
@@ -99,9 +130,10 @@ impl Ed<'_, '_> {
     fn remove_file(&mut self, added: &Added) -> Result<(), UnmakeError> {
         let model = &self.model;
         let written = added.written.as_ref().filter(|link| {
-            self.cache == Some(link.base)
-                && model.source().get(link.range.clone()) == Some(link.link.as_str())
-                && model.can_pick(&link.range)
+            let here = model.source().get(link.range.clone()) == Some(link.link.as_str());
+            // Redo can bring the link back where nothing looks for it.
+            let gone = link.taken_back && !model.source().contains(link.link.trim());
+            self.cache == Some(link.base) && (gone || here && model.can_pick(&link.range))
         });
         let changed = || UnmakeError::Ended(added.words_changed(true));
         let (link, links) = written
@@ -194,6 +226,9 @@ pub(super) fn made_lines(
         let (id, state, kind) = (added.id, state.clone(), &added.file.kind);
         let mut message = match &added.said {
             Some(why) => Message::new(Tone::Warning, why.clone()),
+            None if added.written.as_ref().is_some_and(|link| link.taken_back) => {
+                Message::new(Tone::Info, kind.kept(&added.file.name))
+            }
             None => Message::new(Tone::Success, kind.done(&added.file.name)),
         }
         .small();

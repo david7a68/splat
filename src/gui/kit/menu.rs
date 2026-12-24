@@ -548,15 +548,22 @@ pub struct LayerMenu {
     trigger: Div,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
+    opens_at_first: bool,
 }
 
 impl LayerMenu {
+    properties! {
+        /// The first enabled item has the keyboard, not a chosen one below other commands.
+        opens_at_first,
+    }
+
     pub fn new(id: ElementId) -> Self {
         Self {
             id,
             trigger: div().w_full().h(px(0.)),
             top: None,
             items: Vec::new(),
+            opens_at_first: false,
         }
     }
 
@@ -594,9 +601,13 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let column = v_flex()
-            .children(self.top)
-            .child(items(&self.id, self.items, window, cx));
+        let column = v_flex().children(self.top).child(items(
+            &self.id,
+            self.items,
+            self.opens_at_first,
+            window,
+            cx,
+        ));
         open_from(self.trigger, &self.id, false, column, window, cx)
     }
 }
@@ -765,7 +776,13 @@ impl MenuItem {
     }
 }
 
-fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> Div {
+fn items(
+    menu: &ElementId,
+    mut items: Vec<MenuItem>,
+    opens_at_first: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     items.sort_by_key(|item| item.icon == Some(icons::REMOVE));
     let icon_slot = items
         .iter()
@@ -774,7 +791,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     let open = popup.open.as_ref() == Some(menu);
     let reveal = open && popup.reveal;
     let enabled = items.iter().enumerate().filter(|(_, item)| item.enabled());
-    let first = enabled.min_by_key(|(_, item)| item.checked != Some(true));
+    let first = enabled.min_by_key(|(_, item)| !opens_at_first && item.checked != Some(true));
     let target = first.filter(|_| open && popup.focus_in).map(|(i, _)| i);
     let mut rows = Vec::new();
     let elements = v_flex().children(items.into_iter().enumerate().map(|(i, item)| {
@@ -1034,7 +1051,7 @@ impl RenderOnce for MenuButton {
         }
         let mut shown = self.items;
         shown.extend(self.made.into_iter().flat_map(|make| make()));
-        let shown = items(&self.id, shown, window, cx);
+        let shown = items(&self.id, shown, false, window, cx);
         let shown = v_flex().children(heading).child(shown);
         open_from(menu, &self.id, self.match_width, shown, window, cx)
     }
@@ -1325,7 +1342,7 @@ impl<K: PartialEq + Debug + 'static> RenderOnce for Dropdown<K> {
         }
         let list = super::v_flex()
             .children(above.map(blocked_reason))
-            .child(items(&id, choices, window, cx))
+            .child(items(&id, choices, false, window, cx))
             .children(below.map(blocked_reason));
         open_from(column, &id, true, list, window, cx)
     }

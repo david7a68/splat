@@ -776,11 +776,18 @@ fn discarded_npc_layout() {
             shell.click("Note text");
             shell.press("ctrl-end enter");
             shell.type_text("/");
+            // The blocks come first. The letters bring the new notes up.
+            for command in ["Heading 1", "Task list", "Quote", "Insert table"] {
+                let row = shell.target_starting(command);
+                shell.expect_unclipped(&row);
+            }
+            shell.capture_step("session-commands__menu");
+            shell.type_text("cre");
             for command in ["NPC", "location", "organization", "event", "storyline"] {
                 let row = shell.target_starting(&format!("Create {command}"));
                 shell.expect_unclipped(&row);
             }
-            shell.capture_step("session-commands__menu");
+            shell.press("backspace backspace backspace");
             shell.type_text("org");
             shell.press("enter");
             shell.type_text("The watch");

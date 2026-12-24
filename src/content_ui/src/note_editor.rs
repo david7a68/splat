@@ -141,6 +141,22 @@ pub struct FreshLine {
     pub then: &'static str,
 }
 
+/// The line to write on in front of `next`, below the words that end there.
+pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
+    let end = next - usize::from(next < body.len());
+    let words = body[..end].trim_end().len();
+    let kept = body[words..end].find('\n').map_or(end, |n| words + n);
+    let before = if words == 0 { "" } else { "\n\n" };
+    let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
+    let used = before.len().min(blank);
+    let tight = end < body.len() && blank == used;
+    FreshLine {
+        at: kept + used,
+        before: &before[used..],
+        then: if tight { "\n" } else { "" },
+    }
+}
+
 pub type Managed = fn(&str) -> Option<String>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -21,6 +21,7 @@ pub const PAGE: usize = 8;
 
 const MIN_WIDTH: Pixels = px(240.0);
 const GROUP_WIDTH: Pixels = px(64.0);
+const COMMAND_WIDTH: Pixels = px(128.0);
 
 /// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
 /// can put another object there before Enter.
@@ -994,6 +995,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let title = title.when(detail.is_some(), |title| {
                 title.flex_shrink_0().max_w(gpui::relative(0.7))
             });
+            // The details of the commands stand in one column.
+            let command = self.choices.form == RowForm::Command;
+            let title = title.when(command, |title| title.min_w(COMMAND_WIDTH));
             flex_row().items_baseline().gap(XS).child(title)
         };
         let press = self.clone();

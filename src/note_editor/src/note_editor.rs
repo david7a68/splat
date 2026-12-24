@@ -5,9 +5,9 @@ pub use splat_content_ui::note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, SeatByte, Selection, ViewSelection, parse, slice,
 };
 use splat_content_ui::note_editor::{
-    Segment, Split, callout, comments, common, floor_boundary, history, is_block, line_end,
-    line_start, normalise_line_endings, normalised_at, projection, replaced_text, segments,
-    segments_with, split, web_link,
+    Segment, Split, callout, comments, common, floor_boundary, fresh_line_at, history, is_block,
+    line_end, line_start, normalise_line_endings, normalised_at, projection, replaced_text,
+    segments, segments_with, split, web_link,
 };
 use std::{cell::OnceCell, ops::Range, sync::Arc};
 mod display;
@@ -764,6 +764,57 @@ impl NoteModel {
         self.beside(seat, toward)
     }
 
+    /// The line to write on that Up or Down reaches before the next block: under a heading with no
+    /// words of its own, and below a last block that keeps its lines to itself.
+    pub fn line_beyond(&self, toward: Toward) -> Option<FreshLine> {
+        use BlockKind::{Code, Heading, Html, Rule, Table};
+        let seat = self.seat()?;
+        if self.source_view || self.fresh_line().is_some() {
+            return None;
+        }
+        let own = self.owner(match toward {
+            Toward::Start => seat.start.0,
+            Toward::End => seat.end.0,
+        });
+        let mut blocks = self.blocks();
+        let (above, below) = match toward {
+            Toward::Start => (
+                blocks.rfind(|block| block.text.start < own.text.start)?,
+                Some(own),
+            ),
+            Toward::End => (own, blocks.find(|block| own.text.start < block.text.start)),
+        };
+        match (above.kind, below.map(|below| below.kind)) {
+            (Heading(_), None | Some(Heading(_))) | (Table | Code | Html | Rule, None) => {}
+            _ => return None,
+        }
+        self.line_above(below)
+    }
+
+    /// The line under a table that ends the window.
+    pub fn line_under_table(&self) -> Option<FreshLine> {
+        let last = self.blocks().next_back()?;
+        let table = !self.source_view && last.kind == BlockKind::Table;
+        table.then(|| self.line_above(None))?
+    }
+
+    /// The blocks of the window that have words.
+    fn blocks(&self) -> impl DoubleEndedIterator<Item = &Segment> {
+        let (window, segments) = (self.window(), &self.split.segments);
+        let [first, last] = [window.start, window.end].map(|at| owner(segments, at.0));
+        let blocks = segments[first..=last].iter();
+        blocks.filter(|block| block.kind != BlockKind::Blank)
+    }
+
+    /// `None`: empty lines that the DM left are there, and have a row. `below`: no block is the end
+    /// of the window.
+    fn line_above(&self, below: Option<&Segment>) -> Option<FreshLine> {
+        let end = self.window().end.0;
+        let end = end + usize::from(end < self.source.len());
+        let line = fresh_line_at(&self.source, below.map_or(end, |below| below.text.start));
+        (!line.before.is_empty()).then_some(line)
+    }
+
     pub fn window(&self) -> Window {
         let mut shown = self.header_end()..self.source.len();
         if let Some(part) = &self.part {
@@ -835,10 +886,7 @@ impl NoteModel {
     }
 
     pub fn set_typing_caret(&mut self, at: NoteByte) {
-        // The window ends past a last table's final pipe: go into its last cell.
-        if at == self.window().end && self.uses_cells() {
-            self.move_to_edge(Toward::End);
-        } else {
+        if !self.uses_cells() || !self.open_last_cell(at.0) {
             self.set_selection(self.caret(at.0));
         }
         self.since = Since::TypingPosition;

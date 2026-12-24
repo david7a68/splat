@@ -100,6 +100,8 @@ fn each_way_to_a_section_gives_one_answer() {
     for act in ["Previous section", "Next section", "Open note", "Tower"] {
         take(shell, "slim", "Pier");
         click_in(shell, "slim", "Sections");
+        // The chosen section has the keyboard, below other commands.
+        shell.expect_focus(Query::menu("Pier"));
         let (_, newer) = synced_session(shell);
         shell.click(Query::menu(act));
         assert_eq!(shell.page(), Page::Screen, "{act}");

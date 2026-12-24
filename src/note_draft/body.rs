@@ -209,6 +209,8 @@ impl NoteBody {
                 self.done.pop();
                 self.undone = ended;
             }
+            // The link is not in the words, so only Redo can bring it back.
+            Joining::UndoFile if step.old == step.new => {}
             Joining::Cancel | Joining::UndoFile => self.done.clear(),
             _ => {
                 if let Some(last) = self.done.last_mut() {

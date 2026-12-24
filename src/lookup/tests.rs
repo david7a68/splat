@@ -255,7 +255,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     );
     let (raids, port, ferries) = ("Events/Raid.md", "Notes/Harbour.md", "Locations/Ferry.md");
     let (wet, far) = ("Locations/Lost Pier.md", "Piers/Far Pier.md");
-    let moved = "Piers/Lost Pier.md";
+    let (moved, asked) = ("Piers/Lost Pier.md", "Notes/Open.md");
     let (ago, gone) = ("  when: 9 years ago", String::new);
     let found = "  status: Found\n  in: '[[Old Mill]]'";
     let prompted = "  when: 3 years ago\n  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']";
@@ -332,8 +332,14 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a name of the book", at, rook("Wolf", "")),
         ("a wrong file", ferries, wrong),
         ("a right file", ferries, ferry("Back again.\n")),
+        (
+            "new names",
+            asked,
+            "[[Zyrrith]] and [[Notes/Vesna]].\n".into(),
+        ),
+        ("one name goes", asked, "[[Zyrrith]] paid.\n".into()),
     ];
-    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port";
+    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna";
     let words: Vec<_> = words.split('|').collect();
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
     for files in steps.chunk_by(|a, b| a.0 == b.0) {
@@ -370,6 +376,9 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         }
         index = next;
     }
+    // A name in a link is a known word before it has a note, and while a note links it.
+    let known = ["zyrrith", "vesna"].map(|name| index.spelling.contains(name));
+    assert_eq!(known, [true, false]);
     // A file of a package follows too, and only that file.
     let mill = index.at_path("Locations/Old Mill.md").unwrap();
     put(
