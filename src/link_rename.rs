@@ -1013,6 +1013,10 @@ mod tests {
         ("`[[Hob]]` `a\nb [[Hob]]`", [0, 0, 0]),
         ("Text.\n\n    [[Hob]]\n\n- a\n\n      [[Hob]]", [0, 0, 0]),
         ("\\[[Hob]] [x]([[Hob]]) [[]]", [0, 0, 0]),
+        // To the parser these are the definitions of a link. To the DM they are text with a link.
+        ("[Owner]: [[Hob]]", [0, 1, 1]),
+        ("[Owner] is out.\n\n[Owner]: [[Hob]]", [0, 1, 1]),
+        ("Met him.[^1]\n\n[^1]: [[Hob]]", [0, 1, 1]),
         // A label over two lines, where the parser draws a link and where it does not.
         ("Of [[Hob|the old\nsmith]], [[Hob]].", [2, 2, 2]),
         ("<div>\n[[Hob|the old\nsmith]]\n</div>", [0, 0, 0]),

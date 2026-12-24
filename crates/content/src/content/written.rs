@@ -3,11 +3,12 @@
 //! do not disagree about one `[[link]]`.
 use super::{
     comments,
-    links::{Inside, same_name},
+    links::{Inside, percent_decoded},
     note_events,
     uses::link_spans,
 };
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Tag};
+use crate::markdown_events::borrowed_range;
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
 pub struct Written<'w> {
@@ -18,7 +19,9 @@ pub struct Written<'w> {
     drawn: Vec<usize>,
     paths: Vec<Path>,
     tables: Vec<Range<usize>>,
-    /// By its start: a destination, and whether it stands in `<>`. Links with one definition share it.
+    /// By its start: a destination, and whether it stands in `<>`. Links with one definition share it,
+    /// and the path of a definition that no link here uses is one too: a value of the Timeline is read
+    /// apart.
     pub destinations: BTreeMap<usize, (Range<usize>, bool)>,
     pub markdown: Vec<MarkdownLink>,
 }
@@ -170,11 +173,20 @@ impl<'w> Written<'w> {
         let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
         let mut marks = comments::Marks::of(&words[part.clone()]).filter(|_| shown);
         let (mut wiki_end, mut html_end) = (0, part.start);
-        for (event, own) in note_events(&words[part.clone()]) {
+        let part_words = &words[part.clone()];
+        let mut events = note_events(part_words);
+        for (_, definition) in events.reference_definitions().iter() {
+            if names_file(&definition.dest)
+                && let Some(to) = defined(part_words, &definition.dest, &definition.span)
+            {
+                self.destination(within(to));
+            }
+        }
+        while let Some((event, own)) = events.next() {
             if let Some(marks) = &mut marks {
                 marks.read(&event, &own);
             }
-            let at = within(own);
+            let at = within(own.clone());
             let picture = matches!(event, Event::Start(Tag::Image { .. }));
             match event {
                 Event::Start(
@@ -215,16 +227,27 @@ impl<'w> Written<'w> {
                     Tag::Link {
                         link_type,
                         dest_url,
+                        id,
                         ..
                     }
                     | Tag::Image {
                         link_type,
                         dest_url,
+                        id,
                         ..
                     },
                 ) => {
                     if !picture {
-                        self.read_markdown(link_type, &dest_url, at.clone(), &part);
+                        let to = match link_type {
+                            LinkType::Inline => borrowed_range(&dest_url, part_words)
+                                .or_else(|| escaped(part_words, own, &dest_url)),
+                            _ => (events.reference_definitions().get(&id))
+                                .filter(|to| is_destination(&id, &to.dest))
+                                .and_then(|to| defined(part_words, &to.dest, &to.span)),
+                        };
+                        if let Some(to) = to {
+                            self.read_markdown(link_type, within(to), at.clone());
+                        }
                     }
                     let (at, to) = (at.start, dest_url.into_string());
                     self.paths.push(Path { at, picture, to });
@@ -236,28 +259,13 @@ impl<'w> Written<'w> {
         self.comments.extend(hidden.map(within));
     }
 
-    fn read_markdown(
-        &mut self,
-        link_type: LinkType,
-        destination: &pulldown_cmark::CowStr<'_>,
-        at: Range<usize>,
-        part: &Range<usize>,
-    ) {
+    fn read_markdown(&mut self, link_type: LinkType, to: Range<usize>, at: Range<usize>) {
         let words = self.words;
         // The parser leaves the `[]` of `[label][]` out.
         let brackets = link_type == LinkType::Collapsed
             && !words[at.clone()].ends_with("[]")
             && words[at.end..].starts_with("[]");
         let at = at.start..at.end + if brackets { 2 } else { 0 };
-        let borrowed = crate::markdown_events::borrowed_range(destination, &words[part.clone()]);
-        let borrowed = borrowed.map(|to| part.start + to.start..part.start + to.end);
-        let to = borrowed.or_else(|| match link_type {
-            LinkType::Inline => escaped(words, at.clone(), destination),
-            _ => defined(words, at.clone(), part, destination),
-        });
-        let Some(to) = to else {
-            return;
-        };
         let written = match link_type {
             LinkType::Inline => &words[at.start..to.start],
             _ => &words[at.clone()],
@@ -276,7 +284,11 @@ impl<'w> Written<'w> {
                 to: to.start,
             });
         }
-        let angled = words[..to.start].ends_with('<');
+        self.destination(to);
+    }
+
+    fn destination(&mut self, to: Range<usize>) {
+        let angled = self.words[..to.start].ends_with('<');
         self.destinations.insert(to.start, (to, angled));
     }
 }
@@ -288,21 +300,26 @@ fn escaped(words: &str, at: Range<usize>, destination: &str) -> Option<Range<usi
     written_as(rest, at.end - 1, destination)
 }
 
-/// The same for a link with a definition: the destination in the first definition of its key.
-fn defined(
-    words: &str,
-    at: Range<usize>,
-    part: &Range<usize>,
-    destination: &str,
-) -> Option<Range<usize>> {
-    let link = words[at].trim_end_matches("[]").strip_suffix(']')?;
-    let key = &link[link.rfind('[')? + 1..];
-    let mut end = part.start;
-    words[part.clone()].split_inclusive('\n').find_map(|line| {
-        end += line.len();
-        let (own, rest) = line.trim_start().strip_prefix('[')?.split_once("]:")?;
-        same_name(own, key).then(|| written_as(rest.trim_start(), end, destination))
-    })?
+/// The same for the destination of a definition, which the parser found.
+fn defined(words: &str, dest: &CowStr<'_>, span: &Range<usize>) -> Option<Range<usize>> {
+    borrowed_range(dest, words).or_else(|| {
+        let (_, rest) = words[span.clone()].split_once("]:")?;
+        written_as(rest.trim_start(), span.end, dest)
+    })
+}
+
+/// Whether the words of a definition that a link uses are its destination. To the parser a footnote
+/// (`[^1]: Hob`) is a definition too, but its words are text, and so is a `[[link]]`.
+fn is_destination(key: &str, words: &str) -> bool {
+    names_file(words) || !key.starts_with('^') && !words.contains("[[")
+}
+
+/// Whether these words of a definition are the path of a note, also when no link uses it. The DM can
+/// write `[Owner]: Hob` or `[Owner]: [[Hob]]` as text.
+fn names_file(words: &str) -> bool {
+    let path = percent_decoded(words).unwrap_or_default();
+    let file = path.split('#').next().unwrap_or_default();
+    file.to_ascii_lowercase().ends_with(".md") && !file.contains("[[")
 }
 
 /// Where `destination` stands with its `\` at the start of `rest`, which ends at `end`.
