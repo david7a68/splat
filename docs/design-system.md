@@ -227,7 +227,8 @@ until the DM opens one. When a note had the keyboard, `In a note` is open before
 and show each list key once. At the default window size there is room for two columns.
 Balance the groups without splitting any group. The arrows, Page Up and Page Down scroll the panel while
 the keyboard is in the filter. Tab reaches `Report a problem` and `Copy system details` at the end.
-Enter and Space act only on a focused, visible control. The key of a page closes the panel and goes there.
+Enter and Space act only on a focused, visible control: a key that scrolls the panel takes the keyboard from
+a button, and the next Tab starts at the filter. The key of a page closes the panel and goes there.
 Escape clears a filled filter first. Then Escape closes the panel, as F1 and a press outside do. Distinguish a Lookup panel from a tile, text Undo from the last action, and
 local drafts from work that needs a decision on close. In tables, Tab and Shift+Tab move between
 cells and Enter moves down.

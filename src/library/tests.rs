@@ -812,6 +812,19 @@ fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
     bench.library.save();
     assert_eq!(fs::read_to_string(&own).unwrap(), draft);
     assert_eq!(bench.read("Watch.md"), package);
+
+    // Another entry took over the file while Splat was closed: the kept place does not open it.
+    let kept = place.kept();
+    bench.open("Ash.md");
+    assert!(bench.library.has_place(&kept));
+    let old = place.id.unwrap().to_string();
+    let other = draft.replace(&old, &Uuid::new_v4().to_string());
+    assert_ne!(other, draft);
+    fs::write(&own, other).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    assert!(!bench.library.has_place(&kept) && !bench.library.open_place(&kept));
+    assert_eq!(bench.library.open_name(), Some("Ash"));
 }
 
 #[test]

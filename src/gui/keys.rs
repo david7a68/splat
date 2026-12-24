@@ -65,11 +65,6 @@ const EVERYDAY: &[AppKey] = &[
     AppKey::Escape,
     AppKey::Keys,
 ];
-const LINK: KeyRow<()> = KeyRow::new(
-    (),
-    &[Chord::Ctrl("k")],
-    "Link the selected words, or change the link",
-);
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
 const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
 
@@ -241,9 +236,8 @@ fn shown(
             &rows,
         ));
     }
-    let mut note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
+    let note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
         .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table.");
-    note.push(&LINK);
     let mut closed = vec![
         Section::new("On every page", &rest)
             .orders(ORDERED)

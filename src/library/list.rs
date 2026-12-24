@@ -77,6 +77,9 @@ impl View {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub file: FileId,
+    /// The entry in the file, if it could be read.
+    #[serde(default)]
+    pub id: Option<Uuid>,
     pub view: View,
     #[serde(skip)]
     pub sort: Sort,
@@ -95,6 +98,7 @@ impl Place {
         let (scope, section) = (self.view.scope, self.view.section);
         Self {
             file: self.file.clone(),
+            id: self.id,
             view: View {
                 scope,
                 section,
