@@ -528,7 +528,11 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
         let title = kit::text(Type::Name, colors().text, name).mb(XS);
         kit::find::searched(member.as_ref().map(|_| &find), title)
     });
-    let view = entry::pinned(&name, index.clone(), at, from, note, bold, member);
+    let item = &index.items[at];
+    let encounters = &mut room.root.app.encounters;
+    let roster = encounters.roster_words(&item.entry, item.revision());
+    let about = (member, roster);
+    let view = entry::pinned(&name, index.clone(), at, from, note, bold, about);
     let id = ElementId::Name(format!("screen-{name}-reader").into());
     let words = div().pr(S).children(title).child(view);
     div()

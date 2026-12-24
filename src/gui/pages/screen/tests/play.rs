@@ -3,7 +3,23 @@ use super::*;
 use crate::encounter_run::Command;
 use crate::fixtures::{RUN, RUN_12, RUN_20};
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
+use crate::gui::{icons, kit};
 use crate::lookup::Place;
+
+/// The lines of the Fight tile from top to bottom: the name, and what the line shows.
+fn turns(shell: &mut Shell) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    kit::probe::for_each_target(|name, bounds| {
+        if let Some(name) = name.strip_prefix("turn of ") {
+            lines.push((bounds, name.to_owned()));
+        }
+    });
+    lines.sort_by(|a, b| a.0.top().partial_cmp(&b.0.top()).unwrap());
+    let lines = lines.into_iter();
+    lines
+        .map(|(bounds, name)| (name, words_in_box(shell, bounds)))
+        .collect()
+}
 
 #[test]
 fn play_shows_the_party_and_the_fight() {
@@ -44,6 +60,59 @@ fn play_shows_the_party_and_the_fight() {
     shell.click("id:screen-table-5:fight-view-open-fight");
     assert_eq!(shell.page(), Page::Run, "Back to fight");
     shell.click("DM screen");
+    // The turns in order, each with its HP, and one mark that goes on with the turn.
+    let hurt = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let next = run.next_up().unwrap();
+        let max = run.rows()[next].max_hp.unwrap();
+        run.run_command(Command::Health(next, Some(max / 2), Some(max)));
+        next
+    });
+    let hurt = shell.read_run(|run| {
+        let row = &run.rows()[hurt];
+        (
+            row.shown_name().to_owned(),
+            row.hp().unwrap(),
+            row.max_hp.unwrap(),
+        )
+    });
+    let first = turns(&mut shell);
+    let words = &first.iter().find(|(name, _)| *name == hurt.0).unwrap().1;
+    let hp = [
+        hurt.1.to_string(),
+        format!("/{}", hurt.2),
+        icons::BLOODIED.into(),
+    ];
+    for part in &hp {
+        assert!(words.contains(part), "{part:?} in {words:?}");
+    }
+    let marked = |turns: &[(String, String)]| {
+        let marked = turns
+            .iter()
+            .filter(|(_, words)| words.contains(icons::NEXT));
+        marked.map(|(name, _)| name.clone()).collect::<Vec<_>>()
+    };
+    let current = |shell: &mut Shell| shell.read_run(|run| run.current_name().unwrap());
+    assert_eq!(marked(&first), [current(&mut shell)]);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().next_turn());
+    let second = turns(&mut shell);
+    assert_eq!(marked(&second), [hurt.0.clone()], "the mark goes on");
+    assert_eq!(
+        second[0].0, hurt.0,
+        "a small tile starts at the current turn"
+    );
+    let names = |turns: &[(String, String)]| {
+        turns
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>()
+    };
+    let kept = first.len() - 1;
+    assert_eq!(
+        names(&first)[1..],
+        names(&second)[..kept],
+        "the others move up"
+    );
     let summary = shell.expect_unclipped("turn of Cinder Wolf 2").center();
     assert!(fight.contains(&summary));
     shell.click_at(summary);

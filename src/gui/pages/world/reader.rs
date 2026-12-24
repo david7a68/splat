@@ -624,9 +624,10 @@ fn entry_text(
     let item = &index.items[at];
     let id = item.entry.id;
     let own = item.revision();
+    let roster = root.app.encounters.roster_words(&item.entry, own);
     let words = (
         unflagged.as_ref().map_or(own, |entry| entry.revision()),
-        own,
+        roster.as_ref().map_or(own, |(_, creatures)| *creatures),
     );
     let links = index.clone();
     let member = (host == Host::Lookup).then(|| {
@@ -649,13 +650,10 @@ fn entry_text(
                 Some(entry) => (&**entry, entry.reading().ok().flatten()),
             };
             let source = Source::of_item(&index, at);
-            EntryText::read(
-                &item.entry.name,
-                Some(entry),
-                reading,
-                &item.entry.body,
-                source,
-            )
+            let body = roster
+                .as_ref()
+                .map_or(&*item.entry.body, |(words, _)| words);
+            EntryText::read(&item.entry.name, Some(entry), reading, body, source)
         },
         links,
     );

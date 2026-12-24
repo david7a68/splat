@@ -59,7 +59,7 @@ fn without_campaign(
     });
     let jump = &mut root.pages.lookup.jump;
     let id_of = |name| (name, id.as_u128() as u64);
-    let reader = entry::EntryView::of_item(id_of("lookup-entry-view"), index, position)
+    let reader = entry::EntryView::of_item(id_of("lookup-entry-view"), index, position, None)
         .on_note(follow)
         .jump_in(&jump.scroll(id))
         .lands(jump.asked.landing())

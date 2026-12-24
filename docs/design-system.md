@@ -3616,7 +3616,7 @@ one session that every tile reads:
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
-- During play the bar offers only a paused fight of that session. Older ones stay in Encounters. Before play it
+- During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
   offers each one. `Resume fight · <name>` is for one. `Paused fights (N)` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. Resume runs the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
@@ -3966,8 +3966,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   may still go on, or the strip's return action. A group's is `Edit group`, or `Add to fight now` during a
   fight, which stays here and gives a result with Undo. A refusal shows in the footer.
 - Enter or a press on the row opens the encounter or group in Lookup. Only the button starts or changes a fight.
-  An encounter reads as the DM needs it at the table: each side against the party in a table with the count, AC
-  and HP after the changes of its line, then the party by name, then the text.
+  An encounter or a group reads as the DM needs it at the table, in a tile and in Lookup: each side against the
+  party in a table with the count, AC and starting HP, then the party by name, the difficulty, a round limit that
+  the DM set, then the text. The lines, numbers and sides are those of the preview in Encounters.
 - A plan line that names two files says `2 files match:` with the paths in hover, has no link, and offers
   `Open Session`.
 - With no line at all, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file

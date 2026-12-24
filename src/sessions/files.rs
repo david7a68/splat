@@ -282,9 +282,7 @@ impl Sessions {
     }
 
     pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
-        if (book.open_id())
-            .is_some_and(|run| book.of_run(run).any(|(_, event)| event.is_in(Some(id))))
-        {
+        if (book.open_id()).is_some_and(|run| book.run_is_in(run, Some(id))) {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
         } else if self.live.as_ref().is_some_and(|live| live.session == id) {
             Some("Not deleted. This session is recording. Stop the recording first.")

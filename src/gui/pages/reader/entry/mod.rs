@@ -68,9 +68,6 @@ impl Source {
 pub struct EntryView {
     id: ElementId,
     words: (Revision, Revision),
-    /// The generation of the index, for an entry that shows words of other files: the roster of an
-    /// encounter has the AC and HP of its creatures.
-    others: u64,
     make: Option<Box<dyn FnOnce() -> EntryText>>,
     links: Arc<dyn Links>,
     values: Option<RunValues>,
@@ -131,7 +128,7 @@ pub(crate) fn pinned(
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
     follow: OnNote,
     bold: OnNamed,
-    member: Option<Member>,
+    (member, roster): (Option<Member>, Option<(Arc<str>, Revision)>),
 ) -> AnyElement {
     let item = &index.items[at];
     if item.is_note() {
@@ -141,7 +138,9 @@ pub(crate) fn pinned(
         );
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
-    let mut view = EntryView::of_item(id, index, at).jump_in(scroll).find(find);
+    let mut view = EntryView::of_item(id, index, at, roster)
+        .jump_in(scroll)
+        .find(find);
     view = view.member(member);
     view.layout = Layout::Tile;
     view.on_note = Some(follow);
@@ -159,7 +158,6 @@ impl EntryView {
         Self {
             id: id.into(),
             words,
-            others: 0,
             make: Some(Box::new(make)),
             links,
             values: None,
@@ -180,27 +178,24 @@ impl EntryView {
         }
     }
 
-    pub fn of_item(id: impl Into<ElementId>, index: Arc<ContentIndex>, at: usize) -> Self {
+    /// `roster` has the words of an encounter or a group, from `Encounters::roster_words`.
+    pub fn of_item(
+        id: impl Into<ElementId>,
+        index: Arc<ContentIndex>,
+        at: usize,
+        roster: Option<(Arc<str>, Revision)>,
+    ) -> Self {
         let links = index.clone();
         let revision = index.items[at].revision();
-        let kind = index.items[at].entry.kind.as_str();
-        let others = match kind {
-            "encounter" | "encounter_group" => index.generation(),
-            _ => 0,
-        };
+        let creatures = roster.as_ref().map_or(revision, |(_, revision)| *revision);
         let make = move || {
             let entry = &index.items[at].entry;
             let reading = index.items[at].reading().cloned();
             let source = Source::of_item(&index, at);
-            let roster = crate::library::reader::roster_body(entry, |creature| {
-                Some(&index.items[index.position_of(creature)?].entry)
-            });
-            let body = roster.as_deref().unwrap_or(&entry.body);
+            let body = roster.as_ref().map_or(&*entry.body, |(words, _)| words);
             EntryText::read(&entry.name, Some(entry), reading, body, source)
         };
-        let mut view = Self::new(id, (revision, revision), make, links);
-        view.others = others;
-        view
+        Self::new(id, (revision, creatures), make, links)
     }
 
     #[cfg(test)]
@@ -298,10 +293,9 @@ impl EntryView {
     ) -> (AnyElement, LibraryWidth) {
         let make = self.make.take();
         let library = self.layout == Layout::Library;
-        let columns = if three { "wide" } else { "text" };
         let (text, width) = window
             .use_keyed_state(
-                parts::child(&self.id, format!("{columns}-{}", self.others)),
+                parts::child(&self.id, if three { "wide" } else { "text" }),
                 cx,
                 |_, _| Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new(),
             )
