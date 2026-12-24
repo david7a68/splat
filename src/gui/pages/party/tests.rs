@@ -1726,6 +1726,9 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.type_in("New character…", "Ada Hand");
     shell.press("escape");
     shell.expect_unclipped("Unsaved character: Ada Hand");
+    shell.click("Show the character");
+    shell.press("escape");
+    shell.expect_focus("Show the character");
     shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {
@@ -1740,6 +1743,9 @@ fn a_member_by_hand_beside_the_linked_ones() {
     assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ada Hand"));
     shell.click("Discard");
     shell.expect_member(&id, "Discard returns to Bex");
+    shell.update(|root, window, cx| {
+        assert!(root.pages.party.members.focus_handle(cx).is_focused(window));
+    });
     shell.press("ctrl-k");
     starts_at(&mut shell, &id, "a restart");
     to_list(&mut shell);

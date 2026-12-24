@@ -938,8 +938,17 @@ fn library_author_small() {
     shell.capture("library-author__01-local-package__960x640");
     shell.click("Edit Markdown");
     shell.capture("library-author__02-edit-markdown__960x640");
+    shell.press("ctrl-k");
     shell.type_in("id:library-new", "Ember cat");
     shell.press("escape");
+    assert!(shell.lookup_open());
+    shell.expect_no_target("Search the Library", "the reader needs the list’s space");
+    shell.expect_unclipped("Unsaved entry: Ember cat");
+    shell.capture("library-author__held-beside-lookup__960x640");
+    shell.click("Show the entry");
+    shell.expect_unclipped("Discard “Ember cat”");
+    shell.press("escape");
+    shell.click("Close Lookup");
     let mut shell = shell.reopen("library-author");
     library(&mut shell);
     shell.click("id:library-new");
