@@ -232,6 +232,8 @@ pub struct Here {
     pub highlight: Option<usize>,
     written: Arc<design::memo::Revised<WrittenNotes>>,
     open: Showing,
+    /// The open entry after a rename that gave it a new id, until the index has it.
+    moved: Option<EntryFile>,
     npc_shown: bool,
     /// The reader goes to the first match in the written note.
     pub jump_written: bool,
@@ -407,8 +409,12 @@ impl Lookup {
     fn take_index(&mut self, index: ContentIndex) {
         if let Showing::Entry(at) = self.here.open {
             let file = self.index.as_ref().and_then(|index| index.entry_file(at));
-            let at = file.and_then(|file| file.position_in(&index));
+            let files = [&file, &self.here.moved].into_iter().flatten();
+            let at = files.filter_map(|file| file.position_in(&index)).next();
             self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
+        }
+        if self.load.next == Changed::Nothing {
+            self.here.moved = None;
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {
@@ -695,6 +701,7 @@ impl Lookup {
         if !here.npc_shown {
             here.tracker_focus = None;
             here.open = to;
+            here.moved = None;
         }
         if let Some(id) = self.current_id() {
             self.here.seen.passage = self.visits.resume(self.index_campaign(), id);
@@ -1750,10 +1757,29 @@ impl Lookup {
         self.refresh();
     }
 
-    /// The id of a note can come from its path. The open entry comes back after the next read.
-    pub fn follow_moved(&mut self, from: Uuid, to: Uuid) {
-        if from != to && self.current_id() == Some(from) {
-            self.here.waiting_for = Some(WaitingFor::Id(to));
+    /// The id of a note can come from its path. The open entry and the history go with it, also
+    /// under a generated NPC.
+    pub fn follow_moved(&mut self, from: Uuid, to: Uuid, path: &str) {
+        if from == to {
+            return;
+        }
+        let follow = |file: &mut EntryFile| {
+            if file.id == from {
+                (file.id, file.path) = (to, path.to_owned());
+            }
+        };
+        let open = |lookup: &Self| match lookup.place_of(lookup.here.open)? {
+            Shown::Entry(file) => Some(file),
+            _ => None,
+        };
+        self.here.moved = self.here.moved.take().or_else(|| open(self));
+        self.here.moved.iter_mut().for_each(follow);
+        for visit in self.here.trail.iter_mut() {
+            match &mut visit.shown {
+                Shown::Entry(file) => follow(file),
+                Shown::Tracker(note, _) if *note == from => *note = to,
+                _ => {}
+            }
         }
     }
 

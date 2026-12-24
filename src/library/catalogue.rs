@@ -960,10 +960,31 @@ impl Loaded {
         }
     }
 
-    /// The notes with a link to the name `old`.
-    pub fn linking(&self, old: &str) -> Vec<&Note> {
-        let notes = self.at(What::Link, &old.trim().to_lowercase()).iter();
-        notes.map(|&at| &self.notes[at]).collect()
+    /// The notes with a link to the name `old`, to the file of this note or to its id or key.
+    pub fn linking(&self, at: usize, old: &str) -> Vec<&Note> {
+        let note = &self.notes[at];
+        let id = note.entry.as_ref().map(|entry| entry.id.to_string());
+        let links = [old.trim(), note.path.trim_end_matches(".md")];
+        let links = links.into_iter().chain(id.as_deref());
+        let links = links.map(|name| self.at(What::Link, &name.to_lowercase()));
+        let own = note.entry.iter().flat_map(own_names);
+        let needs = own.flat_map(|name| self.at(What::Needs, &name));
+        let notes: BTreeSet<_> = links.flatten().chain(needs).collect();
+        let notes = notes.into_iter().map(|&at| &self.notes[at]);
+        notes.filter(|note| note.owner.editable()).collect()
+    }
+
+    /// Whether a link by its file, one by its id and one by its key can mean only this note.
+    pub fn exact_links(&self, at: usize) -> [bool; 3] {
+        let note = &self.notes[at];
+        let entry = note.entry.as_ref();
+        let key = entry.and_then(|entry| entry.key.as_ref());
+        let only = |what, name: &String| self.at(what, name).len() == 1;
+        [
+            only(What::Path, &note.path),
+            entry.is_some_and(|entry| only(What::Is, &entry.id.to_string())),
+            key.is_some_and(|key| only(What::Is, key)),
+        ]
     }
 
     /// Another note with the old or the new name of this one. With one, no link says which it means.

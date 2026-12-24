@@ -7,6 +7,8 @@ use crate::fixtures::Seed;
 use crate::gui::harness::{self, Query, Shell};
 use crate::gui::kit::{self, probe};
 use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _};
+use crate::history::Step;
+use crate::lookup::panel_view::Showing;
 use crate::{
     Page,
     world::{
@@ -3387,20 +3389,34 @@ fn world_note_renamed_takes_the_file_name() {
         })
     };
     assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"));
-    shell.click_through(&["id:world-file-more", "Rename…"]);
-    shell.replace_in("New name", "Wharf");
-    shell.press("enter");
-    assert_eq!(open(&mut shell).as_deref(), Some("Wharf.md"));
-    shell.update_app(|app| {
-        let files = &mut app.world_page.files;
-        let mut acts = files.acts.newest_first();
-        let rename = acts.find(|act| act.undo.as_deref() == Some("Undo rename Wharf"));
-        let id = rename.expect("the rename").id;
-        drop(acts);
-        let undone = crate::design::acts::undo(files, |files| &mut files.acts, id);
-        assert_eq!(undone, None);
-    });
-    assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"));
+    // With an NPC over the note, the NPC stays, and Back goes to the note.
+    for npc in [false, true] {
+        if npc {
+            shell.update_app(|app| app.lookup.generate());
+        }
+        shell.click_through(&["id:world-file-more", "Rename…"]);
+        shell.replace_in("New name", "Wharf");
+        shell.press("enter");
+        assert_eq!(open(&mut shell).as_deref(), Some("Wharf.md"), "npc: {npc}");
+        let shows_npc = shell.read_app(|app| app.lookup.showing() == Showing::Generated);
+        assert_eq!(shows_npc, npc);
+        if npc {
+            shell.update_app(|app| app.lookup.go(Step::Back));
+            let showing = shell.read_app(|app| app.lookup.showing());
+            assert!(matches!(showing, Showing::Entry(_)), "{showing:?}");
+            assert_eq!(open(&mut shell).as_deref(), Some("Wharf.md"));
+        }
+        shell.update_app(|app| {
+            let files = &mut app.world_page.files;
+            let mut acts = files.acts.newest_first();
+            let rename = acts.find(|act| act.undo.as_deref() == Some("Undo rename Wharf"));
+            let id = rename.expect("the rename").id;
+            drop(acts);
+            let undone = crate::design::acts::undo(files, |files| &mut files.acts, id);
+            assert_eq!(undone, None);
+        });
+        assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"), "npc: {npc}");
+    }
     // An entry with a link to the note has a draft in Library: the rename would change its file.
     let lantern = root_path.join("Items/Lantern.md");
     let saved = crate::library::note_text("Lantern", "item", None) + "\nOf [[Rook Vale]].\n";

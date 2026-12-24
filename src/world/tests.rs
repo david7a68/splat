@@ -449,6 +449,18 @@ fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
         assert_eq!(desk.read(HOB), within("[[Locations/Hall|Hall]]"), "{name}");
         assert_eq!(act(&mut desk, HOB, gate), None, "{name}: after the Undo");
         assert_eq!(desk.read(HOB), within("[[Locations/Gate|Gate]]"), "{name}");
+        // The same for the Undo of a change that also made a note.
+        desk.load();
+        desk.show(HOB);
+        desk.reader.press_change("in");
+        let ford = FieldCreation::of("in", "Ford", None).unwrap();
+        desk.reader.pick(PickAct::Create(ford));
+        assert!(desk.exists("Locations/Ford.md"), "{name}");
+        desk.load();
+        desk.undo().unwrap();
+        assert!(!desk.exists("Locations/Ford.md"), "{name}");
+        assert_eq!(act(&mut desk, HOB, hall), None, "{name}: after the Undo");
+        desk.load();
         let before = desk.read(keep);
         assert!(act(&mut desk, keep, hall).is_some(), "{name}");
         assert_eq!(desk.read(keep), before, "{name}: Hall is in Keep");

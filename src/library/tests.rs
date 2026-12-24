@@ -1137,8 +1137,76 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     bench.write("Ash.md", rule("Smith's Oath"));
     bench.watch();
     let loaded = bench.library.loaded.as_ref().unwrap();
-    assert_eq!(loaded.linking("Smith's Oath").len(), 1);
+    assert_eq!(loaded.linking(bench.at("Ash.md"), "Smith's Oath").len(), 1);
     assert_eq!(loaded.users_of(bench.at("Ash.md")).links, ["Road"]);
+
+    // An encounter names a creature by its file or its key, with the name as the words of the link.
+    let wolf = note_text("Wolf", "creature", None);
+    let key = ("splat_key", Some("test:creatures/wolf".into()));
+    bench.write("Den/Grim.md", patch_fields(&wolf, &[key]).unwrap());
+    let fight = |name: &str, id: u8, link: &str, prose: &str| {
+        let front = format!(
+            "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-00000000000{id}\nsplat_kind: encounter\nsplat_name: {name}\n---\n\n"
+        );
+        let head = "| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n";
+        let rows = ["Wolf", "The old Wolf"]
+            .map(|words| format!("| enemies | 1 | {} | | | |\n", link.replace('@', words)));
+        let path = bench.campaign.path.join(format!("{name}.md"));
+        let text = format!("{front}{prose}\n\n## Roster\n\n{head}{}", rows.concat());
+        fs::write(&path, &text).unwrap();
+        (path, text)
+    };
+    let (bridge, by_file) = fight("Bridge", 1, "[[Den/Grim\\|@]]", "By [[Wolf]].");
+    let (ford, by_key) = fight("Ford", 2, "[@](splat:test:creatures/wolf)", "Rain.");
+    // `Copy to…` writes a link by the id.
+    let id = note_id(&wolf).unwrap();
+    let see = format!("See [[{id}|Wolf]].");
+    let (glade, by_id) = fight("Glade", 3, &format!("[[{id}\\|@]]"), &see);
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    bench.open("Den/Grim.md");
+    bench.library.set_source(true);
+    let renamed = bench.library.draft_text().replace("Wolf", "Hound");
+    bench.library.edit_draft(&renamed);
+    bench.library.save();
+    bench.frame();
+    bench.press_offer();
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    assert_eq!(read(&bridge), by_file.replace("|Wolf]]", "|Hound]]"));
+    assert_eq!(read(&ford), by_key.replace("[Wolf](", "[Hound]("));
+    assert_eq!(read(&glade), by_id.replace("|Wolf]]", "|Hound]]"));
+    // The book has a Wolf too, so a link by the name alone stays.
+    let stays = "A link by the name “Wolf” stays";
+    let mut acts = bench.library.acts.newest_first();
+    assert!(acts.any(|act| act.words.starts_with(stays)));
+    drop(acts);
+    bench.frame();
+    assert_eq!(bench.undo("Undo link update to Hound"), None);
+    assert_eq!((read(&bridge), read(&ford)), (by_file, by_key));
+    assert_eq!(read(&glade), by_id);
+    // At the top of the folder a file is a name. When another file has it, the link can mean both.
+    let see = |file: &str, words: &str| {
+        rule(&format!("On {file}")) + &format!("See [[{file}|{words}]].\n")
+    };
+    for (file, old, other) in [("Moss", "Fern", false), ("Reed", "Sedge", true)] {
+        let path = format!("{file}.md");
+        bench.write(&path, rule(old));
+        bench.write(&format!("See {path}"), see(file, old));
+        if other {
+            bench.write(&format!("Den/{path}"), rule("Another"));
+        }
+        bench.watch();
+        bench.open(&path);
+        bench.library.set_source(true);
+        let renamed = bench.library.draft_text().replace(old, "Vine");
+        bench.library.edit_draft(&renamed);
+        bench.library.save();
+        let offer = format!("Change links from “{old}” to “Vine”.");
+        let mut acts = bench.library.acts.newest_first();
+        assert_eq!(acts.any(|act| act.words == offer), !other, "{path}");
+        drop(acts);
+        fs::remove_file(bench.file(&path)).unwrap();
+    }
 }
 
 #[test]

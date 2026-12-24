@@ -4,7 +4,9 @@ use crate::content_workspace::{
     Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, RepairKey, note_id,
     repair_problem,
 };
-use crate::link_rename::{LinkEdits, Linking, Renames, by_name, kept_links};
+use crate::link_rename::{
+    LinkEdits, Linking, OwnWords, Place, Renames, Shows, by_name, kept_links,
+};
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
 use std::rc::Rc;
@@ -226,6 +228,50 @@ struct Renamed {
     saved: String,
     old: String,
     new: String,
+}
+
+/// `act` with the links that follow the new name of an entry: the target of a link by its name, and
+/// the words of a link by its name, its file, its id or its key where they are the old name. With
+/// another note of the name, a link by the name alone stays.
+fn renaming<T>(
+    loaded: &Loaded,
+    at: usize,
+    [old, new]: [&str; 2],
+    act: impl FnOnce(Renames<'_>) -> T,
+) -> T {
+    let note = &loaded.notes[at];
+    let sole = loaded.also_named(at, old, new).is_none();
+    let [by_file, by_id, by_key] = loaded.exact_links(at);
+    let file = note.path.trim_end_matches(".md");
+    // At the top of the folder, a path is a name, which another note can have too.
+    let own_name = || sole && loaded.also_named(at, file, file).is_none();
+    let by_file = by_file && (file.contains('/') || own_name());
+    let id = note.entry.as_ref().map(|entry| entry.id);
+    let key = note.entry.as_ref().and_then(|entry| entry.key.as_deref());
+    let named = by_name(old, new);
+    let link = |place: Place<'_>, name: &str| {
+        let new = if sole { named(place, name)? } else { None };
+        let own = || {
+            by_file && content::links::same_name(name.trim_end_matches(".md"), file)
+                || by_id && Uuid::parse_str(name.trim()).is_ok_and(|name| Some(name) == id)
+        };
+        Ok(new.or_else(|| own().then(|| name.to_owned())))
+    };
+    let markdown = |_: &str, to: &str, _: bool| {
+        let to_key = to.strip_prefix("splat:");
+        let own = by_key && to_key.is_some_and(|to| Some(to) == key);
+        Ok(own.then(|| to.to_owned()))
+    };
+    let own = &OwnWords::new();
+    act(Renames {
+        link: &link,
+        markdown: Some(&markdown),
+        // These characters end the words of a link.
+        shows: match new.contains(['[', ']', '|', '\\']) {
+            true => Shows::Same,
+            false => Shows::Name { old, new, own },
+        },
+    })
 }
 
 /// The linked entry, the warning, and the words of the button that copies it.
@@ -765,12 +811,10 @@ impl Library {
         let (Some(loaded), Some(at)) = (&self.loaded, self.open) else {
             return;
         };
-        if loaded.also_named(at, &old, &new).is_some() {
-            return;
-        }
-        let linking = loaded.linking(&old).into_iter();
+        let linking = loaded.linking(at, &old).into_iter();
         let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-        if LinkEdits::count(files, Renames::names(&by_name(&old, &new))) == 0 {
+        let count = |renames: Renames<'_>| LinkEdits::count(files, renames);
+        if renaming(loaded, at, [&old, &new], count) == 0 {
             return;
         }
         let renamed = Rc::new(Renamed {
@@ -826,13 +870,12 @@ impl Library {
         let at = loaded.file(*owner, relative);
         let unchanged = || std::fs::read_to_string(path).is_ok_and(|text| text == *saved);
         let at = at.filter(|_| unchanged()).ok_or(LINKS_NOT_CHANGED)?;
-        if let Some(other) = loaded.also_named(at, old, new) {
-            let other = &other.path;
-            return Err(format!(
-                "No links were changed. A link can mean {relative} or {other}. Rename one of them first."
-            ));
-        }
-        let files = loaded.linking(old).into_iter().filter_map(|note| {
+        let linking = loaded.linking(at, old);
+        let by_name = by_name(old, new);
+        let texts = linking.iter().map(|note| (&*note.path, &*note.text));
+        let other = loaded.also_named(at, old, new).map(|other| &other.path);
+        let other = other.filter(|_| LinkEdits::count(texts, Renames::names(&by_name)) > 0);
+        let files = linking.into_iter().filter_map(|note| {
             Some(Linking {
                 root: note.owner.root()?.to_owned(),
                 path: note.path.clone(),
@@ -843,8 +886,19 @@ impl Library {
         let changing: Vec<_> = files.iter().map(|f| f.root.join(&f.path)).collect();
         self.may_change(changing.iter().map(PathBuf::as_path))?;
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let edits = LinkEdits::plan(files, Renames::names(&by_name(old, new))).write();
-        let details = edits.report.words();
+        let plan = |renames: Renames<'_>| LinkEdits::plan(files, renames);
+        let edits = renaming(loaded, at, [old, new], plan).write();
+        let mut details = edits.report.words();
+        if let Some(other) = other {
+            let which = format!("can mean {relative} or {other}.");
+            if edits.files() == 0 && details.is_empty() {
+                return Err(format!(
+                    "No links were changed. A link {which} Rename one of them first."
+                ));
+            }
+            let stays = format!("A link by the name “{old}” stays, because it {which}");
+            details = [stays, details].join(" ").trim_end().to_owned();
+        }
         if edits.files() == 0 && details.is_empty() {
             let none = format!("No note links to “{old}” now.");
             self.acts.say(links_object(path), none);

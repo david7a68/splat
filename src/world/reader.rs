@@ -834,6 +834,7 @@ impl Reader {
                     }
                 }
                 change.undo(&reader.texts, &campaign)?;
+                reader.wrote = Some(change.undo.replaced().to_owned());
                 reader.changed_files(&change);
                 if let Some((left, back)) = change.ids()
                     && left != back
