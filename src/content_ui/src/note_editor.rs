@@ -1352,6 +1352,27 @@ impl NoteModel {
             && !self.touches_hidden_comment(range)
     }
 
+    /// A page inserted a block into a resting note. Keep the trailing line breaks
+    /// in the edit and put the caret just after the new words.
+    pub fn insert_block(&mut self, new: &str, end: usize) -> Option<Edit> {
+        let (at, suffix) = common(&self.source, new);
+        let through = new.len() - suffix;
+        if at + suffix != self.source.len()
+            || !self.can_pick(&(at..at))
+            || !new.is_char_boundary(end)
+        {
+            return None;
+        }
+        let edit = self.write(Edit::exact(
+            at..at,
+            new[at..through].to_owned(),
+            self.selection().unwrap_or(Selection::caret(at)),
+            Selection::caret(end),
+        ));
+        self.jump_to(end);
+        Some(edit)
+    }
+
     pub fn pick(&mut self, range: Range<usize>, text: &str, action: LinkEdit) -> Option<Edit> {
         if !self.can_pick(&range) {
             return None;

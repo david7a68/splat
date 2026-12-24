@@ -240,6 +240,13 @@ pub struct Here {
     tracker_focus: Option<(Uuid, String)>,
 }
 
+#[derive(Clone, Copy)]
+pub enum IndexRead<'a> {
+    Reading,
+    Failed(&'a str),
+    Current,
+}
+
 #[derive(Default)]
 pub struct Lookup {
     draft_editor: splat_content::recovery::Editor,
@@ -266,7 +273,7 @@ pub struct Lookup {
 #[cfg(any(test, feature = "test-support"))]
 impl Lookup {
     pub fn busy(&self) -> bool {
-        !self.load.checked || self.updating_index() || self.read_in_flight()
+        matches!(self.index_read(), IndexRead::Reading) || self.search_pending()
     }
 
     fn read_in_flight(&self) -> bool {
@@ -303,6 +310,17 @@ impl Lookup {
 
     pub fn updating_index(&self) -> bool {
         self.load.answer.is_some() || self.load.next != Changed::Nothing
+    }
+
+    /// Even before the scan finds a changed file, a search result can be out of date.
+    pub fn index_read(&self) -> IndexRead<'_> {
+        if !self.load.checked || self.load.checking.is_some() || self.updating_index() {
+            IndexRead::Reading
+        } else if let Some(why) = &self.error {
+            IndexRead::Failed(why)
+        } else {
+            IndexRead::Current
+        }
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
@@ -391,8 +409,10 @@ impl Lookup {
             self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
         }
         self.reader.many = None;
+        if index.last_full_read == index.generation {
+            self.error = None;
+        }
         self.index = Some(Arc::new(index));
-        self.error = None;
         self.check_target();
         self.restart_search();
         if self.load.next == Changed::Nothing {
