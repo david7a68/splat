@@ -13,12 +13,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use splat_content_ui::canvas::{Document, Item, optional};
+use splat_content_ui::link_rename::LinkEdits;
 pub use splat_content_ui::{
     canvas::{Placement, board_changes},
     world::canvas::list,
 };
 use splat_content_ui::{design, hermetic, note_draft, session_notes, world};
-use world::canvas::path;
+use world::canvas::{path, relative};
 
 /// A JSON Canvas node ID is local to the file. A typed World note can
 /// additionally identify itself if another file takes its former path.
@@ -252,6 +253,8 @@ pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
+    /// The links that followed a rename.
+    pub links: Option<LinkEdits>,
 }
 
 /// A visit to one text node. Keep the draft across a restart, but only this
@@ -533,11 +536,12 @@ impl Board {
             act: Arc::new(act),
             words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
+            links: None,
         });
     }
 
     /// Move the exact bytes, including fields that Splat does not display.
-    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+    pub fn rename(&mut self, files: &mut world::files::Files, name: &str) -> Result<(), String> {
         let name = Self::valid_name(name)?;
         if name == self.name {
             return Ok(());
@@ -548,11 +552,18 @@ impl Board {
             before: None,
             after: Some(self.bytes.clone()),
         };
-        let act = FileAct::write(vec![made, self.removal()])
-            .map_err(|why| Self::name_error(&to, name, why))?;
+        let save = || {
+            FileAct::write(vec![made, self.removal()])
+                .map_err(|why| Self::name_error(&to, name, why))
+        };
+        let names = [&*relative(&self.name)?, &*relative(name)?];
+        let (act, followed, links) = files.move_canvas(names, None, save)?;
         self.name = name.to_owned();
         self.path = to;
         self.record(act, ("Renamed", "rename"), &format!("“{name}”"));
+        let wrote = self.wrote.as_mut().expect("the rename");
+        wrote.words.push_str(&followed);
+        wrote.links = Some(links);
         Ok(())
     }
 

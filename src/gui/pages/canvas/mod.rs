@@ -28,6 +28,7 @@ use gpui::{
 };
 use splat_campaign::file_batch::FileAct;
 use splat_content::matching::choices::ChoiceList;
+use splat_content_ui::link_rename::kept_links;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -614,7 +615,9 @@ impl State {
         let (key, opened) = (tab.key(), tab.opened);
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
-        let mut act = wrote.act;
+        let (mut act, mut links) = (wrote.act, wrote.links);
+        let renamed = links.as_ref().map(|links| links.report.words());
+        let owner = renamed.as_ref().map(|_| key.clone());
         let mut kept = act
             .files()
             .iter()
@@ -622,8 +625,9 @@ impl State {
             .then(|| self.take_board());
         self.active
             .acts
-            .swap(key, wrote.words, wrote.undo, move |root| {
+            .swap(&key, wrote.words, wrote.undo, move |root| {
                 let state = &mut root.pages.canvas;
+                let mut stays = String::new();
                 if let Some((file, id)) = &notes[0] {
                     let (_, root) = state.owner.as_ref().expect("a canvas campaign");
                     let text = crate::world::file_fault::read_note(root, file)?;
@@ -631,10 +635,22 @@ impl State {
                         return Err(format!("{file} no longer holds the same note."));
                     }
                 }
-                state.swap_board(opened, &mut act, &mut kept, &mut root.app.world_page.files)?;
+                let files = &mut root.app.world_page.files;
+                state.swap_board(opened, &mut act, &mut kept, |act| match &owner {
+                    Some(_) => files
+                        .swap_canvas_name(act, &mut links)
+                        .map(|why| stays = why),
+                    None => files.swap_canvas(act),
+                })?;
+                if let Some(owner) = &owner {
+                    kept_links(&mut state.active.acts, owner.clone(), stays);
+                }
                 notes.reverse();
                 Ok(())
             });
+        if let Some(why) = renamed {
+            kept_links(&mut self.active.acts, key, why);
+        }
     }
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
@@ -673,7 +689,7 @@ impl State {
         opened: Revision,
         act: &mut Arc<FileAct>,
         kept: &mut Option<Box<Tab>>,
-        files: &mut Files,
+        swap: impl FnOnce(&mut Arc<FileAct>) -> Result<(), String>,
     ) -> Result<(), String> {
         // A path can be reused even by a byte-for-byte copy of a canvas.
         let mut current = None;
@@ -691,7 +707,7 @@ impl State {
         }
         // World holds only a weak reference to the original placement. It must
         // never see the reversed step as permission to remove a note's card.
-        files.swap_canvas(act)?;
+        swap(act)?;
         if let Some(tab) = kept.take() {
             let name = tab.board.name().to_owned();
             self.active.open.insert(name.clone(), *tab);
@@ -801,7 +817,7 @@ impl State {
             }
             (Field::Rename, Some(tab)) => {
                 let old = tab.board.name().to_owned();
-                tab.board.rename(&words)?;
+                tab.board.rename(files, &words)?;
                 self.renamed(&old);
             }
             (Field::Arrow { ends, edge }, Some(tab)) => {

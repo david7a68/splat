@@ -2360,6 +2360,8 @@ With no canvases, centre an example and **New canvas**. Offer Reload if the fold
 Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
 When the column is at least 610 px wide, put **Add note**, the card picker and zoom on that row too.
 Double-click or right-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
+A rename changes each link to the canvas file too, by the rules of a [note](#files-and-repairs): Splat opens no
+canvas from a link, but Obsidian does. The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
 a missing board, leave the keyboard on the picker. Put a name error just under the name
 field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
