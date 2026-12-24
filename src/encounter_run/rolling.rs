@@ -915,8 +915,8 @@ impl Run {
         self.state.log.extend(lines(&made));
         self.state.random = random;
         self.natural = None;
-        super::ResultOrder::step(HasUndo::No("a roll stays in the log"));
-        self.dm_steps += 1;
+        let id = super::ResultOrder::step(HasUndo::No("a roll stays in the log"));
+        self.last_act = super::RunAct::Done(id.number());
         self.changed();
         self.error = None;
         Ok(made)

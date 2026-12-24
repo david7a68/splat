@@ -673,7 +673,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         round: 1,
         state: timeline::RunState::Setup,
         past_outcomes: Default::default(),
-        steps: 1,
+        act: Default::default(),
     };
     let mut running = setup.clone();
     running.state = timeline::RunState::Running;

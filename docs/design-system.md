@@ -4762,7 +4762,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Block a rest with its reason during an open fight, while another rest waits for its answer, and when no sheet
   can take it. A party rest also needs players, a session in play and a readable Timeline.
 - The result says what went on the Timeline and what each sheet answered. `Undo add Long rest` removes the event
-  only. A sheet that did not take the rest is a fault line of its own with its reason. Dismissing that line does
+  only. A sheet that did not take the rest is a fault line of its own with its reason. The line stays through the
+  rests of other members, until the DM closes it or that sheet is asked again. Dismissing that line does
   not change the count of sheets. The DM screen and Party show the last rest until the next one. Its line ends
   when its event has a newer act.
 

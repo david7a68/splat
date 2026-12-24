@@ -157,6 +157,16 @@ impl Event {
         self.sessions().any(|id| id == session)
     }
 
+    /// Take back a play that put the fight in `joined` and moved its order from `before` to `after`.
+    pub fn take_back_play(&mut self, joined: Option<Uuid>, [before, after]: [u64; 2]) -> bool {
+        let left = joined.is_some_and(|id| self.continued_in.remove(&id));
+        let moved = before > 0 && before != after && self.played_order == after;
+        if moved {
+            self.played_order = before;
+        }
+        left || moved
+    }
+
     pub fn record_play(&mut self, session: Option<Uuid>, next_order: u64) -> bool {
         let added =
             session != self.session && session.is_some_and(|id| self.continued_in.insert(id));
@@ -212,7 +222,7 @@ pub struct RunFact {
     pub name: String,
     pub round: u64,
     pub state: RunState,
-    pub steps: usize,
+    pub act: RunAct,
     pub past_outcomes: std::sync::Arc<BTreeSet<String>>,
 }
 
@@ -229,8 +239,17 @@ impl RunFact {
     }
 
     pub fn played_since(&self, old: &RunFact) -> bool {
-        self.id == old.id && self.steps > old.steps
+        self.id == old.id && self.act != old.act && matches!(self.act, RunAct::Done(_))
     }
+}
+
+/// The last act in a fight since it was opened: a step or a roll. Redo does the same act again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RunAct {
+    #[default]
+    None,
+    Done(u64),
+    Undone(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]

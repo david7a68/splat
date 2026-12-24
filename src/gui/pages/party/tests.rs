@@ -2536,7 +2536,7 @@ impl Hero {
                 name: format!("Fight {hp}"),
                 round: 1,
                 state: crate::timeline::RunState::Running,
-                steps: 1,
+                act: Default::default(),
                 past_outcomes: Default::default(),
             };
             app.timeline.record_run(&fact, Some(session), true);

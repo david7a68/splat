@@ -93,6 +93,7 @@ struct ListedRuns {
 
 #[path = "encounter_run/index.rs"]
 mod index;
+use crate::timeline::RunAct;
 pub use ad_hoc::RunCreature;
 pub use effect::Condition;
 pub(crate) use index::RunIndex;
@@ -260,7 +261,7 @@ pub struct Run {
     fault: Option<Fault>,
     steps: Vec<RunStep>,
     pub added: crate::design::Acts<Run>,
-    dm_steps: usize,
+    last_act: RunAct,
     revision: Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
@@ -1018,7 +1019,7 @@ impl Run {
                 Phase::Running => RunState::Running,
                 Phase::Ended { outcome } => RunState::Ended(outcome.clone()),
             },
-            steps: self.dm_steps,
+            act: self.last_act,
             past_outcomes: self.state.past_outcomes.clone(),
         }
     }
@@ -4828,6 +4829,75 @@ mod tests {
             line.starts_with("Hero joins at ") && line.contains(" + 3)."),
             "{line}"
         );
+    }
+
+    /// The DM goes back to fight A in a later session, after fight B.
+    #[test]
+    fn undo_takes_a_fight_out_of_the_session_that_the_undone_turn_put_it_in() {
+        use crate::timeline::{Book, FILE, RunFact, last_play};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("Runs");
+        fs::create_dir(&dir).unwrap();
+        let (campaign, sessions) = (Uuid::new_v4(), [Uuid::new_v4(), Uuid::new_v4()]);
+        let open = || {
+            let mut book = Book::default();
+            book.open(Some(temp.path()));
+            book
+        };
+        let mut book = open();
+        let tell = |book: &mut Book, said: &mut Option<RunFact>, run: &mut Run, at: usize| {
+            let fact = run.timeline_fact();
+            book.record_change(said.as_ref(), &fact, Some(sessions[at]), None);
+            *said = Some(fact);
+            book.save();
+            run.save().unwrap();
+        };
+        let [a, b] = ["A", "B"].map(|name| {
+            let mut run = run();
+            run.name = name.into();
+            let place = run.configure_storage(campaign, &dir, Initiative::default());
+            place.unwrap();
+            let mut said = Some(run.timeline_fact());
+            begin(&mut run);
+            tell(&mut book, &mut said, &mut run, 0);
+            (run.id, run.path().unwrap().to_owned())
+        });
+        let words = || fs::read_to_string(temp.path().join(FILE)).unwrap();
+        let later = |book: &Book| book.run_is_in(a.0, Some(sessions[1]));
+
+        let (mut run, mut said) = (Run::open(&a.1, campaign).unwrap(), None);
+        tell(&mut book, &mut said, &mut run, 1);
+        let before = words();
+        assert_eq!(last_play(book.events()), Some(b.0));
+        run.play(Command::Next);
+        for _ in 0..2 {
+            tell(&mut book, &mut said, &mut run, 1);
+            assert!(later(&book));
+            assert_eq!(last_play(book.events()), Some(a.0));
+            run.undo();
+            tell(&mut book, &mut said, &mut run, 1);
+            assert_eq!(words(), before);
+            run.redo();
+        }
+        tell(&mut book, &mut said, &mut run, 1);
+        run.play(Command::Damage(1, 3));
+        tell(&mut book, &mut said, &mut run, 1);
+        run.undo();
+        tell(&mut book, &mut said, &mut run, 1);
+        assert!(later(&book), "the turn stands");
+
+        // A fight that is opened again has no steps, in the same book and after a restart.
+        let played = words();
+        for mut book in [book, open()] {
+            let (mut run, mut said) = (Run::open(&a.1, campaign).unwrap(), None);
+            tell(&mut book, &mut said, &mut run, 1);
+            assert_eq!(words(), played);
+            run.play(Command::Next);
+            tell(&mut book, &mut said, &mut run, 1);
+            run.undo();
+            tell(&mut book, &mut said, &mut run, 1);
+            assert_eq!(words(), played);
+        }
     }
 
     /// Fight A, then fight B, which ends by mistake. After a restart only B goes on, by what

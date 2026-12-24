@@ -1775,7 +1775,7 @@ mod tests {
             round: 2,
             state: timeline::RunState::Running,
             past_outcomes: Default::default(),
-            steps: 1,
+            act: Default::default(),
         }
     }
 

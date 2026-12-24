@@ -136,6 +136,51 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     });
     shell.expect_no_target("Undo add Long rest", "it would take the DM's words");
     assert_eq!(rests(&mut shell), 1);
+
+    // The reason of a sheet stays through the rest of another member, and ends when it takes one.
+    shell.click_through(&[LONG, "Take long rest"]);
+    answer(&mut shell, Some(&last));
+    for (at, left) in [(0, 1), (sheets - 1, 0)] {
+        let (id, name) = party[at].clone();
+        let row = row_press(&mut shell, "table", "narrow", at);
+        shell.right_click(&row);
+        shell.click_through(&[&format!("Long rest for {name}…"), "Take long rest"]);
+        shell.update_app(move |app| app.simulate_rest_answer(&id, Ok(())));
+        shell.wait(std::time::Duration::from_millis(50));
+        assert_eq!(said(&mut shell, &fault), left, "after the rest of {name}");
+    }
+    // Two sheets refuse: each has its reason, also in the smallest window.
+    shell.click_through(&[LONG, "Take long rest"]);
+    for (at, (id, _)) in party.iter().cloned().enumerate() {
+        let taken = if at < 2 {
+            Err(REFUSED.to_owned())
+        } else {
+            Ok(())
+        };
+        shell.update_app(move |app| app.simulate_rest_answer(&id, taken));
+    }
+    shell.wait(std::time::Duration::from_millis(50));
+    shell.resize(960., 640.);
+    for (_, name) in &party[..2] {
+        let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
+        shell.expect_painted(&fault, "the reason of each sheet");
+    }
+    shell.capture("screen-rests__04-two-refused__960x640");
+    shell.resize(1920., 1080.);
+    // The reason of a refused Undo ends with the next rest.
+    shell.click_through(&[LONG, "Take long rest"]);
+    answer(&mut shell, None);
+    let why = "The rest changed on disk.";
+    shell.update_and_notify(|root| {
+        let acts = &mut root.app.timeline.acts;
+        let rest = acts.newest_first().next().unwrap().id;
+        acts.blocked(rest, "The rest changed on disk.");
+    });
+    shell.expect_painted(why, "the reason of the Undo");
+    shell.click_through(&[LONG, "Take long rest"]);
+    answer(&mut shell, None);
+    shell.click("Undo add Long rest");
+    shell.expect_absent(why, "it was the reason of an older rest");
 }
 
 #[test]
@@ -313,6 +358,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     assert_eq!(rests(&mut shell), 0);
     // A rest that goes outside Splat has no Undo, and the next one does not count it.
     let path = shell.update_app(|app| {
+        app.timeline.add(Event::Day, None);
         app.timeline.save();
         app.timeline.path().unwrap().to_owned()
     });
