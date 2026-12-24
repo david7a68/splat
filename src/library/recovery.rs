@@ -409,6 +409,9 @@ impl Library {
     /// open at the end. Each other one waits for its entry.
     fn take_waiting(&mut self, drafts: &mut Drafts) {
         let chosen = self.chosen_draft(drafts);
+        // The DM asked for an entry meanwhile.
+        let asked =
+            self.wanted.is_some() || self.open.is_some() && self.opened_by != OpenedBy::Preview;
         let form = self.form;
         let mut numbers = drafts.sources();
         numbers.sort_by_key(|&number| Some(number) != chosen);
@@ -426,7 +429,7 @@ impl Library {
             }) else {
                 continue;
             };
-            let opens = chosen.map_or(saved.open, |chosen| chosen == number);
+            let opens = chosen.map_or(saved.open && !asked, |chosen| chosen == number);
             if opens && !self.dirty() && self.draft_slot.kept(drafts).is_none() {
                 if self.restore_source(saved).is_some() {
                     waiting.unchanged(drafts);

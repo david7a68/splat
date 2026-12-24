@@ -66,16 +66,34 @@ fn properties(id: Uuid, name: &str, kind: &str, namespace: Option<&str>) -> serd
         }
         (None, _) => {
             let empty = serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new());
-            fields.insert(format!("splat_{kind}").into(), empty);
+            let own = content::required_field(kind).map(str::to_owned);
+            fields.insert(own.unwrap_or_else(|| format!("splat_{kind}")).into(), empty);
         }
     }
     fields
 }
 
-/// The note with the property lines that it lost. Every line that is there stays as it is. The
+/// What Splat can do for a note that lost lines of its properties.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// Nothing: the DM repairs the note.
+    Nothing,
+    /// The DM says first if this item with contents is a container.
+    Kind,
+    /// Splat can write the lines again.
+    Lines,
+}
+
+/// The note with the property lines that it lost, or what it needs first. Every line that is there stays as it is. The
 /// properties say the kind: `splat_kind`, or one such as `splat_spell`. Its folder says the rest.
 /// Nothing comes back when a line is wrong, when nothing says the kind, or when the two disagree.
-fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
+fn completed(path: &str, text: &str, id: Uuid) -> Result<String, Lost> {
+    let (note, clear) = with_lines(path, text, id).ok_or(Lost::Nothing)?;
+    clear.then_some(note).ok_or(Lost::Kind)
+}
+
+/// The completed note, and if its kind is clear.
+fn with_lines(path: &str, text: &str, id: Uuid) -> Option<(String, bool)> {
     let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     let words = text.trim_start();
     let words = words.strip_prefix("---\n").unwrap_or(words);
@@ -99,7 +117,8 @@ fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
     if said.is_none() && (other_folder || fields.contains_key("splat_type")) {
         return None;
     }
-    let kind = by_folder.or_else(|| kinds().find(|kind| says == [*kind]))?;
+    let mut said_kinds = kinds().chain(["container"]);
+    let kind = by_folder.or_else(|| said_kinds.find(|kind| says == [*kind]))?;
     let heading = body.lines().find_map(|line| line.strip_prefix("# "));
     let name = heading.map(str::trim).filter(|name| !name.is_empty());
     let name = name.or(Path::new(path).file_stem()?.to_str())?;
@@ -118,19 +137,25 @@ fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
         false => serde_yaml_ng::to_string(&lost).ok()?,
     };
     let note = format!("---\n{lost}{words}");
-    Entry::parse(path, &note).is_ok().then_some(note)
+    let made = Entry::parse(path, &note).ok()?;
+    // An item with contents can be a container: the DM says which.
+    let unclear = said.is_none() && kind == "item" && !made.inventory.is_empty();
+    Some((note, !unclear))
 }
 
 /// The note with the property lines that it lost, and if its id is a new one.
 pub fn with_lost_lines(path: &str, text: &str) -> Option<(String, bool)> {
     let id = crate::hermetic::new_uuid();
-    let note = completed(path, text, id)?;
+    let note = completed(path, text, id).ok()?;
     let new = crate::content_workspace::note_id(&note) == Some(id);
     Some((note, new))
 }
 
-pub fn lost_lines(path: &str, text: &str) -> bool {
-    completed(path, text, Uuid::from_u128(1)).is_some()
+pub fn lost_lines(path: &str, text: &str) -> Lost {
+    match completed(path, text, Uuid::from_u128(1)) {
+        Ok(_) => Lost::Lines,
+        Err(lost) => lost,
+    }
 }
 
 /// The text of a new note of a kind. `namespace` is for a package.

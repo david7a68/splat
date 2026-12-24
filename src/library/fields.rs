@@ -26,9 +26,11 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    /// The file has the draft now. The next key in the same field changes these words.
+    /// The file has the draft now. The next key in the same field changes these words. An empty
+    /// score keeps the words from before it, so a new score still finds what the old one gave.
     pub fn saved(&mut self, now: Arc<str>) {
-        if let Some(typed) = &mut self.typed {
+        let follows = |typed: &Typed| typed.words.is_empty() && form::is_ability(typed.label);
+        if let Some(typed) = self.typed.as_mut().filter(|typed| !follows(typed)) {
             typed.before = now;
         }
     }
@@ -123,7 +125,8 @@ impl Library {
     /// Put the keyboard on a line: in its field of the form, or else in the Markdown.
     pub(super) fn focus_line(&mut self, line: usize) {
         let fields = self.parsed().filter(|_| self.mode() == Mode::Form);
-        if fields.is_some_and(|draft| draft.fields.iter().all(|field| field.line != Some(line))) {
+        let here = |field: &form::Field| field.line == Some(line) && field.whole;
+        if fields.is_some_and(|draft| !draft.fields.iter().any(here)) {
             self.fields.edit_as = EditAs::Line;
         }
         self.focus = Some(Focus::Line(line));

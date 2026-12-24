@@ -19,6 +19,8 @@ pub struct Field {
     pub line: Option<usize>,
     /// Splat cannot tell where the value ends, so only the Markdown can change it.
     pub fixed: bool,
+    /// Its row has a cell for each column. Only the Markdown can repair another one.
+    pub whole: bool,
 }
 
 pub const NAME: &str = "Name";
@@ -248,6 +250,7 @@ pub fn fields(text: &str) -> Vec<Field> {
         choices: &[],
         line: None,
         fixed: place.is_none(),
+        whole: true,
     };
     let kind = tables.kind.as_str();
     let abilities = ABILITIES.iter().map(|(short, ..)| *short);
@@ -261,6 +264,11 @@ pub fn fields(text: &str) -> Vec<Field> {
         .chain(details.iter().copied());
     let field = |label| {
         let row = tables.row(label);
+        let columns = if is_ability(label) {
+            ABILITY_HEADERS.len()
+        } else {
+            2
+        };
         Field {
             label,
             value: row
@@ -269,6 +277,7 @@ pub fn fields(text: &str) -> Vec<Field> {
             choices: choices(kind, label),
             line: row.and_then(|row| row.first()).map(|cell| cell.line),
             fixed: row.is_some_and(|row| row.len() < 2),
+            whole: row.is_none_or(|row| row.len() == columns),
         }
     };
     [name].into_iter().chain(labels.map(field)).collect()
@@ -371,7 +380,9 @@ pub fn with(text: &str, label: &str, value: &str) -> Option<String> {
         }));
     }
     for (place, words) in patches.into_iter().rev() {
-        text.replace_range(place, &format!(" {words} "));
+        // An empty last cell is a cell only before a mark.
+        let ends = words.is_empty() && !text[place.end..].starts_with('|');
+        text.replace_range(place, &format!(" {words} {}", if ends { "|" } else { "" }));
     }
     Some(text)
 }
@@ -530,6 +541,19 @@ mod tests {
         assert!(new.contains("| --- | --- | --- | --- |\n| Dex | 18 | +4 | +4 |\n\n"));
         assert_eq!(value(&new, "Dex"), "18");
         assert_eq!(with(&text, "Senses", "a\nb"), None);
+        // A row without its last mark can lose its value and get one again.
+        for (label, row, open) in [
+            ("Armor Class", "| Armor Class | 17 |", "| Armor Class | 17"),
+            ("Dex", "| Dex | 15 | +2 | +2 |", "| Dex | 15"),
+        ] {
+            let open = text.replace(row, open);
+            assert_ne!(open, text);
+            let empty = with(&open, label, "").unwrap();
+            let after = fields(&empty);
+            let field = after.iter().find(|field| field.label == label).unwrap();
+            assert!(!field.fixed, "{empty}");
+            assert_eq!(value(&with(&empty, label, "18").unwrap(), label), "18");
+        }
     }
 
     #[test]

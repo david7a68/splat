@@ -305,6 +305,7 @@ impl NewIdentities {
         &self,
         copy: &Path,
         campaign: &Campaign,
+        may_change: impl FnOnce(&[PathBuf]) -> Result<(), String>,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
         let copy = content::read_folder(copy)?;
         let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
@@ -330,6 +331,8 @@ impl NewIdentities {
             }
         }
         let unread = folder.errors.iter().map(|error| error.path.clone());
+        let paths = files.iter().map(|(root, path, ..)| root.join(path));
+        may_change(&paths.collect::<Vec<_>>())?;
         Ok((ContentEdits::write(files)?, names, unread.collect()))
     }
 }
@@ -441,6 +444,12 @@ pub struct ContentEdits {
 impl ContentEdits {
     pub fn act(&self) -> &FileAct<String, String> {
         &self.act
+    }
+
+    /// The files that these edits wrote, and that their Undo writes.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let files = self.act.files().iter();
+        files.map(|file| file.path.clone()).collect()
     }
 
     pub fn on_disk(&self) -> bool {
@@ -3088,6 +3097,10 @@ pub struct ChoiceWrite {
 }
 
 impl ChoiceWrite {
+    pub fn file(&self) -> PathBuf {
+        self.campaign.path.join(&self.path)
+    }
+
     pub fn changed(&self) -> bool {
         self.row[0] != self.row[1]
     }
