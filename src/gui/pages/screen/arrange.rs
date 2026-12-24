@@ -212,7 +212,7 @@ fn begin(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
 }
 
 /// The arrows move the tile with the keyboard, so one always has it: the tile that had it before,
-/// or the first one in view.
+/// or the first one in view. A grid with no tile gives it to `Done`.
 fn hold(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let Some(shown) = super::shown(root) else {
         return;
@@ -228,8 +228,9 @@ fn hold(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .or_else(|| titled.next())
         .or_else(|| tiles.iter().find(|tile| now.stays_for(&tile.id, false)))
         .or(tiles.first());
-    if let Some(tile) = tile {
-        tabs::focus(root, &shown.key(&tile.id), window, cx);
+    match tile {
+        Some(tile) => tabs::focus(root, &shown.key(&tile.id), window, cx),
+        None => window.focus(&button_focus(root, cx), cx),
     }
 }
 
@@ -588,7 +589,7 @@ pub(super) fn remove(
         tiles.retain(|tile| tile != key);
         match tiles.get(at).or(tiles.last()) {
             Some(next) => focus(root, next, window, cx),
-            None => window.focus(&root.focus, cx),
+            None => window.focus(&button_focus(root, cx), cx),
         }
     }
     cx.notify();

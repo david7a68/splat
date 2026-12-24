@@ -393,6 +393,7 @@ fn one_history_leads_back_to_the_layout_at_the_start() {
         shell.press("ctrl-z");
         assert_eq!(second(&mut shell), 0);
         shell.expect_grid("Grid 2", "the grid that changed");
+        shell.expect_focus("Done");
 
         // The new grid goes, then each act on the tiles.
         for (at, layout) in layouts.iter().enumerate().rev() {
