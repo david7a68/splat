@@ -3,6 +3,17 @@ use super::{FocusTarget, Panel, Phase, RowFocus};
 use splat_content_ui::requests::Ask;
 use std::collections::BTreeSet;
 
+/// Notes beside the fight, as the keys of the fight see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotesBeside {
+    #[default]
+    Closed,
+    /// The panel is open and has no note that takes words.
+    NoNote,
+    /// The words that the DM types in the page go to the note.
+    TakesWords,
+}
+
 #[derive(Default)]
 pub struct RunPage {
     pub keyboard_row: Option<String>,
@@ -18,7 +29,7 @@ pub struct RunPage {
     pub hide_panel: bool,
     pub reading_column: bool,
     pub lookup_open: bool,
-    pub notes_open: bool,
+    pub notes: NotesBeside,
     pub sheet_page: usize,
     pub group_search: String,
     pub asks: Vec<Ask>,
@@ -128,9 +139,9 @@ impl RunPage {
         true
     }
 
-    pub fn beside(&mut self, open: bool, takes_words: bool, compact: bool) {
+    pub fn beside(&mut self, open: bool, notes: NotesBeside, compact: bool) {
         self.lookup_open = open;
-        self.notes_open = takes_words;
+        self.notes = notes;
         self.hide_panel = open && compact;
     }
 }
@@ -156,7 +167,7 @@ mod tests {
                 for (open, compact) in [(false, false), (false, true), (true, false), (true, true)]
                 {
                     page.show(panel);
-                    page.beside(open, false, compact);
+                    page.beside(open, NotesBeside::Closed, compact);
                     page.reading_column = column;
                     page.select_setup(2);
                     assert_eq!(

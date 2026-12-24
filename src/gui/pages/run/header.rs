@@ -277,9 +277,9 @@ fn turn_row(
     let title = |size| measure::width_at(window, Type::Title, size, &whole);
     let (large, small) = (px(scale.hp), px(scale.name));
     let mut tries = [(true, large), (false, large), (false, small)].into_iter();
-    let keyed = (!run.page.lookup_open || run.page.notes_open) && !narrow;
     let room = |key, cx: &mut _| width - around - next_turn(run, key, cx).width(window);
-    let fits = tries.find(|(key, size)| (keyed || !key) && title(*size) + beside <= room(*key, cx));
+    let fits =
+        tries.find(|(key, size)| (!narrow || !key) && title(*size) + beside <= room(*key, cx));
     let (key, size) = fits.unwrap_or((false, small));
     let room = room(key, cx);
     let words = match fits {

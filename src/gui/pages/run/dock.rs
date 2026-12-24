@@ -2,7 +2,7 @@
 use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
-use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
+use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
@@ -340,7 +340,7 @@ fn amount_keys(
     let letter =
         |typed: &&String| typed.chars().any(char::is_alphabetic) && !keys.modifiers.control;
     if let Some(run) = root.app.encounters.run_mut()
-        && run.page.notes_open
+        && run.page.notes == NotesBeside::TakesWords
         && let Some(typed) = keys.key_char.as_ref().filter(letter)
     {
         run.for_note = Some(format!("{}{typed}", run.take_note_prefix()));

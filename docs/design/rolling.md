@@ -98,8 +98,8 @@ if the attack roll had Advantage` adds to it. The run settles what it can tell:
 the roll's advantage, and whether the target or the attacker is Bloodied. For
 anything else, such as `if the goat moved 20+ feet straight toward the target`,
 the click on the target opens a question under the row before anything rolls:
-`Which applies?`, the condition with `2d8+2 bludgeoning`, `None applies ·
-2d6+2 bludgeoning` and `Cancel`. In the built-in creatures, 16 attacks have such damage; 3 need the
+`Which applies?`, `None applies · 2d6+2 bludgeoning`, the condition with
+`2d8+2 bludgeoning` and `Cancel`. In the built-in creatures, 16 attacks have such damage; 3 need the
 question.
 
 ### A save's damage

@@ -1178,8 +1178,7 @@ an input is not a key.
 
 - The run's first line holds the current turn's name, the round and `Next turn`. The name gives way first:
   a smaller size, then a cut name with no `’s turn`. Its hover has the whole words. The key `Ctrl+Enter`
-  shows only when Lookup is closed and the header is wide enough. It shows beside Notes, where the key works
-  too. The next name and the turn's reminders
+  shows when the header is wide enough, also beside a panel. The next name and the turn's reminders
   follow on their own line.
 - On other pages, the run strip shows the encounter, the state, the current and the next turn. The turn
   colours mark both names. Reminders show on a button that opens the full list. Actions stay whole, and
@@ -3219,7 +3218,7 @@ The fight's header is two rows, and nothing in the fight changes their height or
 
 1. Whose turn it is and who is next, in the two largest sizes of the page, then the round and `Next turn`. Below
    560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
-   its smaller size, then both names are cut. Beside Lookup the button shows no key.
+   its smaller size, then both names are cut.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
    the fight's name), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit
    become `3 reminders`, then the number; a press opens the list. The menu has the acts on the whole fight: the way
@@ -3303,6 +3302,9 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
   the save that the number names, and starts its spell if no step that stands cast it. Undo of a hit from Amount restores
   the words, targets and shares, and the action that they ended. Undo of `Apply` on a waiting number puts it back
   on its row. After Redo that number waits nowhere, also when the DM changed it.
+- Undo of a number from Amount ends the matter. The number is there to change or to apply again. When the DM goes
+  on and did not change the number, its targets or its shares, it does not wait (`Run::returned`). The Log keeps
+  its roll.
 - A number that has no target goes to no row. The footer names it first,
   `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
   names.
@@ -3315,9 +3317,10 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 fight that takes no words: the roster, a button, Conditions, an empty Effect field, and Lookup or Notes outside
 their fields. A letter alone opens a part of the page, changes the number in Amount or rules on the attack (`I`,
 `M`). It never deals damage and never moves the turn, so the turn has Ctrl+Enter, and Alt+letter changes a row.
-In the Notes panel Ctrl+Enter goes to the next turn too, and the caret stays. With the caret in a link, or
-with a picker of the note open, the key is the note's. After the DM picks a link, the caret is behind it and
-the key goes to the next turn. In Lookup it is Lookup's.
+In Lookup, Trackers and Notes beside the fight, Ctrl+Enter goes to the next turn too, and the keyboard stays in
+the panel. With the caret in a link, or with a picker of the note open, the key is the note's. After the DM picks
+a link, the caret is behind it and the key goes to the next turn. A list keeps Ctrl+Enter for its alternate act
+only on a page with no fight. While the Notes panel has no note, letters do nothing: they are the DM's words.
 Amount takes no letter.
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
@@ -3326,8 +3329,8 @@ Amount takes no letter.
 - Ctrl+click or Space adds a target to the same amount. A digit goes on after a typed amount and takes the place
   of a rolled one. `H` halves the share of the keyboard's row, and the help names that row. Say what Enter does for several targets, for a half share and
   for `=`.
-- `E` opens one effect field that belongs to its row. After Enter it stays open for a second effect. Enter in the
-  empty field or Escape leaves it.
+- `E` opens one effect field that belongs to its row. Enter gives the effect and closes the field, as Enter does
+  for a condition. Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
   the condition. Enter changes it and gives the keyboard back to Amount.
 - `C`, `E`, Alt+C (concentration, with one target at most), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
@@ -3434,7 +3437,8 @@ number in Amount, and a spell that has not started.
 numbers, `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`. Typing an amount clears the choice.
 
 **Questions.** When a part of the damage has a condition that Splat cannot answer, a menu at the target asks
-`Which applies?`, with the dice of each answer and `Cancel`.
+`Which applies?`, with the dice of each answer and `Cancel`. `None applies` is the first answer, because Enter
+takes the first one.
 
 **Concentration.** Arming a spell changes nothing. The first roll, or a recorded hit, miss or save, starts
 concentration and ends the earlier spell. `Cast` does it for a spell that rolls nothing (Alt+S).

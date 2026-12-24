@@ -127,7 +127,7 @@ pub(super) struct OpenSave {
 }
 
 /// Undo returns the original words to Amount or the individual shares to their rows.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) enum Applied {
     #[default]
     None,
@@ -282,14 +282,28 @@ impl Run {
         shares
     }
 
-    /// The number waits on each of its rows.
+    /// The number waits on each of its rows. One that Undo gave back, and that the DM did not
+    /// change, goes: Undo ended it.
     pub fn leave_amount(&mut self) {
+        let returned = self.returned.take();
+        if returned.is_some() && returned == self.field_now() {
+            self.let_go(&self.held().cloned().into_iter().collect::<Vec<_>>());
+        }
         let shares = self.shares_to_leave();
         if let Some(id) = self.held().map(|number| number.id) {
             self.end_number(id);
         }
         self.numbers.extend(shares);
         self.dock.held = None;
+    }
+
+    /// The number in Amount with its targets and shares.
+    pub(super) fn field_now(&self) -> Option<Applied> {
+        self.held().map(|number| Applied::Field {
+            number: number.clone(),
+            also: self.page.also.clone(),
+            shares: self.dock.shares.clone(),
+        })
     }
 
     pub(super) fn waits(&self) -> impl Iterator<Item = &Number> {
@@ -827,6 +841,78 @@ mod tests {
         assert_eq!(run.amount_shares(None)[0].words, "4");
         run.toggle_target(0);
         assert!(run.takes_half(1) && !run.takes_half(0) && run.amount() == "9");
+    }
+
+    /// The number that Undo gives back can be changed or applied again. When the DM goes on
+    /// without a change, nothing of it waits.
+    #[test]
+    fn undo_ends_a_number_that_the_dm_does_not_change() {
+        type Change = fn(&mut super::Run);
+        let cases: [(&str, Change, Option<&str>); 5] = [
+            ("no change", |_| {}, None),
+            (
+                "another number",
+                |run| run.edit_amount("6".into()),
+                Some("6 damage"),
+            ),
+            (
+                "half for one of two",
+                |run| {
+                    run.toggle_target(2);
+                    run.toggle_half(1);
+                },
+                Some("4 damage"),
+            ),
+            (
+                "a second target",
+                |run| run.toggle_target(2),
+                Some("8 damage"),
+            ),
+            (
+                "the same number again",
+                |run| {
+                    run.edit_amount(String::new());
+                    run.edit_amount("8".into());
+                },
+                Some("8 damage"),
+            ),
+        ];
+        for (why, change, waits) in cases {
+            let mut run = started();
+            for (row, amount) in [(2, "5"), (1, "8")] {
+                run.select(row);
+                run.edit_amount(amount.into());
+                run.use_amount(None);
+            }
+            let next = run.next_up();
+            run.undo();
+            assert_eq!((run.page.selected, run.amount()), (1, "8"), "{why}");
+            change(&mut run);
+            run.next_turn();
+            assert_eq!(run.current(), next, "{why}");
+            assert_eq!(run.unapplied(1).as_deref(), waits, "{why}");
+        }
+        // Several Undos leave nothing of the earlier ones, and Redo deals each number again.
+        let mut run = started();
+        let hps = |run: &super::Run| [1, 2].map(|row| run.row(row).hp().unwrap());
+        let before = hps(&run);
+        for (row, amount) in [(1, "3"), (2, "2")] {
+            run.select(row);
+            run.edit_amount(amount.into());
+            run.use_amount(None);
+        }
+        let after = hps(&run);
+        while run
+            .last_step()
+            .is_some_and(|words| words.contains("damage"))
+        {
+            run.undo();
+        }
+        assert_eq!((hps(&run), run.unapplied_note()), (before, None));
+        while run.redo_label().is_some() {
+            run.redo();
+        }
+        assert_eq!((hps(&run), run.unapplied_note()), (after, None));
     }
 
     /// A second hit stays a second hit, with its own save, and one step applies both.

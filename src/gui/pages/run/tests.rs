@@ -329,7 +329,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
     shell.press("f enter e");
     shell.type_text("Bless 10 rounds");
-    shell.press("enter enter");
+    shell.press("enter");
     for states in both(&mut shell) {
         assert!(
             states.contains("Frightened") && states.contains("Bless 10"),
@@ -360,6 +360,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         assert!(after[0][0].words().contains("10"), "{after:?}");
         assert_eq!(after[0][0].clock().is_some(), !turn.is_empty());
         assert_eq!(after[1], before[1], "its own time stays");
+        shell.press("e");
         shell.type_text(&format!("Frightened 3 rounds{turn}"));
         shell.press("enter");
         shell.expect_words("Each target has Frightened. Choose one creature to change it.");
@@ -390,7 +391,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.expect_words("Edit Ember Cultist");
     shell.press("e");
     shell.type_text("Bless 10 rounds");
-    shell.press("enter enter");
+    shell.press("enter");
     for name in [CASTER, WOLF] {
         assert!(states(&mut shell, name).contains("Bless 10"), "{name}");
     }
@@ -1887,8 +1888,16 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click(CASTER);
     let field = format!("id:run-effect-{}", row(&mut shell, CASTER).key);
     shell.click(&field);
-    // The field stays for a second effect. A digit in it, while it is empty, goes to Amount.
-    shell.press("enter");
+    // Enter ends the act, and the next letter is a key of the fight again. A digit in the empty
+    // field goes to Amount.
+    shell.press("enter c");
+    let open = shell.read_run(|run| run.page.effect_open.clone());
+    let words = typed(&mut shell, CASTER, Field::Effect);
+    assert_eq!(
+        (open, words, panel(&mut shell)),
+        (None, None, Panel::Conditions)
+    );
+    shell.press("escape e");
     shell.type_text("Haste");
     let second = typed(&mut shell, CASTER, Field::Effect);
     shell.press("escape");
@@ -2135,13 +2144,35 @@ fn keys_go_to_the_pane_that_has_them() {
         assert_eq!(next != now, wanted, "{why}");
         now = next;
     };
+    // Ctrl+Enter is the next turn from each panel beside the fight, and the keyboard stays there.
+    // A wide window has room to show the key.
+    shell.resize(3840.0, 2160.0);
+    let key = |shell: &mut Shell| {
+        let next = shell.bounds("Next turn").unwrap();
+        let key = shell.text_bounds(|words| words == "Ctrl+Enter");
+        assert!(
+            key.is_some_and(|key| next.contains(&key.center())),
+            "the key shows"
+        );
+    };
     shell.press("ctrl-k");
-    shell.press("ctrl-enter tab ctrl-enter");
-    moves(&mut shell, false, "the key belongs to Lookup there");
+    key(&mut shell);
+    shell.type_text("fire");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "from the search of Lookup");
+    shell.type_text("ball");
+    assert_eq!(shell.lookup_query(), "fireball");
+    shell.press("enter tab ctrl-enter");
+    moves(&mut shell, true, "from the text of Lookup");
+    shell.press("ctrl-t ctrl-enter");
+    moves(&mut shell, true, "from Trackers");
+    key(&mut shell);
+    shell.resize(1200.0, 800.0);
+    shell.press("ctrl-k");
     let blank = sessions::run_blank(&mut shell);
     shell.click_at(blank);
     shell.press("ctrl-enter");
-    moves(&mut shell, true, "Ctrl+Enter moves the turn beside Lookup");
+    moves(&mut shell, true, "from the page beside Lookup");
     assert!(shell.lookup_open());
     // E opens Effect in the head beside Lookup, and the keyboard goes there from Amount.
     shell.click("Amount");
@@ -2156,7 +2187,6 @@ fn keys_go_to_the_pane_that_has_them() {
     assert_eq!(after.1, before.1, "Enter deals nothing");
     assert!(!before.0.contains("slow") && after.0.contains("slow"));
     assert_eq!(aim(&mut shell), held);
-    shell.press("escape");
     shell.click("Amount");
     shell.press("ctrl-a backspace");
     let blank = sessions::run_blank(&mut shell);
@@ -2176,8 +2206,25 @@ fn keys_go_to_the_pane_that_has_them() {
     assert!(shell.shows_text("Shift+F10 or Menu"));
     shell.press("escape");
 
-    // Notes beside the fight keep the keyboard after an amount.
+    // With no note in the panel, the DM's words go nowhere. They are no commands of the fight.
     shell.press("ctrl-j");
+    shell.expect_words("No session yet.");
+    let steps = shell.read_run(Run::step_count);
+    for place in ["Amount", CASTER] {
+        shell.click(place);
+        let before = (aim(&mut shell), panel(&mut shell));
+        shell.type_text("he came if a");
+        assert_eq!((aim(&mut shell), panel(&mut shell)), before, "{place}");
+        let open = shell.read_run(|run| run.page.effect_open.clone());
+        assert_eq!(
+            (open, shell.read_run(Run::step_count)),
+            (None, steps),
+            "{place}"
+        );
+    }
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "from Notes with no note");
+    // Notes beside the fight keep the keyboard after an amount.
     shell.click_through(&["New session", "Create session", "Back to fight"]);
     if !shell.notes_open() {
         shell.press("ctrl-j");

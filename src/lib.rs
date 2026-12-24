@@ -849,9 +849,12 @@ impl Splat {
             run.recording_notice = self.sessions.run_notice();
             let notes = self.sessions.notes_open;
             let panel = self.lookup.place() == lookup::Place::Panel || notes;
-            // Letters go to the note only while the panel shows one that takes them.
-            let takes_words = notes && self.sessions.gv_panel_takes_words();
-            run.page.beside(panel, takes_words, compact);
+            let notes = match (notes, self.sessions.gv_panel_takes_words()) {
+                (false, _) => encounter_run::NotesBeside::Closed,
+                (true, false) => encounter_run::NotesBeside::NoNote,
+                (true, true) => encounter_run::NotesBeside::TakesWords,
+            };
+            run.page.beside(panel, notes, compact);
             run.content = self.lookup.index();
             let sheet = run.wanted_sheet();
             run.set_sheet(sheet.and_then(|id| self.party.reader.sheets.get(&id)));
