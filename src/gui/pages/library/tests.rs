@@ -1192,11 +1192,20 @@ fn library_scope() {
     shell.update_and_notify(|root| {
         root.app.library.loaded = None;
         root.app.library.load_error = Some("Library loading stopped.".into());
+        root.app.library.new_entry.name = "Smoke Drake".into();
     });
     shell.expect_words("Error: Library loading stopped.");
+    let held = |shell: &mut Shell| shell.has_text(|text| text.contains("Smoke Drake"));
+    assert!(!held(&mut shell), "no form can open");
+    let blocked = |shell: &mut Shell| {
+        shell.read_app(|app| app.library.new_entry_blocked(&app.campaigns).is_some())
+    };
+    assert!(blocked(&mut shell));
     shell.capture("library-scope__00-try-again__1200x800");
     shell.click("Try again");
     loaded(&mut shell);
+    assert!(held(&mut shell) && !blocked(&mut shell));
+    shell.update_and_notify(|root| root.app.library.new_entry.name.clear());
     search(&mut shell, "fireball");
     let rows = names_starting("Fireball · Spell · Level 3 · Evocation · Action · ");
     let own = rows.iter().find(|row| row.ends_with(" · SRD"));
@@ -4620,6 +4629,7 @@ fn share_to_package() {
     std::fs::write(&file, campaign).unwrap();
     shell.click("id:copy-retry");
     wait_for_copy_plan(&mut shell);
+    shell.expect_focus("Copy name");
     shell.replace_in("Folder", "Watch/Captains");
     wait_for_copy_plan(&mut shell);
     assert_eq!(
@@ -4791,6 +4801,7 @@ fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
     });
     shell.expect_unclipped("Copy");
     shell.expect_words("Choose a destination first.");
+    shell.expect_focus("Destination");
     shell.click_through(&["Destination", "Package · Ashen Marches"]);
     wait_for_copy_plan(shell);
     varra.id
@@ -5368,7 +5379,17 @@ fn package_folder_copied() {
     library(&mut shell);
     manage_packages(&mut shell);
     shell.click("Package folder");
+    let campaign = shell.campaign().path;
+    shell.insert_text(&campaign.to_string_lossy());
+    shell.press("enter");
+    let why = "This folder has a campaign. Choose the folder of one package.";
+    let why = shell.expect_text(Query::from(why));
+    assert!(why.top() > shell.expect_unclipped("Package folder").bottom());
+    assert!(why.bottom() < shell.expect_unclipped("Add folder").top());
+    shell.capture("package-folder-copied__00-folder-of-a-campaign__1200x800");
+    shell.press("ctrl-a");
     shell.insert_text(&copied.to_string_lossy());
+    assert!(!shell.has_text(|text| text.starts_with("This folder has a campaign.")));
     shell.expect_unclipped("Add folder");
     shell.press("enter");
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);

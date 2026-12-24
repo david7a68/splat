@@ -74,10 +74,13 @@ fn review(
             dialog.edit(|dialog| dialog.destination = Some(*key));
         });
     }));
+    // The first empty field has the keyboard.
+    let focus = std::mem::take(&mut dialog.focus_name);
+    let choose = choose.focus(focus && dialog.destination.is_none());
     let create = |root: &mut SplatRoot| root.app.make_copy();
     let set_name = |dialog: &mut CopyDialog, words: &str| words.clone_into(&mut dialog.name);
     let name = field("copy-name", dialog.name.clone(), "Copy name", set_name, cx)
-        .focus_selected(std::mem::take(&mut dialog.focus_name))
+        .focus_selected(focus && dialog.destination.is_some())
         .on_enter(kit::on_act(cx, create));
     frame = frame
         .child(kit::body_text("This makes a separate copy you can change."))

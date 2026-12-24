@@ -1392,14 +1392,38 @@ mod tests {
         }
         let two = campaigns.follow_folder(north.id, &above).unwrap_err();
         assert!(
-            two.starts_with("This folder has more than one campaign: "),
+            two.starts_with("This folder has more than one campaign: ")
+                && two.ends_with(" Choose the folder of one campaign."),
             "{two}"
         );
         assert!(
             two.contains("Copy") && two.contains("North") && !two.contains("Other"),
             "{two}"
         );
+        // One copy is in the folder of the other: no choice of a folder parts them.
+        let inner = above.join("Copy/Old");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::write(inner.join("Campaign.md"), &text).unwrap();
+        for folder in [&above, &above.join("Copy")] {
+            let nested = campaigns.follow_folder(north.id, folder).unwrap_err();
+            assert!(
+                nested.ends_with("Keep one file, and move or delete the other."),
+                "{nested}"
+            );
+            assert!(
+                nested.contains("Old") && !nested.contains("North"),
+                "{nested}"
+            );
+        }
         std::fs::remove_dir_all(above.join("Copy")).unwrap();
+        // A package folder is no campaign folder.
+        let package = dir.path().join("package");
+        crate::library::create_module(&package, "Den", "den").unwrap();
+        let why = campaigns.follow_folder(north.id, &package).unwrap_err();
+        assert_eq!(
+            why,
+            "This folder has a package: Package.md. Choose another folder for the campaign."
+        );
         // The chosen folder is the campaign itself when a note of Splat lies beside the inner folder.
         // Its own file that Splat cannot read stops the choice.
         let world = format!(

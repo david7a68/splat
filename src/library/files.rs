@@ -4,19 +4,27 @@ use splat_content::file_fault;
 
 pub fn local_module(path: &Path) -> Result<Module, String> {
     let path = path.canonicalize().map_err(file_fault::on_read(path))?;
-    let (entries, _) = content::read_directory(&path)?;
-    module_from_entries(path, &entries)
-}
-
-pub fn module_from_entries(path: PathBuf, entries: &[Entry]) -> Result<Module, String> {
-    let mut manifests = entries.iter().filter(|entry| entry.kind == "package");
-    let campaign = entries.iter().any(|entry| entry.kind == "campaign");
-    let (Some(manifest), None, false) = (manifests.next(), manifests.next(), campaign) else {
-        return Err(
-            "Choose a package folder with exactly one package manifest and no campaign manifest."
-                .into(),
-        );
-    };
+    let folder = content::read_folder(&path)?;
+    let of_kind = |kind: &'static str| folder.entries.iter().filter(move |e| e.kind == kind);
+    let manifests: Vec<_> = of_kind("package").collect();
+    let manifest = match &manifests[..] {
+        _ if of_kind("campaign").next().is_some() => {
+            Err("This folder has a campaign. Choose the folder of one package.".into())
+        }
+        [] => {
+            let unread = crate::content_workspace::unread_manifest(&folder, &path);
+            let mut faults = crate::content_workspace::folder_faults(&folder);
+            let fault = faults.find(|(path, _)| Some(path.as_str()) == unread);
+            Err(match fault {
+                Some((path, why)) => format!("{path}: {why}"),
+                None => {
+                    "This folder has no package. Choose a folder with a Package.md file.".into()
+                }
+            })
+        }
+        [manifest] => Ok(*manifest),
+        more => Err(crate::content_workspace::more_than_one("package", more)),
+    }?;
     let namespace = manifest.fields.get("splat_namespace");
     let namespace = namespace
         .and_then(|v| v.as_str())

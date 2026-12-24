@@ -114,18 +114,23 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
 
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
     let read = folder.entries.iter().find(|entry| entry.kind == "package");
+    let read = read.map(|entry| entry.path.as_str());
+    let path = read.or_else(|| unread_manifest(folder, &module.path));
+    path.unwrap_or("Package.md").to_owned()
+}
+
+/// The file of the folder that says that it is a package, and that Splat cannot read.
+pub(crate) fn unread_manifest<'a>(folder: &'a content::Folder, root: &Path) -> Option<&'a str> {
     let says_package = |path: &str| {
         let kept = folder.text(path).map(str::to_owned);
-        let text = kept.or_else(|| fs::read_to_string(module.path.join(path)).ok());
+        let text = kept.or_else(|| fs::read_to_string(root.join(path)).ok());
         text.is_some_and(|text| {
             text.lines()
                 .any(|line| line.trim() == "splat_kind: package")
         })
     };
-    let mut unread = folder.errors.iter().map(|error| &error.path);
-    let unread = || unread.find(|path| *path == "Package.md" || says_package(path));
-    let path = read.map(|entry| &entry.path).or_else(unread);
-    path.map_or_else(|| "Package.md".into(), Clone::clone)
+    let mut unread = folder.errors.iter().map(|error| error.path.as_str());
+    unread.find(|path| *path == "Package.md" || says_package(path))
 }
 
 const COPY_CHANGED: &str = "The copy changed on disk. Keep it, and change the link in Markdown.";
@@ -1537,7 +1542,7 @@ impl Catalogue {
         });
         for entry in folder.entries.iter().cloned() {
             if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
-                return Err("A campaign cannot contain a shared package manifest.".into());
+                return Err(package_inside(&entry, true));
             }
             if entry.kind == "campaign" {
                 if entry.id != campaign.id {
@@ -1860,11 +1865,10 @@ fn campaign_manifest_in(
         let errors = folder_faults(folder).map(|(path, why)| format!("{path}: {why}"));
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
-    if entries
-        .iter()
-        .any(|e| e.kind == "package" && !campaign_package::is_manifest(e))
-    {
-        return Err("A campaign folder cannot contain a package manifest.".into());
+    let shared = |e: &&Entry| e.kind == "package" && !campaign_package::is_manifest(e);
+    if let Some(package) = entries.iter().find(shared) {
+        let campaign = entries.iter().any(|e| e.kind == "campaign");
+        return Err(package_inside(package, campaign));
     }
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "campaign").collect();
     let mut own = manifests.iter().filter(|entry| Some(entry.id) == expected);
@@ -1872,14 +1876,42 @@ fn campaign_manifest_in(
         ([], ..) => Ok(None),
         ([only], ..) => Ok(Some((*only).clone())),
         (_, Some(own), None) => Ok(Some((*own).clone())),
-        (all, ..) => {
-            let paths: Vec<_> = all.iter().map(|entry| entry.path.as_str()).collect();
-            Err(format!(
-                "A campaign needs exactly one manifest: {}.",
-                paths.join(", ")
-            ))
+        (all, ..) => Err(more_than_one("campaign", all)),
+    }
+}
+
+/// `campaign`: the folder has a campaign too.
+fn package_inside(package: &Entry, campaign: bool) -> String {
+    let path = &package.path;
+    match campaign {
+        true => format!(
+            "This campaign folder also has a package: {path}. Keep each package in a folder of its own."
+        ),
+        false => {
+            format!("This folder has a package: {path}. Choose another folder for the campaign.")
         }
     }
+}
+
+/// Why Splat cannot tell which of these files is the `what` of the folder. No choice of a folder
+/// parts two copies when the folder of one holds the other.
+pub(crate) fn more_than_one(what: &str, found: &[&Entry]) -> String {
+    let folder = |entry: &Entry| Path::new(&entry.path).parent().map(Path::to_owned);
+    let holds = |at: usize, inner: usize| {
+        let (outer, inner) = (found[at], found[inner]);
+        let inside = folder(inner).zip(folder(outer));
+        outer.id == inner.id && inside.is_some_and(|(inner, outer)| inner.starts_with(outer))
+    };
+    let mut pairs = (0..found.len()).flat_map(|a| (0..found.len()).map(move |b| (a, b)));
+    if let Some((a, b)) = pairs.find(|&(a, b)| a != b && holds(a, b)) {
+        let (one, other) = (&found[a].path, &found[b].path);
+        return format!(
+            "This folder has two copies of one {what}: {one}, {other}. Keep one file, and move or delete the other."
+        );
+    }
+    let files: Vec<_> = found.iter().map(|entry| entry.path.as_str()).collect();
+    let files = files.join(", ");
+    format!("This folder has more than one {what}: {files}. Choose the folder of one {what}.")
 }
 
 /// Whether a note of Splat lies outside the folder of each campaign and package in here. The
@@ -2047,13 +2079,7 @@ impl CampaignDocument {
             [] | [_] => campaign_manifest_in(&folder, None)?
                 .map(|entry| campaign_metadata(&entry, root))
                 .transpose(),
-            more => {
-                let files: Vec<_> = more.iter().map(|entry| entry.path.as_str()).collect();
-                Err(format!(
-                    "This folder has more than one campaign: {}. Choose the folder of one campaign.",
-                    files.join(", ")
-                ))
-            }
+            more => Err(more_than_one("campaign", more)),
         }
     }
 
@@ -2816,7 +2842,13 @@ impl CopyPlan {
             {
                 return Err("Required note folder is missing".to_owned().into());
             }
-            Self::check_name(entry, &entry.name).map_err(String::from)?;
+            Self::check_name(entry, &entry.name).map_err(|why| match why {
+                CopyRefusal::Words(_) => CopyRefusal::Check(format!(
+                    "{} comes along, but no file can have its name “{}”. Rename that entry, then try again.",
+                    entry.path, entry.name
+                )),
+                check => check,
+            })?;
             let (id, file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
             mapping.push((entry, id));
             self.shared.push(file);
@@ -2834,9 +2866,10 @@ impl CopyPlan {
                 ));
             }
             if !paths.insert(&file.relative) {
-                let why =
-                    "Two copies need the same file name. Rename a source note before sharing.";
-                return Err(why.to_owned().into());
+                return Err(CopyRefusal::Check(format!(
+                    "Two entries that come along need the file {}. Rename one of them, then try again.",
+                    file.relative
+                )));
             }
         }
         Ok(())
@@ -3528,7 +3561,10 @@ mod tests {
             );
         }
         // Only a change of a source note ends a fault in the name of an entry that comes along.
-        for names in [&["Enlarge/Reduce"][..], &["Watch", "Watch"]] {
+        for (names, file) in [
+            (&["Enlarge/Reduce"][..], "Needed 0.md"),
+            (&["Watch", "Watch"], "New/Watch.md"),
+        ] {
             let mut catalogue = Catalogue::default();
             let mut needs = Vec::new();
             for (at, name) in names.iter().enumerate() {
@@ -3550,10 +3586,8 @@ mod tests {
                 campaign: None,
             };
             let plan = CopyPlan::review(&source, &destination, None, "Orders", "New", &catalogue);
-            assert!(
-                matches!(plan, Err(CopyRefusal::Check(_))),
-                "try again after a repair of {names:?}"
-            );
+            let named = matches!(plan, Err(CopyRefusal::Check(why)) if why.contains(file));
+            assert!(named, "try again after a repair of {names:?}");
         }
         let other = destination.join("Other.md");
         fs::write(&other, "Other words").unwrap();

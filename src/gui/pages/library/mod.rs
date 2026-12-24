@@ -80,7 +80,7 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 
 pub(super) fn new_item(root: &mut SplatRoot) {
     let library = &mut root.app.library;
-    if library.loaded.is_some() && library.new_entry_blocked(&root.app.campaigns).is_none() {
+    if library.new_entry_blocked(&root.app.campaigns).is_none() {
         library.open_new_entry();
     }
 }
@@ -239,7 +239,8 @@ pub(crate) fn render(
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
     let library = &root.app.library;
-    let held = (library.form == Form::Closed && library.entry_draft()).then(|| {
+    let waits = library.loaded.is_some() && library.form == Form::Closed && library.entry_draft();
+    let held = waits.then(|| {
         kit::pane_step::held_form(
             "library-held",
             "entry",

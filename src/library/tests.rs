@@ -969,13 +969,20 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 fn an_entry_of_a_package_is_deleted_and_comes_back() {
     let mut bench = Bench::new(&["Ash", "Birch"]);
     bench.write("Birch.md", rule("Birch") + "See [[Ash]].\n");
+    let needs = vec![note_id(&bench.read("Ash.md")).unwrap().to_string()].into();
+    let needs = [("splat_requires", Some(needs))];
+    for name in ["Bridge", "Shrine"] {
+        let text = patch_fields(&rule(name), &needs).unwrap();
+        bench.write(&format!("{name}.md"), text);
+    }
     bench.watch();
     let ash = bench.at("Ash.md");
     bench.library.choose(ash, &bench.campaigns);
     bench.frame();
     let before = bench.files();
     assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
-    let words = "Deleted “Ash”. Links to it in Birch now lead nowhere. Marches chose it.";
+    let words = "Deleted “Ash”. Bridge and Shrine now need a missing entry. \
+        Links to it in Birch now lead nowhere. Marches chose it.";
     let newest = bench.library.acts.newest_first().next();
     assert_eq!(newest.map(|act| act.words.clone()).as_deref(), Some(words));
     assert!(!bench.file("Ash.md").exists());
@@ -1284,6 +1291,22 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     for name in ["Package.md", "Ash.md", "Wolf.md"] {
         fs::copy(bench.file(name), copy.join(name)).unwrap();
     }
+    // A folder that is not one package says which file is wrong.
+    let manifest = read(&copy.join("Package.md"));
+    let twin = "Package (conflict).md";
+    for (name, text, why) in [
+        ("Package.md", BROKEN, "Package.md: Line 2 opens a list"),
+        (twin, &*manifest, "Package (conflict).md"),
+    ] {
+        fs::write(copy.join(name), text).unwrap();
+        bench.library.set_package_path(&copy.display().to_string());
+        bench.library.add_package_folder(&mut bench.campaigns);
+        let refused = bench.library.package.refused.take().unwrap();
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(refused.contains("Keep one file"), name == twin);
+        fs::write(copy.join("Package.md"), &manifest).unwrap();
+    }
+    fs::remove_file(copy.join(twin)).unwrap();
     let files = bench.files();
     for one_undo in [false, true] {
         bench.library.set_package_path(&copy.display().to_string());
@@ -1470,6 +1493,7 @@ fn a_file_with_a_fault_stops_only_itself() {
     let mut bench = Bench::new(&["Ash", "Wolf", "Locked"]);
     bench.write("Bad.md", NOT_TEXT);
     bench.write("Torn.md", BROKEN);
+    bench.write("Art Index.md", "No pictures yet.");
     bench.write("Wolf copy.md", bench.read("Wolf.md"));
     let locked = bench.file("Locked.md");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
@@ -1481,6 +1505,7 @@ fn a_file_with_a_fault_stops_only_itself() {
         ("Torn.md", "Torn.md"),
         ("Locked.md", "No permission"),
         ("Wolf.md", "Duplicate"),
+        ("Art Index.md", "no JSON block.\nChoose Reload"),
     ] {
         let mut rows = issues.rows.iter();
         let named = |row: &&Issue| row.words.contains(path) && row.words.contains(words);
@@ -1489,8 +1514,10 @@ fn a_file_with_a_fault_stops_only_itself() {
             "{path}: {:?}",
             rows_of(&issues)
         );
-        bench.open(path);
-        assert_eq!(bench.library.open_file(), Some(bench.file(path)));
+        if path != "Art Index.md" {
+            bench.open(path);
+            assert_eq!(bench.library.open_file(), Some(bench.file(path)));
+        }
     }
     let draft = bench.draft("Ash.md", "Ash still works.");
     bench.library.save();

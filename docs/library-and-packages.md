@@ -59,7 +59,7 @@ in Library or on the run to take it back.
 1. To start a new package, open **Library** and choose **Manage packages…** in the **⋯** menu at the end of
    its header. With no campaign open, it stands beside **New entry…**. To enter a folder, open
    **Campaign → Packages → Add package…**.
-2. To add a package, choose a folder with one manifest. Keep package and
+2. To add a package, choose a folder with one `Package.md` file. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
    to choose its parent folder. **Discard** offers Undo and leaves Package folder alone.

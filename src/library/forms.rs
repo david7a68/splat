@@ -9,6 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 pub(super) const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
 const NEW_PACKAGE: &str = "new package";
+const NOT_LOADED: &str = "Splat could not read the Library. Press Try again.";
 const REGISTRATION_CHANGED: &str =
     "Your list of packages changed. Check the folder of this one again.";
 
@@ -80,6 +81,9 @@ impl Packages {
 pub struct Packages {
     /// The folder to add.
     pub path: String,
+    /// Why Splat cannot add this folder.
+    #[serde(skip)]
+    pub refused: Option<String>,
     #[serde(flatten)]
     pub creation: NewPackage,
     /// The folder to add is a copy of this registered package.
@@ -241,7 +245,8 @@ impl Library {
 
     /// Why New entry waits.
     pub fn new_entry_blocked(&self, campaigns: &Campaigns) -> Option<&'static str> {
-        self.page_locked().or_else(|| {
+        let failed = self.loaded.is_none().then_some(NOT_LOADED);
+        self.page_locked().or(failed).or_else(|| {
             let no_package = campaigns.modules().is_empty();
             match campaigns.active_campaign() {
                 None if no_package && campaigns.all().is_empty() => {
@@ -414,6 +419,7 @@ impl Library {
     pub fn set_package_path(&mut self, words: &str) {
         if self.package.path != words {
             self.package.path = words.to_owned();
+            self.package.refused = None;
             self.package.copy = None;
             self.package.naming = false;
         }
@@ -516,10 +522,8 @@ impl Library {
     }
 
     pub fn add_package_folder(&mut self, campaigns: &mut Campaigns) {
-        if self.add_blocked().is_none()
-            && let Err(why) = self.add_folder(campaigns)
-        {
-            self.acts.refuse(why);
+        if self.add_blocked().is_none() {
+            self.package.refused = self.add_folder(campaigns).err();
         }
     }
 
