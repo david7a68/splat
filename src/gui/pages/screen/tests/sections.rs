@@ -617,12 +617,47 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.press("alt-2 enter");
     shell.type_text("Fog.");
     shell.expect_session_words("## What happened\nFog.\n## Loot\nGold\n", "Write here");
+    // The events so far go in with one press while the section is empty and the caret elsewhere.
+    shell.press("alt-1");
+    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    shell.update_app(|app| {
+        let session = app.sessions.gv_played();
+        app.timeline.add(crate::timeline::Kind::LongRest, session);
+    });
+    shell.capture("screen-section-missing__02-events__1920x1080");
+    shell.click("Add the events so far");
+    let now = session_words(&mut shell);
+    let words = crate::sessions::section_text(&now, "What happened");
+    assert_eq!(words.unwrap().trim(), "- Road to the ford\n- Long rest");
+    // The Session page is hidden: the first press names the change.
+    shell.press("ctrl-z ctrl-z");
+    shell.expect_session_words("## What happened\n## Loot\nGold\n", "one step");
+    // A rest that went in during play does not stand for the next one.
+    shell.click("Add the events so far");
+    shell.update_app(|app| {
+        let session = app.sessions.gv_played();
+        app.timeline.add(crate::timeline::Kind::LongRest, session);
+    });
+    shell.click_through(&["End play", "Add 1 event"]);
+    let now = session_words(&mut shell);
+    let words = crate::sessions::section_text(&now, "What happened");
+    let rests = "- Road to the ford\n- Long rest\n- Long rest";
+    assert_eq!(words.unwrap().trim(), rests);
+    let session = shell.selected_session().unwrap();
+    assert!(shell.update_app(|app| app.sessions.play_shown(session).is_ok()));
+    shell.click("DM screen");
 
     // The tile shows the session in play, whatever Sessions has open.
     load_session(&mut shell, WORDS);
     saved(&mut shell);
     let old = shell.selected_session();
     new_session(&mut shell);
+    shell.expect_tile_text(
+        "happened",
+        "Nothing under “What happened” yet",
+        "a new note",
+    );
+    shell.expect_no_target("Add the events so far", "it has no events");
     shell.update_and_notify(|root| root.app.sessions.select(old));
     assert!(!shows(&mut shell, "happened").contains("Wolves at the ford."));
 }

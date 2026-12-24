@@ -25,8 +25,7 @@ const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
 /// The room of the menu button at the end of the tools.
 const MORE: Pixels = px(24. + 8.);
 const READ_ONLY: &str = "Built-in entries are read only. Copy to… makes one you can edit.";
-const WHOLE_PACKAGE: &str =
-    "Using the whole package saves this campaign’s choices now and includes future additions.";
+const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the ones that you add later. Splat saves this at once.";
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
 
@@ -52,8 +51,11 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let words = if library.found().is_some_and(|found| found.is_empty()) {
+        let asked = library.view.searching() || !library.view.filter().is_empty();
+        let words = if asked && library.found().is_some_and(|found| found.is_empty()) {
             "Change the search or filters to see entries."
+        } else if library.total() == 0 {
+            "Your first entry opens here."
         } else if campaigns.active_id().is_some() || !campaigns.modules().is_empty() {
             "Choose one from the list, or make a new one."
         } else {
@@ -152,6 +154,7 @@ fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'
 /// The tools on one line: what does not fit goes into the menu at its end.
 fn toolbar(
     root: &mut SplatRoot,
+    initial_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -177,7 +180,8 @@ fn toolbar(
     let (mode, labels) = modes(&root.app.library, cx);
     let source = root.app.library.source;
     let reserved = if unread { px(0.) } else { mode.width(window) };
-    let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
+    // On the first draw Enter needs the same Tab stop as the measured toolbar.
+    let width = window.use_keyed_state("library-toolbar-width", cx, move |_, _| initial_width);
     let mut room = *width.read(cx) - reserved;
     let mut line = kit::h_flex()
         .relative()
@@ -447,7 +451,7 @@ fn head(
     } else {
         div()
             .min_h(theme::CONTROL_HEIGHT)
-            .child(toolbar(root, window, cx))
+            .child(toolbar(root, px(width), window, cx))
             .into_any_element()
     };
     let library = &root.app.library;
@@ -467,14 +471,20 @@ fn head(
     let shown = library.source && library.disk.is_none() && !library.dirty();
     let problem = shown.then(|| problem(library, cx)).flatten();
     let read_only = library.source && !library.editable();
-    let actions = library.editable()
-        && library.disk.is_none()
-        && library.parsed().is_some_and(|parsed| parsed.empty_actions);
-    let actions = actions.then_some(match library.source {
-        true => "No actions yet. Add attacks under Actions.",
-        false => "No actions yet. Choose Edit Markdown and add attacks under Actions.",
+    let gaps = library
+        .parsed()
+        .filter(|_| library.editable() && library.disk.is_none());
+    let gaps = gaps.filter(|parsed| !parsed.gaps.is_empty()).map(|parsed| {
+        let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
+        let add = (!library.source).then(|| {
+            kit::Link::new("library-add-gap", "Add in Markdown")
+                .small()
+                .on_click(kit::clicked(cx, |root| root.app.library.edit_gap()))
+        });
+        let line = kit::wrapping_row().gap_x(S);
+        line.child(kit::help(words)).children(add)
     });
-    kit::v_flex()
+    kit::pane_step::reader(kit::v_flex())
         .w_full()
         .flex_none()
         .child(tools)
@@ -483,7 +493,7 @@ fn head(
         .children(save)
         .children(problem)
         .children(read_only.then(|| kit::secondary_text(READ_ONLY)))
-        .children(actions.map(kit::help))
+        .children(gaps)
 }
 
 fn entry(

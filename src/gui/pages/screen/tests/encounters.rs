@@ -141,8 +141,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     });
     shell.settle();
     let why = "the roster that Start uses";
-    shell.expect_tile_text(TILE, "Draft · XP 800 · Low (", why);
-    shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", why);
+    shell.expect_tile_text(TILE, "Draft · XP 800 · Low · 4 × Ember Cultist", why);
     shell.press("alt-5 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
@@ -199,7 +198,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
         assert_eq!(back, step == "setup", "{step}");
         shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
-        shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", step);
+        shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
 
     // With no line left: the empty state.
@@ -440,17 +439,32 @@ fn a_fight_that_stays_ended_starts_no_play() {
     let mut shell = tonight("screen-fight-ended", SIZES[1]);
     let session = shell.selected_session();
     fight_by(&mut shell, "Continue");
-    let fight = shell.update(|root, _, _| {
+    let fight = shell.read_run(Run::id);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let result = || {
+        let text = fs::read_to_string(&file).unwrap();
+        let events = crate::timeline::formats::read_file(&text, None)
+            .unwrap()
+            .events;
+        events
+            .into_iter()
+            .find(|event| event.run == Some(fight))
+            .unwrap()
+            .result
+    };
+    shell.update_app(|app| app.timeline.save());
+    assert_eq!(result(), "Round 1", "Continue replaces the saved outcome");
+    shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
         while run.state().round < 2 {
             run.next_turn();
         }
         run.apply(Command::End("Party won".into())).unwrap();
-        run.id()
     });
+    shell.settle();
     pause(&mut shell);
+    assert_eq!(result(), "Party won, round 2");
     shell.click_through(&["End play", "DM screen"]);
-    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
     let text = fs::read_to_string(&file).unwrap();
     shell.update_app(|app| {
         let id = app.timeline.events()[0].id.clone();
@@ -476,7 +490,7 @@ fn a_fight_that_stays_ended_starts_no_play() {
         assert!(says.contains(why), "{when}: {says}");
     }
     shell.capture("screen-fight-ended__01-timeline__1920x1080");
-    shell.click_through(&["Session", "Resume play"]);
+    shell.click_through(&["Session", "Recent actions", "Resume play"]);
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click_through(&["End play", "DM screen"]);
 
@@ -487,9 +501,16 @@ fn a_fight_that_stays_ended_starts_no_play() {
         |shell: &mut Shell| shell.read_run(|run| (run.id(), run.ended(), run.state().round));
     let on = (fight, false, 2);
     assert_eq!(state(&mut shell), on, "the same fight goes on in its round");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     assert_eq!(state(&mut shell), (fight, true, 2));
+    // The way out names the page where the fight began, and its session stands beside its name.
+    shell.expect_unclipped("View DM screen");
+    let name = shell.read_app(|app| app.sessions.gv_name_of(session.unwrap()).unwrap());
+    assert!(shell.has_text(|words| words.ends_with(&format!(" · {name}"))));
     shell.click("Undo: end fight");
+    shell.click_through(&["Fight menu", "View DM screen"]);
+    assert_eq!(shell.page(), Page::Screen);
+    shell.show_page(Page::Run);
     assert_eq!(state(&mut shell), on, "End has its own Undo");
 }
 

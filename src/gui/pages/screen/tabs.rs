@@ -133,6 +133,14 @@ pub(super) fn remove(
     cx: &mut Context<SplatRoot>,
 ) {
     if can_leave(root, &key.tile, window, cx) {
+        if root
+            .app
+            .screen
+            .tile(&key.tile)
+            .is_some_and(|tile| tile.tabs.len() == 1 && tile.tab(&key.tab).is_some())
+        {
+            return super::arrange::remove(root, &key.tile, window, cx);
+        }
         let next = root.app.screen.remove_tab(key);
         if let Some(next) = taken(root, next) {
             super::select_tab(root, &key.tile, next, window, cx);
@@ -285,28 +293,23 @@ pub(super) fn catalog(
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
     let arranging = !matches!(dest, Destination::Tile(_, false));
-    let cell = match &dest {
-        Destination::NewTile(_, at) => *at,
-        Destination::Tile(..) => None,
-    };
-    let small = |kind: Option<&Kind>, least: Span| match (cell, tile) {
-        (Some(at), _) => super::placement::place_here(grid, at, kind).err(),
-        (None, tile) => tile.and_then(|tile| too_small(tile, least)),
-    };
+    let small = tile.and_then(|tile| too_small(tile, ENTRY_LEAST));
     let to = dest.clone();
     let find = on_grid(cx, &grid.id, arranging, move |root, window, cx| match &to {
         Destination::Tile(key, false) => entries::open_search(root, key, cx),
         dest => super::grid_search::open(root, dest.clone(), window, cx),
     });
     let item = kit::MenuItem::new(ENTRY.title).detail(ENTRY.about);
-    menu = menu.item(item.blocked(small(None, ENTRY_LEAST)).on_click(find));
+    menu = menu.item(item.blocked(small).on_click(find));
     let mut kinds = super::arrange::addable();
     // A second Party shows the same numbers. A second Section shows other words.
     kinds.sort_by_key(|kind| !matches!(kind, Kind::Section(_)) && grid.has(kind));
     for kind in kinds {
         let spec = kind.spec();
         let blocked = match &dest {
-            _ if kind != Kind::Lookup || !grid.has_lookup() => small(Some(&kind), spec.least),
+            _ if kind != Kind::Lookup || !grid.has_lookup() => {
+                tile.and_then(|tile| too_small(tile, spec.least))
+            }
             Destination::Tile(..) => Some("This grid has the Lookup tab.".to_owned()),
             Destination::NewTile(..) => Some("This grid has the Lookup tile.".to_owned()),
         };

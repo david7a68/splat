@@ -1963,15 +1963,23 @@ mod tests {
             let note = create_note(dir.path(), &new_note(number, "", body));
             note.unwrap().id
         });
-        let read = || {
+        let read = |book: &crate::timeline::Book| {
             let folder = scanned(dir.path());
-            ids.map(|id| folder.prior_xp(id, &book))
+            ids.map(|id| folder.prior_xp(id, book))
         };
-        assert_eq!(read(), [None, None, Some(true), Some(true)]);
+        assert_eq!(read(&book), [None; 4]);
+        book.edit_event(&fight, |event| {
+            event.record_play(None, 1);
+        });
+        assert_eq!(read(&book), [None, None, Some(true), Some(true)]);
         fs::create_dir(dir.path().join("Archive")).unwrap();
         let broken = dir.path().join("Archive/Session 2.md");
         fs::write(broken, "---\nsession_id: [\n---\n").unwrap();
-        assert_eq!(read(), [None; 4], "an unreadable note stops the search");
+        assert_eq!(
+            read(&book),
+            [None; 4],
+            "an unreadable note stops the search"
+        );
     }
 
     #[test]
@@ -2550,7 +2558,7 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
-        use splat_content_ui::note_editor::{NoteModel, Taken, ViewSelection};
+        use splat_note_editor::{NoteModel, Taken, ViewSelection};
         let write = |body: &str, words: &str| {
             let mut note = NoteModel::new(body);
             let revision = note.revision();

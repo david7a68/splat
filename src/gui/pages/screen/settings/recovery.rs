@@ -63,7 +63,7 @@ fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
     } else {
         gone
     };
-    (format!("DM screen · {name} · {label}"), why)
+    (format!("{name} · {label}"), why)
 }
 
 const NO_TILE: &str = "Restore this tile in DM screen.json to open the draft.";

@@ -49,9 +49,9 @@ fn a_draft_names_its_tab_and_outlives_it() {
     let menu = "id:rail-saved-drafts-trigger";
     shell.click(menu);
     // Tiles are counted as they stand on the screen, not in the file.
-    let log = "DM screen · 1 · Table · Tile 2 · Tab 2 · Section settings";
+    let log = "1 · Table · Tile 2 · Tab 2 · Section settings · DM screen";
     for row in ["New section tile", "Tile 2 · Tab 1 · Section settings"] {
-        shell.expect_unclipped(&format!("DM screen · 1 · Table · {row}"));
+        shell.expect_unclipped(&format!("1 · Table · {row} · DM screen"));
     }
     shell.expect_unclipped(log);
     shell.capture("screen-draft-menu__settings__960x640");
@@ -67,7 +67,7 @@ fn a_draft_names_its_tab_and_outlives_it() {
     );
     shell.click(menu);
     assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
-    shell.click("Review DM screen · 1 · Table · Tile 1 · Section settings");
+    shell.click("Review 1 · Table · Tile 1 · Section settings · DM screen");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Recap draft"));
     shell.click_through(&["Discard draft", "id:close-draft-review"]);

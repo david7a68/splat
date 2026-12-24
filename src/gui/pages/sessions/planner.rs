@@ -710,9 +710,6 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
-                    if !root.pages.lookup.keep_open {
-                        root.app.lookup.close();
-                    }
                     jump_to_heading(root, super::NoteView::Page, base, *at, window, cx);
                 }
                 Line::Link(name) => {
@@ -759,7 +756,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         };
         let selected = heading.is_some() && heading == at;
-        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let color = [colors().text, colors().muted][usize::from(to.is_some())];
         let ty = if selected { Type::Strong } else { Type::Body };
         let is_live = heading.is_some() && heading == live;
         let words = kit::h_flex()
@@ -900,7 +897,15 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 }
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_end_play() {
+    let app = &mut root.app;
+    let place = app.sessions.live_place().or(app.sessions.resume_offer());
+    let ended = place.map(|place| place.session);
+    if app.sessions.gv_end_play() {
+        if let Some(ended) = ended {
+            let index = app.lookup.index();
+            app.sessions
+                .offer_evening(ended, &app.timeline, index.as_deref());
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }

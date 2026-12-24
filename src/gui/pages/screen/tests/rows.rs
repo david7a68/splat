@@ -55,7 +55,7 @@ pub(in crate::gui::pages::screen) fn view(room: &mut Room) -> View {
         let act = |words: &str| press(format!("{words} {key}"));
         let link = parts
             .link
-            .then(|| controls.link(format!("Open {key}"), None, act("link"), room));
+            .then(|| controls.link(format!("Open {key}"), act("link"), room));
         let words = kit::flex_row().gap(Density::Read.control());
         let words = words
             .child(kit::body_text(key.clone()))

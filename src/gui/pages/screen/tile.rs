@@ -314,9 +314,8 @@ pub(super) fn render(
         quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
     } else {
         let removed = key.clone();
-        let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
-            let done = root.app.screen.remove_tile(&removed);
-            super::taken(root, done);
+        let remove = super::on_grid(cx, &key.grid, false, move |root, window, cx| {
+            super::arrange::remove(root, &removed, window, cx);
         });
         let id = ElementId::Name(format!("screen-remove-empty-{}", key.tile).into());
         let button = kit::IconButton::new(id, icons::REMOVE, "Remove empty tile");
@@ -430,8 +429,7 @@ pub(super) fn render(
             let at = root.pages.screen.tab(tab, cx).body.offset().y;
             content = div().relative().top(at).child(content).into_any_element();
         }
-        // The width that the words have in play, beside their scroll bar.
-        let preview = div().h_full().w(line).child(content);
+        let preview = div().h_full().w(width - theme::MIN_TARGET).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }
@@ -716,16 +714,38 @@ pub(super) struct RowControls {
 }
 
 impl RowControls {
+    /// Words that say what the press does.
     pub fn link(
+        &self,
+        words: impl Into<SharedString>,
+        act: RowAct,
+        room: &Room,
+    ) -> Option<AnyElement> {
+        self.draw_link(words.into(), None, act, room, kit::Link::act)
+    }
+
+    /// The name of the object that the press opens.
+    pub fn name_link(
         &self,
         words: impl Into<SharedString>,
         to: Option<crate::lookup::card::Destination>,
         act: RowAct,
         room: &Room,
     ) -> Option<AnyElement> {
+        self.draw_link(words.into(), to, act, room, |link| link)
+    }
+
+    fn draw_link(
+        &self,
+        words: SharedString,
+        to: Option<crate::lookup::card::Destination>,
+        act: RowAct,
+        room: &Room,
+        look: fn(kit::Link) -> kit::Link,
+    ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         self.linked.set(true);
-        let link = kit::Link::object(row_id("link", &self.name), words, to).cut();
+        let link = look(kit::Link::object(row_id("link", &self.name), words, to)).cut();
         let link = link.keyboard(focus, None, None).on_click(press(act, room));
         Some(in_row(link).into_any_element())
     }
@@ -986,19 +1006,9 @@ impl Room<'_, '_> {
             }
             layer.on_row()
         });
-        let keyed = menu.clone();
-        line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu.clone(), window, cx);
-        })
-        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-            let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-            if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
-                cx.stop_propagation();
-                kit::menu::open_popup(keyed.clone(), window, cx);
-            }
-        })
-        .children(open)
-        .into_any_element()
+        kit::menu::row_shortcuts(line, menu)
+            .children(open)
+            .into_any_element()
     }
 }
 

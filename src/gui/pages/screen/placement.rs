@@ -208,8 +208,8 @@ pub(super) struct Outcome {
 pub(super) fn outcome(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Outcome> {
     let new = zone.new_tab(kind.cloned());
     let tile = new.tile().to_owned();
-    let (grid, results) = scene.screen.try_add(&scene.grid.id, new)?;
-    let after = scene.draw(&grid, results, Some(&tile));
+    let grid = scene.screen.try_add(&scene.grid.id, new)?;
+    let after = scene.draw(&grid, Some(&tile));
     Some(Outcome { after, grid, tile })
 }
 
@@ -267,7 +267,7 @@ impl Cost {
         Some(Self {
             covers_watched: covered.is_some() && (watched || kinds().any(Kind::is_log)),
             lost,
-            scrolls: after.scroll != now.scroll,
+            scrolls: after.scroll != now.scroll || (after.scrolls && !now.scrolls),
             cramped: watched && zone.keep.is_some_and(|keep| !keep.holds(usual)),
             height: (scene.row(scene.grid) - scene.row(&grid)) as i64,
             covers_pin,
@@ -287,17 +287,6 @@ pub(super) fn best(scene: &Scene, zones: &[Zone], kind: Option<&Kind>) -> usize 
     costs.min().map_or(0, |(_, at)| at)
 }
 
-/// The place of a new tile at the free cell that the DM pressed, or why it has no room there.
-pub(super) fn place_here(
-    grid: &Grid,
-    at: super::arrange::FreeCell,
-    kind: Option<&Kind>,
-) -> Result<Place, String> {
-    let spec = spec(kind);
-    let place = grid.place_at(at, spec);
-    place.ok_or_else(|| super::arrange::minimum_size("This tile", spec.least))
-}
-
 /// Add a tab or an empty tile at the free cell that the DM pressed, else in the best zone of a grid.
 pub(super) fn add(
     root: &mut SplatRoot,
@@ -310,8 +299,8 @@ pub(super) fn add(
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
     let held = screen.grid(grid);
     let held = held.ok_or("This grid is no longer in DM screen.json.")?;
-    let here = at.map(|at| place_here(held, at, kind.as_ref()));
-    let zone = here.transpose()?.map(Zone::free).unwrap_or_else(|| {
+    let here = at.and_then(|at| held.place_at(at, spec(kind.as_ref())));
+    let zone = here.map(Zone::free).unwrap_or_else(|| {
         let scene = Scene::of(root, held, window, cx);
         let mut zones = zones(&scene, kind.as_ref());
         zones.swap_remove(best(&scene, &zones, kind.as_ref()))
@@ -637,6 +626,7 @@ fn pin(
         }
     } else {
         let from = (root.app.page, root.app.screen.revision());
+        let chose = chose.map(|(words, tile)| (crate::design::ResultOrder::issue(), words, tile));
         root.pages.screen.pinned = Some(Pinned { from, chose });
     }
     Ok(())

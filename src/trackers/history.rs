@@ -6,7 +6,7 @@ use super::{
 };
 use crate::design::{Acts, count, signed};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef, Op};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 use uuid::Uuid;
 
@@ -168,6 +168,46 @@ pub struct Deletion {
     pub related: Vec<(Option<Uuid>, String)>,
 }
 
+impl super::Made {
+    /// A press must still be possible where it goes back. A later Done can follow a
+    /// roll, but two presses cannot both finish the same notice.
+    fn may_restore(
+        &self,
+        rules: &Rules,
+        today: &super::Today,
+        ledger: &Ledger,
+        next: &Ledger,
+    ) -> Result<(), String> {
+        if self.notice.is_some() {
+            let first = &self.entries[0].id;
+            let at = next
+                .changes
+                .iter()
+                .position(|entry| &entry.id == first)
+                .ok_or(super::LEDGER_CHANGED)?;
+            let before = super::replay_entries(rules, &next.changes[..at], today);
+            if before.notice_press(rules, &self.entries)? != self.notice {
+                return Err(super::LEDGER_CHANGED.into());
+            }
+            let ends: HashSet<_> = self.entries.iter().filter_map(Entry::ended).collect();
+            if !ends.is_empty()
+                && ledger
+                    .changes
+                    .iter()
+                    .filter_map(Entry::ended)
+                    .any(|id| ends.contains(id))
+            {
+                return Err(super::LEDGER_CHANGED.into());
+            }
+        }
+        let state = super::replay(rules, next, today);
+        if result_words(rules, next, &state, &self.entries) != self.words {
+            return Err(super::LEDGER_CHANGED.into());
+        }
+        Ok(())
+    }
+}
+
 impl Trackers {
     pub fn deletion(&self, place: Place, entry: &Entry) -> Deletion {
         let entries = with_dependents(&self.ledger, entry);
@@ -213,7 +253,6 @@ impl Trackers {
 
     pub fn delete(&mut self, shown: &Deletion) {
         let Deletion { place, name, .. } = shown;
-        let gone = ids(&shown.entries);
         let (object, store): (_, fn(&mut Self) -> &mut Acts<Self>) = match place {
             Place::History(note) => {
                 let object = format!("{note} {}", shown.entries[0].id);
@@ -221,30 +260,12 @@ impl Trackers {
             }
             Place::Result(object) => (object.clone(), |trackers| &mut trackers.acts),
         };
-        let mut placed = Vec::new();
-        let done = self.commit(|rules, ledger, today| {
-            let op = removal(rules, today, ledger, &shown.entries, false)?;
-            let old = &ledger.changes;
-            for (at, entry) in old.iter().enumerate() {
-                if gone.contains(entry.id.as_str()) {
-                    let before = at.checked_sub(1).map(|before| old[before].clone());
-                    placed.push((before, entry.clone()));
-                }
-            }
-            Ok(op)
-        });
-        if let Err(why) = done {
+        let mut removed = None;
+        if let Err(why) = self.swap_entries(&shown.entries, &mut removed, None) {
             let words = format!("“{name}” was not deleted. {why}");
             store(self).refuse(words);
             return store(self).owned_by(object);
         }
-        self.made.retain(|object, made| {
-            let left = made.entries.iter().any(|e| gone.contains(e.id.as_str()));
-            if left {
-                self.acts.changed(object);
-            }
-            !left
-        });
         let mut words = format!("Deleted “{name}”.");
         if !shown.related.is_empty() {
             let related = shown.related.iter().map(|(_, words)| words.as_str());
@@ -252,15 +273,60 @@ impl Trackers {
             words = format!("{words} With it: {related}");
         }
         let (undo, entries) = (format!("Undo delete {name}"), shown.entries.clone());
-        store(self).done(object, words, undo, move |trackers| {
-            let restored = trackers.commit(|rules, ledger, today| {
-                let op = checked_op(rules, today, ledger, Op::Restore(placed.clone()))?;
-                match touched_later(&ledger.apply(&op)?, &entries, false) {
-                    Some(later) => Err(depends_on(&label(rules, ledger, from_ref(later)))),
-                    None => Ok(op),
-                }
-            });
-            restored.map(|_| ())
+        store(self).swap(object, words, undo, move |trackers| {
+            trackers.swap_entries(&entries, &mut removed, None)
         });
     }
+
+    /// A press and a deletion move the same entries in opposite directions.
+    /// Only a press promises to put the values back as the DM saw them.
+    pub(super) fn swap_entries(
+        &mut self,
+        entries: &[Entry],
+        removed: &mut Option<Removed>,
+        press: Option<&super::Made>,
+    ) -> Result<(), String> {
+        let own = ids(entries);
+        if let Some(Removed(placed)) = removed {
+            self.commit(|rules, ledger, today| {
+                if ledger.changes.iter().any(|e| own.contains(e.id.as_str())) {
+                    return Err(super::LEDGER_CHANGED.into());
+                }
+                let op = checked_op(rules, today, ledger, Op::Restore(placed.clone()))?;
+                let next = ledger.apply(&op)?;
+                if let Some(later) = touched_later(&next, entries, press.is_some()) {
+                    return Err(depends_on(&label(rules, ledger, from_ref(later))));
+                }
+                if let Some(press) = press {
+                    press.may_restore(rules, today, ledger, &next)?;
+                }
+                Ok(op)
+            })?;
+            *removed = None;
+        } else {
+            let mut placed = Vec::new();
+            self.commit(|rules, ledger, today| {
+                let op = removal(rules, today, ledger, entries, press.is_some())?;
+                let old = &ledger.changes;
+                for (at, entry) in old.iter().enumerate() {
+                    if own.contains(entry.id.as_str()) {
+                        let before = at.checked_sub(1).map(|before| old[before].clone());
+                        placed.push((before, entry.clone()));
+                    }
+                }
+                Ok(op)
+            })?;
+            *removed = Some(Removed(placed));
+            self.made.retain(|object, made| {
+                let left = made.entries.iter().any(|e| own.contains(e.id.as_str()));
+                if left {
+                    self.acts.changed(object);
+                }
+                !left
+            });
+        }
+        Ok(())
+    }
 }
+
+pub(super) struct Removed(Vec<(Option<Entry>, Entry)>);

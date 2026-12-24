@@ -1,11 +1,11 @@
 //! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
 use super::{SplatRoot, icons, keys, kit, live_rolls, pages, theme};
-use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status, WithTooltip as _};
+use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status};
 use crate::gui::kit::{clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::sessions::Clip;
 use crate::{CampaignTab, Page, PageTab, settings::Account, unsaved::Work};
-use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
+use gpui::{ClickEvent, Context, Div, IntoElement, ParentElement, Pixels};
 use gpui::{Styled, Window, div, prelude::*, px};
 use splat_party::party_sync::live_rolls::Connection;
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
@@ -103,6 +103,8 @@ pub fn render(
         .child(lower_group(root, shown, window, cx).flex_none())
 }
 
+const SWITCHER: &str = "active-campaign";
+
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -121,7 +123,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
     options.extend(active.map(|_| (None, "Close campaign".to_owned())));
     let name = format!("Active campaign: {label}");
     let failed = campaigns.switch_error.as_deref().and(active);
-    let mut menu = Dropdown::keyed("active-campaign", name, options, active.map(Some))
+    let mut menu = Dropdown::keyed(SWITCHER, name, options, active.map(Some))
         .group_at(group)
         .when_some(failed, |menu, id| {
             menu.trigger_label(Some(id), format!("Still open · {label}"))
@@ -132,22 +134,23 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, window, cx| {
             let campaigns = &root.app.campaigns;
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
-            if *id != campaigns.active_id()
-                && id.is_none_or(known)
-                && campaigns.lock(root.app.blocked_switch()).is_none()
-                && root.can_leave_campaign()
-            {
-                root.app.campaigns.choose(*id);
-                if root.app.campaigns.active_id() == *id {
-                    window.focus(&root.focus, cx);
+            if *id != campaigns.active_id() && id.is_none_or(known) {
+                if root.leave_for_list().is_err() {
+                    // The menu opens again and says why the campaign stays.
+                    kit::menu::open_popup(SWITCHER, window, cx);
+                } else {
+                    root.app.campaigns.choose(*id);
+                    if root.app.campaigns.active_id() == *id {
+                        window.focus(&root.focus, cx);
+                    }
                 }
             }
             cx.notify();
         }));
-    if blocked.is_some() && kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        menu = draft_items(root, cx)
-            .into_iter()
-            .fold(menu, Dropdown::command);
+    if blocked.is_some() && kit::menu::is_open(&SWITCHER.into(), window, cx) {
+        let mut works = root.unsaved_work();
+        works.retain(|work| root.app.keeps_campaign(work));
+        menu = work_items(works, cx).fold(menu, Dropdown::command);
     }
     let add = kit::MenuItem::new("Add campaign").held(lock.is_some());
     let add = add.on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx)));
@@ -218,13 +221,6 @@ fn statuses(
         let details = details.children(at_risk.into_iter().map(secondary_text));
         faults = faults.child(details_on("rail-draft-help", link, details));
     }
-    // One menu leads to every draft. Its words say how safe they are.
-    let word = if app.editors().iter().any(Work::uncopied) {
-        Some("Unsaved changes")
-    } else {
-        let discarded = || root.has_discarded_drafts().then_some("Discarded drafts");
-        app.recovery.progress().or_else(discarded)
-    };
     if root.state_retry.is_some() {
         let words = "Splat will try to save the window layout again automatically.";
         let status = Status::new(icons::WARN, "Window layout not saved", c.muted);
@@ -237,9 +233,7 @@ fn statuses(
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
     let roll = app.number_preview().cloned();
-    if let Some(word) = word {
-        facts = facts.child(drafts(root, word, window, cx));
-    }
+    facts = facts.children(drafts(root, window, cx));
     if let Some(roll) = roll {
         let status = Status::new(icons::DICE, roll.total, c.accent);
         let hint = format!("Show the roll for {}. {}", roll.entry, roll.detail);
@@ -257,42 +251,46 @@ fn statuses(
     (live, faults.child(facts))
 }
 
+/// One menu leads to the work that waits for the DM. Its colour warns when a file took no save.
 fn drafts(
     root: &mut SplatRoot,
-    word: &'static str,
     window: &Window,
     cx: &Context<SplatRoot>,
-) -> impl IntoElement {
+) -> Option<impl IntoElement> {
+    let mut waiting = root.unsaved_work();
+    waiting.retain(Work::waits);
+    let discarded = root.has_discarded_drafts();
+    let word = match waiting.len() {
+        0 if discarded => "Discarded drafts".to_owned(),
+        0 => return None,
+        count => crate::design::count(count, "draft", "drafts"),
+    };
+    let c = colors();
+    let failed = root.app.recovery.failed() || waiting.iter().any(|work| work.stuck);
+    let color = if failed { c.document.unsaved } else { c.muted };
     let id = "rail-saved-drafts";
-    let status = Status::new(icons::DRAFT, word, colors().document.unsaved);
-    let mut menu = MenuButton::status(id, status_link(id, status).hint("Resume a draft"));
+    let link = status_link(id, Status::new(icons::DRAFT, word, color));
+    let mut menu = MenuButton::status(id, link.hint("Go on with work that is not finished"));
     if kit::menu::is_open(&id.into(), window, cx) {
-        let mut items = draft_items(root, cx);
-        if root.has_discarded_drafts() {
+        let mut items: Vec<_> = work_items(waiting, cx).collect();
+        if discarded {
             let item = kit::MenuItem::new("Discarded drafts");
             items.push(item.on_click(clicked(cx, SplatRoot::show_discarded_drafts)));
         }
-        if items.is_empty() {
-            let item = kit::MenuItem::new("Open the original editor to restore its draft");
-            items.push(item.blocked(Some("The editor is not open.")));
-        }
         menu = items.into_iter().fold(menu, MenuButton::item);
     }
-    layer::in_window(menu)
+    Some(layer::in_window(menu))
 }
 
-fn draft_items(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
-    let rows = root.unsaved_work().into_iter();
-    let rows = rows.filter(|work| !work.name.is_empty());
-    rows.map(|work| {
-        let item = kit::MenuItem::keyed(work.key.clone(), work.name.clone());
+fn work_items(works: Vec<Work>, cx: &Context<SplatRoot>) -> impl Iterator<Item = kit::MenuItem> {
+    works.into_iter().map(|work| {
+        let item = kit::MenuItem::keyed(work.key.clone(), work.label());
         let item = match &*work.advice {
             "" => item,
             advice => item.detail(advice.to_owned()),
         };
         item.on_click(clicked(cx, move |root| work.open(root)))
     })
-    .collect()
 }
 
 fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> impl IntoElement {
@@ -301,39 +299,48 @@ fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> 
     }))
 }
 
-/// The account's line: two rows high, so a longer status never moves the others.
-fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The account and its state, which lead to the account's settings. A DM who plays without
+/// D&D Beyond has no line, but a fight that syncs its sheets says that the account is missing.
+fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
     let app = &root.app;
     let (account, state) = (app.settings.account(), app.settings.status());
-    if matches!(account, Account::RemovalFailed | Account::Failed) {
-        return status_link("rail-account", Status::of(&state))
-            .hint("Open Campaigns and account to see what failed and try again.")
-            .on_click(clicked(cx, |root| root.app.open_sign_in()))
-            .into_any_element();
-    }
+    let fight = app
+        .encounters
+        .run()
+        .filter(|run| pages::run::is_running(run));
     let hint = match account {
-        Account::SignedOut => "Signed out of D&D Beyond",
-        Account::NotConnected => {
-            "Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party."
+        Account::NotConnected
+            if fight.is_some_and(crate::encounter_run::Run::sync_waits_for_account) =>
+        {
+            "Connect it to sync the sheets of this fight."
         }
-        Account::Connected => "Connected to D&D Beyond",
-        _ => app.settings.problem().unwrap_or(state.word),
-    }
-    .to_owned();
+        Account::NotConnected => return None,
+        Account::RemovalFailed | Account::Failed => {
+            "Open Campaigns and account to see what failed and try again."
+        }
+        Account::Connected | Account::SignedOut => "Open Campaigns and account.",
+        _ => app
+            .settings
+            .problem()
+            .unwrap_or("Open Campaigns and account."),
+    };
     let updating = app.party.connected() && app.party.busy();
-    let second = updating.then_some("Updating");
-    let indent = theme::ICON_SLOT - XS;
-    v_flex()
-        .id("rail-account")
-        .pl(XS)
-        .role(Role::Label)
-        .aria_label(state.word)
-        .aria_description(hint.clone())
-        .with_tooltip(hint)
-        .min_h(Type::Small.line_px() * 2.0)
-        .child(kit::status(&Status::of(&state)))
-        .children(second.map(|words| div().pl(indent).child(secondary_text(words))))
-        .into_any_element()
+    let word = if updating { "Updating" } else { state.word };
+    let line = status_link(
+        "rail-account",
+        Status {
+            word: word.into(),
+            ..Status::of(&state)
+        },
+    );
+    let line = line
+        .hint(format!("D&D Beyond: {word}. {hint}"))
+        .on_click(clicked(cx, |root| root.app.open_sign_in()));
+    Some(
+        v_flex()
+            .child(secondary_text("D&D Beyond").pl(XS))
+            .child(line),
+    )
 }
 
 fn lower_group(
@@ -361,7 +368,7 @@ fn lower_group(
             .name("First due notice")
             .density(theme::Density::Read)
             .compact()
-            .reserve_label("0")
+            .warns()
             .hint(format!("{due} due. Show the first notice."))
             .on_click(clicked(cx, |root| {
                 let first = root.app.trackers.state.due.first();
@@ -375,10 +382,11 @@ fn lower_group(
         (_, true) => "Close Trackers (Ctrl+T)",
         _ => "The house rules’ trackers, beside this page (Ctrl+T)",
     };
+    let room = column(window).width(window.viewport_size().width, cx) - S * 2.0;
     let trackers = NavItem::new("nav-trackers", icons::BELL, "Trackers")
         .key("Ctrl+T")
         .selected(on_trackers)
-        .count(count)
+        .count(count, room)
         .hint(hint)
         .on_click(cx.listener(|root, _, window, cx| {
             root.trackers_key(window, cx);
@@ -391,7 +399,7 @@ fn lower_group(
         .selected(open && !waiting)
         .waiting(waiting)
         .hint(if app.campaigns.active_id().is_none() {
-            format!("{} (Ctrl+J)", keys::NOTES_SETUP)
+            "Notes belong to a campaign (Ctrl+J)".to_owned()
         } else if on_session {
             app.sessions.notes_hint()
         } else if waiting {
@@ -419,11 +427,12 @@ fn lower_group(
     });
     let wide = || div().flex_1().min_w_0();
     let account = kit::h_flex()
-        .child(wide().child(account(root, cx)))
+        .child(wide().children(account(root, cx)))
         .children(rolls);
     v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
+        .children(kit::results::history(window, cx))
         .child(lookup)
         .child(trackers)
         .child(notes)

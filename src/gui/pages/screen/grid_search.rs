@@ -59,7 +59,8 @@ pub(super) fn dialog(
         root.pages.screen.grid_search = None;
         return None;
     }
-    let (field, step) = entries::field(root, "arrange-entry-search", None, choose, cx)?;
+    const SEARCH: &str = "arrange-entry-search";
+    let (field, step) = entries::field(root, SEARCH, None, choose, cx)?;
     let field = div().capture_key_down(step).child(field);
     let search = &mut root.pages.screen.grid_search.as_mut()?.search;
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
@@ -82,7 +83,7 @@ pub(super) fn dialog(
             dialog = dialog.child(kit::help(MORE_MATCH));
         }
         if chosen.is_none() && !search.words.is_empty() {
-            dialog = dialog.child(kit::secondary_text(crate::design::no_matches("entries")));
+            dialog = dialog.child(kit::NoMatches::new(SEARCH, "entries", &search.words));
         }
     }
     let cancel = kit::Button::secondary("arrange-entry-cancel", "Cancel")

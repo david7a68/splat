@@ -65,7 +65,15 @@ pub(crate) struct Loaded {
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
     /// The words of an act that changed no tile, and the tile that `Show` goes to.
-    chose: Option<(String, Option<TileKey>)>,
+    chose: Option<(crate::design::ResultOrder, String, Option<TileKey>)>,
+}
+
+#[derive(Default)]
+enum LookupTrip {
+    #[default]
+    Idle,
+    Searching(Option<TabKey>, kit::pane_step::Origin),
+    Returning(kit::pane_step::Origin),
 }
 
 #[derive(Default)]
@@ -77,6 +85,7 @@ pub struct State {
     lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
     /// The tile with the keyboard gives it to this control in the next frame.
     returns: Option<(FocusHandle, kit::pane_step::Origin)>,
+    lookup_trip: LookupTrip,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -287,6 +296,7 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
     root.pages.sessions.planner.notes_origin = None;
     end_refusal(root);
     let state = &mut root.pages.screen;
+    state.lookup_trip = LookupTrip::Idle;
     state.arrange.hint = None;
     state.arrange.drag = None;
     if !state.arranging {
@@ -457,13 +467,10 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
 fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window, cx: &gpui::App) -> RowHeight {
     let room = viewport::Room::of(root, window, cx);
     let visit = root.pages.screen.grid_if(&grid.id);
-    match visit.and_then(|grid| grid.visit.as_ref()) {
-        Some(visit) => room.row(visit.rows, visit.results),
-        None => {
-            let lines = root.app.screen.acts.newest_first().count();
-            room.row(grid.end_row(), room.results(lines))
-        }
-    }
+    let rows = visit
+        .and_then(|grid| grid.visit.as_ref())
+        .map_or_else(|| grid.end_row(), |visit| visit.rows);
+    room.row(rows)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -494,6 +501,30 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
     };
     let mut tiles = shown.tiles().into_iter();
     tiles.any(|(key, _)| tiles::entries::take_escape(root, &key, window, cx))
+}
+
+/// A search begun by Ctrl+K leaves the tile on screen when the DM resumes writing.
+pub(crate) fn leave_lookup(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
+    let LookupTrip::Searching(tab, origin) = std::mem::take(&mut root.pages.screen.lookup_trip)
+    else {
+        return false;
+    };
+    if root.app.lookup.results_shown() {
+        root.app.lookup.close_results();
+        if !root.app.lookup.results_shown() {
+            root.pages.screen.lookup_trip = LookupTrip::Searching(tab, origin);
+            return true;
+        }
+    }
+    if let Some(key) = tab {
+        if !tabs::show(root, &key, window, cx) {
+            return false;
+        }
+        root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile);
+    }
+    window.focus(&root.focus, cx);
+    root.pages.screen.lookup_trip = LookupTrip::Returning(origin);
+    true
 }
 
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
@@ -566,6 +597,11 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
+    if matches!(root.pages.screen.lookup_trip, LookupTrip::Returning(_))
+        && let LookupTrip::Returning(origin) = std::mem::take(&mut root.pages.screen.lookup_trip)
+    {
+        origin.resume(&root.focus, window, cx);
+    }
     let campaign = view.is_some();
     let drawn = matches!(view, Some(View::Grid(_)));
     let (body, band) = match view {
@@ -671,7 +707,7 @@ fn start_fight(
     };
     root.pages.screen.pinned = Some(Pinned {
         from: (page, root.app.screen.revision()),
-        chose: Some((started, None)),
+        chose: Some((crate::design::ResultOrder::issue(), started, None)),
     });
     Ok(())
 }
@@ -833,17 +869,19 @@ pub(crate) fn pin_footer(
     let pinned = &mut root.pages.screen.pinned;
     pinned.take_if(|pinned| pinned.from != now);
     let lines = match &pinned.as_ref()?.chose {
-        Some((words, tile)) => {
-            let show = tile.clone().map(|tile| {
+        Some((id, words, tile)) => {
+            let build = || {
+                let message = kit::Message::new(kit::Tone::Info, words.clone());
+                let Some(tile) = tile.clone() else {
+                    return message;
+                };
                 let show = kit::Button::quiet("pin-show", SHOW).density(theme::Density::Read);
-                show.on_click(kit::clicked(cx, move |root| {
+                message.action(show.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                     root.app.screen.show = Some(tile.clone());
-                }))
-            });
-            let line = kit::wrapping_row()
-                .gap(S)
-                .child(kit::secondary_text(words.clone()));
-            vec![line.children(show).into_any_element()]
+                })))
+            };
+            kit::results::report(cx, *id, build, false);
+            return None;
         }
         None => screen_acts(root, cx),
     };
@@ -875,11 +913,8 @@ fn footer(
         others(px(0.), window);
         return None;
     }
-    let own = viewport::own_results(root.app.screen.acts.newest_first().count());
-    // The measure is inside the border.
-    let own = own + S;
     let measure = kit::on_prepaint(move |bounds, window, _| {
-        others(bounds.size.height - own, window);
+        others(bounds.size.height + theme::HAIRLINE_WIDTH, window);
     });
     let content = kit::scroll_column(
         "screen-result-scroll",
@@ -945,13 +980,10 @@ fn grid(
         false => width,
     };
     if arranging {
-        let room = viewport::Room::of(root, window, cx);
-        let results = room.results(root.app.screen.acts.newest_first().count());
-        let rows = shown.grid.end_row();
         root.pages
             .screen
             .grid(&shown.grid.id)
-            .arrange(rows, results);
+            .arrange(shown.grid.end_row());
     }
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
     if let Some((tile, control)) = root.pages.screen.returns.take() {
@@ -994,7 +1026,8 @@ fn grid(
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let titles = arranging.then(|| std::rc::Rc::new(destinations(root, &shown.grid)));
-    root.pages.screen.section = planner::section_name(root);
+    let section = (!arranging).then(|| planner::section_name(root)).flatten();
+    root.pages.screen.section = section;
     let mut tiles = Vec::with_capacity(laid.len());
     let mut rects = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
