@@ -258,7 +258,7 @@ fn only_places(line: &str, names: &[String], said: &[&str]) -> bool {
 }
 
 fn leads_to(line: &Line, item: &Item, index: &ContentIndex, from: &NoteFile) -> bool {
-    let mut targets = line.resolved_targets(index, from);
+    let mut targets = line.resolved_targets(index, Some(from));
     targets.any(|at| index.items[at].entry.id == item.entry.id)
 }
 

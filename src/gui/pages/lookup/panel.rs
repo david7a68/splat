@@ -116,8 +116,7 @@ pub(crate) fn view(
     let lookup = &root.app.lookup;
     if let Some(error) = &lookup.error {
         let retry = kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.lookup.error = None;
-            root.app.lookup.refresh();
+            root.app.lookup.read_again();
         });
         column = column.child(
             Message::new(

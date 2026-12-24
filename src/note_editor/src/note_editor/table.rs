@@ -195,6 +195,13 @@ impl Table {
         self.slot_at(at).map(|(cell, _)| cell)
     }
 
+    /// The words of the one cell that has both places.
+    pub(super) fn holding(&self, one: usize, other: usize) -> Option<Range<usize>> {
+        let words = self.words(self.at(one)?)?;
+        let has = |at| words.start <= at && at <= words.end;
+        (has(one) && has(other)).then_some(words)
+    }
+
     pub(super) fn seat(&self, block: Seat, selection: Selection) -> Option<Seat> {
         let range = selection.range();
         let (cell, slot) = self.slot_at(range.start)?;

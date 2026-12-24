@@ -180,6 +180,8 @@ impl SplatRoot {
                     drafts.request_name(campaign, key, title.clone());
                     root.app.lookup.close();
                     root.app.sessions.notes_open = false;
+                } else {
+                    root.pages.editor_drafts.show_npc(campaign, &host);
                 }
                 host.open(&mut root.app, &name);
             }));

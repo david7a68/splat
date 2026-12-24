@@ -466,6 +466,7 @@ fn each_row_opens_its_own_work() {
     shell.press("enter");
     shell.replace_in("NPC name", "Birch");
     shell.press("escape");
+    shell.click("Hide NPC reminder");
     scene(shell, "The cold ford");
     shell.update_app(|app| {
         app.sessions.flush();

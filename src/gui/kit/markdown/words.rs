@@ -64,6 +64,15 @@ impl Line {
         (right > left).then_some(bounds)
     }
 
+    /// The part of each line that has bytes of `range`. A long paragraph has many ranges, so it
+    /// does not look at each line for each of them.
+    pub fn parts(lines: &[Self], range: &Range<usize>) -> impl Iterator<Item = Bounds<Pixels>> {
+        let first = lines.partition_point(|line| line.bytes.end <= range.start);
+        let own = lines[first..].iter();
+        own.take_while(|line| line.bytes.start < range.end)
+            .filter_map(|line| line.part(range))
+    }
+
     /// The bytes where the caret can stand. The byte of a soft wrap is on the next line.
     pub fn carets(&self, text: &str) -> impl Iterator<Item = usize> {
         let end = self.bytes.end + usize::from(!self.wraps);

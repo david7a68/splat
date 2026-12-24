@@ -330,7 +330,7 @@ impl NoteEditor {
         let (presses, area_input, follows) = (state.clone(), input.clone(), whole.clone());
         let area = div()
             .relative()
-            .ml(-side)
+            .ml(-side - frame.hang)
             .mr(-(side + LIBRARY_WRAP_MARGIN))
             .ty(frame.ty)
             .text_size(frame.size)
@@ -756,9 +756,14 @@ impl RenderOnce for NoteEditor {
             let area = (!at_rest).then(|| self.area(&state, &frame, cx));
             self.document_view(&state, frame, &find, area, cx)
         };
-        let below = div().flex_1().min_h(if in_page { px(0.) } else { line });
-        let mut column = super::v_flex().child(words).child(below);
         let view = scroll.bounds().size.height;
+        let room = match (in_page, scrolls && focused && !at_rest) {
+            (true, _) => px(0.),
+            (_, true) => page::writing_room(view).max(line),
+            _ => line,
+        };
+        let below = div().flex_1().min_h(room);
+        let mut column = super::v_flex().child(words).child(below);
         if above.is_some() {
             column = column.flex_grow(1.);
         } else if scrolls || self.in_tile {

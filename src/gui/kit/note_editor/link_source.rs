@@ -129,6 +129,8 @@ pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), UnmakeError>>;
 pub struct NpcCard {
     pub(crate) id: Uuid,
     pub(crate) draft: Rc<std::cell::RefCell<OpenCard<Generated>>>,
+    /// The DM hid the reminder of this card.
+    pub(crate) hidden: Rc<std::cell::Cell<bool>>,
 }
 
 impl NpcCard {
@@ -136,6 +138,7 @@ impl NpcCard {
         Self {
             id: crate::hermetic::new_uuid(),
             draft: Rc::new(std::cell::RefCell::new(OpenCard::new(npc))),
+            hidden: Rc::default(),
         }
     }
 }

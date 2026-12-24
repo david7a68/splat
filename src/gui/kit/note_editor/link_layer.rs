@@ -3,8 +3,9 @@ use super::commands::{Command, previews, table_command};
 use super::links::{Open, Stage};
 use super::state::NoteState;
 use crate::gui::kit::{self, Button, Message, TextField, Tone, npc_card};
-use crate::gui::links::offers::BEST;
+use crate::gui::links::{offers::BEST, unread};
 use crate::gui::theme::{self, S, Type, XS, colors};
+use crate::lookup::IndexRead;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
 };
@@ -50,7 +51,9 @@ pub(super) fn layer(
         .min_h_0()
         .children(fields(&open, id, cx));
     if let Some(list) = open.list.clone() {
-        column = column.children(list.list(cx)).children(hints(&open, cx));
+        column = column
+            .children(list.list(cx))
+            .children(hints(&open, id, cx));
     }
     let selection = matches!(open.stage, Stage::Selection { .. });
     if selection {
@@ -112,9 +115,9 @@ pub(super) fn layer(
             let frame = (padding + theme::HAIRLINE_WIDTH + theme::FOCUS_WIDTH) * 2.;
             let mut tallest = tallest;
             if commands {
-                // The commands show whole rows, below the caret when a page of them fits there.
+                // The commands show whole rows, below the caret when the first of them fit there.
                 let row = theme::MIN_TARGET;
-                let page = frame + row * kit::picker::PAGE as f32;
+                let page = frame + row * super::commands::FIRST as f32;
                 let below = below.filter(|space| *space >= page);
                 let limit = below.map_or(tallest, |space| space.min(tallest));
                 tallest = limit.min(frame + row * ((limit - frame) / row).floor().max(1.));
@@ -189,7 +192,7 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
 }
 
 /// What the list cannot say itself: that it is empty, cut, or waits for a choice.
-fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
+fn hints(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     let Some(list) = &open.list else {
         return Vec::new();
     };
@@ -201,12 +204,23 @@ fn hints(open: &Open, cx: &mut App) -> Vec<AnyElement> {
     };
     let view = open.view.read(cx);
     if !rows {
-        let words = match (&open.stage, table) {
-            (_, Some(Command::Table(Err(hint)))) => hint.to_owned(),
-            (Stage::Create(_), _) => return Vec::new(),
-            _ if view.links.loading() => "Reading the campaign’s notes…".to_owned(),
+        let words = match (&open.stage, table, view.links.names()) {
+            (_, Some(Command::Table(Err(hint))), _) => hint.to_owned(),
+            (Stage::Create(_), ..) => return Vec::new(),
+            (.., IndexRead::Reading) => "Reading the campaign’s notes…".to_owned(),
+            (.., IndexRead::Failed(why)) => {
+                let links = view.links.clone();
+                let again = Button::secondary(child(id, "read-again"), "Try again");
+                // After `[[` the keys are in the note, and Enter does it.
+                let again = again.key_when("Enter", matches!(open.stage, Stage::Link));
+                let again = again.on_click(move |_, _, cx| links.read_again(cx));
+                let message = Message::new(Tone::Error, unread(why)).small();
+                // The keys stay in the note.
+                let keeps = div().capture_any_mouse_down(|_, window, _| window.prevent_default());
+                return vec![keeps.child(message.action(again)).into_any_element()];
+            }
             _ if empty => "Type a name, a heading or words from a note.".to_owned(),
-            (Stage::Types(_), _) => crate::design::no_matches("types"),
+            (Stage::Types(_), ..) => crate::design::no_matches("types"),
             _ => crate::design::no_matches("notes"),
         };
         return vec![note(words).into_any_element()];

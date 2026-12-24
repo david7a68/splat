@@ -42,6 +42,9 @@ const LINES: &[Format] = &[
     format("Quote", "", "> "),
 ];
 
+/// The rows that come first: the link, the lines and the table.
+pub(super) const FIRST: usize = LINES.len() + 2;
+
 const BOXES: &[Format] = &[
     format("Read-aloud callout", "boxed", "> [!read-aloud]\n> "),
     format("Secret callout", "", "> [!secret]\n> "),

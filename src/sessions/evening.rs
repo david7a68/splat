@@ -188,7 +188,7 @@ impl Sessions {
             let lines = crate::world::lines::lines(&people, "", &HashMap::new());
             let named = lines
                 .iter()
-                .flat_map(|line| line.resolved_targets(index, &from));
+                .flat_map(|line| line.resolved_targets(index, Some(&from)));
             let mut named: HashSet<_> = named.collect();
             // Two of the notes can lead to one file: one is gone, and the other took its name.
             let notes = seen.into_iter().filter_map(|note| {

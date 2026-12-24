@@ -854,7 +854,7 @@ impl ContentIndex {
         let file = NoteFile::of(&source.entry);
         let mut linked = Vec::new();
         for (number, line) in source.lines.iter().enumerate() {
-            let targets = line.resolved_targets(self, &file);
+            let targets = line.resolved_targets(self, Some(&file));
             let targets = targets.filter(|&target| self.items[target].has_mentions());
             linked.extend(targets.map(|target| (number, target)));
         }

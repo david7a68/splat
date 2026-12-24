@@ -731,6 +731,12 @@ fn typed_words_are_the_block_that_they_look_like() {
     bench.press("tab");
     assert!(bench.at(10).x > at, "the item is drawn one level in");
     bench.capture("note-editor__12-tab-on-new-item__1200x800");
+    // The reason of a refusal shows in place of the style that waits for a letter.
+    bench.set("| Post |\n| --- |\n| Gate |\n\n‸Rest.");
+    bench.press("ctrl-b");
+    assert!(bench.shows_text("Bold"));
+    bench.press("backspace");
+    assert!(bench.shows_text(UNDER_TABLE));
 }
 
 #[test]
@@ -1536,9 +1542,15 @@ fn the_caret_stays_in_view() {
     for _ in 0..2 {
         bench.set("First‸");
         for n in 0..30 {
+            let before = offset(&mut bench);
             bench.press("enter");
             bench.insert_text(&format!("Bell {n}"));
             assert!(in_view(&mut bench), "line {n}");
+            if offset(&mut bench) != before {
+                // The view moves one time for each quarter of the window.
+                let free = middle.y * 2. - caret(&mut bench).y;
+                assert!(free > middle.y * 0.4, "line {n}: {free:?} below the caret");
+            }
         }
         bench.press("ctrl-e");
     }
@@ -1730,12 +1742,16 @@ fn a_block_opens_in_place() {
         "{run}plain\n\n- [ ] {run}task\n  1. {run}nested\n     - {run}deep\n\n> {run}quoted\n>\n> - {run}listed\n\n> [!warning] Ice\n> {run}warned\n\n```\n{run}typed\n```\n\n## Road\n\nEnd."
     );
     let more = format!("- Ash\n\n  {run}\n  below\n\n> - Elm\n>\n>   {run}also\n\nEnd.");
+    // A word on a later row of an indented line.
+    let indented =
+        format!("- Ash\n\n  {run}reed {run}\n\n  ```\n  {run}typha {run}\n  ```\n\nEnd.");
     let cases = [
         "plain", "task", "nested", "deep", "quoted", "listed", "warned", "typed",
     ]
     .map(|word| (&words, word))
     .into_iter()
-    .chain(["below", "also"].map(|word| (&more, word)));
+    .chain(["below", "also"].map(|word| (&more, word)))
+    .chain(["reed", "typha"].map(|word| (&indented, word)));
     for view in ["Formatted", "Source"] {
         bench.press("ctrl-e");
         for (width, tile) in [(1100., None), (480., None), (1100., Some(ProseSize::Large))] {
@@ -2034,6 +2050,19 @@ fn a_part_of_a_note_keeps_the_rest() {
 #[test]
 fn find_and_replace_in_the_note() {
     let mut bench = Bench::new("note-find");
+    // Code in the open paragraph has the mark too.
+    bench.set("Pay the `ferry toll gate` now‸.");
+    bench.press("ctrl-f");
+    bench.type_text("ferry toll");
+    let picture = bench.screenshot();
+    let scale = picture.width() as f32 / f32::from(bench.size().width);
+    let [marked, code] = ["ferry", "toll"].map(|word| {
+        let blank = bench.of(word) + word.len();
+        let at = bench.at(blank).map(|side| (f32::from(side) * scale) as u32);
+        *picture.get_pixel(at.x, at.y)
+    });
+    assert_ne!(marked, code);
+    bench.press("escape");
     // The match that Find has is the one that Replace takes. No match is no change.
     let [same, second, all] = [
         "The ferry waits. The **ferry** sinks.\n\n- One ferry",
@@ -2647,6 +2676,31 @@ fn the_link_picker() {
             .join("Locations/Reed Fort.md")
             .is_file()
     );
+    // The open list takes the names when they come.
+    bench.set("By [[Dust]] ‸");
+    bench.update_app(|app| app.lookup.stop_reading());
+    bench.type_text("[[");
+    bench.update_app(|app| app.lookup.refresh());
+    bench.expect_index();
+    bench.expect_unclipped("Dust · Places");
+    bench.press("escape");
+    // A failed read says why, and the DM can ask for it again.
+    for by_key in [false, true] {
+        bench.set("By [[Dust]] ‸");
+        bench.update_app(|app| app.lookup.stop_reading());
+        bench.type_text("[[");
+        bench.expect_contains("Splat could not read the campaign’s notes: Reading stopped.");
+        if by_key {
+            bench.press("enter");
+        } else {
+            bench.capture("note-editor__23-names-unread__1200x800");
+            bench.click("Try again");
+        }
+        bench.expect_index();
+        bench.expect_unclipped("Dust · Places");
+        bench.press("enter");
+        bench.expect("By [[Dust]] [[Dust]]‸");
+    }
     // A person says so. A row that still looks like another one says its file first.
     for path in ["Folk/Orsa.md", "Guild/Orsa.md", "Folk/Orsa Vane.md"] {
         bench.world_entry(path, "npc", "");
@@ -3210,6 +3264,16 @@ fn tables_by_the_mouse() {
         (bench.cell(), bench.cell_at("At dawn")),
         (Some((1, 1)), dawn)
     );
+    // A drag over letters of a closed cell selects them.
+    bench.click_at(dawn);
+    let north = bench.text_bounds(|drawn| drawn == "North gate").unwrap();
+    bench.drag(point(north.left() + px(1.), gate.y), gate);
+    let (from, letters) = (bench.of("North gate"), bench.selection());
+    assert!(
+        letters.start == from && (from + 6..from + 10).contains(&letters.end),
+        "{letters:?} from {from}"
+    );
+    bench.click_at(gate);
     // A drag out of the open cell, to its side, goes to the end of the cell.
     let (from, end) = (bench.selection().start, bench.of(" | Bell"));
     let side = bench.cell_at("Bell") - point(px(0.), px(6.));
@@ -3522,6 +3586,35 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.click("Link");
     assert!(bench.rows().is_some());
     bench.press("escape");
+    // A link to no note and a link in a closed cell have the rows of the link too.
+    let words =
+        "At dusk\n\nTo [[Nowhere]].\n\n| Post |\n| --- |\n| [[Verori]] |\n| [[Elsewhere]] |";
+    for (word, row, after) in [
+        ("Nowhere", "Change link", "[[Nowhere]]"),
+        ("Verori", "Edit label", r"[[Verori\|Home]]"),
+        ("Elsewhere", "Remove link", "Elsewhere"),
+    ] {
+        bench.set(&format!("‸{words}"));
+        if word == "Nowhere" {
+            bench.right(word);
+        } else {
+            let at = bench.cell_at(word);
+            bench.right_at(at);
+        }
+        for row in ["Edit label", "Change link", "Remove link"] {
+            assert!(bench.has_target(row), "{row} for {word}");
+        }
+        bench.click(row);
+        match row {
+            "Edit label" => bench.type_text("Home"),
+            "Change link" => {
+                assert!(bench.rows().is_some());
+                bench.press("escape");
+            }
+            _ => {}
+        }
+        bench.expect_words(&words.replace(&format!("[[{word}]]"), after));
+    }
     // F1 lists the note's keys.
     bench.press("f1");
     for row in super::KEYS.iter() {

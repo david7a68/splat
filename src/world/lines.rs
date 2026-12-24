@@ -137,10 +137,10 @@ impl Line {
     pub fn resolved_targets<'a>(
         &'a self,
         index: &'a crate::lookup::ContentIndex,
-        from: &'a crate::lookup::NoteFile,
+        from: Option<&'a crate::lookup::NoteFile>,
     ) -> impl Iterator<Item = usize> + 'a {
         use crate::lookup::RelativeLink;
-        let resolve = move |target: &str| match index.resolve_link(target, Some(from)) {
+        let resolve = move |target: &str| match index.resolve_link(target, from) {
             super::Go::Item(at, _) => Some(at),
             _ => None,
         };
@@ -149,7 +149,7 @@ impl Line {
             .iter()
             .filter_map(move |target| resolve(target));
         let markdown = self.markdown_paths.iter().filter_map(move |path| {
-            match index.relative_link(path, Some(from))? {
+            match index.relative_link(path, from)? {
                 RelativeLink::Note(at, _) => Some(at),
                 RelativeLink::Name(name, _) => resolve(&name),
                 RelativeLink::Missing(..) => None,

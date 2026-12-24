@@ -456,16 +456,21 @@ pub(super) fn ground(layout: &gpui::TextLayout, (fills, grounds): &Fills, window
     }
     let lines = Drawn::of(layout);
     for (range, color) in fills {
-        for part in lines.iter().filter_map(|line| line.part(range)) {
-            let side = XS / 2.0;
-            let part = part.extend(gpui::Edges {
-                left: side,
-                right: side,
-                ..Default::default()
-            });
-            grounds.add(part, *color, RADIUS_CONTROL, window);
+        for part in Drawn::parts(&lines, range) {
+            grounds.add(word_ground(part, *color), window);
         }
     }
+}
+
+/// The ground of words that have their own.
+pub(super) fn word_ground(words: Bounds<Pixels>, color: gpui::Hsla) -> gpui::PaintQuad {
+    let side = XS / 2.0;
+    let words = words.extend(gpui::Edges {
+        left: side,
+        right: side,
+        ..Default::default()
+    });
+    gpui::fill(words, color).corner_radii(RADIUS_CONTROL)
 }
 
 impl Label {
@@ -510,7 +515,7 @@ impl Label {
                 continue;
             };
             let from = all.len();
-            let boxes = lines.iter().filter_map(|line| line.part(range));
+            let boxes = Drawn::parts(&lines, range);
             all.extend(boxes.map(|part| (part, marks.current == Some(at))));
             // An ellipsis stands for these words.
             if all.len() == from {
@@ -673,7 +678,7 @@ impl Element for Label {
         }
         let lines = Drawn::of(layout);
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
-            let boxes = lines.iter().filter_map(|line| line.part(range));
+            let boxes = Drawn::parts(&lines, range);
             let boxes = boxes.map(|part| (at, part - bounds.origin));
             boxes.collect::<Vec<_>>()
         };

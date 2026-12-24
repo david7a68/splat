@@ -13,7 +13,9 @@ use splat_content_ui::note_editor::{
     history::{Edit, LinkEdit, Snapshot, path},
     slice,
 };
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 pub(super) struct Added {
     id: ResultOrder,
@@ -167,8 +169,8 @@ pub(super) fn made_lines(
             .hint(label)
             .density(Density::Read)
     };
-    let hide = |held: uuid::Uuid| {
-        let hides = move |state: &mut NoteState| state.picker.hidden_npc = Some(held);
+    let hide = |hidden: Rc<Cell<bool>>| {
+        let hides = move |_: &mut NoteState| hidden.set(true);
         let hide = close(state, child("npc-hide".into()), "Hide NPC reminder", hides);
         hide.hint("Hide this reminder. Type / to show it again.")
     };
@@ -195,8 +197,8 @@ pub(super) fn made_lines(
         });
     }
     let held = source.held_npc().filter(|_| !picker.open.is_some());
-    if let Some(card) = held.filter(|card| picker.hidden_npc != Some(card.id)) {
-        let (model, resumes, held) = (&editor.model, state.clone(), card.id);
+    if let Some(card) = held.filter(|card| !card.hidden.get()) {
+        let (model, resumes, hidden) = (&editor.model, state.clone(), card.hidden.clone());
         let caret = model
             .selection()
             .map_or(model.window().start(), |now| now.head);
@@ -218,7 +220,7 @@ pub(super) fn made_lines(
             .on_click(move |_, window, cx| {
                 edit(&resumes, window, cx, |ed| ed.resume_npc(card.clone()));
             });
-        let row = kit::h_flex().gap(S).child(resume).child(hide(held));
+        let row = kit::h_flex().gap(S).child(resume).child(hide(hidden));
         lines.push(row.into_any_element());
     }
     if let Some(refused) = &picker.refused {

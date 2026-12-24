@@ -5,6 +5,11 @@ use crate::gui::kit::results;
 use crate::gui::theme::Type;
 use gpui::{App, Bounds, Pixels, Window, point, px};
 
+/// What stays free below the caret when the DM writes past the last line in view.
+pub(super) fn writing_room(view: Pixels) -> Pixels {
+    view * 0.25
+}
+
 #[derive(Default)]
 pub(super) struct Page {
     /// Where the page starts, from the top of the view. The line that the DM types can hold it at
@@ -14,6 +19,8 @@ pub(super) struct Page {
     /// something above the text or has its menu open. Nothing moves away under a press.
     roomy: bool,
     pressed: bool,
+    /// The view of the last frame. After a resize the page goes back to where it can scroll.
+    view: gpui::Size<Pixels>,
     /// The scroll and the lowest place without room, as the last frame left them.
     left: Pixels,
     lowest: Pixels,
@@ -58,10 +65,12 @@ impl NoteState {
     pub(super) fn page_scrolled(&mut self, window: &Window, cx: &App) {
         let (keys, scroll) = (self.owns_keys(window, cx), self.scroll.offset().y);
         let menu = crate::gui::kit::menu::any_open(window, cx);
+        let view = self.scroll.bounds().size;
         if let Some(page) = &mut self.page {
             let (lowest, highest) = (page.lowest.min(page.place), page.room());
             page.place = (page.place + scroll - page.left).clamp(lowest, highest);
-            page.roomy = keys || menu || page.pressed;
+            let resized = std::mem::replace(&mut page.view, view) != view;
+            page.roomy = (keys || menu || page.pressed) && !resized;
             if !page.roomy {
                 page.place = page.place.min(px(0.));
             }
@@ -162,12 +171,17 @@ impl NoteState {
             _ => {}
         }
         let caret = self.caret_line(cx).filter(|_| !self.model.dragging());
-        if let (Some(ask @ (Reveal::Nearest | Reveal::Start)), Some(caret)) = (reveal, caret) {
+        if let (Some(ask @ (Reveal::Nearest | Reveal::Written | Reveal::Start)), Some(caret)) =
+            (reveal, caret)
+        {
             let (line, by) = (self.size.line(Type::Prose), place - drawn);
             let over = column.top() - (caret.top() - line + by);
             // The words that an act wrote stand clear of the result that says so.
             let bar = results::over(column, window, cx);
-            let under = caret.bottom() + line + by - column.bottom() + bar;
+            let mut under = caret.bottom() + line + by - column.bottom() + bar;
+            if under > px(0.) && matches!(ask, Reveal::Written) {
+                under += (writing_room(column.size.height) - line).max(px(0.));
+            }
             let fits = self.origin.y - drawn + line * 2. < column.bottom();
             place += if fits && matches!(ask, Reveal::Start) {
                 (-place).max(px(0.))
@@ -197,6 +211,7 @@ impl NoteState {
                 typed,
                 reads: page.start + place < column.top(),
             });
+            return moves || page.view != column.size;
         }
         moves
     }

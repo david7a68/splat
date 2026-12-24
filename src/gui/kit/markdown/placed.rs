@@ -635,6 +635,9 @@ impl Element for PlacedRows {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
         self.draw.grounds.paint(window);
+        if let Some(input) = &doc.find_input {
+            input.ground(window, cx);
+        }
         let found = self.found(window.content_mask().bounds, cx);
         find::tint(found.into_iter(), window);
         if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {

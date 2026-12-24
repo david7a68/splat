@@ -13,7 +13,7 @@ use gpui::{
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
     div, point, prelude::*, px, size,
 };
-use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
+use gpui_component::input::{InputEvent, TextDecoration, TextareaState, WrappingIndent};
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
 };
@@ -54,6 +54,8 @@ pub(super) enum Reveal {
     /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
     Passage(usize),
     Nearest,
+    /// The caret after an edit.
+    Written,
     /// The caret at the start of the text, with what stands above it when both fit.
     Start,
 }
@@ -62,6 +64,8 @@ pub(super) struct Frame {
     pub ty: Type,
     pub size: Pixels,
     pub line: Pixels,
+    /// The blanks that stand left of the open code.
+    pub hang: Pixels,
     pub hole: Option<Range<usize>>,
     /// The least height of the open text.
     pub room: Option<Pixels>,
@@ -82,6 +86,8 @@ pub struct NoteState {
     /// The words of links to notes that are not there.
     pub(super) missing: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
+    /// The words that have their own ground. The page paints it, below the marks of Find.
+    grounds: Vec<(Range<usize>, gpui::Hsla)>,
     prose: Type,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
@@ -118,7 +124,7 @@ pub struct NoteState {
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
     pub(super) escape_armed: bool,
-    fitted: Option<(Type, Pixels)>,
+    fitted: Option<(Type, Pixels, WrappingIndent)>,
     pub(super) size: ProseSize,
     pub(super) refit: bool,
     _subscriptions: [Subscription; 5],
@@ -228,6 +234,7 @@ impl NoteState {
             seated: None,
             styled: Default::default(),
             missing: Vec::new(),
+            grounds: Vec::new(),
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
@@ -321,6 +328,16 @@ impl NoteState {
         (ty, self.size.text(ty), self.size.line(ty))
     }
 
+    /// The blanks before the first letter of the open code.
+    fn code_indent(&self) -> usize {
+        let model = &self.model;
+        let code = !model.is_source() && model.seat_kind() == Some(BlockKind::Code);
+        let shown = model.display().filter(|_| code);
+        shown.map_or(0, |shown| {
+            shown.text.bytes().take_while(|&c| c == b' ').count()
+        })
+    }
+
     /// The block that the page shows as the text area.
     pub(super) fn open_seat(&self) -> Option<Seat> {
         self.model.seat().filter(|_| !self.model.covered())
@@ -385,6 +402,7 @@ impl NoteState {
             cell: self.model.active_cell(),
             projection: self.model.projection().cloned(),
             editor: self.input.clone(),
+            grounds: self.grounds.clone(),
         })
     }
 
@@ -433,7 +451,7 @@ impl NoteState {
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
             Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
-            Some(Reveal::Nearest | Reveal::Start) => return self.reveal,
+            Some(Reveal::Nearest | Reveal::Written | Reveal::Start) => return self.reveal,
             None => {}
         }
         let line = self.line_in_view(kept, cx);
@@ -487,10 +505,9 @@ impl NoteState {
 
     /// The words beside the caret, and where they go in the editor's content.
     pub(super) fn caret_hint(&self, cx: &App) -> Option<(&'static str, Point<Pixels>)> {
-        let label = self.model.pending_style().or_else(|| {
-            let (at, words) = self.model.read(self.hint.as_ref()?)?;
-            (Some(*at) == self.model.selection()).then_some(*words)
-        })?;
+        let hint = self.hint.as_ref().and_then(|hint| self.model.read(hint));
+        let hint = hint.filter(|(at, _)| Some(*at) == self.model.selection());
+        let label = hint.map_or_else(|| self.model.pending_style(), |(_, words)| Some(*words))?;
         let caret = self.caret_line(cx)?;
         let above = caret.top() - Type::Small.line_px() - XS;
         let top = if above >= self.scroll.bounds().top() {
@@ -725,6 +742,9 @@ impl Ed<'_, '_> {
         }
         if self.model.selection() != selection {
             self.reveal_caret();
+            if self.model.revision() != revision {
+                self.reveal = Some(Reveal::Written);
+            }
         }
         self.sync(pointer);
     }
@@ -801,6 +821,12 @@ impl Ed<'_, '_> {
                     state.missing.push(range.clone());
                 }
             }
+        }
+        state.grounds.clear();
+        for look in &mut style.decorations {
+            let ground = look.style.background_color.take();
+            let ground = ground.map(|color| (look.range.clone(), color));
+            state.grounds.extend(ground);
         }
         state.skip_spelling = style.skip_spelling;
         state.styled = (text, note_names(self.cx));
@@ -957,13 +983,22 @@ impl Ed<'_, '_> {
         let (hole, (ty, size, line)) = (self.hole(), self.seat_type());
         let fresh = hole.as_ref().filter(|_| self.model.fresh_line().is_some());
         let writing = fresh.map_or(writing, |hole| Some(hole.start));
+        // The drawn block does not indent the rows of a wrapped line. It draws code in a list
+        // without the indent of the item, so in open code these blanks hang at the left.
+        let hang = " ".repeat(self.code_indent());
+        let hang = crate::gui::kit::measure::shaped(self.window, ty.font(), size, &hang);
+        let wraps = match hang > px(0.) {
+            true => WrappingIndent::Same,
+            false => WrappingIndent::None,
+        };
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
         if std::mem::take(&mut self.refit) {
             self.area(|input, _, cx| input.set_auto_grow(1, usize::MAX, cx));
         }
-        if hole.is_some() && self.fitted != Some((ty, size)) {
-            self.fitted = Some((ty, size));
+        if hole.is_some() && self.fitted != Some((ty, size, wraps)) {
+            self.fitted = Some((ty, size, wraps));
+            self.area(|input, window, cx| input.set_wrapping_indent(wraps, window, cx));
             self.refit = true;
             crate::gui::kit::refresh_next_frame(self.window);
         }
@@ -989,6 +1024,7 @@ impl Ed<'_, '_> {
             ty,
             size,
             line,
+            hang,
             hole,
             room,
             writing,
