@@ -1,6 +1,6 @@
 //! One search over the names, the facts and the text of entries. An entry must have each part of
 //! what the DM asks for, in any of the three. The indexes answer: only a rank reads a name.
-use super::asked::{Asked, Part, is_number, one_letter};
+use super::asked::{Asked, Part, is_number, one_letter, stem};
 use super::{
     Postings, Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words,
 };
@@ -259,15 +259,22 @@ impl Shelf {
             self.lines.vocabulary(use_words);
             text.vocabulary(use_words);
         };
+        let forms_of = |word: &str| {
+            let mut forms = BTreeSet::new();
+            read(&mut |known| known.forms_of(stem(word), word, &mut forms));
+            // `wolves` is `wolf`, and `knives` is `knife`. But `saves` is `save`, and not `safe`.
+            if let Some(start) = word.strip_suffix("ves").filter(|_| forms.is_empty()) {
+                let stem = format!("{start}f");
+                read(&mut |known| known.forms_of(&stem, word, &mut forms));
+            }
+            forms
+        };
         let (mut forms, mut near, mut close) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
         if let Some(word) = word {
-            read(&mut |known| {
-                known.forms(word, &mut forms);
-                near.append(&mut known.nearby(word, typos_allowed(word)));
-            });
+            forms = forms_of(word);
+            read(&mut |known| near.append(&mut known.nearby(word, typos_allowed(word))));
             near.retain(|other| !other.starts_with(word.as_str()) && !forms.contains(other));
-            let mut others = BTreeSet::new();
-            read(&mut |known| near.iter().for_each(|near| known.forms(near, &mut others)));
+            let others: BTreeSet<_> = near.iter().flat_map(|near| forms_of(near)).collect();
             close.extend(near.into_iter().map(Form::Start));
             close.extend(others.into_iter().map(Form::Word));
         }
@@ -530,5 +537,18 @@ mod tests {
             assert!(rank(name, typed) > rank(typed, typed), "{typed}");
         }
         assert!(rank("half ogre", "ogres") < rank("bard progression", "ogres"));
+        // `safe` is a form of `saves` only where nothing has a `save`.
+        for (names, found) in [
+            (["death save", "safe house"], vec![0]),
+            (["", "safe house"], vec![1]),
+        ] {
+            let lines = SearchIndex::new(2, |at, add| add(names[at]));
+            let shelf = Shelf {
+                lines,
+                ..Default::default()
+            };
+            let answer = shelf.search(Asked::read("saves"), &());
+            assert_eq!(answer.found().collect::<Vec<_>>(), found, "{names:?}");
+        }
     }
 }

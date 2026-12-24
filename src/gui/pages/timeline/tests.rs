@@ -1883,7 +1883,7 @@ fn a_rest_after_a_fight_counts_for_its_session() {
     shell.expect_contains("The party’s HP stays as it is.");
     shell.click("Start at full HP");
     assert!(fights(&mut shell).is_empty(), "the result has the act");
-    shell.expect_words("The party starts at full HP after this long rest.");
+    shell.expect_words("The party starts the next fight of this session at full HP.");
     shell.press("ctrl-z");
     assert_eq!(fights(&mut shell), before);
     shell.type_in("How long", "overnight");

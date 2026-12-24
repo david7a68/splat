@@ -158,12 +158,15 @@ pub fn written_text(event: &Event) -> String {
     texts.join("\n\n")
 }
 
+/// The places of the events that the filters show, after what they were made from: the events, the
+/// list of the sessions' names and the filters.
+type Rows = (Seen, Option<u64>, Filters, Arc<Vec<usize>>);
+
 #[derive(Default)]
 pub struct TimelinePage {
     pub filters: Filters,
-    /// The places of the events that the filters show, and what they were made from. An edit of
-    /// words keeps the list, so a row does not go away while the DM types.
-    rows: Option<(Seen, Filters, Arc<Vec<usize>>)>,
+    /// An edit of words keeps the list, so a row does not go away while the DM types.
+    rows: Option<Rows>,
     /// The events that the DM added or opened from another page, while these filters stay: the
     /// list shows them too.
     also: (Filters, HashSet<String>),
@@ -238,12 +241,13 @@ impl TimelinePage {
     pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
         let shape = book.shape_revision();
         let edited = book.words_edited().len();
-        if let Some(((of, seen), filters, rows)) = &mut self.rows
+        if let Some(((of, seen), names, filters, rows)) = &mut self.rows
             && *of == shape
             && *filters == self.filters
         {
             // A word edit can change the count, but never hides the row under the DM.
-            if *seen == edited || filters.search.trim().is_empty() {
+            let named = *names == self.session_choices_of;
+            if named && *seen == edited || filters.search.trim().is_empty() {
                 return rows.clone();
             }
             let search = Search::read(&filters.search);
@@ -264,7 +268,13 @@ impl TimelinePage {
                 }
             }
             *seen = edited;
-            return rows.clone();
+            if named {
+                return rows.clone();
+            }
+            // A session has another name. The search runs again and keeps the rows that the DM edits.
+            let edited = self.outside_filters.iter().map(|&at| &book.events()[at]);
+            let edited: Vec<_> = edited.map(|event| event.id.clone()).collect();
+            self.exceptions().extend(edited);
         }
         let (events, days) = (book.events(), book.shape());
         let days = &days.days;
@@ -310,7 +320,8 @@ impl TimelinePage {
             rows.sort_unstable();
         }
         let rows = Arc::new(rows);
-        self.rows = Some(((shape, edited), self.filters.clone(), rows.clone()));
+        let names = self.session_choices_of;
+        self.rows = Some(((shape, edited), names, self.filters.clone(), rows.clone()));
         rows
     }
 
@@ -658,6 +669,14 @@ mod tests {
                 ..Default::default()
             };
         };
+        // An open search follows the number of a session.
+        search(&mut page, "session 2");
+        assert_eq!(*page.view(&book), [2]);
+        let two = |label: &str| vec![(Uuid::from_u128(2), Path::new("Session.md"), label.into())];
+        for (listing, label, rows) in [(2, "Session 7", vec![]), (3, "Session 2", vec![2])] {
+            page.follow_choices(listing, || two(label), &book);
+            assert_eq!(*page.view(&book), rows, "{label}");
+        }
         search(&mut page, "toll gate");
         assert_eq!(*page.view(&book), [5]);
         assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2");

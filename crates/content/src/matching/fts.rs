@@ -235,16 +235,8 @@ impl Vocabulary {
         out
     }
 
-    /// The words with the stem of this one that do not start with it.
-    pub(super) fn forms(&self, word: &str, out: &mut BTreeSet<String>) {
-        self.forms_of(stem(word), word, out);
-        // `wolves` is `wolf`, and `knives` is `knife`.
-        if let Some(start) = word.strip_suffix("ves") {
-            self.forms_of(&format!("{start}f"), word, out);
-        }
-    }
-
-    fn forms_of(&self, stem_of: &str, word: &str, out: &mut BTreeSet<String>) {
+    /// The words with this stem of `word` that do not start with it.
+    pub(super) fn forms_of(&self, stem_of: &str, word: &str, out: &mut BTreeSet<String>) {
         // `fly` and `flying` share two letters. Two letters that are a word are of no family: `sp`
         // is no form of `spy`.
         if stem_of.len() < 2 || stem_of.len() == 2 && stem_of == word {
