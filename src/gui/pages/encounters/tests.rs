@@ -3063,7 +3063,8 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.replace_in("Encounter name", "Ashes");
     shell.click_through(&["Save encounter", "Overwrite with my draft", "Replace file"]);
     assert!(
-        shell.has_text(|s| s.contains("Shrine of Cinders.md") && s.contains("Empty splat_name")),
+        shell
+            .has_text(|s| s.contains("Shrine of Cinders.md") && s.contains("splat_name is empty.")),
         "the comparison names the failed file and reason"
     );
     let repaired = saved.replace("New from disk.", "Repaired.");
