@@ -85,9 +85,9 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let (library, campaigns) = (&root.app.library, &root.app.campaigns);
     let form = library.new_entry.clone();
     let owner = library.new_owner(campaigns);
-    let whole = library.whole_package(owner.as_ref());
+    let holds_all = library.whole_package(owner.as_ref());
     let choose =
-        !whole && campaigns.active_id().is_some() && matches!(owner, Some(Owner::Package(_)));
+        !holds_all && campaigns.active_id().is_some() && matches!(owner, Some(Owner::Package(_)));
     let destination = match (library.create_blocked(campaigns), &owner) {
         (Some(why), _) => Err(why),
         (_, Some(Owner::Campaign(to))) => Ok(format!("{}/{}", to.name, form.path())),
@@ -155,6 +155,8 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         )
     });
     let folder_help = Some(SharedString::new_static(FOLDER_HELP));
+    let whole = "The campaign already includes every entry in this package.";
+    let place_help = holds_all.then(|| SharedString::new_static(whole));
     let instead = if waits {
         let back = |root: &mut SplatRoot| root.app.library.refocus_draft();
         let id = "library-return-to-editor";
@@ -180,11 +182,8 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .child(kit::gap(S))
         .child(kit::field("Entry name", None, None, name))
         .child(kit::field("Kind", help, None, kind))
-        .child(kit::field("Destination", None, None, place))
+        .child(kit::field("Destination", place_help, None, place))
         .children(used)
-        .children(
-            whole.then(|| kit::help("The campaign already includes every entry in this package.")),
-        )
         .child(kit::field("Folder", folder_help, None, folder).pb(XS))
         .child(kit::button::create_or(cancel, commit, destination, instead))
         .into_any_element()
@@ -220,14 +219,12 @@ pub(super) fn folder_combo(
     let folders = folders.flat_map(|(_, folders)| folders.iter());
     let query = value.to_lowercase();
     let folders = folders.filter(|folder| value == usual || folder.to_lowercase().contains(&query));
-    let button = kit::Button::quiet(named(format!("{id}-suggest")), "")
-        .icon(icons::DOWN)
-        .density(Density::Read)
-        .name("Suggestions for Folder");
+    let words = "Suggestions for Folder";
+    let button = kit::IconButton::new(named(format!("{id}-suggest")), icons::DOWN, words);
     let main = [("Main folder", "")].into_iter();
     let choices = main.chain(folders.map(|folder| (folder.as_str(), folder.as_str())));
     let suggestions = choices.fold(
-        kit::MenuButton::new(menu, button),
+        kit::MenuButton::icon(menu, button),
         |menu, (label, folder)| {
             let (set, chosen) = (set.clone(), folder.to_owned());
             menu.item(

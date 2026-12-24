@@ -1293,6 +1293,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let written = read();
     assert!(written.contains("120 gp") && written.contains("XP "));
     shell.expect_no_target("Add rewards", "already recorded");
+    shell.expect_flush("id:run-rewards-copy", "Copy rewards");
     shell.capture("run-loot__05-rewards-written__1200x800");
     shell.press("ctrl-z");
     assert!(

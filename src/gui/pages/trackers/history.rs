@@ -228,7 +228,7 @@ fn history_row(
             .flex_none()
             .ty(Type::Numeral)
             .text_color(c.text)
-            .child(value.to_string())
+            .child(crate::design::whole(value))
     });
     kit::h_flex()
         .gap(S)

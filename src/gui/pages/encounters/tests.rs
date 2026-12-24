@@ -1024,7 +1024,9 @@ fn history_opens_a_run_in_place() {
         .expect("an Open in History");
     shell.click(&open);
     assert!(shell.has_target("Final state") || shell.has_target("Continue fight"));
-    shell.expect_unclipped("Copy rewards");
+    let copy = shell.expect_unclipped("Copy rewards").center().y;
+    let title = shell.text_bounds(|words| words == "Fight rewards").unwrap();
+    assert!((title.center().y - copy).abs() <= gpui::px(1.), "one line");
     shell.capture("encounter-history__02b-final-state__1200x800");
     shell.click(&open);
     assert!(!shell.has_target("Copy rewards"));
@@ -1128,6 +1130,7 @@ fn history_opens_a_run_in_place() {
         "Goblin Crossing",
     );
     narrow.click_starting("History ");
+    narrow.expect_flush("Edit selected encounter", "Edit encounter");
     narrow.capture("encounter-history__06-two-saves__960x640");
     for file in copies {
         let short = file
@@ -3279,6 +3282,7 @@ fn browse_loot_sources() {
             let field = "Add loot to the encounter";
             shell.scroll_into_view("All items for the encounter");
             let place = shell.expect_unclipped(field);
+            shell.expect_flush("All items for the encounter", "All items…");
             shell.capture_layout("encounter-loot-field");
             shell.click("All items for the encounter");
             assert_eq!(

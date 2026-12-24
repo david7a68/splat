@@ -52,7 +52,7 @@ fn lines(room: &Room) -> Vec<Line> {
                     Some(line) => format!("{} · {line}", def.name),
                     None => def.name.clone(),
                 },
-                value: trackers.state.value(rules, &tracker.key, line).to_string(),
+                value: crate::design::whole(trackers.state.value(rules, &tracker.key, line)),
                 goal: def.goal.map(|goal| format!("/ {goal}")),
                 due: due.collect(),
                 actions: line_actions(rules, &tracker.key, def, line),

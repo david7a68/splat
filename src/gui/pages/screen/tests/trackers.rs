@@ -1,6 +1,6 @@
 //! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
 use super::*;
-use crate::gui::pages::trackers::tests::{press_in_view, value};
+use crate::gui::pages::trackers::tests::{change, press_in_view, value, write_ledger};
 use crate::trackers::view::AskedIn;
 
 const RACE_ACTIONS: &str = r#"[
@@ -603,6 +603,10 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.resize(SIZES[1].0, SIZES[1].1);
     click_in(&mut shell, "all", "Due: Bell");
     shell.expect_focus("Roll Rival Track");
+    // Party's seals can go below zero.
+    let lost = change("c-10000001", "seals", Some("Party"), -3, "Lose seal");
+    write_ledger(&mut shell, vec![lost]);
+    shell.expect_unclipped(in_table("wide", "Seals · Party: −3"));
 }
 
 #[test]

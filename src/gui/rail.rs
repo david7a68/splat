@@ -71,7 +71,8 @@ pub fn render(
     let nav: Vec<_> = nav.collect();
     let changes = root.app.campaign_content.review.available();
     let review = (changes > 0).then(|| {
-        let link = kit::Link::new("rail-campaign-review", format!("{changes} to review")).small();
+        let words = format!("{} to review", crate::design::grouped_number(changes));
+        let link = kit::Link::new("rail-campaign-review", words).small();
         kit::h_flex().pl(S).child(link.on_click(go(cx, |root| {
             root.app.open_tab(PageTab::Campaign(CampaignTab::Packages));
             Page::Campaign

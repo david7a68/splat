@@ -9,7 +9,8 @@ use crate::processing::settings::{
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 #[derive(Default)]
 pub struct State {
-    pub(crate) prompts_open: bool,
+    /// None: open where the instructions have their own column.
+    pub(crate) prompts_open: Option<bool>,
     services_open: bool,
     /// The services whose address and model the DM opened or closed.
     other_open: [Option<bool>; 2],
@@ -74,18 +75,23 @@ pub(crate) fn render(
             service_section(root, KeySlot::Speech, cx),
             service_section(root, KeySlot::Llm, cx),
         ));
-    let instructions = prompts(root, rows.max(6), cx);
+    let instructions = prompts(root, rows.max(6), layout.beside_pairs(), cx);
     let instructions = super::revealed(
         root,
         super::Reveal::Instructions,
         instructions.into_any_element(),
     );
-    let form = layout.with_instructions(services, instructions);
     let keys = saved_services(root, window, cx);
     let keys = super::revealed(root, super::Reveal::SavedKeys, keys.into_any_element());
+    // Beside the instructions the keys stay under the services.
+    let (services, keys) = match layout.beside_pairs() {
+        true => (services.child(keys), None),
+        false => (services, Some(keys)),
+    };
+    let form = layout.with_instructions(services, instructions);
     let pane = Pane::form("recording-settings")
         .header(header)
-        .child(kit::v_flex().pr(S).child(form).child(keys));
+        .child(kit::v_flex().pr(S).child(form).children(keys));
     root.pages.settings.recording.reveal_key = false;
     root.pages.settings.recording.edited_key = None;
     root.pages.settings.recording.shown = true;
@@ -112,7 +118,6 @@ pub(crate) fn render(
     }
     div()
         .size_full()
-        .pl(S)
         .child(pane.messages(footer))
         .children(dialog(root, window, cx))
         .into_any_element()
@@ -348,10 +353,9 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     });
     let mut column = kit::v_flex().child(
         kit::wrapping_row()
-            .items_baseline()
             .pt(L)
             .gap(S)
-            .child(kit::group_heading("Recording", 0, true))
+            .child(kit::text::group_label("Recording", 0))
             .child(refresh)
             .children(check)
             .children(words.map(kit::secondary_text)),
@@ -514,13 +518,18 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     column.into_any_element()
 }
 
-fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Section {
-    let open = root.pages.settings.recording.prompts_open;
+fn prompts(
+    root: &SplatRoot,
+    rows: usize,
+    beside: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Section {
+    let open = root.pages.settings.recording.prompts_open.unwrap_or(beside);
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")
             .open(open)
             .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-                root.pages.settings.recording.prompts_open = *open;
+                root.pages.settings.recording.prompts_open = Some(*open);
                 root.pages.settings.reveal = open.then_some(super::Reveal::Instructions);
             }));
     if open {
@@ -545,6 +554,8 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::S
                 .name(label)
                 .rows(rows)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
+                    // A narrower page does not close the section over the DM's words.
+                    root.pages.settings.recording.prompts_open = Some(true);
                     root.app.processing.set_prompt(prompt, words);
                 }));
             let own = "Use Splat’s own instructions";
@@ -564,7 +575,7 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::S
                         .child(editor)
                         .child(kit::help(help)),
                 )
-                .child(kit::button::line([reset]))
+                .child(kit::button::flush_line([reset]))
                 .child(kit::gap(S));
         }
     }

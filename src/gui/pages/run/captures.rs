@@ -401,6 +401,14 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     shell.click(HERO);
     shell.click("3 changes");
     shell.expect_contains("Attack bonus: ");
+    let mut height = |label: &str| {
+        shell
+            .text_bounds(|words| words == label)
+            .unwrap()
+            .size
+            .height
+    };
+    assert_eq!(height("Speed: "), height("Attack bonus: "), "one size");
     shell.capture("run-overrides__05-inspect__960x640");
 
     // An NPC of the campaign fights as its own name; Prep reads the saved encounter.

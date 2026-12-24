@@ -509,7 +509,25 @@ fn the_keys_and_settings_layout() {
         shell.capture_layout("settings-text-size");
         shell.click("Recording and processing");
         shell.expect_unclipped("Speech API key");
+        let refresh = shell.expect_unclipped("id:recording-refresh").center().y;
+        let title = shell.text_bounds(|words| words == "Recording").unwrap();
+        assert!((title.center().y - refresh).abs() <= px(1.), "one line");
+        assert_eq!(title.left(), shell.expect_unclipped("Page header").left());
+        if shell.size().width >= px(1920.) {
+            shell.expect_unclipped("First pass: clean and mark");
+            let second = "Second pass: check and summarize";
+            let second = shell.expect_bounds(second, "the last text").bottom();
+            assert!(shell.expect_unclipped("Saved keys").top() < second);
+        }
         shell.capture_layout("settings-recording-services");
+        if shell.size().width >= px(1920.) {
+            shell.type_in("First pass: clean and mark", " Keep the rhymes.");
+            shell.resize(960., 640.);
+            shell.expect_bounds(
+                "First pass: clean and mark",
+                "the words of the DM stay open",
+            );
+        }
         scroll.max_offset().y
     });
     assert!(hidden.minimum >= hidden.compact && hidden.compact >= hidden.desktop);
@@ -2537,6 +2555,9 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
         for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
             shell.resize(width, height);
             shell.expect_unclipped("Clear the search");
+            if page == Page::Encounters {
+                shell.expect_words("Nothing selected");
+            }
             shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
         }
         // The button, or the first Escape, empties the search. The next Escape goes to the list.

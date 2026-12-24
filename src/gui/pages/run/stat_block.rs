@@ -186,13 +186,12 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
             .filter(|row| !(p.npc_identity() && row.label == "Name"))
             .collect();
         for row in &rows {
-            let ty = if row.by_hand { Type::Body } else { Type::Small };
             let preview = view::change_preview(row);
             let name = format!("{}: {preview}", row.label);
             let line = kit::flex_row()
                 .flex_wrap()
-                .child(kit::text(ty, colors().muted, format!("{}: ", row.label)))
-                .child(kit::text(ty, color, preview));
+                .child(kit::secondary_text(format!("{}: ", row.label)))
+                .child(kit::text(Type::Small, color, preview));
             block = block.child(kit::target(line, name));
         }
         if rows.iter().any(|row| row.by_hand) {

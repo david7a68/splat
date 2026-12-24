@@ -380,6 +380,7 @@ fn campaign_tab_layouts() {
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
+            shell.expect_unclipped("4,500 to review");
             let changes = shell.expect_unclipped("Changes to review").size;
             shell.click("Rules and runs");
             run_settings_read(shell);

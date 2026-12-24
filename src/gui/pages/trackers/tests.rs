@@ -207,12 +207,12 @@ fn ledger_file(shell: &mut Shell) -> std::path::PathBuf {
 }
 
 /// Entries that another session or a sync wrote.
-fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
+pub(crate) fn write_ledger(shell: &mut Shell, entries: Vec<Entry>) {
     ledger::commit(&ledger_file(shell), |_| Ok(Op::Append(entries))).unwrap();
     shell.update_and_notify(|root| root.app.trackers.read_disk());
 }
 
-fn change(id: &str, tracker: &str, line: Option<&str>, add: i32, label: &str) -> Entry {
+pub(crate) fn change(id: &str, tracker: &str, line: Option<&str>, add: i32, label: &str) -> Entry {
     Entry {
         session: Some(uuid::Uuid::from_u128(7)),
         ..Entry::test_change(id, tracker, line, Delta::Add { add }, Some(label.into()))
@@ -1410,6 +1410,7 @@ fn tracker_panel_layout() {
                 assert_eq!(buttons(shell), before);
                 shell.click(press);
                 assert_eq!(value(shell, "seals", Some("Party")), end);
+                assert!(shell.shows_text(&crate::design::whole(end)));
                 assert_eq!(buttons(shell), before);
             }
             shell.press("ctrl-t");
