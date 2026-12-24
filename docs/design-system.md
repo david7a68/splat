@@ -2314,7 +2314,7 @@ Show **New** once, in the empty state or in the header. Its menu lists `Note…`
 notes, so the views keep their place when the count changes. After the count, `N notes need fixing` opens a
 menu of notes with a fault. `N notes cannot be read` opens the one file, or a menu of their paths.
 
-`Places | Types | Stories` says how the list groups the notes. **Show details** stands after it. It adds a
+`Places | Types | Folders | Stories` says how the list groups the notes. **Show details** stands after it. It adds a
 second line to each row with the place, the type and the summary, and leaves out what the group already says.
 
 - **Places** nests each note under its current place. A press on the arrow folds the branch and a press on the
@@ -2325,6 +2325,8 @@ second line to each row with the place, the type and the summary, and leaves out
   A line under the search then has **Include nested places**, which adds the places in it, and
   **Show all places**, which goes back to the tree.
 - **Types** has one group for each type.
+- **Folders** has one group for each folder of the campaign that holds notes. A campaign whose notes have no place
+  and no type, such as a vault from before Splat, starts with it. After that the DM's choice stays.
 - **Stories** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
   reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. With
   no note open, the first live story opens. A row shows the next open task, else what the story is about.
