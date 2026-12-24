@@ -1,7 +1,7 @@
 //! What the DM and Splat do in a fight. Each command makes a new state, its Undo label and its
 //! Log line.
 use super::*;
-use splat_campaign::encounter_run::roll_initiative;
+use splat_combat::encounter_run::roll_initiative;
 use std::collections::HashSet;
 
 #[derive(Clone)]
@@ -400,7 +400,7 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
             .collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let act = if names.len() == 1 { "acts" } else { "act" };
-        let who = splat_campaign::encounter_run::some_names(&names);
+        let who = splat_combat::encounter_run::some_names(&names);
         (!names.is_empty()).then(|| format!(" {who} {act} {when}."))
     };
     let turns = [words(true, "again this round"), words(false, "next round")];

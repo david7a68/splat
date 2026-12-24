@@ -16,7 +16,7 @@ pub mod editor;
 #[path = "combat_sync/wire.rs"]
 mod wire;
 pub use crate::design::fraction;
-pub use splat_campaign::encounter_run::effect::CONDITIONS;
+pub use splat_content::combat::CONDITIONS;
 use wire::*;
 pub use wire::{HitDice, Sending, SentOnce, send_once};
 

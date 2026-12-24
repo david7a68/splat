@@ -380,8 +380,8 @@ impl Encounters {
 
     /// The saved fight at `path`, when it still is the ended one that the row showed.
     pub fn read_fight(&self, target: &RunTarget, active: &Campaign) -> Result<ReadRun, String> {
-        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_combat::encounter_run::saved_summary(&saved);
         if !summary.ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Reload from disk.".into());
         }

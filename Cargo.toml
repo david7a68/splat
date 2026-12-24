@@ -18,6 +18,7 @@ members = [
     "crates/campaign",
     "crates/character",
     "crates/cli",
+    "crates/combat",
     "crates/content",
     "src/campaign_packages",
     "src/canvas",
@@ -38,6 +39,7 @@ default-members = [
     "crates/campaign",
     "crates/character",
     "crates/cli",
+    "crates/combat",
     "crates/content",
     "src/campaign_packages",
     "src/canvas",
@@ -73,6 +75,7 @@ splat-content-ui = { path = "src/content_ui" }
 splat-assets = { path = "crates/assets" }
 splat-campaign = { path = "crates/campaign" }
 splat-character = { path = "crates/character" }
+splat-combat = { path = "crates/combat" }
 splat-content = { path = "crates/content" }
 splat-design = { path = "src/design" }
 splat-trackers = { path = "src/trackers" }
@@ -131,6 +134,7 @@ splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] 
 splat-content-ui = { path = "src/content_ui", features = ["test-support"] }
 rayon = "1.11"
 splat-campaign = { path = "crates/campaign", features = ["test-support"] }
+splat-combat = { path = "crates/combat", features = ["test-support"] }
 splat-content = { path = "crates/content", features = ["test-support"] }
 splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }

@@ -13,8 +13,8 @@ use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use splat_campaign::encounter_run::NOBODY_ACTS;
 use splat_campaign::file_batch::outside;
+use splat_combat::encounter_run::NOBODY_ACTS;
 use std::sync::Arc;
 
 fn armed(shell: &mut Shell) -> Option<Mode> {
@@ -1079,7 +1079,7 @@ fn the_panel_splitter_keeps_the_dm_width() {
 #[test]
 fn the_run_folder_form_counts_before_it_moves() {
     use crate::encounter_settings::CombatFolder;
-    use splat_campaign::encounter_run::{body_reads, read_saved};
+    use splat_combat::encounter_run::{body_reads, read_saved};
     let mut shell = Shell::new("run-folder-defect", Seed::Campaign);
     shell.show_page(Page::Campaign);
     shell.click("Link and folder");
