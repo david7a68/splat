@@ -125,6 +125,9 @@ fn lines<'a, W: ?Sized + 'static>(
             message
         };
         if local {
+            if !dialog {
+                super::results::in_pane(cx, order);
+            }
             shown.push(build().into_any_element());
         } else {
             super::results::report(cx, order, build, act.dismissed);

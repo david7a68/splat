@@ -5586,6 +5586,19 @@ fn world_file_commands() {
         "the deleted note returns"
     );
     assert_eq!(shell.selected_world_note(), Some(id));
+    // The question about the links stands where the result of the status still shows.
+    let odo = "splat_type: npc\nsplat_status: alive";
+    let odo = shell.flat_note("NPCs/Odo.md", odo, "Waits.\n");
+    std::fs::write(root.join("Guide.md"), "Ask [[Odo]].").unwrap();
+    shell.open_note(odo);
+    shell.choose_menu("Change Status", "Dead");
+    shell.expect_target("Window results", "the status has a result");
+    shell.click_through(&["More actions for Odo", "Delete note"]);
+    shell.expect_contains("Guide.md links to Odo.");
+    shell.expect_no_target("Window results", "the question takes the place of a result");
+    shell.expect_unclipped("Delete and keep the names as text");
+    shell.click("Dismiss this message");
+    shell.click_through(&["Recent actions", "Undo change to Status"]);
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ash");
     shell.click("Create note");

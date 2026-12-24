@@ -7,7 +7,7 @@ use gpui::{
     App, Bounds, Context, Div, FocusHandle, IntoElement, Pixels, Point, RenderOnce, Task, Window,
     div, point, prelude::*, px,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -21,6 +21,10 @@ struct Line {
 pub(super) struct Results {
     // Built anew by the visible pages and editors. The stores own every action and its checks.
     lines: RefCell<HashMap<ResultOrder, Line>>,
+    /// The newest refusal or question that a pane shows in this frame.
+    local: Cell<ResultOrder>,
+    /// The newest one that a pane has shown.
+    told: ResultOrder,
     beside: Option<Pixels>,
     // The page and its side panel, as the last frame drew them.
     area: Bounds<Pixels>,
@@ -43,6 +47,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     let layers = layer::of(window, cx);
     layers.root = Some(owner);
     layers.results.lines.get_mut().clear();
+    layers.results.local.take();
     layers.results.beside = None;
 }
 
@@ -95,6 +100,12 @@ pub(crate) fn report(
     layer::for_root(cx)
         .results
         .collect(order, build, dismissed, false);
+}
+
+/// A pane shows a refusal or a question at its foot, where the results lie.
+pub(crate) fn in_pane(cx: &Context<SplatRoot>, order: ResultOrder) {
+    let local = &layer::for_root(cx).results.local;
+    local.set(local.get().max(order));
 }
 
 pub(super) fn addition(
@@ -204,6 +215,8 @@ impl Overlay {
     fn bar(self, window: &mut Window, cx: &mut App) -> Option<Div> {
         let results = &mut layer::of(window, cx).results;
         let mut lines = results.lines.take();
+        let asks = results.local.get() > results.told;
+        results.told = results.told.max(results.local.get());
         let available = lines.keys().copied().max();
         let width = results
             .beside
@@ -226,6 +239,8 @@ impl Overlay {
             shown.hovered = held.is_some();
             shown.lift = held.flatten();
             layer::of(window, cx).results.shown = Some(shown);
+        } else if asks {
+            results.shown = None;
         }
         let results = &mut layer::of(window, cx).results;
         if !latest && results.shown.as_ref().is_some_and(|s| !s.expanded) {
