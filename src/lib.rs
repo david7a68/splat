@@ -31,6 +31,7 @@ mod touchpad;
 mod trackers;
 mod ui_state;
 mod unsaved;
+use character::stable_id;
 use splat_campaign_packages::campaign_content;
 use splat_canvas as canvas;
 use splat_content_ui::{
@@ -131,8 +132,10 @@ struct Splat {
     screen_kept: screen::Kept,
 }
 
-/// The session, the Timeline, an open fight, the saved runs, and whether their folder is known.
+/// The session, the one that the DM plays, the Timeline, an open fight, the saved runs, and whether
+/// their folder is known.
 type CarryKey = (
+    Option<Uuid>,
     Option<Uuid>,
     design::memo::Revision,
     bool,
@@ -511,8 +514,10 @@ impl Splat {
         let directory = active
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
+        let playing = self.sessions.explicit_play();
         let key = (
             session,
+            playing,
             self.timeline.revision(),
             self.timeline.open_fight.is_some(),
             self.encounters.saved_runs_revision(),
@@ -525,10 +530,18 @@ impl Splat {
         let last = self.carry_key.replace(key);
         let switched = last.is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
+        let waiting = self.timeline.events().iter();
+        let waiting = waiting.filter(|event| event.waits_for_play());
+        let waiting: Vec<_> = waiting.map(|event| stable_id(&event.id)).collect();
+        let remembered = active
+            .as_ref()
+            .map(|campaign| self.party.remembered_order(campaign.id, &waiting));
+        self.timeline.remembered_order = remembered.unwrap_or(0);
+        self.timeline.play(playing);
         let read = |state: timeline::PartyState| {
             let any = active.is_some() && (state.rest.is_some() || !state.fights.is_empty());
             any.then(|| {
-                let rest = state.rest.map(|id| splat::character::stable_id(&id));
+                let rest = state.rest.map(|id| stable_id(&id));
                 let mut party = party::Tonight::new(state.rest_order, rest);
                 for (run, name, order) in state.fights {
                     match self.encounters.saved_party(run) {
@@ -542,7 +555,7 @@ impl Splat {
                 party
             })
         };
-        let history = read(self.timeline.party_history());
+        let history = read(self.timeline.party_history(session));
         let tonight = read(self.timeline.party_state(session));
         self.party.set_history(history);
         let carry = self.party.set_tonight(tonight);
