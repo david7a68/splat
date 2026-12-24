@@ -504,6 +504,27 @@ pub fn patch_lines(
     Ok(written)
 }
 
+/// Adds the last `new` rows of `value` below a list with one row on each line. The other rows stay
+/// as they are. None for a list in another form.
+pub fn add_rows(
+    original: &Entry,
+    text: &str,
+    new: usize,
+    (key, value): (&str, &Value),
+) -> Option<Result<String, String>> {
+    let rows = value.as_sequence()?;
+    let lines: Vec<_> = text.lines().collect();
+    let list = super::list_lines(&lines, key)?;
+    let mut own = lines[list.clone()].iter();
+    let first = own.find(|line| line.trim_start().starts_with("- "))?;
+    let indent = &first[..first.len() - first.trim_start().len()];
+    let new = rows[rows.len() - new..].iter().map(yaml);
+    let insert = new.map(|row| Some(format!("{indent}- {}", row.ok()?)));
+    let (insert, end) = (insert.collect::<Option<String>>()?, list.end);
+    let change = (key, Some(value.clone()));
+    Some(patch_lines(original, text, end..end, &insert, change))
+}
+
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;

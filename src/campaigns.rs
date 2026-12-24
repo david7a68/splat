@@ -678,7 +678,11 @@ impl Campaigns {
                 "Another program gave this campaign the name “{now}”."
             ));
         }
-        (campaign.name, campaign.old_names) = (to.into(), old_names);
+        campaign.name = to.into();
+        // An Undo puts the lines of the list back, and the save reads them.
+        if undo.is_none() {
+            campaign.old_names = old_names;
+        }
         let mut changes = self.manifest_changes(&data)?;
         if let Some((undo, now)) = undo.zip(changes.first_mut()) {
             let [before, after, held] = [&undo.before, &undo.after, &now.before]
@@ -1414,17 +1418,44 @@ mod tests {
         assert_eq!(saved(&campaigns), "Ash");
         assert_eq!(undo(&mut campaigns), None);
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
-        // The DM can write the list too, or one name as a text.
-        for by_hand in ["\n  - The Reach # the first", " The Reach"] {
-            let line = format!("splat_name: North\nsplat_old_names:{by_hand}");
-            let words = words.replace("splat_name: North", &line);
+        // The DM can write the list too, or one name as a text. A rename leaves the rows there.
+        let row = "\n  - 1492 # the first";
+        for (by_hand, name, after) in [
+            (row, "1492", "\n  - 1492 # the first\n  - North\n"),
+            (" 1492", "1492", "\n- 1492\n- North\n"),
+            (" The Reach", "The Reach", "\n- The Reach\n- North\n"),
+            (
+                " [\n  The Reach\n]",
+                "The Reach",
+                "\n- The Reach\n- North\n",
+            ),
+        ] {
+            let line = format!("splat_name: North\nsplat_old_names:{by_hand}\n");
+            let words = words.replace("splat_name: North\n", &line);
             std::fs::write(&manifest, &words).unwrap();
             campaigns.reload_from_disk();
             campaigns.rename(north.id, "North", "Ash").unwrap();
-            assert_eq!(old(&campaigns), ["The Reach", "North"]);
+            assert_eq!(old(&campaigns), [name, "North"]);
+            let read = || std::fs::read_to_string(&manifest).unwrap();
+            let list = format!("splat_old_names:{after}splat_");
+            assert!(read().contains(&list), "{}", read());
+            // The words that came after the rename stay.
+            std::fs::write(&manifest, read() + "\nA storm comes.\n").unwrap();
             assert_eq!(undo(&mut campaigns), None);
+            assert_eq!(read(), format!("{words}\nA storm comes.\n"));
+        }
+        // A comment that cannot stay in its place stops the rename.
+        for by_hand in [" The Reach # the first", " [ # the first\n  The Reach\n]"] {
+            let line = format!("splat_name: North\nsplat_old_names:{by_hand}\n");
+            let words = words.replace("splat_name: North\n", &line);
+            std::fs::write(&manifest, &words).unwrap();
+            campaigns.reload_from_disk();
+            let why = campaigns.rename(north.id, "North", "Ash").unwrap_err();
+            assert!(why.contains("(splat_old_names) in Campaign.md"), "{why}");
             assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
         }
+        std::fs::write(&manifest, &words).unwrap();
+        campaigns.reload_from_disk();
         campaigns.rename(north.id, "North", "Ash").unwrap();
         // Another program writes a name: it stays, before and after Splat reads it.
         let words = std::fs::read_to_string(&manifest).unwrap();

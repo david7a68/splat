@@ -257,22 +257,10 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
     })
 }
 
-/// The lines of the house rule list, from its key to its last row, as `patch_fields` finds them.
-fn in_play_lines(lines: &[&str]) -> Option<std::ops::Range<usize>> {
-    use splat::content::{below_key, line_key};
-    let key = |line: &&str| line_key(line).as_deref() == Some("splat_in_play");
-    let start = lines.iter().position(key)?;
-    let below = lines[start + 1..].iter();
-    let len = below.take_while(|line| below_key(line)).count();
-    let own = |line: &&str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
-    let last = lines[start..=start + len].iter().rposition(own)?;
-    Some(start..start + last + 1)
-}
-
 /// The switches and the first tracker share the reference list. A new row goes below the
 /// rows that are there, and these stay as the DM wrote them.
 fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
-    use splat::content::formats;
+    use splat::content::{formats, list_lines};
     const KEY: &str = "splat_in_play";
     let entry = Entry::parse("Campaign.md", text)?;
     let list = entry.fields.get(KEY);
@@ -296,24 +284,16 @@ fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
     )? + 1;
     let front = &lines[..end];
     let comments = "The house rule list in Campaign.md has comments. Take the comments out of the list, or change the list there. The file is unchanged.";
-    if list.is_some()
-        && let Some(list) = in_play_lines(front)
+    if let (true, Some(new), Some(value)) = (list.is_some(), ids.strip_prefix(&*previous), &value)
+        && let Some(done) = formats::add_rows(&entry, text, new.len(), (KEY, value))
     {
-        let list_lines = &lines[list.clone()];
-        let first = list_lines[1..]
-            .iter()
-            .find(|line| line.trim_start().starts_with("- "));
-        if let (Some(first), Some(added)) = (first, ids.strip_prefix(&previous[..])) {
-            let indent = &first[..first.len() - first.trim_start().len()];
-            let insert = |id| format!("{indent}- id: {id}\n");
-            let insert: String = added.iter().map(insert).collect();
-            return formats::patch_lines(&entry, text, list.end..list.end, &insert, (KEY, value))
-                .map_err(|why| format!("Campaign.md: {why}"));
-        }
-        // The rewritten list cannot say which row a comment belongs to.
-        if !formats::comments(&list_lines.join("\n")).is_empty() {
-            return Err(comments.into());
-        }
+        return done.map_err(|why| format!("Campaign.md: {why}"));
+    }
+    // The rewritten list cannot say which row a comment belongs to.
+    if let Some(list) = list_lines(front, KEY)
+        && !formats::comments(&lines[list].join("\n")).is_empty()
+    {
+        return Err(comments.into());
     }
     let changed = formats::patch_model(text, &[(KEY, value)])?;
     if !formats::keeps_comments(text, &changed) {

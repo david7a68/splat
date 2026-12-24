@@ -408,10 +408,12 @@ impl PackageCopy {
             if kind == "campaign" {
                 fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
                 fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
-                let old = old_names_after(old_names(entry), &entry.name, name);
-                fields.push((OLD_NAMES, names_value(old)));
             }
-            let after = patch_fields(seen, &fields)?;
+            let mut after = patch_fields(seen, &fields)?;
+            if kind == "campaign" {
+                let old = old_names_after(old_names(entry), &entry.name, name);
+                after = with_old_names(&after, &old)?;
+            }
             Ok(rename_first_heading(after, &entry.name, name))
         })?;
         Ok(Self {
@@ -1967,16 +1969,44 @@ fn has_loose_note(folder: &content::Folder) -> bool {
 
 const OLD_NAMES: &str = "splat_old_names";
 
-/// The DM can write one name as a text. A value with another type gives no names.
-pub(crate) fn old_names(entry: &Entry) -> Vec<String> {
-    let names = entry.fields.get(OLD_NAMES).into_iter();
-    let names = names.flat_map(content::formats::one_or_many);
-    names.map(str::to_owned).collect()
+/// The DM can write one name as a text.
+fn old_rows(entry: &Entry) -> Vec<Value> {
+    match entry.fields.get(OLD_NAMES) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Sequence(rows)) => rows.clone(),
+        Some(one) => vec![one.clone()],
+    }
 }
 
-fn names_value(names: Vec<String>) -> Option<Value> {
-    let names: Vec<_> = names.into_iter().map(Value::String).collect();
-    (!names.is_empty()).then_some(Value::Sequence(names))
+fn old_name(row: &Value) -> Option<String> {
+    match row {
+        Value::String(name) => Some(name.clone()),
+        Value::Number(name) => Some(name.to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn old_names(entry: &Entry) -> Vec<String> {
+    old_rows(entry).iter().filter_map(old_name).collect()
+}
+
+/// A new name gets a row below the others, which stay as the DM wrote them.
+fn with_old_names(text: &str, names: &[String]) -> Result<String, String> {
+    use content::formats::{add_rows, keeps_comments, patch_model};
+    let entry = Entry::parse("Campaign.md", text)?;
+    let (had, mut rows) = (old_names(&entry), old_rows(&entry));
+    let count = rows.len();
+    rows.retain(|row| old_name(row).is_none_or(|name| names.contains(&name)));
+    let all_stay = count > 0 && rows.len() == count;
+    let new = names.iter().filter(|name| !had.contains(name));
+    rows.extend(new.cloned().map(Value::String));
+    let (new, value) = (rows.len().saturating_sub(count), Value::Sequence(rows));
+    let added = all_stay.then(|| add_rows(&entry, text, new, (OLD_NAMES, &value)));
+    let value = Some(value).filter(|value| *value != Value::Sequence(Vec::new()));
+    let changed = added.flatten();
+    let changed = changed.unwrap_or_else(|| patch_model(text, &[(OLD_NAMES, value)]));
+    let kept = changed.ok().filter(|changed| keeps_comments(text, changed));
+    kept.ok_or_else(|| "The old names (splat_old_names) in Campaign.md have a comment or a form that Splat cannot keep. Take the comments out and put each name on its own line, then try again. The file is unchanged.".into())
 }
 
 pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, String> {
@@ -2160,7 +2190,7 @@ impl CampaignDocument {
     fn with_metadata(text: &str, campaign: &Campaign, had: &[String]) -> Result<String, String> {
         let optional =
             |value: &Option<String>| Some(value.clone().map_or(Value::Null, Value::String));
-        let mut fields = vec![
+        let fields = [
             ("splat_name", Some(campaign.name.clone().into())),
             (
                 "splat_dndbeyond_campaign_id",
@@ -2171,10 +2201,11 @@ impl CampaignDocument {
                 optional(&campaign.dndbeyond_campaign_name),
             ),
         ];
-        if campaign.old_names != had {
-            fields.push((OLD_NAMES, names_value(campaign.old_names.clone())));
+        let text = content::formats::patch_model(text, &fields)?;
+        if campaign.old_names == had {
+            return Ok(text);
         }
-        content::formats::patch_model(text, &fields)
+        with_old_names(&text, &campaign.old_names)
     }
 
     pub fn new(campaign: &Campaign) -> Result<Self, String> {
