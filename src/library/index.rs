@@ -45,9 +45,40 @@ pub struct PackageCount {
     pub total: usize,
 }
 
+/// The file of each note is the key of its row. The number of a note ends with its load.
+#[derive(Clone, Default)]
+pub struct Files {
+    keys: imbl::Vector<Arc<str>>,
+    notes: imbl::HashMap<Arc<str>, usize>,
+}
+
+impl Files {
+    fn set(&mut self, at: usize, note: &Note) {
+        let key: Arc<str> = format!("{:?}/{}", note.owner.key(), note.path).into();
+        match self.keys.get(at) {
+            Some(old) if *old == key => return,
+            Some(old) => {
+                self.notes.remove(old);
+                self.keys.set(at, Arc::clone(&key));
+            }
+            None => self.keys.push_back(Arc::clone(&key)),
+        }
+        self.notes.insert(key, at);
+    }
+
+    pub fn key(&self, at: usize) -> Option<Arc<str>> {
+        self.keys.get(at).cloned()
+    }
+
+    pub fn note(&self, key: &str) -> Option<usize> {
+        self.notes.get(key).copied()
+    }
+}
+
 #[derive(Clone)]
 pub struct LibraryIndex {
     shelf: Shelf,
+    files: Files,
     bodies: Arc<crate::body_search::Bodies>,
     // A save while a search runs copies the index, so the long lists share what did not change.
     facets: imbl::Vector<Option<Facets>>,
@@ -310,7 +341,12 @@ impl LibraryIndex {
             .enumerate()
             .filter_map(|(at, note)| Some((at, note.owner.root(), note.entry.as_ref()?)));
         let facts = facets.iter().enumerate();
+        let mut files = Files::default();
+        for (at, note) in notes.iter().enumerate() {
+            files.set(at, note);
+        }
         let mut index = Self {
+            files,
             shelf: Shelf {
                 lines: SearchIndex::new(notes.len(), |at, add| {
                     texts(&notes[at], facets[at].as_ref(), add);
@@ -347,6 +383,7 @@ impl LibraryIndex {
             self.origins.push_back(Origin::Book);
             self.keys.push_back(Vec::new());
         }
+        self.files.set(at, note);
         let facets = note.entry.as_ref().and_then(Facets::of);
         let lines = &mut self.shelf.lines;
         lines.replace(at, |add| texts(note, facets.as_ref(), add));
@@ -437,6 +474,10 @@ impl LibraryIndex {
 
     pub fn revision(&self) -> Revision {
         self.revision
+    }
+
+    pub fn files(&self) -> Files {
+        self.files.clone()
     }
 
     fn place(&self, place: Place) -> Arc<[u32]> {

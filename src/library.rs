@@ -485,10 +485,22 @@ impl Library {
         let (by, source) = (self.opened_by, self.source);
         let edit_as = self.fields.edit_as;
         let repaired = self.view.section == Section::Unreadable;
+        let stays = |at: usize| {
+            let file = self.note(at).map(Note::file);
+            file.filter(|(owner, path)| loaded.file(*owner, path).is_some())
+        };
+        // The file of the open entry went away: the reader goes on beside it, as after a delete.
+        let next = self.open.filter(|&at| stays(at).is_none()).and_then(|at| {
+            let next = |at| self.previews(at) && stays(at).is_some();
+            stays(self.found()?.beside(at, next)?)
+        });
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
             self.start_draft("");
             self.source = false;
+            if let Some(at) = next.and_then(|(owner, path)| self.file_at(owner, &path)) {
+                self.show(at, OpenedBy::Preview);
+            }
             return;
         };
         let just_saved = self.just_saved;

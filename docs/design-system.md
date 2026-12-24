@@ -965,8 +965,9 @@ shows them. A page keeps no second active row or scroll for such a list.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
   object and the list does not scroll. If it goes, take the next object or the last one left.
   `Keys::new` asks for the key of each row: an id, a path, or words with their number among equal words. A key
-  such as `row-3` belongs to the place, and Enter then takes another object. In every test a list with such keys
-  stops with the name of the row, when a row moves and its key does not.
+  such as `row-3` belongs to the place, and Enter then takes another object. In the tests a list with such keys
+  stops, when a row moves and its key does not. The check knows a row by its first control with a name. It does not
+  see a row without one, or two rows with one name.
   A row with no object, such as a heading, is not a stop.
 - When the keyboard comes to a list, or another action opens a different object, the open object becomes
   active if the list includes it. Otherwise the active row stays. A press or key in the list, a move, an insertion or an Undo that

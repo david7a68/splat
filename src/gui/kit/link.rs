@@ -88,7 +88,7 @@ impl Link {
         self
     }
 
-    properties! { in press: hint(text), name(impl Into<SharedString>), }
+    properties! { in press: hint(text), name(words), }
 
     pub fn object(
         id: impl Into<ElementId>,

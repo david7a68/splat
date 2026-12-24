@@ -70,7 +70,7 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
         self
     }
 
-    properties! { in press: blocked(reason), name(impl Into<SharedString>), hint(text), on_click(fn(&gpui::ClickEvent)), }
+    properties! { in press: blocked(reason), name(words), hint(text), on_click(fn(&gpui::ClickEvent)), }
     properties! { mixed(bool), }
 }
 

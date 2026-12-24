@@ -12,7 +12,10 @@ pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
     row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<R> + 'static,
 ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static {
     cx.processor(move |view, range: Range<usize>, window, cx| {
-        range.filter_map(|at| row(view, at, window, cx)).collect()
+        let mut row = |at| row(view, at, window, cx);
+        #[cfg(test)]
+        let mut row = |at| super::key_list::keys_move::row(at, || row(at));
+        range.filter_map(&mut row).collect()
     })
 }
 

@@ -161,19 +161,19 @@ pub struct EntryRow {
     pub file: Option<EntryFile>,
 }
 
-/// The rows of the list by id. An id is good until the next load.
+/// The rows of the list by the file of each entry, so a row has the same key after a load.
 pub struct Rows {
     found: Arc<index::Found>,
-    load: Revision,
+    files: index::Files,
 }
 
 impl Rows {
-    pub fn id(&self, row: usize) -> Option<String> {
-        Some(self.note_id(self.found.note(row)?))
+    pub fn id(&self, row: usize) -> Option<Arc<str>> {
+        self.note_id(self.found.note(row)?)
     }
 
-    pub fn note_id(&self, at: usize) -> String {
-        format!("{:?}#{at}", self.load)
+    pub fn note_id(&self, at: usize) -> Option<Arc<str>> {
+        self.files.key(at)
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
@@ -182,8 +182,7 @@ impl Rows {
 
     /// The note of a row, also when the list does not hold it now.
     pub fn note_of(&self, id: &str) -> Option<usize> {
-        let (load, at) = id.split_once('#')?;
-        (load == format!("{:?}", self.load)).then(|| at.parse().ok())?
+        self.files.note(id)
     }
 }
 
@@ -279,13 +278,15 @@ impl Library {
         let plain = self.view.section == Section::All && words.is_empty() && filter.is_empty();
         let index = loaded.index();
         let keep = old.is_some_and(|(_, found)| found.of(index));
+        // A load ends the rows, but the DM still looks at the same list.
+        let same_list = self.recent_shown.0.as_ref() == Some(&query);
         // The rows stay in their places while the DM opens them.
-        if self.recent_shown.0.as_ref() != Some(&query) {
+        if !same_list {
             self.recent_shown = (Some(query.clone()), self.recent.as_slice().into());
         }
         if !(asked && keep) || self.search.busy() {
             let ((place, _), sort) = &query;
-            let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
+            let other = old.map_or(!same_list, |(((old, _), _), _)| old.0 != place.0);
             // The DM did not choose a preview, so the groups show from the first.
             let preview = self.open.is_some() && self.opened_by == OpenedBy::Preview;
             let top = plain && preview && old.is_some() && !asked;
@@ -654,7 +655,7 @@ impl Library {
     pub fn rows(&self) -> Option<Rows> {
         Some(Rows {
             found: Arc::clone(self.found()?),
-            load: self.loaded.as_ref()?.load.revision(),
+            files: self.loaded.as_ref()?.index().files(),
         })
     }
 

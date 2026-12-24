@@ -816,11 +816,9 @@ fn other_search(
 }
 
 fn other_keys(
-    ids: impl Iterator<Item = Uuid>,
+    index: Rc<kit::RowIndex>,
     add: impl Fn(&mut SplatRoot, usize) + 'static,
 ) -> kit::Keys<SplatRoot> {
-    let ids = ids.map(|id| Some(id.to_string().into()));
-    let index = Rc::new(kit::RowIndex::new(ids));
     kit::Keys::new(
         index.len(),
         PAGE,
@@ -845,7 +843,9 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     let words = root.pages.encounters.finder.words.clone();
     let rows = Arc::new(root.app.encounters.party_choices(&words));
     let picked = Arc::clone(&rows);
-    let keys = other_keys(rows.iter().map(|row| row.id), move |root, at| {
+    let ids = rows.iter().map(|row| Some(row.id.to_string().into()));
+    let index = Rc::new(kit::RowIndex::new(ids));
+    let keys = other_keys(index, move |root, at| {
         if let Some(row) = picked.get(at).filter(|row| row.unavailable.is_none()) {
             root.app.encounters.set_party_member(row.id, true);
         }
@@ -936,7 +936,10 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     *kept = Some((key, Arc::clone(&found)));
     let picked = Arc::clone(&found);
     let count = found.len();
-    let keys = other_keys(found.iter().map(|group| group.id), move |root, at| {
+    let id = |group: &Arc<RunGroup>| Some(SharedString::from(group.id.to_string()));
+    let index = &mut root.pages.encounters.finder.index;
+    let index = index.of(&found, |found| found.iter().map(id).collect());
+    let keys = other_keys(index, move |root, at| {
         if let Some(group) = picked.get(at) {
             root.app.encounters.add_saved_group(group);
         }

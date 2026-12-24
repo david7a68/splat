@@ -1335,7 +1335,7 @@ fn library_scope() {
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some(run));
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
-    shell.world_entry("NPCs/Rook Ambry the Elder.md", "npc", "");
+    let elder = shell.world_entry("NPCs/Rook Ambry the Elder.md", "npc", "");
     library(&mut shell);
     reload(&mut shell);
     search(&mut shell, "Rook Ambry");
@@ -1344,6 +1344,14 @@ fn library_scope() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_words("Press Enter to open “Rook Ambry the Elder”.");
     assert_eq!(shell.page(), Page::Library, "a pause keeps the page");
+    // A sync puts a row above the chosen one, and Enter still opens the chosen one.
+    shell.world_entry("NPCs/Rook Ambry Junior.md", "npc", "");
+    reload(&mut shell);
+    shell.expect_words("Press Enter to open “Rook Ambry the Elder”.");
+    shell.press("enter");
+    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(elder));
+    library(&mut shell);
+    search(&mut shell, "Rook Ambry");
     open_row(&mut shell, "Rook Ambry · NPC · In World");
     assert_eq!(shell.page(), Page::World);
     assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
@@ -3329,6 +3337,21 @@ fn the_active_row_shows_when_the_keyboard_comes() {
         shell.click(&format!("Undo delete {name}"));
         loaded(&mut shell);
     }
+
+    // A sync takes the open file away: the next row has the ring and the reader.
+    let ring = |shell: &mut Shell| {
+        shell.read(|root| {
+            let library = &root.app.library;
+            let row = root.pages.library.keys.active(library.found()?.len())?;
+            Some(library.entry_row(row, None, &[])?.name)
+        })
+    };
+    scroll_over(&mut shell, "Entries", px(5000.));
+    open(&mut shell, "Ash Warden 05");
+    std::fs::remove_file(root.join("Ash Warden 05.md")).unwrap();
+    reload(&mut shell);
+    assert_eq!(ring(&mut shell).as_deref(), Some("Ash Warden 06"));
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Warden 06"));
 }
 
 fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {

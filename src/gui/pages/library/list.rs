@@ -667,8 +667,8 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     }
     let lead = library.leading_row().filter(|row| *row < count);
     let open = library.selected_row();
-    // A click and a paused arrow both use the exact row index drawn for this handler.
-    // Only the lookup of the chosen id uses the current load.
+    // A click and a paused arrow both use the rows drawn for this handler. The file that they name
+    // is looked up in the current load.
     let ids = Rc::new(EntryIds(library.rows()));
     let (shown, index) = (ids.clone(), ids.clone());
     let keys = kit::Keys::new(
@@ -694,7 +694,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     .start_at(
         ids.0
             .as_ref()
-            .and_then(|rows| library.selected().map(|at| rows.note_id(at))),
+            .and_then(|rows| rows.note_id(library.selected()?)),
     )
     .with_reader(library.form == Form::Closed, |root| {
         let library = &mut root.app.library;

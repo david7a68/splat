@@ -12,7 +12,7 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use splat::character::campaign_package::Proposal;
-use std::{ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -310,13 +310,15 @@ fn changes(
     room: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let toggle = |root: &mut SplatRoot, at: usize| {
-        let review = &mut content(root).review;
-        if let Some(change) = review.rows.get(at) {
-            let (key, chosen) = (change.key.clone(), review.chosen(change));
-            review.choose(&key, !chosen);
+    let drawn = Arc::clone(&root.app.campaign_content.review.rows);
+    let toggle = move |root: &mut SplatRoot, at: usize| {
+        let (review, key) = (&mut content(root).review, &drawn[at].key);
+        if let Some(change) = review.rows.iter().find(|change| change.key == *key) {
+            let chosen = review.chosen(change);
+            review.choose(key, !chosen);
         }
     };
+    let act = toggle.clone();
     let (height, index) = (Density::Scan.row(), change_index(root, false, &rows));
     let keys = kit::Keys::new(
         rows.len(),
@@ -324,7 +326,7 @@ fn changes(
         |root: &mut SplatRoot| &mut root.pages.campaigns.changes,
         move |_| Rc::clone(&index),
         move |root, at, _, cx| {
-            toggle(root, at);
+            act(root, at);
             cx.notify();
             true
         },
@@ -334,6 +336,7 @@ fn changes(
         let change = review.rows.get(at)?;
         let (words, path) = review.words(change);
         let name = path.map_or(words.clone(), |path| format!("{words} · {path}"));
+        let toggle = toggle.clone();
         let check = Checkbox::new(("content-review", at), "", review.chosen(change))
             .name(format!("Apply {}", change.name))
             .on_click(cx.listener(move |root, _, _, cx| {
@@ -370,13 +373,14 @@ fn held_changes(
 ) -> AnyElement {
     let (first, height) = (rows.start, Density::Glance.row());
     let index = change_index(root, true, &rows);
+    let drawn = Arc::clone(&root.app.campaign_content.review.rows);
     let keys = kit::Keys::new(
         rows.len(),
         (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
         move |_| Rc::clone(&index),
         move |root, at, _, cx| {
-            open_change(root, first + at, cx);
+            open_change(root, drawn[first + at].review_file.clone(), cx);
             true
         },
     );
@@ -384,14 +388,15 @@ fn held_changes(
         let at = first + at;
         let change = root.app.campaign_content.review.rows.get(at)?;
         let reason = format!("On hold · {}", change.blocked.as_deref()?);
-        let open = change.review_file.as_ref().map(|(_, path)| {
+        let open = change.review_file.clone().map(|file| {
+            let path = &file.1;
             Button::quiet(("content-review-open", at), "Open in Library")
                 .density(Density::Read)
                 .name(format!("Open {path} in Library"))
                 .blocked(root.app.library.page_locked())
                 .on_click(cx.listener(move |root, _, _, cx| {
                     cx.stop_propagation();
-                    open_change(root, at, cx);
+                    open_change(root, Some(file.clone()), cx);
                 }))
         });
         let spoken = format!("{} · {reason}", change.name);
@@ -409,9 +414,7 @@ fn held_changes(
     keys.list("content-held-changes", name, root, height, draw, cx)
 }
 
-fn open_change(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
-    let change = root.app.campaign_content.review.rows.get(at);
-    let file = change.and_then(|change| change.review_file.clone());
+fn open_change(root: &mut SplatRoot, file: Option<(Uuid, String)>, cx: &mut Context<SplatRoot>) {
     let library = &mut root.app.library;
     let Some((id, path)) = file.filter(|_| library.page_locked().is_none()) else {
         return;
