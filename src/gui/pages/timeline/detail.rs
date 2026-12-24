@@ -266,9 +266,12 @@ fn form(
     }
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
-        let assigned = event.session.is_some();
+        let session = event.session;
+        let assigned = session.is_some();
         let press = kit::clicked(cx, move |root| {
-            root.app.timeline.set_restores(&owner, !restores);
+            let (sessions, book) = (&root.app.sessions, &mut root.app.timeline);
+            let to_come = sessions.is_to_come(session, book);
+            book.set_restores(&owner, !restores, to_come);
         });
         let ruling = rest_ruling(part(id, "ruling"), restores, assigned, press);
         form = form.child(div().pb(M).child(ruling));
@@ -394,6 +397,12 @@ fn open_session(
     }))
 }
 
+pub(super) fn set_session(root: &mut SplatRoot, id: &str, session: Option<uuid::Uuid>) {
+    let (sessions, book) = (&root.app.sessions, &mut root.app.timeline);
+    let to_come = sessions.is_to_come(session, book);
+    book.set_session(id, session, to_come);
+}
+
 fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let (id, own) = (event.id.as_str(), event.session);
     if own.is_none() && root.app.timeline_page.session_choices.is_empty() {
@@ -403,7 +412,7 @@ fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -
     let owner = id.to_owned();
     let choose = move |root: &mut SplatRoot, to: Option<Session>| {
         let to = to.and_then(Session::id);
-        root.app.timeline.set_session(&owner, to);
+        set_session(root, &owner, to);
     };
     let name = "Session of this event";
     let mut picker = pickers::session(part(id, "session"), name, false, choose, cx)

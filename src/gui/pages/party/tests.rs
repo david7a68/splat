@@ -2326,6 +2326,195 @@ fn the_fight_holds_the_values_until_it_ends() {
     assert_eq!(next(&mut shell), (Some(22), Some(22)));
 }
 
+/// The first linked character, whose HP the DM and the fights of a campaign change.
+struct Hero {
+    shell: Shell,
+    sheet: String,
+    name: String,
+    member: uuid::Uuid,
+    max: i64,
+}
+
+impl Hero {
+    /// The DM plays a new session.
+    fn in_play(name: &str) -> (Self, uuid::Uuid) {
+        let mut shell = signed_in(name, gpui::size(px(1200.), px(800.)));
+        let session = shell.update_app(|app| {
+            crate::gui::pages::sessions::tests::play_new_session(app);
+            app.sessions.gv_selected().unwrap()
+        });
+        shell.settle();
+        let (sheet, name, member, max) = shell.read_app(|app| {
+            let sheet = app.party.selected_sheet().unwrap().to_owned();
+            let record = app.party.sheet(&sheet).unwrap();
+            let name = app.party.reader.member_name(&sheet).to_owned();
+            let max = record.stat("max_hp").unwrap();
+            (sheet, name, record.definition.splat_id, max)
+        });
+        let hero = Self {
+            shell,
+            sheet,
+            name,
+            member,
+            max,
+        };
+        (hero, session)
+    }
+
+    fn hp(&mut self) -> i64 {
+        let party = self
+            .shell
+            .read_app(|app| app.party.glances(&Default::default()));
+        let hero = party.iter().find(|one| one.id == self.sheet).unwrap();
+        hero.hp.unwrap()
+    }
+
+    #[track_caller]
+    fn dm_sets(&mut self, hp: i64) {
+        self.shell.update_app(|app| {
+            let value = splat_party::party::Health::Hp;
+            app.party.set_own(self.member, value, hp);
+            app.party.end_edit();
+        });
+        self.shell.settle();
+        assert_eq!(self.hp(), hp, "the DM's number");
+    }
+
+    /// The DM makes a new session.
+    fn makes_session(&mut self) -> uuid::Uuid {
+        let session = self.shell.update_app(|app| {
+            crate::gui::pages::sessions::tests::create_default_session(app);
+            app.sessions.gv_selected().unwrap()
+        });
+        self.shell.settle();
+        session
+    }
+
+    /// The DM records a long rest in `session` and counts it for starting HP.
+    fn rests(&mut self, session: uuid::Uuid) -> String {
+        let rest = self.shell.update_app(|app| {
+            let kind = crate::timeline::Kind::LongRest;
+            let rest = app.timeline.add(kind, Some(session));
+            let to_come = app.sessions.is_to_come(Some(session), &app.timeline);
+            app.timeline.set_restores(&rest, true, to_come);
+            app.timeline.save();
+            rest
+        });
+        self.shell.settle();
+        rest
+    }
+
+    /// A fight of `session` leaves the hero at `hp`.
+    #[track_caller]
+    fn fights(&mut self, session: uuid::Uuid, hp: i64) {
+        let run = uuid::Uuid::from_u128(hp.unsigned_abs().into());
+        self.shell.update_app(|app| {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            let modules = app.campaigns.modules().to_vec();
+            app.encounters.refresh_now(&campaign, &modules);
+            let path = app.encounters.paused_run().unwrap().path.clone();
+            let file = std::fs::read(&path).unwrap();
+            let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+            file["id"] = run.to_string().into();
+            let rows = file["state"]["participants"].as_array_mut().unwrap();
+            let row = rows.iter_mut().find(|row| row["name"] == self.name);
+            row.unwrap()["hp"] = hp.into();
+            let copy = path.with_file_name(format!("{run}.json"));
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the fight is a fixture of the test"
+            )]
+            std::fs::write(copy, file.to_string()).unwrap();
+            app.encounters.refresh_now(&campaign, &modules);
+            let fact = crate::timeline::RunFact {
+                id: run,
+                copied_from: None,
+                name: format!("Fight {hp}"),
+                round: 1,
+                state: crate::timeline::RunState::Running,
+                steps: 1,
+                past_outcomes: Default::default(),
+            };
+            app.timeline.record_run(&fact, Some(session), true);
+            app.timeline.save();
+        });
+        self.shell.settle();
+        assert_eq!(self.hp(), hp, "the last fight's HP");
+    }
+}
+
+/// The HP that the DM set counts until a later fight. A new fight is later than the deleted ones,
+/// also after a restart.
+#[test]
+fn a_new_fight_is_later_than_the_deleted_ones() {
+    let name = "party-hp-deleted-fights";
+    let (mut hero, tonight) = Hero::in_play(name);
+    hero.fights(tonight, 9);
+    hero.fights(tonight, 8);
+    hero.dm_sets(20);
+    hero.shell.update_app(|app| {
+        let events = app.timeline.events().iter();
+        let fights = events.filter(|event| event.run.is_some());
+        let fights: Vec<_> = fights.map(|event| event.id.clone()).collect();
+        assert_eq!(fights.len(), 2);
+        for fight in fights {
+            assert!(app.timeline.remove(&fight, &[]));
+        }
+        app.timeline.save();
+    });
+    hero.shell.settle();
+    assert_eq!(hero.hp(), 20, "no later fight");
+    hero.shell = hero.shell.reopen(name);
+    hero.shell
+        .wait_until("the linked members on restart", |root| {
+            !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
+        });
+    hero.shell
+        .update_app(|app| assert!(app.sessions.play_shown(tonight).is_ok()));
+    hero.shell.settle();
+    assert_eq!(hero.hp(), 20, "a restart keeps it");
+    hero.fights(tonight, 5);
+}
+
+/// The DM counts a rest in a session that is still to come. It gives no HP before the DM plays that
+/// session, and then it is later than all that happened.
+#[test]
+fn a_rest_gives_its_hp_when_its_session_is_played() {
+    let (mut hero, tonight) = Hero::in_play("party-hp-later-rest");
+    let sheet = hero.hp();
+    assert_ne!(sheet, hero.max);
+    hero.fights(tonight, 9);
+    hero.dm_sets(12);
+    let later = hero.makes_session();
+    assert_ne!(later, tonight);
+    let rest = hero.rests(later);
+    assert_eq!(hero.hp(), 12, "the rest waits for its session");
+    hero.fights(tonight, 7);
+    hero.dm_sets(11);
+    hero.shell.update_app(|app| {
+        assert!(app.sessions.gv_end_play());
+        assert!(app.sessions.play_shown(later).is_ok());
+    });
+    hero.shell.settle();
+    assert_eq!(hero.hp(), hero.max, "the DM plays the session of the rest");
+    hero.dm_sets(13);
+    hero.shell
+        .update_app(|app| assert!(app.timeline.remove(&rest, &[])));
+    hero.shell.settle();
+    assert_eq!(hero.hp(), 13, "nothing later came");
+
+    // That session had no fight. The DM records its rest after play. The next session has no rest,
+    // so the sheet speaks again in place of the DM's number.
+    hero.shell
+        .update_app(|app| assert!(app.sessions.gv_end_play()));
+    hero.shell.settle();
+    hero.rests(later);
+    hero.shell
+        .update_app(crate::gui::pages::sessions::tests::play_new_session);
+    hero.shell.settle();
+    assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
+}
+
 /// A rule of a common action opens under its name and the page stands still. The DM's own words
 /// about a character are a World note, which the first press makes.
 #[test]

@@ -70,6 +70,21 @@ impl Party {
         members.get(&member)?.get(&value).copied()
     }
 
+    /// The highest order that a number of this campaign remembers. A rest in `waiting` still takes
+    /// its order when its session is played.
+    pub fn remembered_order(&self, campaign: Uuid, waiting: &[Uuid]) -> u64 {
+        let members = self
+            .own
+            .get(&campaign)
+            .into_iter()
+            .flat_map(BTreeMap::values);
+        let after = members
+            .flat_map(BTreeMap::values)
+            .filter_map(|own| own.after);
+        let after = after.filter(|after| !waiting.contains(&after.id));
+        after.map(|after| after.order).max().unwrap_or(0)
+    }
+
     /// What gave this member HP last in the whole campaign.
     pub(super) fn last_event(&self, member: Uuid) -> Option<HpEvent> {
         self.history.as_ref()?.event(member)

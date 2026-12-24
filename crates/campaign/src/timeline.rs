@@ -129,6 +129,11 @@ impl Event {
         }
     }
 
+    /// A rest that counts for starting HP takes its order when its session is played.
+    pub fn waits_for_play(&self) -> bool {
+        self.kind == Kind::LongRest && self.restores && self.starting_hp_order() == 0
+    }
+
     pub fn move_run_to(&mut self, session: Uuid) {
         self.session = Some(session);
         self.continued_in.clear();
@@ -205,20 +210,23 @@ pub struct PartyState {
     pub fights: Vec<(Uuid, String, u64)>,
 }
 
-/// `played`: the events of one session or of the campaign, each with its day.
-pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyState {
+/// `events`: those of one session or of the campaign, each with its day and `starting_hp_order`.
+/// A rest whose order is 0 waits for its session, so it is left out. A rest without a session never
+/// counts.
+pub fn party_state<'a>(events: impl Iterator<Item = (&'a Event, u64, u64)>) -> PartyState {
     let mut state = PartyState::default();
-    let rests = |event: &Event| event.kind == Kind::LongRest && event.restores;
-    let played = played.filter(|(event, _)| event.played_run().is_some() || rests(event));
+    let rests =
+        |event: &Event| event.kind == Kind::LongRest && event.restores && event.session.is_some();
+    let played = events
+        .filter(|(event, _, order)| event.played_run().is_some() || (rests(event) && *order > 0));
     let mut played: Vec<_> = played.collect();
-    played.sort_by_key(|(event, _)| event.starting_hp_order());
-    for (event, day) in played {
+    played.sort_by_key(|(_, _, order)| *order);
+    for (event, day, order) in played {
         if let Some(run) = event.played_run() {
-            let order = event.starting_hp_order();
             state.fights.push((run, event.label(day), order));
         } else {
             state = PartyState {
-                rest_order: event.starting_hp_order(),
+                rest_order: order,
                 rest: Some(event.id.clone()),
                 fights: Vec::new(),
             };

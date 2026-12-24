@@ -580,7 +580,7 @@ fn add_to_keeps_the_live_session() {
         .find(|e| e.kind == Kind::LongRest)
         .unwrap();
     shell.update_and_notify(|root| {
-        root.app.timeline.set_session(&added.id, Some(other));
+        super::detail::set_session(root, &added.id, Some(other));
         root.app.sessions.open(other);
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));

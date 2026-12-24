@@ -4676,8 +4676,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   as `From the Party page`, this computer keeps them, and the next fight starts with them. They count while
   nothing newer gave the member HP: a fight, a paused fight that goes on, or a long rest of the same campaign takes
   their place, and its Undo gives them back (`own::newer`). They stay when the DM deletes the fight or takes back the
-  rest that they came after. When the sheet can change again, the layer shows both numbers with
-  `Send Splat’s value` and `Use D&D Beyond’s value`.
+  rest that they came after. The next fight is still newer: `Book::next_order` starts above each order that a
+  number remembers. A counted rest waits while its session is still to come (`Sessions::is_to_come`), and then takes
+  its order (`Book::play`). When the sheet can change again, the layer shows both numbers with `Send Splat’s value`
+  and `Use D&D Beyond’s value`.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.
