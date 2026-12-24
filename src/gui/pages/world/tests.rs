@@ -517,7 +517,7 @@ fn world_search_reads_place_and_type() {
 }
 
 fn list_tools(mut shell: Shell) {
-    let mill = shell.world_entry("NPCs/Mill Keeper.md", "npc", "  status: Missing\n");
+    let mill = shell.world_entry("NPCs/Mill Keeper.md", "npc", "  status: missing\n");
     shell.flat_note(
         "Places/Old Mill.md",
         "splat_type: location\ntags: [smugglers, river]",
@@ -549,6 +549,8 @@ fn list_tools(mut shell: Shell) {
     shell.click("Types");
     let npcs = shell.target_starting(Query::from("NPCs ").role(gpui::Role::Button));
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
+    shell.expect_painted("Missing", "a status has a capital, whatever the file holds");
+    shell.expect_absent("missing", "and is not shown twice");
     shell.click(Query::from(&npcs).role(gpui::Role::Button));
     assert!(
         !row_shown(&mut shell, "Mill Keeper"),
@@ -5084,6 +5086,13 @@ fn world_file_commands() {
         focused.contains(&shell.expect_unclipped(&row(id)).center()),
         "Rename returns the focus ring to its own row"
     );
+    // From the page, F2 names the open note. From Lookup beside it, F2 does nothing.
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("f2");
+    shell.expect_contains("Rename “Aryn”");
+    shell.press("escape ctrl-k f2");
+    shell.expect_no_target("New name", "the keyboard is in Lookup");
+    shell.press("escape");
     let root = shell.campaign().path;
     let path = root.join("NPCs/Aryn.md");
     let before = std::fs::read(&path).unwrap();

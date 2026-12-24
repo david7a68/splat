@@ -94,6 +94,7 @@ fn action_menu(
     };
     let sessions = &mut root.app.sessions;
     let rename = kit::MenuItem::new("Rename…")
+        .key("F2")
         .icon(icons::EDIT)
         .rule_before()
         .blocked(blocked)

@@ -335,7 +335,7 @@ pub(super) fn note_tools(
         let width = button("Formatted").width(window);
         let button = button(source_word(&editor, cx))
             .full_width()
-            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .hint("Switch between Markdown and Formatted (Ctrl+E)")
             .on_click(cx.listener(move |root, _, window, cx| {
                 super::note::toggle_note_source(root, view, window, cx);
                 cx.notify();

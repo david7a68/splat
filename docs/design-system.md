@@ -221,8 +221,9 @@ opens the menu of event kinds. Ctrl+E switches between `Read` and `Markdown` in 
 built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
 
 Keys that a DM knows from a browser or from Obsidian do the nearest act: Ctrl+P and Ctrl+O search in Lookup,
-Ctrl+W closes the side panel that shows, F5 reads the files again, and Ctrl+/ shows the keys. Ctrl+digit stays
-with the DM screen and the fight. A status starts with a capital on every page, whatever the file holds.
+Ctrl+W closes the side panel that shows, F5 reads the files again and says so, and Ctrl+/ shows the keys. F2
+renames the row with the ring in a list, else the open World note or session. Ctrl+digit stays with the DM
+screen and the fight. A status starts with a capital on every page, whatever the file holds.
 
 `Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
 area. Show the focused editor’s keys first, then the page’s own keys, `On every page`,

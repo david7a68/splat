@@ -1875,6 +1875,10 @@ fn the_list_finds_and_opens_sessions() {
     shell.press("f2");
     assert_eq!(shell.session_form().owner(), Some(copy));
     shell.click("Cancel");
+    shell.focus_note();
+    shell.press("f2");
+    assert_eq!(shell.session_form().owner(), Some(copy), "F2 from its note");
+    shell.click("Cancel");
     shell.press("ctrl-\\");
     shell.expect_no_target(field, "the list folds");
     // The open session waits for a choice, and the search hides it. A refused Enter leaves the

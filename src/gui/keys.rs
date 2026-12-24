@@ -56,6 +56,7 @@ kit::key_table::actions! {
 }
 
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
+const RENAME: KeyRow<()> = KeyRow::new((), &[Chord::Plain("f2")], "Rename the open item");
 const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
@@ -92,6 +93,13 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
     let keys = &event.keystroke;
     let ctrl = keys.modifiers.secondary(cx);
     key_table::find(APP_KEYS, &keys.key, keys.modifiers, ctrl) == Some(key)
+}
+
+/// F2. A list takes it first, for the row with its ring.
+pub(super) fn renames(event: &gpui::KeyDownEvent, cx: &App) -> bool {
+    let keys = &event.keystroke;
+    let ctrl = keys.modifiers.secondary(cx);
+    key_table::find(&[RENAME], &keys.key, keys.modifiers, ctrl).is_some()
 }
 
 /// Lookup's deeper context wins for Back and Forward while the keyboard is inside it. A key
@@ -167,6 +175,11 @@ fn page_sections(page: Page, new: Option<SharedString>) -> Vec<Section> {
     };
     if let Some(words) = new {
         own.push_words(&NEW, words);
+    }
+    match page {
+        Page::World => own.push_words(&RENAME, "Rename the open note or the row"),
+        Page::Sessions => own.push_words(&RENAME, "Rename the open session or the row"),
+        _ => {}
     }
     if own.lines().next().is_some() {
         sections.insert(0, own);
@@ -286,6 +299,7 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
         AppKey::ClosePanel => root.close_panel_key(window, cx),
         AppKey::Reload if !root.modal_open(window, cx) => {
             pages::settings::reload_key(root);
+            root.undo.notice = pages::settings::reload_notice(root);
             cx.notify();
         }
         AppKey::Rolls => live_rolls::toggle(root, false, window, cx),

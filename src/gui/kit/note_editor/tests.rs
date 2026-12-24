@@ -1696,8 +1696,8 @@ fn find_and_replace_in_the_note() {
     let [row, first] = ["gate watch", "barge"]
         .map(|cell| format!("Road.\n\n| A | B |\n|---|---|\n| {cell} | **gate** watch |"));
     let (row, first) = (&*row, &*first);
-    let skipped = "Replaced 0. Skipped 1. Edit in Source.";
-    let rest = "Replaced 1. Skipped 1. Edit in Source.";
+    let skipped = "Replaced 0. Skipped 1. Edit in Markdown.";
+    let rest = "Replaced 1. Skipped 1. Edit in Markdown.";
     for (same, words, act, count, said, after) in [
         (same, "ferry", "Replace", "2 of 3", "Replaced 1.", second),
         (same, "ferry", "Replace all", "2 of 3", "Replaced 3.", all),

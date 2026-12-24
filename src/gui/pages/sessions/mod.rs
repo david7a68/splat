@@ -77,6 +77,20 @@ fn busy(root: &SplatRoot) -> Option<&'static str> {
     locked(root).or(form.then_some("Finish editing the session details first."))
 }
 
+/// F2 on the page: the details of the open session, or why they wait.
+pub(super) fn rename(root: &mut SplatRoot) -> bool {
+    let blocked = busy(root);
+    let sessions = &mut root.app.sessions;
+    if sessions.gv_templates_shown() || sessions.gv_selected().is_none() {
+        return false;
+    }
+    match blocked {
+        Some(why) => sessions.acts.refuse(why),
+        None => sessions.gv_edit_details(),
+    }
+    true
+}
+
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
 }

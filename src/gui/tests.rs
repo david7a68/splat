@@ -592,6 +592,19 @@ fn the_global_keys_open_and_close_panels() {
         shell.press("ctrl-w");
         assert!(!shell.lookup_open(), "Ctrl+W after {key}");
     }
+    shell.press("ctrl-/");
+    assert!(keys_open(&mut shell), "Ctrl+/ shows the keys");
+    shell.press("ctrl-/ f5");
+    shell.expect_painted("Splat reads the files again.", "F5 says what it does");
+    // Ctrl+Tab steps the tabs of the page from any place on it, and a note keeps its words.
+    shell.click("World");
+    let view = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout.clone());
+    let outline = view(&mut shell);
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-tab");
+    assert!(view(&mut shell) != outline, "the next tab of the page");
+    shell.press("ctrl-shift-tab");
+    assert!(view(&mut shell) == outline, "and back");
     shell.click("DM screen");
     shell.press("ctrl-j");
     assert!(shell.read_app(|app| app.sessions.notes_open));

@@ -53,6 +53,21 @@ fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
     ])
 }
 
+/// F2 on the page: the open note, or why it waits.
+pub(crate) fn rename(root: &mut SplatRoot) -> bool {
+    let canvas = root.app.world_page.view() == crate::world::page::View::Canvases;
+    let open = super::reading(root).filter(|_| !canvas);
+    let choices = open.and_then(|id| choices(root, id));
+    let Some([command, _]) = choices else {
+        return false;
+    };
+    match command.reason {
+        Some(why) => root.app.world_page.acts.refuse(why),
+        None => command.press(root),
+    }
+    true
+}
+
 pub(super) fn commands(
     root: &SplatRoot,
     id: uuid::Uuid,
@@ -133,7 +148,10 @@ pub(super) fn title_menu(
         let (label, reason) = (command.label, command.reason);
         let removal = command.action == kit::RowAction::Delete;
         let item = choice(label, Box::new(move |root| command.press(root))).blocked(reason);
-        menu = menu.item(if removal { item.removal() } else { item });
+        menu = menu.item(match removal {
+            true => item.removal(),
+            false => item.key("F2"),
+        });
     }
     Some(menu)
 }

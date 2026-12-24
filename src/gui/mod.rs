@@ -1189,6 +1189,7 @@ impl SplatRoot {
         places::listeners(keys::listeners(surface, cx), cx)
             .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
+            .on_key_down(cx.listener(pages::rename_key))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {
                     if event.modifiers.alt != alt {

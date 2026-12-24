@@ -28,7 +28,7 @@ This reference describes how Splat behaves across pages. The
   to the next and the previous pane (a column, a side panel, a tile, the run strip, the sidebar)
   and back to the control it had there. They wait while a menu, a list of results or a dialog is
   open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+P and Ctrl+O also
-  search in Lookup, Ctrl+W closes the open side panel, and F5 reads the files again. Ctrl+, opens Settings,
+  search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2 renames the open World note or session. Ctrl+, opens Settings,
   F11 switches full screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
