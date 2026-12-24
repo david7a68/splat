@@ -425,8 +425,6 @@ pub(crate) struct Label {
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
-    /// The words of links to notes that are not there.
-    pub(super) missing: Vec<Range<usize>>,
     still: bool,
     pub(super) dots: Dots,
 }
@@ -491,7 +489,6 @@ impl Label {
             links: Vec::new(),
             found: None,
             fills: Default::default(),
-            missing: Vec::new(),
             still: false,
             dots: Vec::new(),
         }
