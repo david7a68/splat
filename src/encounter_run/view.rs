@@ -10,7 +10,7 @@ use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
 
 pub const READ_ALOUD: &str = "Read-aloud and notes";
-pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
+pub const CONDITIONS_HELP: &str = "Example: Bless 10 rounds. Splat counts it down.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
 pub fn condition_toggle<'a>(
@@ -218,7 +218,7 @@ impl Run {
 
     pub fn open_initiative(&mut self, index: usize) {
         if index < self.rows().len() {
-            // Correct has a field for the same total: one of the two is open.
+            // Edit has a field for the same total: one of the two is open.
             if self.page.corrects(index) {
                 return self.focus_row(index, RowFocus::CorrectTotal);
             }
@@ -802,7 +802,7 @@ pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and cho
 
 pub fn concentration_mark() -> (String, crate::design::Color) {
     (
-        format!("{} Conc", icons::CONCENTRATING),
+        format!("{} Concentrating", icons::CONCENTRATING),
         colors().participant.concentrating,
     )
 }

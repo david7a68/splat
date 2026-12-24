@@ -803,6 +803,13 @@ impl Trackers {
         }
     }
 
+    /// The first notice in the panel with an unticked change.
+    pub fn first_unticked(&self) -> Option<NoticeRef> {
+        let mut notices = self.due_rows.iter().map(|row| &row.notice.id);
+        let first = notices.find(|id| self.unticked.iter().any(|(notice, _)| notice == *id));
+        first.cloned()
+    }
+
     /// The unticked changes of the open notices survive a close.
     pub fn recover(&mut self, drafts: &mut Drafts) {
         if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {

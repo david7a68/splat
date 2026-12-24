@@ -185,11 +185,27 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     assert!(taken.contains(&true) && taken.contains(&false));
 
+    // The open fight has one line. A second plan of its encounter stays a plan to the results.
+    add_to_plan(&mut shell, &[SHRINE]);
+    for step in ["setup", "fight", "results"] {
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            match step {
+                "fight" => begin(run),
+                "results" => run.apply(Command::End(OUTCOME.into())).unwrap(),
+                _ => {}
+            }
+        });
+        let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
+        assert_eq!(back, step == "setup", "{step}");
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", step);
+    }
+
     // With no line left: the empty state.
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
     assert!(rows(&mut shell).is_empty());
     shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
     shell.expect_unclipped(in_table(TILE, "Open Session"));
@@ -424,17 +440,32 @@ fn a_fight_that_stays_ended_starts_no_play() {
     let mut shell = tonight("screen-fight-ended", SIZES[1]);
     let session = shell.selected_session();
     fight_by(&mut shell, "Continue");
-    let fight = shell.update(|root, _, _| {
+    let fight = shell.read_run(Run::id);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let result = || {
+        let text = fs::read_to_string(&file).unwrap();
+        let events = crate::timeline::formats::read_file(&text, None)
+            .unwrap()
+            .events;
+        events
+            .into_iter()
+            .find(|event| event.run == Some(fight))
+            .unwrap()
+            .result
+    };
+    shell.update_app(|app| app.timeline.save());
+    assert_eq!(result(), "Round 1", "Continue replaces the saved outcome");
+    shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
         while run.state().round < 2 {
             run.next_turn();
         }
         run.apply(Command::End("Party won".into())).unwrap();
-        run.id()
     });
+    shell.settle();
     pause(&mut shell);
+    assert_eq!(result(), "Party won, round 2");
     shell.click_through(&["End play", "DM screen"]);
-    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
     let text = fs::read_to_string(&file).unwrap();
     shell.update_app(|app| {
         let id = app.timeline.events()[0].id.clone();

@@ -361,8 +361,8 @@ impl Run {
             self.state.log.push(line);
             before.participants[row] = old;
         }
-        let label = format!("D&D Beyond values for {who}");
-        self.state.last_change = Some(label.clone());
+        let label = command::StepWords::on("D&D Beyond values", format!(" for {who}"));
+        self.state.last_change = Some(label.whole.clone());
         let step = Step::between(before, self.state.clone());
         self.push_step(label, step);
     }

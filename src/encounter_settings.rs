@@ -291,12 +291,9 @@ fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
     let rows: Vec<_> = ids.iter().filter_map(row).collect();
     let value = (!rows.is_empty()).then_some(Value::Sequence(rows));
     let lines: Vec<_> = text.lines().collect();
-    let end = lines
-        .iter()
-        .skip(1)
-        .position(|line| *line == "---")
-        .ok_or("Unclosed YAML frontmatter")?
-        + 1;
+    let end = lines.iter().skip(1).position(|line| *line == "---").ok_or(
+        "The properties at the top of this file do not end. Put a line of --- after them.",
+    )? + 1;
     let front = &lines[..end];
     let comments = "The house rule list in Campaign.md has comments. Take the comments out of the list, or change the list there. The file is unchanged.";
     if list.is_some()

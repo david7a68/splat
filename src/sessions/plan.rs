@@ -1,13 +1,13 @@
 //! The plan of a session: its rows, read once for each change of the note, and the DM's acts on
 //! them. Each act edits the note's words as typing does and leaves one Undo.
 use super::{
-    Plan, Sessions,
+    OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
 use crate::{
     design::memo::Revision,
-    encounter_run::{DeletedRun, FightSummary, RunTarget},
-    encounters::PlanFight,
+    encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -19,9 +19,10 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::same_name;
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
+use splat_session_records::difficulty::{Difficulty, Summary};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -60,10 +61,11 @@ pub struct AddFile {
     pub path: Arc<str>,
 }
 
-/// The fights and the groups that the Add menus list.
+/// The fights and the groups that the Add menus list, and what the DM chooses each by.
 pub struct AddNames {
     pub revision: Revision,
     pub lists: [ChoiceList<AddFile>; 2],
+    about: [Vec<String>; 2],
 }
 
 impl AddNames {
@@ -77,11 +79,27 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
+        let fight = |fight: &PlanFight| about_fight("", &fight.difficulty, &fight.summary);
+        let about = [
+            plan.fights.iter().map(fight).collect(),
+            plan.groups.iter().map(|group| group.summary()).collect(),
+        ];
         Self {
             revision: plan.fights_revision,
             lists: [ChoiceList::new(fights), ChoiceList::new(groups)],
+            about,
         }
     }
+}
+
+/// What the DM chooses a fight by. The menu is narrow, so the rating leaves out its limit and the
+/// creatures have the room.
+fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
+    let rating = difficulty.rating.as_ref();
+    let rating = rating.map(|rating| rating.form(false));
+    let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
 }
 
 /// The link to the picked file, if a reader of the plan would find that file by it.
@@ -144,6 +162,8 @@ pub struct Row {
     pub moves: bool,
     pub item: Item,
     link: PlanLink,
+    /// The first line of its encounter.
+    first: bool,
 }
 
 pub enum What {
@@ -266,7 +286,9 @@ pub(super) fn played_in(
 ) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
     for event in events.iter().filter(|event| event.is_in(session)) {
-        let Some(run) = event.run else { continue };
+        let Some(run) = event.played_run() else {
+            continue;
+        };
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
@@ -348,7 +370,7 @@ impl Rows {
             Some(row)
         };
         let mut list = Vec::new();
-        let mut seen = HashMap::new();
+        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
         for entry in plan_entries_in(note.headings) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -367,6 +389,7 @@ impl Rows {
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
+                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
                 name: row.0,
                 what: row.1,
                 id: id.clone(),
@@ -378,7 +401,8 @@ impl Rows {
         }
 
         let last = timeline::last_play(events);
-        let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
+        let of_last =
+            |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
         Self {
             list,
             changes,
@@ -411,22 +435,31 @@ impl Rows {
     }
 }
 
-pub struct FightWords<'a> {
+/// What the plan and the screen tile show for a line that plans a fight.
+pub struct PlannedFight<'a> {
     pub name: String,
     pub words: String,
     pub strong: Vec<Range<usize>>,
     pub members: std::borrow::Cow<'a, [crate::difficulty::Member]>,
+    /// The open run or the paused run of this line. Without one, the line starts a new fight.
+    pub open: Option<&'a OpenFight>,
+    pub saved: Option<&'a SavedRunInfo>,
 }
 
-/// The plan and the screen tile show the roster Start will use. Resume keeps its own state.
-pub fn fight_words<'a>(
-    plan: &Plan<'_>,
-    fight: &'a PlanFight,
-    name: String,
-    day: Option<&str>,
-    running: bool,
-) -> FightWords<'a> {
+/// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
+/// one line: the first of its encounter, or none when the run has its event.
+pub fn planned_fight<'a>(
+    row: &Row,
+    (at, day): (usize, Option<&str>),
+    plan: &'a Plan<'_>,
+) -> PlannedFight<'a> {
     use std::borrow::Cow;
+    let (fight, name) = (&plan.fights[at], row.name.clone());
+    let open = plan.open_fight.as_ref();
+    let open = open.filter(|open| row.first && open.planned == Some(at));
+    let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
+    let saved = fight.saved.as_ref();
+    let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
     let draft = (plan.draft_fight)(fight.id);
     let mut words = if draft.is_some() {
         "Draft · ".to_owned()
@@ -434,7 +467,9 @@ pub fn fight_words<'a>(
         String::new()
     };
     let mut strong = Vec::new();
-    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
+    if let Some(open) = open {
+        words = format!("{} · {}", timeline::Kind::Encounter.word(), open.words);
+    } else if let Some(saved) = saved {
         words.push_str(&saved.state_words(true));
     } else {
         let (summary, difficulty) = match &draft {
@@ -460,11 +495,13 @@ pub fn fight_words<'a>(
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
         None => (name, Cow::Borrowed(fight.summary.members.as_slice())),
     };
-    FightWords {
+    PlannedFight {
         name,
         words,
         strong,
         members,
+        open,
+        saved,
     }
 }
 
@@ -610,8 +647,9 @@ impl SceneDrafts {
         self.select(Some(id));
     }
 
-    pub(super) fn has_parked(&self, id: Uuid) -> bool {
-        self.open != Some(id) && self.words.contains_key(&id)
+    /// The sessions with words that are not a scene yet.
+    pub(super) fn sessions(&self) -> impl Iterator<Item = Uuid> {
+        self.words.keys().copied()
     }
 
     pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
@@ -658,6 +696,8 @@ pub struct Scenes {
     /// The open event or item link, identified by RowId::key.
     pub open: Option<String>,
     pub reveal: Option<Reveal>,
+    /// Events opens: the page starts at its first row.
+    pub opens: bool,
 }
 
 impl Sessions {
@@ -781,7 +821,7 @@ impl Sessions {
         if book.unreadable().is_some() {
             rows.continues = None;
         }
-        let (xp, fights) = xp_in_note(body, &|id| super::rewards::is_played(book, id));
+        let (xp, fights) = xp_in_note(body, &|id| book.is_played_fight(id));
         if fights > 0 {
             let fights = crate::design::count(fights, "fight", "fights");
             let xp = crate::encounter_run::grouped_number(xp);
@@ -906,9 +946,11 @@ impl Sessions {
         self.scenes.reveal = Some(Reveal::Focus(id));
     }
 
-    pub fn remove_event(&mut self, id: &str, book: &mut Book) {
-        book.remove(id, self.mentioning(id));
-        self.scenes.open = None;
+    pub fn remove_event(&mut self, id: &str, book: &mut Book, slot: usize) {
+        if book.remove(id, self.mentioning(id)) {
+            self.scenes.open = None;
+            self.scenes.reveal = Some(Reveal::AfterRemoval(slot));
+        }
     }
 
     /// The Scene field of `session`, and its words.
@@ -917,6 +959,27 @@ impl Sessions {
         let words = self.scene_drafts.line().map_or("", |(_, words)| words);
         open.filter(|_| open == self.selected)
             .map(|open| (open, words))
+    }
+
+    /// The words that wait for `session`, whose note is not in the folder. Nothing when the page
+    /// can show them.
+    pub fn lost_scene(&self, session: Uuid) -> Option<&str> {
+        let lost = !self.folder_missing() && self.place_of(session).is_none();
+        let words = self.scene_drafts.words.get(&session).filter(|_| lost);
+        words.map(String::as_str)
+    }
+
+    pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {
+        let same = self.lost_scene(session) == Some(seen);
+        same.then(|| self.scene_drafts.words.remove_entry(&session))?
+    }
+
+    /// False when the session has newer words.
+    pub fn put_scene_back(&mut self, scene: (Uuid, String)) -> bool {
+        let words = scene.1.clone();
+        let session = scene.0;
+        self.scene_drafts.undo(scene);
+        self.scene_drafts.words.get(&session) == Some(&words)
     }
 
     pub fn open_scene_field(&mut self) {
@@ -1051,6 +1114,32 @@ impl Sessions {
     pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
         let names = self.add_names.as_ref()?;
         Some((names.revision, &names.lists[list]))
+    }
+
+    /// Row `at` of the list of an open Add menu, with its facts: whether the open plan has it, and
+    /// its creatures. A draft of the fight gives the facts, as it does in the plan.
+    pub fn name_to_add(
+        &self,
+        list: usize,
+        at: usize,
+        draft: impl Fn(Uuid) -> Option<DraftFight>,
+    ) -> Option<(ChoiceRow<AddFile>, String)> {
+        let names = self.add_names.as_ref()?;
+        let row = names.lists[list].get(names.lists[list].key_at(at)?)?;
+        let is_it = |row: &Row| match (&row.what, list) {
+            (What::Fight(fight, _), 0) => *fight == at,
+            (What::Group(group), 1) => *group == at,
+            _ => false,
+        };
+        let rows = self.selected.and_then(|open| self.reads.rows.get(&open));
+        let planned = rows.is_some_and(|(_, rows)| rows.list.iter().any(is_it));
+        let draft = (list == 0).then(|| draft(row.key.id)).flatten();
+        let draft = draft.map(|draft| about_fight("Draft", &draft.difficulty, &draft.summary));
+        let about = draft.as_ref().unwrap_or(&names.about[list][at]);
+        let parts = [planned.then_some("In the plan"), Some(about.as_str())];
+        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
+        let words = parts.collect::<Vec<_>>().join(" · ");
+        Some((row, words))
     }
 
     pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {

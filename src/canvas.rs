@@ -53,20 +53,33 @@ pub enum Content {
 }
 
 /// Both cards and arrows take the six JSON Canvas colours or the author’s own RGB.
+pub const COLORS: [(&str, &str, &str); 6] = [
+    ("1", "Red", "fb464c"),
+    ("2", "Orange", "e9973f"),
+    ("3", "Yellow", "e0de71"),
+    ("4", "Green", "44cf6e"),
+    ("5", "Cyan", "53dfdd"),
+    ("6", "Purple", "a882ff"),
+];
+
 fn color(value: &str) -> Option<crate::design::Color> {
-    let hex = match value {
-        "1" => "fb464c",
-        "2" => "e9973f",
-        "3" => "e0de71",
-        "4" => "44cf6e",
-        "5" => "53dfdd",
-        "6" => "a882ff",
-        custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
-    };
+    let hex = COLORS
+        .iter()
+        .find(|c| c.0 == value)
+        .map(|c| c.2)
+        .or_else(|| value.strip_prefix('#').filter(|rgb| rgb.len() == 6))?;
     u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
 }
 
 impl Card {
+    pub fn note_name(&self) -> Option<&str> {
+        let Content::Text(words) = &self.content else {
+            return None;
+        };
+        let first = words.split(['\r', '\n']).next().unwrap_or_default();
+        Some(crate::note_draft::headings::heading_of(first).map_or(first.trim(), |(_, name)| name))
+    }
+
     pub fn color(&self) -> Option<crate::design::Color> {
         color(self.color.as_deref()?)
     }
@@ -317,6 +330,13 @@ fn may_reference(
     }
 }
 
+/// A conversion also holds the Markdown file, in the opposite order after Undo.
+pub fn board_changes(act: &FileAct) -> impl Iterator<Item = &Change> {
+    act.files()
+        .iter()
+        .filter(|f| !splat::content::is_note_file(&f.path))
+}
+
 /// A second reference blocks deletion. Only the single, unchanged placement
 /// added with this note may go back in the same batch as the note.
 pub(crate) fn check_removal(
@@ -372,7 +392,7 @@ fn check_cards(
         }
         if count == 1
             && let Some(act) = &original
-            && let [added] = act.files()
+            && let Some(added) = board_changes(act).next()
             && added.path == root.join(path)
             && added.after.as_deref() == Some(bytes.as_bytes())
         {
@@ -645,7 +665,13 @@ impl Board {
     pub fn create(root: &Path, name: &str) -> Result<Self, String> {
         let mut board = Self::empty(root, Self::valid_name(name)?)?;
         board
-            .save(None, Layout::default(), ("Created", "create"), "canvas")
+            .save(
+                None,
+                Layout::default(),
+                ("Created", "create"),
+                "canvas",
+                None,
+            )
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
@@ -723,7 +749,11 @@ impl Board {
     }
 
     pub fn card(&self, id: &str) -> Option<&Card> {
-        Some(&self.layout.cards[*self.layout.positions.get(id)?])
+        Some(&self.layout.cards[self.card_index(id)?])
+    }
+
+    pub fn card_index(&self, id: &str) -> Option<usize> {
+        self.layout.positions.get(id).copied()
     }
 
     pub fn edges(&self) -> &[Edge] {
@@ -753,14 +783,9 @@ impl Board {
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
         self.receipt = Receipt::watch(&self.path);
-        let more = if (verb, object) == ("add", "card") {
-            " Undo keeps the note."
-        } else {
-            ""
-        };
         self.wrote = Some(Wrote {
             act: Arc::new(act),
-            words: format!("{did} {object}.{more}"),
+            words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
         });
     }
@@ -805,14 +830,16 @@ impl Board {
         layout: Layout,
         verb: (&str, &str),
         object: &str,
+        note: Option<Change>,
     ) -> Result<(), String> {
         let bytes = layout.document.text()?.into_bytes();
         let after = Some(bytes.clone());
-        let act = FileAct::write(vec![Change {
+        let board = Change {
             path: self.path.clone(),
             before,
             after,
-        }])?;
+        };
+        let act = FileAct::write(note.into_iter().chain([board]).collect())?;
         self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
@@ -828,7 +855,27 @@ impl Board {
         let mut document = self.layout.document.clone();
         edit(&mut document);
         let before = Some(self.bytes.clone());
-        self.save(before, Layout::of(document)?, verb, object)
+        self.save(before, Layout::of(document)?, verb, object, None)
+    }
+
+    pub(crate) fn convert(&mut self, id: &str, file: &str, note: Change) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        item(&mut document.nodes, id).edit(|node| {
+            node["type"] = "file".into();
+            node.as_object_mut().unwrap().remove("text");
+            link(node, file, None);
+        });
+        let layout = Layout::of(document)?;
+        if !layout.cards[layout.positions[id]].note() {
+            return Err("The card cannot hold a whole note.".into());
+        }
+        self.save(
+            Some(self.bytes.clone()),
+            layout,
+            ("Created", "create"),
+            crate::world::files::path_and_stem(file).1,
+            Some(note),
+        )
     }
 
     pub fn add(
@@ -881,6 +928,34 @@ impl Board {
         self.card(id)
             .filter(|card| card.editable())
             .ok_or_else(|| "Choose a card on this canvas.".into())
+    }
+
+    pub fn set_color(&mut self, id: &str, code: Option<&str>) -> Result<(), String> {
+        let card = self.card(id).ok_or("Choose a card on this canvas.")?;
+        if card.color.as_deref() == code {
+            return Ok(());
+        }
+        self.change(("Changed", "change"), "card colour", |file| {
+            item(&mut file.nodes, id).edit(|node| match code {
+                Some(value) => node["color"] = value.into(),
+                None => {
+                    node.as_object_mut().unwrap().remove("color");
+                }
+            });
+        })
+    }
+
+    pub fn resize(&mut self, id: &str, size: (i32, i32)) -> Result<(), String> {
+        let card = self.require(id)?;
+        if size == (card.width, card.height) {
+            return Ok(());
+        }
+        self.change(("Resized", "resize"), "card", |file| {
+            item(&mut file.nodes, id).edit(|node| {
+                node["width"] = size.0.into();
+                node["height"] = size.1.into();
+            });
+        })
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {

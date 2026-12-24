@@ -371,7 +371,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     let mut shell = shell.reopen(name);
     shell.expect_index();
     shell.click_through(&[
-        "Drafts saved locally",
+        "id:rail-saved-drafts-trigger",
         "DM screen · Table · New quick actions tile",
     ]);
     let file = shell.screen_file();

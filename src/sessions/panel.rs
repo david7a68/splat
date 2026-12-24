@@ -154,6 +154,7 @@ impl Sessions {
             Agenda::Closed => Agenda::Open,
             Agenda::Open => Agenda::Closed,
         };
+        self.scenes.opens = self.agenda == Agenda::Open;
     }
 
     /// The session whose notes the panel shows. There is none while play waits for the DM, or while
@@ -194,7 +195,7 @@ impl Sessions {
 
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
-            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+            return "Press Escape to leave the form, then press Ctrl+J for Notes.".into();
         }
         let Some(id) = self.notes_session() else {
             let words = match self.resume_offer() {

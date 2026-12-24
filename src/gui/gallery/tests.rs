@@ -41,6 +41,8 @@ fn gallery_layouts() {
         let editor = shell.expect_unclipped("Session notes");
         let rows = shell.whole_rows("g-session-");
         shell.type_in("Find a session", "96");
+        shell.repeat_key("enter");
+        shell.expect_words("Session 1");
         shell.press("enter");
         shell.click("Session notes");
         shell.press("ctrl-a");

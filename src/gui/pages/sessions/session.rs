@@ -45,7 +45,6 @@ fn toggle_events(root: &mut SplatRoot, width: Pixels) {
         sessions.gv_hide_panel();
     }
     sessions.toggle_agenda();
-    root.pages.sessions.plan.opens = root.app.sessions.agenda_open();
 }
 
 pub(super) fn render(
@@ -70,11 +69,12 @@ pub(super) fn render(
     let narrow = is_narrow(width);
     let temporary_list = shown && panel == Panel::List && narrow;
     let paired = shown && panel == Panel::Editor;
-    let canvas = shown && panel == Panel::Canvas;
+    // Without a canvas the view is a short invitation, so it is as wide as the other views.
+    let canvas = shown && panel == Panel::Canvas && !root.pages.canvas.empty_page();
     let stacked = paired && narrow;
     let left = if canvas {
         let least = least_left();
-        let natural = ((width - L) * (2. / 3.)).max(least);
+        let natural = ((width - L) / 2.).max(least);
         let (canvas, side) = (kit::edge::CANVAS, kit::edge::Side::Left);
         kit::EdgeColumn::new(canvas, side, natural, least..=width)
             .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
@@ -460,9 +460,7 @@ fn record_question(
         true => kit::Tone::Warning,
         false => kit::Tone::Info,
     };
-    let folder = root.app.sessions.recordings_folder()?;
-    let folder = kit::text::path_line(Type::Small, colors().muted, folder);
-    let mut message = kit::Message::new(tone, words).detail(folder).action(
+    let mut message = kit::Message::new(tone, words).action(
         kit::Button::secondary("record-not-now", "Not now")
             .density(Density::Read)
             .on_click(cx.listener(|_, _, window, cx| {
@@ -549,10 +547,12 @@ pub(crate) fn navigate(
     let Some(action) = kit::key_table::find(super::KEYS, &key.key, key.modifiers, ctrl) else {
         return;
     };
-    if root.modal_open(window, cx) || !root.app.sessions.panel_available() {
+    let new = matches!(super::content(&root.app.sessions), super::Content::New);
+    if root.modal_open(window, cx) || !(new || root.app.sessions.panel_available()) {
         return;
     }
     match action {
+        SessionKey::Draft | SessionKey::Events if new => return,
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
@@ -570,7 +570,9 @@ pub(crate) fn navigate(
         SessionKey::Compare | SessionKey::Older | SessionKey::Newer
             if comparison::available(root) =>
         {
-            root.app.sessions.gv_choose_panel(Panel::Compare);
+            if !new {
+                root.app.sessions.gv_choose_panel(Panel::Compare);
+            }
             if action == SessionKey::Compare {
                 kit::picker::open("comparison-session", window, cx);
             } else {
