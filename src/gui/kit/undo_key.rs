@@ -502,7 +502,8 @@ impl SplatRoot {
                     return (!here).then(|| reason.into());
                 }
             }
-            On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Board | Property => {
+            Board if !(pages::canvas::guard().allow)(self) => return None,
+            On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Property => {
                 pages::world::protect(self)
             }
             Trackers => {
