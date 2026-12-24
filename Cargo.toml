@@ -26,6 +26,7 @@ members = [
     "src/design",
     "src/encounters_ui",
     "src/library_page",
+    "src/note_editor",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -47,6 +48,7 @@ default-members = [
     "src/design",
     "src/encounters_ui",
     "src/library_page",
+    "src/note_editor",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -64,6 +66,7 @@ gpui = { path = ".devenv/gpui" }
 
 [dependencies]
 splat-canvas = { path = "src/canvas" }
+splat-note-editor = { path = "src/note_editor" }
 splat-party = { path = "src/party_support" }
 splat-party-page = { path = "src/party_page" }
 splat-library-page = { path = "src/library_page" }
@@ -154,6 +157,9 @@ opt-level = "s"
 [profile.release.package.splat-canvas]
 opt-level = "s"
 
+[profile.release.package.splat-note-editor]
+opt-level = "s"
+
 [profile.release.package.splat-content-ui]
 opt-level = "s"
 
@@ -194,6 +200,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.splat-canvas]
+opt-level = 2
+
+[profile.test.package.splat-note-editor]
 opt-level = 2
 
 [profile.test.package.splat-content-ui]

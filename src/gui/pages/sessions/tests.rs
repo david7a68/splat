@@ -488,7 +488,7 @@ fn dropped_link(
     file: &crate::lookup::EntryFile,
 ) {
     use crate::lookup::card::Destination;
-    use splat_content_ui::note_editor::LinkContext;
+    use splat_note_editor::LinkContext;
     let note = shell.read(|root| {
         super::note::handle(root, super::NoteView::Panel)
             .filter(|_| root.app.sessions.notes_open)

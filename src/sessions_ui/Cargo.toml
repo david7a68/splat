@@ -31,6 +31,7 @@ libc = "0.2"
 pulldown-cmark = "0.13.6"
 
 [dev-dependencies]
+splat-note-editor = { path = "../note_editor" }
 splat-content = { path = "../../crates/content", features = ["test-support"] }
 splat-session-records = { path = "../session_records", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }
