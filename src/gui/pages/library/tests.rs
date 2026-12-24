@@ -5242,6 +5242,8 @@ fn package_folder_copied() {
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");
     shell.capture("package-folder-copied__07-encounters-use-the-copy__1200x800");
+    // The result waits while the pointer is on it.
+    shell.click("id:library-search");
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Undo source change", "the result is behind Recent actions");
     shell.expect_contains("Splat could not read Encounters/Torn Page.md.");

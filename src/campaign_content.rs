@@ -1581,8 +1581,8 @@ impl CampaignContent {
             left += &format!(" Splat skipped {changes} because the review is out of date.");
         }
         let clean = done == applied.lines().len() && applied.not_known().is_none();
-        self.acts.changed(LEFT);
         if applied.undoable() {
+            self.acts.changed(LEFT);
             self.acts
                 .done_at(id, "apply", words, "Undo apply", move |page| {
                     if page.review.checking() {
@@ -1596,6 +1596,7 @@ impl CampaignContent {
                 self.acts.warn(LEFT, left.trim_start());
             }
         } else if applied.wrote() {
+            self.acts.changed(LEFT);
             words += &format!("{left} It has no Undo: a file changed at the same time.");
             self.acts.warn("apply", words);
         } else {

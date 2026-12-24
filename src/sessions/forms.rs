@@ -116,6 +116,9 @@ fn capture<K: Clone + PartialEq + serde::Serialize>(
     });
 }
 
+/// The question where the open fight belongs. Another act on the new session leaves it.
+const RUN_STAYS: &str = "open fight stays";
+
 impl Sessions {
     pub fn gv_form_open(&self) -> bool {
         self.form.is_some() && !self.gv_locked()
@@ -417,18 +420,29 @@ impl Sessions {
         Ok(note.id)
     }
 
-    fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
+    pub(super) fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
         if let Some(fight) = &book.open_fight
             && let Some(session) = book.run_session(fight.id).filter(|session| *session != new)
             && let Some(note) = self.gv_note_of(session)
         {
             let words = format!("{} stays in {}.", fight.name, note.label());
             let run = fight.id;
-            self.acts.ask(new, words);
+            self.stays = Some((run, session));
+            self.acts.ask(RUN_STAYS, words);
             self.acts.owned_by(new);
             self.acts.offer("Move it here", move |sessions| {
                 sessions.wants_move_run = Some((run, new));
             });
+        }
+    }
+
+    /// The question ends when its fight closes or is in another session.
+    pub(super) fn follow_run_that_stays(&mut self, book: &Book) {
+        if let Some((run, session)) = self.stays
+            && (book.open_id() != Some(run) || book.run_session(run) != Some(session))
+        {
+            self.stays = None;
+            self.acts.changed(RUN_STAYS);
         }
     }
 
@@ -441,7 +455,6 @@ impl Sessions {
             let name = name.unwrap_or_else(|| "Session 1".to_owned());
             if book.move_run_to_session(run, session, &name) {
                 self.event_act = book.acts.newest_first().next().map(|act| act.id);
-                self.acts.changed(session);
             }
         }
     }

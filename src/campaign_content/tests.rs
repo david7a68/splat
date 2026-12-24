@@ -590,11 +590,17 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     assert!(!content.show_applied(ResultOrder::step(), applied));
     let words = "Apply did not finish. It has no Undo: a file changed at the same time.";
     assert_eq!(line(&content), (words.to_owned(), warning));
+    content.acts.warn(LEFT, "Splat skipped 1 change.");
+    assert!(content.show_applied(ResultOrder::step(), Applied::of_lines(vec![])));
+    assert_eq!(content.acts.refusal(), Some("Nothing was applied."));
+    let left = |content: &CampaignContent| content.acts.of(LEFT).is_some();
+    assert!(left(&content), "an Apply that wrote nothing leaves it");
     let kept = |kept| Undone::Done {
         kept,
         faults: vec![],
     };
     assert!(!content.show_undone(ResultOrder::step(), kept(vec![file.clone()])));
+    assert!(!left(&content), "the Undo ends it");
     let words = "Apply undone. Splat kept Rod.md: it changed since the Apply.";
     assert_eq!(line(&content), (words.to_owned(), warning));
     assert!(content.show_undone(ResultOrder::step(), kept(vec![])));
