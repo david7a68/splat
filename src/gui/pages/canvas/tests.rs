@@ -3281,6 +3281,13 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("More actions for Night 1");
     shell.press("ctrl-shift-tab");
     shell.expect_unclipped("More actions for Low water");
+    // The keys also reach the picker from the pane beside the canvas.
+    shell.press("f6");
+    assert_ne!(pane(&mut shell).unwrap(), canvas);
+    shell.press("ctrl-tab");
+    shell.expect_unclipped("More actions for Night 1");
+    shell.press("ctrl-shift-tab");
+    shell.expect_unclipped("More actions for Low water");
     Board::open(&shell.campaign().path, "Night 10")
         .unwrap()
         .remove()
