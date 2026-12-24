@@ -2,7 +2,7 @@
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{Move, Time};
-use crate::encounter_run::rolling::RowChoice;
+use crate::encounter_run::rolling::{RowChoice, SAVES};
 use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -269,15 +269,25 @@ pub(super) fn life(
         number(p.hp()),
         crate::design::fraction("", number(p.max_hp)),
     );
-    let change = run.hp_change(index);
-    let change = change.map(|change| (change < 0, crate::design::signed(change)));
+    // The mark of the last step: what it did to the HP, or that it put the row in the fight.
+    let new = run
+        .just_joined(index)
+        .then(|| (Type::Small, c.muted, "New".to_owned()));
+    let change = new.or_else(|| {
+        let change = run.hp_change(index)?;
+        let color = match change < 0 {
+            true => c.result.error,
+            false => c.result.success,
+        };
+        Some((Type::Numeral, color, crate::design::signed(change)))
+    });
     let column = column.filter(|_| p.temporary_hp > 0);
     let whole = column.is_none_or(|(room, window)| {
         let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
         let temp = kit::hp::temp_words(p.temporary_hp, true);
         let temp = theme::XS + kit::measure::width(window, Type::Small, &temp);
-        let change = change.as_ref().map_or(px(0.), |(_, words)| {
-            theme::S + width(Type::Numeral, scale.hp * 0.8, words)
+        let change = change.as_ref().map_or(px(0.), |(ty, _, words)| {
+            theme::S + width(*ty, scale.hp * 0.8, words)
         });
         let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
         hp + temp + change <= room
@@ -306,16 +316,17 @@ pub(super) fn life(
                 .when(p.temporary_hp > 0, |line| {
                     line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
                 })
-                .children(change.map(|(lost, words)| {
-                    let color = match lost {
-                        true => c.result.error,
-                        false => c.result.success,
-                    };
-                    let text = kit::text(Type::Numeral, color, words.clone())
+                .children(change.map(|(ty, color, words)| {
+                    let text = kit::text(ty, color, words.clone())
                         .text_size(px(scale.hp * 0.8))
                         .line_height(px(scale.hp))
                         .ml(theme::S);
-                    kit::target(text, format!("{words} HP for {}", p.shown_name()))
+                    let of = if ty == Type::Numeral {
+                        "HP for"
+                    } else {
+                        "in the fight:"
+                    };
+                    kit::target(text, format!("{words} {of} {}", p.shown_name()))
                 })),
         )
         .child(bar)
@@ -323,6 +334,10 @@ pub(super) fn life(
 
 /// A room for states that keeps only the marks of HP and concentration beside the conditions.
 const NARROW: Pixels = px(152.0);
+
+/// A note shows its first words in the row, or its icon where they have no room. The card has the
+/// rest.
+const NOTE_LETTERS: usize = 28;
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
@@ -337,6 +352,8 @@ struct Part {
     color: Hsla,
     press: Option<(String, Press)>,
     gives: bool,
+    /// The press opens the rule's card here.
+    card: Option<ElementId>,
     joined: bool,
 }
 
@@ -375,9 +392,7 @@ impl Part {
     }
 
     fn shown(&self) -> String {
-        format!("{} {}", self.icon, self.words)
-            .trim_start()
-            .to_owned()
+        format!("{} {}", self.icon, self.words).trim().to_owned()
     }
 
     fn shorten(&mut self) {
@@ -388,17 +403,28 @@ impl Part {
 
     /// With the dot after it.
     fn width(&self, scale: RunScale, window: &Window) -> Pixels {
-        let words = measure::width_at(window, Type::Body, px(scale.condition), &self.shown());
+        self.width_as(&self.shown(), scale, window)
+    }
+
+    /// The least room: its icon alone.
+    fn icon_width(&self, scale: RunScale, window: &Window) -> Pixels {
+        self.width_as(&self.icon, scale, window)
+    }
+
+    fn width_as(&self, words: &str, scale: RunScale, window: &Window) -> Pixels {
+        let words = measure::width_at(window, Type::Body, px(scale.condition), words);
         let least = self.press.as_ref().map_or(px(0.0), |_| theme::MIN_TARGET);
         // Each text on screen starts at a full pixel.
         words.max(least).ceil() + dot(scale, window)
     }
 }
 
-/// The states that always show, the conditions, and the facts that show when there is room.
+/// The states that always show, the conditions, the DM's note, whose icon has its room after them, one
+/// condition and the count, and the facts that show when there is room.
 pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
+    note: Option<Part>,
     last: Vec<Part>,
 }
 
@@ -425,7 +451,7 @@ impl States {
                     ..part(word, color).icon(icon)
                 }
             }));
-            if p.initiative.is_none() {
+            if p.initiative.is_none() && run.state().phase != Phase::Setup {
                 let name = format!("No initiative for {who}");
                 first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
             }
@@ -491,6 +517,14 @@ impl States {
                 },
             );
         }
+        if run.save_open(index) {
+            for (words, made) in SAVES {
+                let name = format!("{words}: the save of {who}");
+                first.push(part(words, c.accent).act(name, move |run, index| {
+                    run.row_choice(index, RowChoice::Save(made));
+                }));
+            }
+        }
         if let Some(words) = run.unapplied(index) {
             let part = Part {
                 short: Some(format!("Apply {}", words.replace(" damage", ""))),
@@ -536,9 +570,25 @@ impl States {
             )
         });
         let conditions = shown.into_iter().map(|shown| condition_parts(p, shown));
+        let conditions = Vec::from_iter(conditions);
+        let note = p.note_line().map(|note| {
+            let words = match note.char_indices().nth(NOTE_LETTERS) {
+                Some((end, _)) => format!("{}…", note[..end].trim_end()),
+                None => note,
+            };
+            let part = Part {
+                gives: true,
+                short: Some(String::new()),
+                ..part(words, c.text).icon(icons::NOTE)
+            };
+            part.act(format!("Read the note on {who}"), |run, index| {
+                run.inspect_record(index, RowFocus::Note);
+            })
+        });
         Self {
             first,
-            conditions: conditions.collect(),
+            conditions,
+            note,
             last,
         }
     }
@@ -552,27 +602,31 @@ impl States {
         let one = |part: Part| (part.words, part.color);
         let words = self.first.into_iter().map(one);
         let words = words.chain(self.conditions.into_iter().filter_map(whole));
+        let words = words.chain(self.note.into_iter().map(one));
         words.chain(self.last.into_iter().map(one))
     }
 
     /// The room of the short words in a narrow row, without the HP word. What waits for the DM has
-    /// its room and the room of a count. The rest has 92 px at most.
+    /// its room and the room of a count. The rest has 92 px at most, and the note its icon.
     fn width(mut self, scale: RunScale, window: &Window) -> Pixels {
         self.first.retain(|part| !part.said);
         self.first.iter_mut().for_each(Part::shorten);
+        let conditions = self.conditions.iter_mut().flatten();
+        conditions.for_each(Part::shorten);
         let sum = |sum: Pixels, part: &Part| sum + part.width(scale, window);
         let waits = self.first.iter().filter(|part| part.press.is_some());
         let waits = waits.fold(theme::MIN_TARGET, sum);
         let parts = self.first.iter().chain(self.conditions.iter().flatten());
         let all = parts.fold(-dot(scale, window), sum);
-        all.min(waits.max(px(92.0)))
+        let note = self.note.iter().map(|note| note.icon_width(scale, window));
+        note.fold(all.min(waits.max(px(92.0))), |all, note| all + note)
     }
 
     /// The parts that fit, whether they are all of the words, and whether something that waits for
     /// the DM, or the count beside it, has no room. A part of `first` with a press waits: it has its
     /// room before the others and before their count.
     fn fitted(
-        self,
+        mut self,
         p: &Participant,
         room: Pixels,
         scale: RunScale,
@@ -597,9 +651,17 @@ impl States {
                 ),
             }
         };
+        let mut note = self.note;
+        let icon = note.as_ref();
+        let mut icon = icon.map_or(px(0.0), |note| note.icon_width(scale, window));
         // Each part pays for a dot, and the last one has none.
-        let end = room + dot(scale, window);
+        let mut end = room - icon + dot(scale, window);
         let mut tight = room < NARROW;
+        let all = self.conditions.iter().map(|group| sum(group));
+        if tight && all.fold(sum(&self.first), |all, group| all + group) > end {
+            let conditions = self.conditions.iter_mut().flatten();
+            conditions.for_each(Part::shorten);
+        }
         let mut first = self.first;
         let least = self.conditions.first();
         let least = least.map_or(px(0.0), |group| sum(group).min(px(120.0)));
@@ -632,16 +694,28 @@ impl States {
         let cuts = groups.len();
         groups.extend(self.conditions);
         let count = groups.len();
-        let counted = groups
-            .iter()
-            .map(|group| sum(group))
-            .fold(px(0.0), |a, b| a + b)
-            > end;
+        let all = groups.iter().map(|group| sum(group));
+        let all = all.fold(px(0.0), |a, b| a + b);
+        // The name of the first condition can be cut, down to a few letters.
+        let spare = |group: &[Part]| (group[0].width(scale, window) - px(64.0)).max(px(0.0));
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
         let mut held = held.fold(px(0.0), |held, (_, group)| held + sum(group));
+        // The icon of the note has its room after the states that always show, one condition and
+        // the count of the rest.
+        if note.is_some() {
+            let always = groups[..cuts].iter().map(|group| sum(group));
+            let one = groups.get(cuts).map(|group| sum(group) - spare(group));
+            let least = always.chain(one).fold(px(0.0), |a, b| a + b);
+            if all.min(least + more(9, tight, false).width(scale, window)) > end {
+                end += icon;
+                (note, icon, whole) = (None, px(0.0), false);
+            }
+        }
+        let counted = all > end;
         let (mut parts, mut free, mut hidden, mut waiting) = (Vec::new(), end, 0, false);
+        let mut cut_one = false;
         for (at, group) in groups.into_iter().enumerate() {
             let need = sum(&group);
             let waits = waits(at, &group);
@@ -654,13 +728,12 @@ impl States {
                 held
             };
             let fits = need + after <= free;
-            // The name of the first condition can be cut, down to a few letters.
-            let over = (group[0].width(scale, window) - px(64.0)).max(px(0.0));
-            let cut = at == cuts && need - over + after <= free;
-            if (waits || hidden == 0) && (fits || cut) {
+            let cut = at == cuts && need - spare(&group) + after <= free;
+            if (waits || (hidden == 0 && !cut_one)) && (fits || cut) {
                 whole &= fits;
-                // A cut name takes the room that the count leaves.
+                // A cut name takes the room that the count leaves, so no other name stands with it.
                 free = if fits { free - need } else { after };
+                cut_one |= !fits;
                 parts.extend(group);
             } else {
                 hidden += 1;
@@ -674,6 +747,17 @@ impl States {
             parts.push(more);
         } else {
             waiting |= hidden > 0;
+        }
+        if let Some(mut note) = note {
+            let need = note.width(scale, window) - icon;
+            if need <= free {
+                free -= need;
+            } else {
+                note.shorten();
+                note.gives = false;
+                whole = false;
+            }
+            parts.push(note);
         }
         for fact in self.last {
             let need = fact.width(scale, window);
@@ -709,9 +793,15 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     let title = part(words.clone(), color);
     let title = if official.any(|(_, official)| official.eq_ignore_ascii_case(base)) {
         let rule = name.clone();
-        title.press(format!("Rule: {name}"), move |root, index, window, cx| {
-            read_rule(root, index, &rule, window, cx);
-        })
+        let card = named(format!("run-rule-{}-{base}", p.key));
+        let at = card.clone();
+        let title = title.press(format!("Rule: {name}"), move |root, index, window, cx| {
+            show_rule(root, index, &rule, card.clone(), window, cx);
+        });
+        Part {
+            card: Some(at),
+            ..title
+        }
     } else {
         title.act(words, Run::conditions_for)
     };
@@ -752,6 +842,9 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
             format!("Spend one use of {name} of {who}"),
             command(|row, at| Command::Counter(row, at, Move::Spend)),
         ),
+        Some(Time::Recharge { spent: true, .. }) if condition.clock().is_some() => {
+            count.menu(format!("{name} of {who} rolls by itself: open its menu"), p)
+        }
         Some(Time::Recharge { spent: true, .. }) => count
             .icon(icons::DICE)
             .act(format!("Roll the recharge of {name}"), command(recharge)),
@@ -770,6 +863,7 @@ fn draw_states(
     scale: RunScale,
     live: bool,
     line_height: Pixels,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let size = px(scale.condition);
@@ -791,6 +885,9 @@ fn draw_states(
             .line_height(line_height)
             .when(part.gives, |el| el.min_w_0().truncate())
             .when(!part.gives, |el| el.flex_none());
+        let gives = part.gives;
+        let card = part.card.as_ref();
+        let card = card.and_then(|id| kit::link_card::pinned(id, window, cx));
         let Some((name, press)) = part.press.filter(|_| live) else {
             line = line.child(kit::target(element, words));
             continue;
@@ -801,9 +898,39 @@ fn draw_states(
             .cursor_pointer()
             .on_click(alone(on_row(cx, p, press)))
             .with_tooltip(name.clone());
-        line = line.child(kit::named_target(element, gpui::Role::Button, name));
+        let element = kit::named_target(element, gpui::Role::Button, name);
+        // Beside the words, so that it has neither their line nor their cut.
+        let place = div().relative().child(element).children(card);
+        line = line.child(match gives {
+            true => place.min_w_0(),
+            false => place.flex_none(),
+        });
     }
     line
+}
+
+/// The rule as a small card at the row. The fight keeps the keyboard and its places.
+fn show_rule(
+    root: &mut SplatRoot,
+    index: usize,
+    name: &str,
+    at: ElementId,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(run) = root.app.encounters.run_mut() else {
+        return;
+    };
+    let content = run.content.as_deref();
+    let Some((title, text)) = content.and_then(|content| content.condition_text(name)) else {
+        return run.conditions_for(index);
+    };
+    let rule = kit::link_card::Subject::Rule {
+        name: title,
+        text,
+        more: format!("The menu of the row opens it in Lookup: Read {name}."),
+    };
+    kit::link_card::pin(at, rule, window, cx);
 }
 
 fn read_rule(
@@ -1013,7 +1140,8 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
-    if run.row_chance(index).is_some() {
+    // An open save has its two answers there.
+    if run.row_chance(index).is_some() || run.save_open(index) {
         return None;
     }
     run.row_badge(index).or_else(|| run.save_outcome(index))
@@ -1130,7 +1258,7 @@ fn row(
     } else {
         UNDER
     };
-    let states = has_states.then(|| draw_states(p, parts, scale, live, line, cx));
+    let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
     let result = result.map(|words| badge(run, index, words));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
@@ -1297,8 +1425,13 @@ fn row_menu(
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
-        .item(kit::MenuItem::new("Tag").on_click(on_row(|run, index| {
-            run.inspect_record(index, RowFocus::Tag);
+        .item(
+            kit::MenuItem::new("Short note").on_click(on_row(|run, index| {
+                run.inspect_record(index, RowFocus::Tag);
+            })),
+        )
+        .item(kit::MenuItem::new("Note").on_click(on_row(|run, index| {
+            run.inspect_record(index, RowFocus::Note);
         })))
         .item(
             kit::MenuItem::new(mark)

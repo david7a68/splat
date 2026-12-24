@@ -1,6 +1,7 @@
 use super::{IconButton, TextField};
 use crate::gui::icons;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, colors};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, Window, px,
@@ -65,6 +66,7 @@ pub struct Stepper {
     /// The reason why a number is wrong goes beside the field, in a row that cannot grow.
     beside: bool,
     on_escape: Option<super::OnAct>,
+    focus_selected: bool,
     step: i64,
     report: Option<Report>,
     /// The page hears each key, and keeps the words that are no number: these, or none.
@@ -89,6 +91,7 @@ impl Stepper {
             shown: Shown::Plain,
             beside: false,
             on_escape: None,
+            focus_selected: false,
             step: 1,
             report: None,
             kept: None,
@@ -105,6 +108,8 @@ impl Stepper {
         /// How much one press changes; 1 or more.
         step(i64),
         on_escape(fn()),
+        /// The number takes the keyboard in this frame, with its text selected.
+        focus_selected(bool),
     }
 
     pub fn on_enter_or_leave(
@@ -220,6 +225,8 @@ impl RenderOnce for Stepper {
             Accept,
             Cancel,
         }
+        // With nothing to put back, Escape is for the panel or the page around the field.
+        let puts_back = entry.read(cx).typed.is_some() || field.on_escape.is_some();
         let typing = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
@@ -291,14 +298,18 @@ impl RenderOnce for Stepper {
         let (up, down) = (edit.clone(), edit.clone());
         let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
+            .number()
             .name(field.name.clone())
             .warning(warning.clone())
             .width(field.well)
             .disabled(locked)
+            .focus_selected(field.focus_selected)
             .on_change(move |words, w, c| on_change(Edit::Type(words), w, c))
             .on_enter(move |w, c| enter(Edit::Accept, w, c))
             .on_blur(move |w, c| leave(Edit::Accept, w, c))
-            .on_escape(move |w, c| cancel(Edit::Cancel, w, c));
+            .when(puts_back, |well| {
+                well.on_escape(move |w, c| cancel(Edit::Cancel, w, c))
+            });
         let controls = super::h_flex()
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| {
                 cx.stop_propagation();
@@ -362,6 +373,27 @@ mod tests {
                 .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)))
                 .into_any_element()
         }));
+        let at = shell.expect_unclipped("Players").center();
+        let [mut down, up] = crate::gui::harness::pointer::click(
+            at,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+            1,
+        );
+        if let gpui::PlatformInput::MouseDown(press) = &mut down {
+            press.first_mouse = true;
+        }
+        shell.pointer_batch(vec![down, up]);
+        shell.settle();
+        shell.press("ctrl-c");
+        shell.expect_clipboard("4", "a first click selects the count");
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("1", "one digit replaces the count");
+        shell.click_at(at);
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("11", "a second click places the caret");
         shell.replace_in("Players", "x");
         assert!(shell.shows_text("Enter a whole number."));
         shell.press("escape");
@@ -374,5 +406,32 @@ mod tests {
         assert!(shell.shows_text("Enter a whole number."));
         shell.update_and_notify(|_| model.set(("monsters", 6)));
         assert!(!shell.shows_text("Enter a whole number."));
+        let mut end = at;
+        end.x += px(8.);
+        shell.drag(at, end);
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("61", "a drag past the number keeps the caret there");
+    }
+
+    /// The layer goes before its field can say that the DM left it.
+    #[test]
+    fn a_press_outside_a_layer_leaves_its_number() {
+        let mut shell = crate::gui::harness::Shell::new("leave-step", crate::fixtures::Seed::Empty);
+        let changes = Rc::new(std::cell::Cell::new(None));
+        let saved = changes.clone();
+        shell.show_preview(Rc::new(move |_, _, _| {
+            let saved = saved.clone();
+            let players = Stepper::new("players", "Players", 4, 1..=12)
+                .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)));
+            let open = crate::gui::kit::Button::quiet("open-players", "Players…");
+            crate::gui::kit::MenuButton::popover("players-layer", open, players).into_any_element()
+        }));
+        shell.click("Players…");
+        shell.replace_in("Players", "5");
+        let layer = shell.expect_bounds("Increase Players", "in the layer");
+        shell.click_at(layer.bottom_right() + gpui::point(gpui::px(200.), gpui::px(200.)));
+        shell.expect_no_target("Increase Players", "the press closes the layer");
+        assert_eq!(changes.get(), Some(5));
     }
 }

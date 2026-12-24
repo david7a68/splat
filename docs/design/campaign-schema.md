@@ -158,6 +158,9 @@ overrides:
   damage_bonus: {add: 1}
 ```
 
+In a roster or group’s Changes cell, `Initiative =-1` sets the bonus to −1.
+`Initiative -1` subtracts one from the creature’s bonus.
+
 An unknown field, a wrong form, `add: 0`, or a result out of range is an error that
 names the slot, or the group's member by number. A stat with no base value accepts
 `set` only. Overrides are applied once, when a participant is created. They are saved

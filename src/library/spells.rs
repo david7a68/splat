@@ -619,7 +619,7 @@ mod tests {
     /// the save DC and the proficiency bonus are the printed ones.
     #[test]
     fn a_hidden_rule_gives_no_number() {
-        use splat_campaign::encounter_run::{Participant, effect::Condition};
+        use splat_combat::encounter_run::{Participant, effect::Condition};
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
         let path = "Mage.md";
         for (open, close) in [("%%", "%%"), ("<!--", "-->")] {
@@ -738,7 +738,7 @@ mod tests {
                 .map(|tile| tile.name)
                 .collect();
             assert_eq!(names, tiles, "tiles of {paragraph}");
-            let made = splat_campaign::encounter_run::effect::from_stat_block(paragraph);
+            let made = splat_combat::encounter_run::effect::from_stat_block(paragraph);
             let words: Vec<String> = made.iter().map(|c| c.words()).collect();
             assert_eq!(words, counters, "counters of {paragraph}");
         }

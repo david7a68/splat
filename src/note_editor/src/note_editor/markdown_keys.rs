@@ -2,11 +2,12 @@
 //! the selection. The editor makes the edit only where the Reader agrees (`reader`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
-use super::reader::{EMPHASIS, STRONG};
+use super::reader::{EMPHASIS, STRONG, applied, read, same};
 use super::{
     Selection, callout::callout, common, floor_boundary, is_block, line_end, line_start, parse,
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
+use std::collections::{HashMap, HashSet};
 use std::iter::successors;
 use std::ops::Range;
 
@@ -20,8 +21,8 @@ pub enum MarkdownKey {
     /// Backspace at the first letter of a heading, a quote or an item. The caret chooses only the
     /// line.
     Unmark,
-    /// The same at an item where `Unmark` changes nothing.
-    Unlist,
+    /// The line is a heading of this level. `0`: the innermost mark around it goes.
+    Level(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub enum Declared {
     TaskGone,
     /// The heading is a paragraph, or the item that its words look like.
     HeadingGone,
+    /// The line is a heading of this level.
+    Heading(u8),
     /// The quote in the bytes `inside` goes, with the `mark` of a callout. What it holds stays.
     QuoteGone {
         inside: Range<usize>,
@@ -114,7 +117,8 @@ pub(super) fn propose(
             i if reading.nodes[i].kind == ITEM => unmark(&reading, selection.start)?,
             i => unhead(&reading, i)?,
         },
-        MarkdownKey::Unlist => unlist(&reading, selection.start)?,
+        MarkdownKey::Level(0) => plain(&reading, selection)?,
+        MarkdownKey::Level(level) => head(&reading, selection, level)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -128,23 +132,6 @@ pub(super) fn propose(
 /// `range`, grown to hold both marks of an inline pair or neither, table rows whole, and HTML
 /// blocks and each of `wholes` whole.
 pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
-    select_pairs(words, range, wholes, false)
-}
-
-pub(super) fn select_editing(
-    words: &str,
-    range: Range<usize>,
-    wholes: &[Range<usize>],
-) -> Range<usize> {
-    select_pairs(words, range, wholes, true)
-}
-
-fn select_pairs(
-    words: &str,
-    range: Range<usize>,
-    wholes: &[Range<usize>],
-    editing: bool,
-) -> Range<usize> {
     let mut range = Selection::of(range, false).clipped(words).range();
     if range.is_empty() {
         return range;
@@ -171,11 +158,8 @@ fn select_pairs(
         let before = range.clone();
         for pair in &inline.pairs {
             let (outer, inner) = (&pair.outer, &pair.inner);
-            let in_label = inside(range.start, inner) || inside(range.end, inner);
             let meets = |mark: Range<usize>| mark.start < range.end && range.start < mark.end;
-            if !(editing && pair.link.is_some() && in_label)
-                && (meets(outer.start..inner.start) || meets(inner.end..outer.end))
-            {
+            if meets(outer.start..inner.start) || meets(inner.end..outer.end) {
                 range = range.start.min(outer.start)..range.end.max(outer.end);
             }
         }
@@ -229,6 +213,14 @@ struct Node {
     end: usize,
     kind: Kind,
     parent: Option<usize>,
+}
+
+/// The number of an item: its place, its list, the one in the file and the one that the note shows.
+struct Number {
+    digits: Range<usize>,
+    list: Option<usize>,
+    number: u64,
+    shown: u64,
 }
 
 struct Marks {
@@ -329,6 +321,12 @@ impl<'a> Reading<'a> {
         })
     }
 
+    /// The same, or else the quote or the item that the line goes on in.
+    fn mark_around(&self, at: usize) -> Option<usize> {
+        let around = || self.holder(&self.line(at), Kind::container);
+        self.marked(at).or_else(around)
+    }
+
     fn item_at(&self, at: usize) -> Option<usize> {
         self.holder(&self.line(at), |kind| kind == ITEM)
     }
@@ -368,9 +366,30 @@ impl<'a> Reading<'a> {
     fn next_number(&self, i: usize) -> Option<(Range<usize>, String)> {
         let items = self.items_of(self.nodes[i].parent?);
         let next = items.iter().position(|&item| item == i)? + 1;
-        let (first, ..) = self.number(items[0])?;
-        let (_, digits, _) = self.number(*items.get(next)?)?;
-        Some((digits, first.saturating_add(next as u64).to_string()))
+        let start = self.nodes[*items.get(next)?].start;
+        let mut numbers = self.numbers().into_iter();
+        let next = numbers.find(|next| next.digits.start == start)?;
+        Some((next.digits, next.shown.to_string()))
+    }
+
+    /// The items that have a number, in their order.
+    fn numbers(&self) -> Vec<Number> {
+        let mut lists = HashMap::new();
+        let items = self.nodes.iter().enumerate();
+        let items = items.filter(|(_, node)| node.kind == ITEM);
+        let numbers = items.filter_map(|(i, node)| {
+            let (number, digits, _) = self.number(i)?;
+            let next = lists.entry(node.parent).or_insert(number);
+            let shown = *next;
+            *next = next.saturating_add(1);
+            Some(Number {
+                digits,
+                list: node.parent,
+                number,
+                shown,
+            })
+        });
+        numbers.collect()
     }
 
     fn line_marks(&self, line: Range<usize>) -> Option<(usize, Marks)> {
@@ -597,23 +616,96 @@ fn callout_mark(reading: &Reading, i: usize) -> Range<usize> {
     node.start + mark.start..node.start + mark.end
 }
 
+/// The words of heading `i`, without its marks or the line under it.
+fn title<'a>(reading: &Reading<'a>, i: usize) -> &'a str {
+    let raw = &reading.words[reading.nodes[i].start..reading.nodes[i].end];
+    if let Some((title, _)) = raw.rsplit_once('\n') {
+        return title;
+    }
+    let title = raw.trim_start_matches('#');
+    let bare = title.trim_end_matches('#');
+    let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
+    if closed { bare } else { title }.trim_matches([' ', '\t'])
+}
+
 /// Takes the marks of a heading, or the line under it.
 fn unhead(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     let (words, node) = (reading.words, &reading.nodes[i]);
-    let raw = &words[node.start..node.end];
-    let text = match raw.rfind('\n') {
-        Some(under) => &raw[..under],
-        None => {
-            let title = raw.trim_start_matches('#');
-            let bare = title.trim_end_matches('#');
-            let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
-            if closed { bare } else { title }.trim_matches([' ', '\t'])
-        }
-    };
     let start = line_start(words, node.start);
     let lines = start..line_end(words, node.end);
-    let made = plain_lines(words, lines, &words[start..node.start], text);
+    let made = plain_lines(words, lines, &words[start..node.start], title(reading, i));
     Some((made, Declared::HeadingGone))
+}
+
+/// Makes the line a heading of this `level`, in the item or the quote that it is in.
+fn head(reading: &Reading, selection: Range<usize>, level: u8) -> Option<(Rewrite, Declared)> {
+    let (words, line) = (reading.words, reading.line(selection.start));
+    let own = reading.marked(line.start);
+    let own = own.filter(|&i| reading.nodes[i].kind.heading());
+    let (range, text) = match own {
+        Some(i) => {
+            let node = &reading.nodes[i];
+            (node.start..line_end(words, node.end), title(reading, i))
+        }
+        None => {
+            let start = reading.words_start(line.start);
+            let text = words[start..line.end].trim_start_matches([' ', '\t']);
+            (line.end - text.len()..line.end, text)
+        }
+    };
+    if selection.end > line.end || text.contains('\n') || reading.verbatim(&range, false) {
+        return None;
+    }
+    let mark = format!("{} ", "#".repeat(level.into()));
+    let caret = range.start + mark.len();
+    Some(((range, mark + text, caret..caret), Declared::Heading(level)))
+}
+
+/// Takes the innermost mark around the line: of a heading, a quote or an item.
+fn plain(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
+    let i = reading.mark_around(selection.start)?;
+    let node = &reading.nodes[i];
+    if selection.end > line_end(reading.words, node.end) {
+        return None;
+    }
+    match node.kind {
+        ITEM => unlist(reading, node.start),
+        kind if kind.quote() => unquote(reading, i),
+        _ => unhead(reading, i),
+    }
+}
+
+/// The level of the heading at `at`, and 0 for words without a mark. `None`: a quote or an item.
+pub(super) fn level(words: &str, at: usize) -> Option<u8> {
+    let reading = Reading::of(words);
+    match reading.mark_around(at).map(|i| reading.nodes[i].kind) {
+        None => Some(0),
+        Some(Kind::Tag(TagEnd::Heading(level))) => Some(level as u8),
+        Some(_) => None,
+    }
+}
+
+/// The first letter after the marks of the line at `at`.
+pub(super) fn words_start(words: &str, at: usize) -> usize {
+    Reading::of(words).words_start(at)
+}
+
+/// Where `at` is after `edit`, which puts marks on whole lines or takes them. Its caret is at the
+/// first of these lines.
+pub(super) fn beside_marks(words: &str, new: &str, edit: &Edit, at: usize) -> usize {
+    let caret = edit.after.head.get();
+    let above = words[edit.range.start.min(at)..at].matches('\n').count();
+    let next = |line: &usize| Some(line_end(new, *line) + 1).filter(|line| *line <= new.len());
+    let first = Some(line_start(new, caret));
+    let line = successors(first, next).nth(above).unwrap_or(new.len());
+    let (rest, end) = (&words[at..line_end(words, at)], line_end(new, line));
+    // A heading can lose the signs at its end.
+    let kept = |&len: &usize| {
+        rest.get(..len)
+            .is_some_and(|rest| new[line..end].ends_with(rest))
+    };
+    let rest = (0..=rest.len()).rev().find(kept).unwrap_or(0);
+    (end - rest).max(if above == 0 { caret } else { line })
 }
 
 /// Takes the mark of quote `i` from each of its lines. The quotes around it and in it stay.
@@ -643,6 +735,61 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     let made = plain_lines(words, lines, &words[start..node.start], &text);
     let inside = node.start..node.end;
     Some((made, Declared::QuoteGone { inside, mark }))
+}
+
+/// The edit with the numbers that the note shows. A list that held another number is the DM's: its
+/// items keep their numbers, also where they move. Right under words Markdown takes only a list that
+/// starts at 1, and a wider number can put the lines under an item outside it. Then fewer numbers
+/// change: the first way that keeps each item in its place.
+pub(super) fn numbered(words: &str, edit: &Edit) -> Option<Edit> {
+    let after = applied(words, edit);
+    let from = edit.range.start;
+    let (old, new) = (Reading::of(words).numbers(), Reading::of(&after).numbers());
+    let place = |words: &str| {
+        let mut shown = read(words);
+        shown.iter_mut().for_each(|shown| shown.number = None);
+        shown
+    };
+    let placed = place(&after);
+    let chosen = old.iter().filter(|item| item.number != item.shown);
+    let chosen: HashSet<_> = chosen.map(|item| item.list).collect();
+    // `first`: the first item of a new list keeps the DM's number too. `others`: the other lists
+    // count on.
+    let ways = [(true, true), (true, false), (false, true), (false, false)];
+    ways.into_iter().find_map(|(first, others)| {
+        let (mut lists, mut wrong) = (HashMap::new(), Vec::new());
+        // A key makes or takes only the first item from there on: the others keep their order.
+        for (left, item) in (0..new.len()).rev().zip(&new) {
+            let was = old.iter().rev().nth(left);
+            let was = was.filter(|was| was.digits.start >= from);
+            let next: Option<u64> = lists.get(&item.list).copied();
+            let own = was.filter(|was| chosen.contains(&was.list) && (first || next.is_some()));
+            let number = match own.map(|own| own.number).or(next.filter(|_| others)) {
+                Some(number) if item.digits.start >= from => number,
+                _ => item.number,
+            };
+            lists.insert(item.list, next.unwrap_or(number).saturating_add(1));
+            if number != item.number {
+                wrong.push((&item.digits, number.to_string()));
+            }
+        }
+        let last = wrong.last().map_or(0, |(last, _)| last.end);
+        let tail = after.len() - last.max(from + edit.text.len());
+        let (mut whole, mut selection) = (after.clone(), edit.after);
+        for (digits, number) in wrong.into_iter().rev() {
+            whole.replace_range(digits.clone(), &number);
+            selection = selection.map(|at| match at < digits.end {
+                true => at,
+                false => at - digits.len() + number.len(),
+            });
+        }
+        same(&placed, &place(&whole), None).then(|| Edit {
+            range: from..words.len() - tail,
+            text: whole[from..whole.len() - tail].to_owned(),
+            after: selection,
+            ..edit.clone()
+        })
+    })
 }
 
 /// Takes the task box from the item of the line. Without one, a nested item goes one level out.

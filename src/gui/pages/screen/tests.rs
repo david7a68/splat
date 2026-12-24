@@ -16,6 +16,7 @@ pub(super) mod rows;
 mod sections;
 mod tabs;
 mod trackers;
+mod waits;
 
 use crate::Page;
 use crate::fixtures::Seed;
@@ -309,8 +310,13 @@ fn play_places(shell: &mut Shell) -> [Option<Resume>; 2] {
 }
 
 fn footer_words(shell: &mut Shell) -> String {
-    let footer = shell.expect_bounds("DM screen results", "the page's results");
-    words_in_box(shell, footer)
+    let footer = if shell.has_target("DM screen results") {
+        "DM screen results"
+    } else {
+        "Window results"
+    };
+    let bounds = shell.expect_bounds(footer, "the page's results");
+    words_in_box(shell, bounds)
 }
 
 fn in_table<'a>(id: &str, name: &'a str) -> Query<'a> {
@@ -324,8 +330,8 @@ fn click_in(shell: &mut Shell, id: &str, name: &str) {
 /// The result with the control `name` stands in the page's one result area.
 #[track_caller]
 fn result_at_footer(shell: &mut Shell, name: &str) {
-    let footer = shell.expect_bounds("DM screen results", "the page's results");
-    let at = shell.expect_bounds(Query::under("screen-results", name), "the result");
+    let footer = shell.expect_bounds("Window results", "one place for completed actions");
+    let at = shell.expect_bounds(Query::under("window-results", name), "the result");
     assert!(footer.contains(&at.center()));
 }
 

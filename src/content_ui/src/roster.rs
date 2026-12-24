@@ -240,6 +240,14 @@ pub fn change_preview(row: &Row) -> String {
         (_, true) => " · in Splat’s rolls",
         _ => "",
     };
+    if base == row.changed
+        && matches!(
+            row.label,
+            "Maximum HP" | "AC" | "Speed" | "Initiative bonus"
+        )
+    {
+        return format!("Fixed at {}{place}", numbers(base));
+    }
     format!("{} → {}{place}", numbers(base), numbers(&row.changed))
 }
 

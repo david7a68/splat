@@ -182,13 +182,17 @@ fn row(
         .gap(S)
         .child(linked);
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
-    let menu_id = id("campaign-menu", campaign_id);
-    let mut menu = MenuButton::icon(menu_id.clone(), more)
-        .item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
-    let path = campaign.path.display().to_string();
-    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
-    }));
+    let popup = id("campaign-menu", campaign_id);
+    let mut menu = MenuButton::icon(popup.clone(), more);
+    if campaigns.editing() != Some(campaign_id) {
+        let edited = campaign.clone();
+        let rename = MenuItem::new("Rename…").blocked(lock);
+        menu = menu.item(rename.on_click(kit::clicked(cx, move |r| {
+            if list_lock(r).is_none() {
+                r.app.campaigns.start_edit(&edited, true);
+            }
+        })));
+    }
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));
@@ -202,9 +206,14 @@ fn row(
         let item = MenuItem::new("Clean up archives…").blocked(lock);
         menu = menu.item(item.on_click(clean));
     }
+    menu = menu.item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
+    let path = campaign.path.display().to_string();
+    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+    }));
     let remove = MenuItem::new("Remove from Splat").removal().blocked(lock);
     let menu = menu.item(remove.on_click(kit::clicked(cx, move |r| {
-        if list_lock(r).is_none() && r.can_leave_campaign() {
+        if r.leave_for_list().is_ok() {
             r.app.campaigns.remove_from_splat(campaign_id);
         }
     })));
@@ -214,13 +223,10 @@ fn row(
         .children(open)
         .children(edit)
         .child(menu);
-    kit::v_flex()
-        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu_id.clone(), window, cx);
-        })
+    let row = kit::v_flex()
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
-        .child(status)
-        .into_any_element()
+        .child(status);
+    kit::menu::row_shortcuts(row, popup).into_any_element()
 }
 
 fn add_section(
@@ -471,7 +477,7 @@ pub(crate) fn commit(root: &mut SplatRoot) {
     let ready = campaigns.form_reason_words().is_none() && !campaigns.form_unchanged();
     if ready
         && form_lock(root).is_none()
-        && (editing_in_place(root) || root.can_leave_campaign())
+        && (editing_in_place(root) || root.leave_for_list().is_ok())
         && let Some(before) = root.app.campaigns.commit_form()
     {
         let app = &mut root.app;
@@ -491,7 +497,7 @@ pub(crate) fn form_error_inline(
         let add = Button::secondary("campaign-register-new", "Add as a new campaign")
             .blocked(list_lock(root).or(unnamed.then_some("Type a name first.")));
         message = message.action(add.on_click(kit::clicked(cx, |root| {
-            if list_lock(root).is_none() && root.can_leave_campaign() {
+            if root.leave_for_list().is_ok() {
                 root.app.campaigns.register_copy();
             }
         })));
@@ -500,10 +506,7 @@ pub(crate) fn form_error_inline(
 }
 
 pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
-    if root.app.campaigns.active_id() != Some(id)
-        && list_lock(root).is_none()
-        && root.can_leave_campaign()
-    {
+    if root.app.campaigns.active_id() != Some(id) && root.leave_for_list().is_ok() {
         root.app.campaigns.choose(Some(id));
     }
     root.app.campaigns.active_id() == Some(id)

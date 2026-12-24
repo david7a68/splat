@@ -1,6 +1,7 @@
 //! The editor of an encounter or a group: its head, its columns and what stands around the rows.
 
 use super::*;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::links;
 use crate::gui::theme::{
     Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE,
@@ -8,7 +9,7 @@ use crate::gui::theme::{
 };
 use crate::state_context::Slot;
 use gpui::px;
-use splat_encounters_ui::encounters::{Fault, RowLine, Start, Table};
+use splat_encounters_ui::encounters::{Fault, Rating, RowLine, Start, Table, Word};
 
 pub(super) const NARROW: Pixels = px(760.0);
 const COLUMN_MOST: Pixels = px(640.0);
@@ -147,37 +148,60 @@ pub(super) fn render(
     let editor = kit::pane_step::form(Default::default(), leave).size_full();
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
-    if let Some((id, disk)) = conflict {
+    let (id, acts) = if group {
+        ("group-editor", "group-editor-footer")
+    } else {
+        ("encounter-editor", "encounter-editor-footer")
+    };
+    if let Some((note, disk)) = conflict {
         let name = if group {
             "group-disk"
         } else {
             "encounter-disk"
-        };
-        let choose = move |root: &mut SplatRoot, keep| {
-            root.app.encounters.disk_choice(id, keep);
         };
         let (word, label) = root.app.encounters.back_to();
         let back = kit::Button::quiet("disk-back", word)
             .icon(icons::HISTORY_BACK)
             .name(label)
             .on_click(page_act(cx, Encounters::back));
-        return editor
-            .child(kit::button::inset_toolbar(back))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(creature::disk(name, &disk, choose, cx)),
-            )
-            .into_any_element();
+        let body = creature::disk(name, &disk, Some(note), cx);
+        let pane = kit::Pane::editor(id, kit::button::flush_toolbar(back), body)
+            .messages(results(acts, root, cx));
+        return editor.child(pane).into_any_element();
     }
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);
+    let form = root.app.encounters.creature_form().is_some();
+    if root.app.encounters.focus_search {
+        root.pages
+            .encounters
+            .loot
+            .values_mut()
+            .for_each(loot::State::close);
+    }
+    let picker = if form || content < NARROW || group || !root.app.encounters.is_read() {
+        None
+    } else {
+        loot::picker(root, window, cx)
+    };
+    // Keep the roster. Give up the notes column first, then the separate reader.
+    let split = !form
+        && picker.is_none()
+        && !beside_lookup(root)
+        && root.pages.encounters.finder.creatures()
+        && content >= NARROW + PANEL_MIN_WIDTH;
+    let share = (content * 0.235)
+        .round()
+        .clamp(PANEL_MIN_WIDTH, COLUMN_MOST);
+    let natural = if split { share } else { natural };
     let range = PANEL_MIN_WIDTH..=COLUMN_MOST;
     let add = kit::EdgeColumn::new(kit::edge::ADD, kit::edge::Side::Right, natural, range)
         .page_keeps(PANEL_MIN_WIDTH);
     let add_width = add.width(content, cx);
-    let layout = Layout::new(content, add_width, window);
+    let available = content - add_width - (NARROW - PANEL_MIN_WIDTH);
+    let block = (split && available >= PANEL_MIN_WIDTH).then_some(share.min(available));
+    let remaining = content - block.unwrap_or_default();
+    let layout = Layout::new(remaining, add_width, window);
     let target = if group {
         SaveTarget::Group
     } else {
@@ -186,7 +210,7 @@ pub(super) fn render(
     let scope = super::super::save::scope(target);
     let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
     let body = if root.app.encounters.is_read() {
-        body(root, which, (layout, add), window, cx)
+        body(root, which, (layout, add, block, picker), window, cx)
     } else {
         kit::flex_row()
             .gap(S)
@@ -197,11 +221,6 @@ pub(super) fn render(
                 "Reading this campaign…",
             ))
             .into_any_element()
-    };
-    let (id, acts) = if group {
-        ("group-editor", "group-editor-footer")
-    } else {
-        ("encounter-editor", "encounter-editor-footer")
     };
     let page = &root.app.encounters;
     let mut lines = Vec::new();
@@ -231,7 +250,7 @@ pub(super) fn render(
         .child(
             div()
                 .size_full()
-                .max_w(editor_limit(add_width))
+                .max_w(editor_limit(add_width) + block.unwrap_or_default())
                 .overflow_hidden()
                 .child(pane),
         )
@@ -280,6 +299,7 @@ fn head(
         .on_discard(page_act(cx, move |page| page.discard()));
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
+    let (bar, reason) = bar.reason_line(review);
     let start = page.start_button().filter(|_| !group);
     let (help, running) = start
         .as_ref()
@@ -291,29 +311,40 @@ fn head(
     });
     let actions = kit::h_flex()
         .flex_1()
-        .min_w(PANEL_MIN_WIDTH)
+        // On the line of Back only when the save state has room beside its button.
+        .min_w(PANEL_MIN_WIDTH + S)
         .items_start()
         .gap(S)
-        .children(review)
         .child(div().flex_1().min_w_0().child(bar))
         .children(start.map(|start| start_buttons(&start, state.changed, cx)));
     let toolbar = kit::wrapping_row()
         .items_center()
         .gap_x(S)
         .gap_y(XS)
-        .child(kit::button::inset_toolbar(back))
+        .child(kit::button::flush_toolbar(back))
         .children(running);
     let name = div().min_w_0().child(name);
     let head = match layout {
         Layout::Beside(_) => {
             let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
-            kit::v_flex().pb(S).child(toolbar)
+            kit::v_flex().pb(S).child(toolbar).child(reason)
         }
-        Layout::Stacked(width) | Layout::Tabs(width) => kit::v_flex()
-            .gap(XS)
-            .pb(XS)
-            .child(toolbar.child(actions))
-            .child(name.max_w(width.max(PANEL_MIN_WIDTH))),
+        Layout::Stacked(width) | Layout::Tabs(width) => {
+            let width = if matches!(layout, Layout::Tabs(_)) {
+                width / 2.
+            } else {
+                width
+            };
+            let title = kit::h_flex()
+                .gap(S)
+                .child(name.w(width).flex_none())
+                .child(reason.flex_1().min_w_0());
+            kit::v_flex()
+                .gap(XS)
+                .pb(XS)
+                .child(toolbar.child(actions))
+                .child(title)
+        }
     };
     head.children(help.map(kit::help))
 }
@@ -355,7 +386,7 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
 fn body(
     root: &mut SplatRoot,
     which: Roster,
-    (layout, add): (Layout, kit::EdgeColumn),
+    (layout, add, block, picker): (Layout, kit::EdgeColumn, Option<Pixels>, Option<AnyElement>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -364,18 +395,6 @@ fn body(
     let content = root.pages.encounters.room.get();
     let content = content.unwrap_or_else(|| root.page_width(window, cx));
     let form = root.app.encounters.creature_form().is_some();
-    if root.app.encounters.focus_search {
-        root.pages
-            .encounters
-            .loot
-            .values_mut()
-            .for_each(loot::State::close);
-    }
-    let picker = if form || narrow || group {
-        None
-    } else {
-        loot::picker(root, window, cx)
-    };
     let page = &root.app.encounters;
     let table = page.open.group.as_ref().filter(|_| group);
     let table = table.map_or(Table::Roster, |open| Table::Group(open.id));
@@ -412,7 +431,7 @@ fn body(
     let side = (adding || !narrow).then(|| match picker {
         _ if form => creature::pane(root, cx),
         Some(picker) => picker,
-        None => finder::render(root, which, narrow, window, cx),
+        None => finder::render(root, which, narrow, block.is_some(), window, cx),
     });
     if !narrow {
         let side = div()
@@ -422,10 +441,21 @@ fn body(
             .pl(M - HAIRLINE_WIDTH)
             .children(side);
         let side = kit::target(div().size_full().child(side), "column encounter_add");
+        let reader = block.map(|width| {
+            div()
+                .h_full()
+                .flex_none()
+                .w(width)
+                .pl(M)
+                .border_l(HAIRLINE_WIDTH)
+                .border_color(colors().hairline)
+                .child(finder::reader(root, which, window, cx))
+        });
         return kit::flex_row()
             .size_full()
             .child(div().flex_1().min_w_0().h_full().pr(S).children(rows))
             .child(add.render(content, side, window, cx))
+            .children(reader)
             .into_any_element();
     }
     let (id, list, other) = match (group, form) {
@@ -475,7 +505,38 @@ fn cost(root: &SplatRoot) -> Option<Div> {
         let color = if at == 0 || rated { c.text } else { c.muted };
         cost = cost.child(kit::text(ty, color, words));
     }
-    Some(cost)
+    let groups = root.app.encounters.all_groups().next().is_some();
+    Some(cost.children(groups.then(|| kit::secondary_text(" · without its groups"))))
+}
+
+/// How far the XP is, on the budgets of the three words.
+fn budget_bar(rating: &Rating) -> impl IntoElement {
+    let c = colors();
+    let [low, moderate, high] = rating.budgets;
+    let parts = [
+        (Word::Low, 0, low),
+        (Word::Moderate, low, moderate),
+        (Word::High, moderate, high),
+    ];
+    let parts = parts.into_iter().filter(|(_, from, to)| from < to);
+    let parts = parts.map(|(word, from, to)| {
+        let share = |part: u64, of: u64| gpui::relative(part as f32 / of as f32);
+        let full = share(rating.xp.clamp(from, to) - from, to - from);
+        let track = div().h(XS).w_full().bg(c.hairline);
+        let track = track.child(div().h_full().w(full).bg(c.muted));
+        let color = if word == rating.word { c.text } else { c.muted };
+        kit::v_flex()
+            .w(share(to - from, high))
+            .min_w_0()
+            .pr(HAIRLINE_WIDTH)
+            .child(track)
+            .child(kit::text(Type::Small, color, word.text()).text_right())
+    });
+    kit::flex_row()
+        .id("difficulty-budgets")
+        .w_full()
+        .with_tooltip(rating.budget_line())
+        .children(parts)
 }
 
 /// The others of the roster, by count and cost.
@@ -493,10 +554,9 @@ fn composition(root: &SplatRoot, lines: &[RowLine], cost: Option<Div>) -> Div {
     };
     let count = others().map(|line| line.count as usize).sum();
     let difficulty = page.difficulty();
-    let budgets = difficulty.as_ref().and_then(|difficulty| {
-        let rating = difficulty.rating.as_ref()?;
-        Some(kit::secondary_text(rating.budget_line()).pb(XS))
-    });
+    let budgets = difficulty
+        .as_ref()
+        .and_then(|difficulty| difficulty.rating.as_ref().map(budget_bar));
     kit::v_flex()
         .child(heading(label, count, div().children(cost)))
         .children(budgets)
@@ -534,7 +594,7 @@ fn roster(
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 root.ctx.set(PARTY_OPEN, !open);
             }));
-        column = column.child(kit::button::inset_toolbar(fold));
+        column = column.child(kit::button::flush_toolbar(fold));
     }
     // The tabs have the cost beside them.
     let cost = cost(root).filter(|_| !matches!(layout, Layout::Tabs(_)));
@@ -544,7 +604,9 @@ fn roster(
     let mut pinned = None;
     match layout {
         Layout::Tabs(_) => heading = Some(title),
-        Layout::Stacked(_) => pinned = Some(title),
+        Layout::Stacked(_) => {
+            pinned = Some(div().pr(SCROLL_BAR_WIDTH).child(title).into_any_element());
+        }
         Layout::Beside(writing) => {
             let notes = section_title("Read-aloud and notes");
             let title = writing
@@ -554,9 +616,10 @@ fn roster(
         }
     }
     let expanded = root.app.encounters.open.expanded.clone();
-    let count = lines.len();
     let empty = lines.iter().all(|line| line.party);
-    for (at, line) in lines.into_iter().enumerate() {
+    let rows = lines.iter().enumerate();
+    let heroes = rows.clone().filter(|(_, line)| line.party);
+    for (at, line) in heroes.chain(rows.filter(|(_, line)| !line.party)) {
         let quiet = line.gone.is_none() && line.fault.is_none() && line.changed.is_none();
         if line.party && !open && quiet && expanded.as_ref() != Some(&line.key) {
             continue;
@@ -564,14 +627,7 @@ fn roster(
         if !line.party {
             column = column.children(heading.take());
         }
-        column = column.child(row::row(
-            root,
-            Table::Roster,
-            &line,
-            (at, count),
-            window,
-            cx,
-        ));
+        column = column.child(row::row(root, Table::Roster, line, at, window, cx));
     }
     if empty {
         let words = "Add a creature from the search or choose a saved group.";
@@ -590,7 +646,7 @@ fn roster(
     };
     let (key, words) = (draft.key, draft.notes.as_str().to_owned());
     let loot_owned = draft.loot_owned();
-    let placeholder = "What you read to the table, then your tactics. The fight shows this before the first turn.";
+    let placeholder = "Read this to the table. Then your tactics.";
     let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
     let groups = owned_groups(root, window, cx);
     let loot = if loot_owned {
@@ -872,7 +928,7 @@ fn members(
     let words = group.notes.as_str().to_owned();
     let path = group.path.clone();
     let (ids, owner_key) = (format!("group-side:{id}"), key.to_string());
-    let choice = row::side_choice(
+    let (choice, _) = row::side_choice(
         root,
         (ids.clone(), &owner_key, "side", "Default side"),
         &side,
@@ -950,9 +1006,9 @@ fn members(
     let file = active.map(|active| (active.path.clone(), path));
     column = column.children(unread_rows(&id.to_string(), &faults, file.as_ref()));
     for (at, line) in lines.iter().enumerate() {
-        column = column.child(row::row(root, table, line, (at, lines.len()), window, cx));
+        column = column.child(row::row(root, table, line, at, window, cx));
     }
-    let placeholder = "When they arrive, what they want. Markdown is fine.";
+    let placeholder = "When they arrive and what they want.";
     let editor = notes(root, key, "Group notes", placeholder, window, cx);
     match writing {
         Some(writing) => {

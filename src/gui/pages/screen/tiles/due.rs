@@ -27,8 +27,19 @@ fn button_width(window: &Window, label: &str) -> Pixels {
         .width(window)
 }
 
+/// The rolls of the notice that the DM did not make yet.
+fn rolls_left(due: &DueRow) -> Option<String> {
+    let left: usize = due.rolls.iter().map(|roll| roll.left).sum();
+    (left > 0).then(|| crate::design::count(left, "roll to make", "rolls to make"))
+}
+
+/// Done alone ends a notice that has nothing to apply and nothing to roll.
+fn dismisses(due: &DueRow) -> bool {
+    !due.checks.is_empty() || rolls_left(due).is_some()
+}
+
 fn has_menu(due: &DueRow, below: bool) -> bool {
-    due.notice.days.len() > 1 || (!due.checks.is_empty() && below)
+    due.notice.days.len() > 1 || (dismisses(due) && below)
 }
 
 impl Layout {
@@ -38,7 +49,7 @@ impl Layout {
         let button = |label: &str| button_width(room.window, label);
         let aside = if has_menu(due, below) {
             kit::IconButton::SIZE + XS
-        } else if !due.checks.is_empty() {
+        } else if dismisses(due) {
             button("Dismiss") + L
         } else {
             px(0.)
@@ -47,7 +58,7 @@ impl Layout {
         let free = if below { width } else { width - done - aside };
         let (small, body) = (Type::Small.line_px(), Type::Body.line_px());
         let spare = room.body_height - S - Density::Read.control() - body;
-        let summary = !due.checks.is_empty() && spare >= small;
+        let summary = dismisses(due) && spare >= small;
         let spare = if summary { spare - small } else { spare };
         let most = 1 + f32::from(spare.max(px(0.)) / f32::from(body)) as usize;
         Self {
@@ -104,7 +115,7 @@ pub(super) fn view(room: &mut Room) -> View {
     View::body(room.rows(source, items, None, |room, at, controls| {
         if let Some(words) = warning.filter(|_| at == 0) {
             let open: RowAct = Rc::new(|root, _, _| trackers::show(root, None));
-            let link = controls.link("Open Trackers", None, open.clone(), room);
+            let link = controls.link("Open Trackers", open.clone(), room);
             let content = kit::v_flex()
                 .w_full()
                 .child(kit::body_text(words))
@@ -138,9 +149,14 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
         true => "no changes".to_owned(),
         false => changes.join(" · "),
     };
-    let full = format!("Done applies {all}");
-    // Done acts only when the row can show every change that it makes.
-    let hidden = !changes.is_empty() && !(summary && fits(&all));
+    let rolls = rolls_left(due);
+    let (full, all) = match &rolls {
+        Some(rolls) if changes.is_empty() => (rolls.clone(), rolls.clone()),
+        Some(rolls) => (format!("{rolls} · Then {all}"), format!("{rolls} · {all}")),
+        None => (format!("Done applies {all}"), all),
+    };
+    // Done acts only when no roll waits, and when the row can show every change that it makes.
+    let hidden = rolls.is_some() || (!changes.is_empty() && !(summary && fits(&all)));
     let done = button_width(window, &due.finish);
     let review = hidden || (below && done + aside + button_width(window, "Open") > width);
     let label = if review { "Review" } else { &due.finish };
@@ -153,7 +169,7 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
     let long = "Open in Trackers";
     let long = kit::measure::width(window, Type::Body, long) <= link_room;
     let words = if long { "Open in Trackers" } else { "Open" };
-    let mut link = controls.link(words, None, open.clone(), room);
+    let mut link = controls.link(words, open.clone(), room);
     let under = link.take_if(|_| below);
     let changes = summary.then(|| if fits(&full) { full.clone() } else { all });
     let words = kit::text::lines(Type::Body, c.text, due.words.clone(), lines);
@@ -174,10 +190,10 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
         let drawn = &due.notice;
         trackers.end(drawn, Act::Dismiss { drawn }, now);
     });
-    let checks = !due.checks.is_empty();
+    let dismisses = dismisses(due);
     let mut menu = Vec::new();
     if has_menu(due, below) {
-        menu.extend(checks.then(|| Control::new("Dismiss", "", dismiss.clone())));
+        menu.extend(dismisses.then(|| Control::new("Dismiss", "", dismiss.clone())));
         menu.extend(due.dismiss_series.as_ref().map(|label| {
             let all = act(|trackers, due, now| {
                 let drawn = &due.notice;
@@ -198,7 +214,7 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
         }
     };
     let aside = Control {
-        key: checks.then_some("delete"),
+        key: dismisses.then_some("delete"),
         ..aside
     };
     let button = match review {
@@ -211,7 +227,7 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
             Control::new(label, format!("Done: {short}"), done)
         }
     };
-    let hover = match checks {
+    let hover = match dismisses {
         true => format!("{}\n{full}", due.words),
         false => due.words.clone(),
     };
@@ -220,7 +236,7 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
         button: Some(button),
         below,
         under,
-        asides: Vec::from_iter((checks || !menu.is_empty()).then_some(aside)),
+        asides: Vec::from_iter((dismisses || !menu.is_empty()).then_some(aside)),
         menu,
         ..RowContent::new(format!("Open in Trackers: {}", due.short), content, open)
     }

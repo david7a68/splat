@@ -56,6 +56,15 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
+    /// Keep file actions together, just above the removal command.
+    pub fn commands<V: 'static>(path: PathBuf) -> [super::RowCommand<V>; 2] {
+        [Self::Edit(path.clone()), Self::Show(path)].map(|file| {
+            super::RowCommand::menu(file.label(), move |_, window, cx| {
+                window.dispatch_action(Box::new(file.clone()), cx)
+            })
+        })
+    }
+
     pub fn menu_item(self) -> super::MenuItem {
         super::MenuItem::new(self.label())
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))

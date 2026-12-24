@@ -1,6 +1,6 @@
 //! What the rest of the campaign says about a note: its connections, under it or beside it.
 use super::{Host, Item, SplatRoot, go, go_excerpt, on_note, relationships};
-use crate::gui::{kit, theme};
+use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{View, WorldPage};
 use crate::world::related::{FromGroup, PageFacts, RelatedFacts, related_facts};
@@ -65,7 +65,9 @@ pub(super) fn note_questions(
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::Section> {
-    let questions = page.checks()?.questions.on(at);
+    // A line under `Open questions` that has no check box takes no answer here.
+    let questions = page.checks()?.questions.on(at).iter();
+    let questions: Vec<_> = questions.filter(|line| line.open_box.is_some()).collect();
     if questions.is_empty() {
         return None;
     }
@@ -75,7 +77,7 @@ pub(super) fn note_questions(
     let mut section = kit::QuietSection::new(key, title);
     for (row, question) in questions.iter().take(8).enumerate() {
         let place = ("world-note-question", row);
-        let words = kit::Link::new(place, question.words.clone())
+        let words = kit::Link::object(place, question.words.clone(), None)
             .wrap()
             .on_click(on_note(
                 cx,
@@ -194,6 +196,7 @@ impl Rows<'_> {
     ) -> kit::Link {
         let to = self.index.items[at].entry.id;
         kit::Link::object(self.host.id(key), name, self.index.destination_of(to))
+            .strong()
             .wrap()
             .on_click(on_note(cx, self.host, self.id, go(to)))
     }
@@ -292,7 +295,7 @@ pub(super) fn related(
             let to = index.items[line.source].entry.id;
             let link = rows.link(("world-play", at), line.name.clone(), line.source, cx);
             let link = link.on_click(on_note(cx, host, id, go_excerpt(to, line.origin)));
-            let words = kit::body_text(line.words.clone()).pb(theme::S);
+            let words = kit::secondary_text(line.words.clone()).pb(theme::S);
             column = column.child(link).child(words);
         }
     }
@@ -366,19 +369,19 @@ fn from_group(
         add_rows(page, root, rows, list, cx, |_, at, cx| {
             let (words, origin) = (lines[at].0.clone(), lines[at].1);
             let key = format!("world-from-line-{kind}-{source}-{}", origin.number);
-            let link = rows.link(key, words, source, cx).small();
+            let link = rows.link(key, words, source, cx).detail();
             let link = link.on_click(on_note(cx, host, id, go_excerpt(to, origin)));
             let generation = index.generation();
             let make = can_link.then(|| {
                 let key = host.id(format!("world-link-mention-{source}-{}", origin.number));
-                let make = kit::Button::quiet(key, "Link mention")
-                    .density(theme::Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                kit::IconButton::new(key, icons::LINK, "Link mention").on_click(cx.listener(
+                    move |root, _, _, cx| {
                         super::super::link_mention(root, host, to, id, origin, generation, cx);
-                    }));
-                kit::button::line([make])
+                    },
+                ))
             });
-            kit::v_flex().child(link).children(make)
+            let words = div().flex_1().min_w_0().child(link);
+            kit::flex_row().items_start().child(words).children(make)
         })
     })
 }

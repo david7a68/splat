@@ -82,8 +82,6 @@ pub struct Campaigns {
     names_due: bool,
     /// The files that are read for their names. A slow drive holds only its own campaign.
     names: HashMap<Uuid, mpsc::Receiver<Option<NameRead>>>,
-    /// The campaign whose package choices are not saved.
-    pub selection_draft: Option<Uuid>,
     owner: FormOwner,
     fields: Fields,
     /// The unfinished forms that are not on screen.
@@ -100,6 +98,8 @@ pub struct Campaigns {
     pub package_refresh: Option<PathBuf>,
     /// The campaign that the form opened, until another one is open.
     pub added: Option<Uuid>,
+    /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
+    pub opened: bool,
 }
 
 pub fn folder_labels<'a>(
@@ -800,6 +800,7 @@ impl Campaigns {
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         let Err(error) = self.persist(data) else {
+            self.opened = true;
             return;
         };
         let label = |id: Option<Uuid>| id.and_then(|id| self.campaign_label(id));
@@ -940,7 +941,6 @@ impl Campaigns {
         for campaign in &data.campaigns {
             let previous = self.campaign(campaign.id);
             if previous != Some(campaign) {
-                self.check_selection_draft(campaign.id)?;
                 let change = CampaignDocument::metadata_change(campaign, previous)?;
                 if change.before != change.after {
                     changes.push(change);
@@ -1100,10 +1100,9 @@ impl Campaigns {
         remote: &str,
         name: &str,
     ) -> Result<(), String> {
-        if self.check_selection_draft(id).is_ok()
-            && self
-                .linked_campaign(remote)
-                .is_some_and(|c| c.id == id && c.dndbeyond_campaign_name.as_deref() != Some(name))
+        if self
+            .linked_campaign(remote)
+            .is_some_and(|c| c.id == id && c.dndbeyond_campaign_name.as_deref() != Some(name))
         {
             self.write_link(id, Some(remote.into()), Some(name.into()))?;
         }
@@ -1144,25 +1143,6 @@ impl Campaigns {
             .join(name))
     }
 
-    pub fn selection_block(&self) -> Option<&'static str> {
-        let draft = self
-            .selection_draft
-            .filter(|id| Some(*id) == self.active_id());
-        draft.map(|_| SELECTION_DRAFT)
-    }
-
-    pub fn check_choice(&self) -> Result<(), String> {
-        self.selection_block().map_or(Ok(()), |why| Err(why.into()))
-    }
-
-    /// Unsaved package choices hold the manifest of their campaign.
-    fn check_selection_draft(&self, campaign: Uuid) -> Result<(), String> {
-        if self.selection_draft == Some(campaign) {
-            return Err(SELECTION_DRAFT.into());
-        }
-        Ok(())
-    }
-
     pub fn register_module(&mut self, module: Module) -> Result<(), String> {
         if let Some(registered) = self
             .data
@@ -1201,7 +1181,7 @@ impl Campaigns {
                 .any(|known| namespace == Self::module_namespace(known).unwrap_or_default())
         {
             return Err(format!(
-                "The namespace {namespace} is already registered. Use a different namespace."
+                "Another package has the namespace {namespace}. Use a different one."
             ));
         }
         self.check_settings(&self.data)
@@ -1213,7 +1193,9 @@ impl Campaigns {
         expected: Option<&Module>,
     ) -> Result<(), String> {
         if self.registered_module(module.id) != expected {
-            return Err("The package registration changed. Check its folder again.".into());
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         let mut data = self.data.clone();
         data.unregistered_modules
@@ -1229,7 +1211,7 @@ impl Campaigns {
             .modules
             .iter_mut()
             .find(|m| m.id == id)
-            .ok_or("Package is no longer registered.")?;
+            .ok_or("This package is no longer in Splat.")?;
         module.name = name;
         self.persist(data)
     }
@@ -1237,24 +1219,9 @@ impl Campaigns {
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
         if self.registered_module(id) != Some(module) {
-            return Err("The package registration changed. Check its folder again.".into());
-        }
-        for campaign in &self.data.campaigns {
-            let Ok(mut document) = CampaignDocument::load(campaign) else {
-                continue;
-            };
-            let mut changed = false;
-            for selection in &mut document.selections {
-                if selection.package.id == Some(id) && selection.name.as_ref() != Some(&module.name)
-                {
-                    selection.name = Some(module.name.clone());
-                    changed = true;
-                }
-            }
-            if changed {
-                self.check_selection_draft(campaign.id)?;
-                document.save()?;
-            }
+            return Err(
+                "Your list of packages changed. Check the folder of this one again.".into(),
+            );
         }
         let mut data = self.data.clone();
         data.unregistered_modules.retain(|known| known.id != id);
@@ -1264,7 +1231,6 @@ impl Campaigns {
     }
 }
 
-const SELECTION_DRAFT: &str = "Save or discard your changes in Campaign → Packages first.";
 const OTHER_LINK: &str = "This folder is linked to another D&D Beyond campaign.";
 pub const FOLDER_HELP: &str = "Splat keeps the campaign here as Markdown notes. You can also edit them in another editor. An Obsidian vault works.";
 
@@ -1573,7 +1539,7 @@ mod tests {
         assert!(campaigns.manifest_error(ids[0]).is_some());
     }
     #[test]
-    fn unregistering_keeps_package_names_and_finding_a_folder_restores_one_registration() {
+    fn unregistering_writes_no_campaign_file_and_finding_a_folder_restores_one_registration() {
         let temp = tempfile::tempdir().unwrap();
         let folder = temp.path().join("campaign");
         std::fs::create_dir(&folder).unwrap();
@@ -1601,25 +1567,14 @@ mod tests {
             path: temp.path().join("old-folder"),
         };
         campaigns.register_module(package.clone()).unwrap();
-        let mut document = CampaignDocument::load(&campaign).unwrap();
-        document
-            .selections
-            .push(crate::content_workspace::PackageSelection::all(
-                None, package.id,
-            ));
-        document.save().unwrap();
+        let file = campaign.path.join("Campaign.md");
+        // The campaign uses the package, under a label of the DM.
+        let mut before = std::fs::read_to_string(&file).unwrap();
+        let list = before.rfind("- [x] ").unwrap();
+        before.insert_str(list, &format!("- [x] My marches ^{}\n", package.id));
+        std::fs::write(&file, &before).unwrap();
         campaigns.unregister_module(&package).unwrap();
-        let document = CampaignDocument::load(&campaign).unwrap();
-        assert_eq!(
-            document
-                .selections
-                .iter()
-                .find(|selection| selection.package.id == Some(package.id))
-                .unwrap()
-                .name
-                .as_deref(),
-            Some("Ashen Marches")
-        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
         assert!(campaigns.modules().is_empty());
         let reopened = Campaigns::at(temp.path().join("settings.json"));
         assert_eq!(reopened.unregistered_module(package.id), Some(&package));

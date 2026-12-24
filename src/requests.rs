@@ -34,10 +34,13 @@ pub enum Ask {
     AddToFight(AddToFight),
     Join(Join),
     SceneLog(SceneLog),
+    Evening(Evening),
     /// Add a saved encounter or group to the plan that asked for it.
     PlanLink(Uuid, Result<String, String>),
     /// The old name and the new one.
     GroupRenamed(String, String),
+    /// The old name of an encounter, and the file for the links that say it, or why one in a plan stays.
+    EncounterRenamed(String, Result<String, String>),
     NpcMade(Campaign, MadeNote),
     Copy(CopySource),
     /// This campaign's settings file changed.
@@ -59,6 +62,14 @@ pub struct SceneLog {
     pub name: String,
     pub words: String,
     pub session: SceneSession,
+}
+
+/// What the note of `session` gets from its play: Timeline events and World notes, by id.
+#[derive(Clone)]
+pub struct Evening {
+    pub session: Uuid,
+    pub events: Vec<String>,
+    pub notes: Vec<Uuid>,
 }
 
 /// A file to repair in the Library, and the link in it that is wrong.
