@@ -546,6 +546,33 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-z");
     shell.expect_words("Nothing more to undo.");
     shell.expect_focus("Enter room");
+    // Redo restores each press in turn, including the result that a later press hid.
+    let file = ledger_file(&mut shell);
+    for expected in [10, 20] {
+        shell.press("ctrl-shift-z");
+        assert_eq!(
+            value(&mut shell, "race_clock", None),
+            expected,
+            "Redo Enter room"
+        );
+        shell.expect_unclipped("Undo: Enter room");
+    }
+    shell.click("Enter room");
+    let three = fs::read(&file).unwrap();
+    for expected in [20, 10, 0] {
+        shell.press("ctrl-z");
+        assert_eq!(value(&mut shell, "race_clock", None), expected);
+    }
+    shell.expect_no_target("Show notice", "Undo took the Bell away");
+    shell.expect_no_target("Add to Timeline", "no press remains");
+    for expected in [10, 20, 30] {
+        shell.press("ctrl-shift-z");
+        assert_eq!(value(&mut shell, "race_clock", None), expected);
+        assert_eq!(shell.bounds("Show notice").is_some(), expected == 20);
+        shell.expect_unclipped("Add to Timeline");
+    }
+    assert_eq!(fs::read(&file).unwrap(), three);
+    shell.press("ctrl-z ctrl-z ctrl-z");
     // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
     shell.press("ctrl-t");
     let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
@@ -670,9 +697,35 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
+    let event = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.timeline
+                .events()
+                .iter()
+                .find(|event| event.title == "Crowd loves it")
+                .cloned()
+                .unwrap()
+        })
+    };
+    let added = event(&mut shell);
     shell.expect_focus(Query::under("lookup-panel", "Show event"));
     let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
     shell.expect_no_target("Add to Timeline", "the event is there");
+    shell.click("Undo: Crowd loves it");
+    assert_eq!(
+        (events(&mut shell), value(&mut shell, "favor", None)),
+        (count + 1, 0)
+    );
+    shell.expect_contains("stays on the Timeline.");
+    assert_eq!(event(&mut shell), added);
+    shell.capture("trackers__undo-keeps-event__1200x800");
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        (events(&mut shell), value(&mut shell, "favor", None)),
+        (count + 1, 1)
+    );
+    shell.expect_no_target("Add to Timeline", "Redo must not offer a second event");
+    assert_eq!(event(&mut shell), added);
     // The Timeline page takes the event away, brings it back, and takes it away again.
     for there in [false, true, false] {
         shell.update_and_notify(|root| {
@@ -898,6 +951,10 @@ fn a_notice_from_its_mark_to_done() {
     assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
     shell.click("Undo: Rival Track roll");
     assert!(shell.shows_text("Next Old Guard · 0 of 3 rolled"));
+    shell.press("ctrl-shift-z");
+    assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
+    shell.capture("trackers__redo-roll__960x640");
+    shell.click("Undo: Rival Track roll");
     shell.click("Roll Rival Track");
     shell.capture("trackers__04-rolled__960x640");
     // The press that raised the notice waits for the roll made on it.
