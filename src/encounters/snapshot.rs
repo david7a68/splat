@@ -562,7 +562,11 @@ impl Snapshot {
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {
         let name = overrides.get("name").and_then(Value::as_str);
-        self.npc_names.find(entry.id, name)
+        self.npc_name(entry.id, name)
+    }
+
+    pub fn npc_name(&self, stat: Uuid, name: Option<&str>) -> Option<&str> {
+        self.npc_names.find(stat, name)
     }
 
     pub fn run_entry(&self, id: Uuid, name: Option<&str>) -> Entry {

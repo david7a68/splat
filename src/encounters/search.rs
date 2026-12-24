@@ -53,7 +53,7 @@ struct Asked {
     words: String,
     filter: Filter,
     sort: ResultSort,
-    here: Vec<(Option<Uuid>, Option<String>)>,
+    here: Vec<(Uuid, Option<String>)>,
     recent: Vec<Uuid>,
 }
 
@@ -261,22 +261,32 @@ impl Encounters {
         let (Some(snapshot), Some(table)) = (&self.snapshot, table) else {
             return Arc::default();
         };
-        let rows = self.rows(table);
-        let name = |row: &Row| changed_name(&row.overrides).map(str::to_owned);
+        let rows: &[Row] = match table {
+            Table::Roster => self.rows(table),
+            Table::Group(_) => &[],
+        };
+        // Only a creature that joins once changes what the search offers.
+        let once = |row: &Row| {
+            let id = row.id_in(&snapshot.catalogue)?;
+            let name = row.overrides.get("name").and_then(Value::as_str);
+            let npc = snapshot.npc_name(id, name).map(str::to_owned);
+            (npc.is_some() || snapshot.creature(id)?.linked).then_some((id, npc))
+        };
+        let recent = self.sort == ResultSort::Recent;
         let asked = Asked {
             list: snapshot.revision,
             unlinked: table != Table::Roster,
             words: self.search.trim().to_lowercase(),
             filter: filter.clone(),
             sort: self.sort,
-            here: rows
-                .iter()
-                .map(|r| (r.id_in(&snapshot.catalogue), name(r)))
-                .collect(),
-            recent: self.recent.clone(),
+            here: rows.iter().filter_map(once).collect(),
+            recent: if recent {
+                self.recent.clone()
+            } else {
+                Vec::new()
+            },
         };
         if self.finder.asked.as_ref() != Some(&asked) {
-            let rows: &[Row] = if table == Table::Roster { rows } else { &[] };
             let found = snapshot.search(&asked, rows);
             self.finder.found = Arc::new(found);
             self.finder.asked = Some(asked);

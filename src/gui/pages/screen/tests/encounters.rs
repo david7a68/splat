@@ -1,6 +1,7 @@
 //! The encounter tile (`Fights and groups`): what tonight's plan has left, and its acts.
 use super::*;
 use crate::encounter_run::{Command, Run};
+use crate::encounters::Reveal;
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
 use crate::gui::pages::sessions::with_plan;
 
@@ -602,6 +603,8 @@ fn a_fight_that_stays_ended_starts_no_play() {
         fight_by(&mut shell, "Continue");
         assert_eq!(shell.page(), Page::Screen, "{when}");
         assert!(!shell.read_app(|app| app.encounters.has_run()), "{when}");
+        let no_row = |app: &crate::Splat| matches!(app.encounters.reveal, Some(Reveal::NoRow));
+        assert!(!shell.read_app(no_row), "{when}: the list keeps its row");
         assert_eq!(play_places(&mut shell), [None, None], "{when}");
         let says = footer_words(&mut shell);
         assert!(says.contains(why), "{when}: {says}");

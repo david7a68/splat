@@ -2910,6 +2910,10 @@ fn a_start_needs_the_saved_encounter_as_it_is_on_disk() {
         "a moved sheet cannot join twice"
     );
     // A creature that is gone keeps its known name.
+    let marked = "| enemies | 1 | [[Gone/Red\\|\\'Red' Jon]] | | | |";
+    desk.write(ARENA, &saved.replace(link, marked));
+    desk.read();
+    refused(&mut desk, "Choose a replacement for the 'Red' Jon row");
     desk.write(ARENA, &saved);
     desk.remove("Guard.md");
     desk.read();
@@ -3265,6 +3269,14 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
             "{words}"
         );
     }
+    // One more of a creature that can join again changes no row of the search.
+    let (all, scout) = (Filter::default(), desk.scout);
+    let before = desk.page.results(Roster::Encounter, &all);
+    desk.page.add_creatures(Roster::Encounter, scout, 1, false);
+    assert!(Arc::ptr_eq(
+        &before,
+        &desk.page.results(Roster::Encounter, &all)
+    ));
     // `Fits the party` hides only what is too strong: a creature with no rating stays.
     for (name, rating) in [
         ("Zorvath King", "20 (XP 25000; PB +6)"),

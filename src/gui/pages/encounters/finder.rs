@@ -476,14 +476,15 @@ fn result(
     );
     let source = row.source.clone().map(|source| {
         let words = kit::secondary_text(source.clone()).ml(XS);
-        kit::target(words.flex_none().whitespace_nowrap(), source)
+        kit::target(words.min_w_0().truncate(), source)
     });
     let facts = kit::flex_row()
         .flex_1()
         .min_w_0()
         .items_baseline()
         .overflow_hidden()
-        .child(div().flex().min_w_0().child(link.cut()))
+        // The name of the creature keeps its room.
+        .child(div().flex().flex_shrink_0().max_w_full().child(link.cut()))
         .children(source);
     let page = &root.app.encounters;
     let (count, place) = page.copies(roster, row);

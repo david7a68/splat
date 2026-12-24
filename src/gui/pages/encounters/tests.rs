@@ -336,6 +336,7 @@ fn encounter_list() {
     shell.expect_index();
     shell.press("shift-f10");
     let order = [
+        "Pin to DM screen…",
         "Open in Lookup",
         "Copy link",
         "Edit in Obsidian",
@@ -1990,6 +1991,7 @@ fn a_group_is_edited_and_saved() {
     assert!(!shell.shows_text("Cannot join"));
     shell.click("1 content issue to repair");
     shell.click_starting("id:menu:Encounter Groups/Rival Team.md");
+    shell.expect_unclipped(Query::menu("Pin to DM screen…"));
     shell.click("Duplicate");
     let copy = shell.note("Encounter Groups/Rival Team copy.md");
     assert!(copy.is_file());
