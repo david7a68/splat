@@ -328,7 +328,7 @@ Read the part's doc comment and its callers. See
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
 | Put controls in one line of facts | [`fact::dotted_line`](../src/gui/kit/fact.rs) wraps the facts and draws `·` only between two facts of one line | Supply the facts. Each one ends with `XS` of room |
-| Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight. `hp::current_type` is the type to measure with | Current and maximum HP |
+| Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight, and the current, the maximum and the temporary HP on one baseline. `hp::beside` puts another word on it. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
@@ -817,7 +817,10 @@ layer. `Hosted` is the same list beside a field that the page owns.
 
 - The fold caret stands at the left edge of a heading, before its title and count. It points right when
   closed and down when open. `kit::FoldHeading` makes the whole heading the target. Left closes it and
-  Right opens it. When the title is editable or holds links, the caret has its own target.
+  Right opens it. When the title is editable or holds links, the caret has its own target. The hover of
+  a heading that folds, or of a title that is a menu, reaches `XS` past the words at both ends. The words
+  stay at the text edge, and `kit::scroll_column` leaves that room at its left. The box of a heading and its
+  ring stay at the text edge, so a list that cuts there cuts only the ground of the hover.
 - A section's heading tells a screen reader whether it is open. A section is closed at first, and then
   stays as the DM leaves it, under its id. The id does not change with the title (a count, a state
   word). A section may start open the first time (an empty campaign list's form), and its owner may open
@@ -1544,8 +1547,10 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   words say why: it is not found, several files have its name, or it lies outside the campaign folder.
 - **Callouts** (`> [!kind] Title`). A bar, the kind in muted words, then the title in strong prose
   (`Warning · Bridge out`). The words of a callout stand upright, and those of a plain quote are italic. Three
-  families have an icon beside the title and a ground (`markdown::page::Quote`): `read-aloud` is raised,
-  `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
+  families have an icon beside the title and stand on the raised ground (`markdown::page::Quote`):
+  `read-aloud`, `secret`, and `warning`, `danger` or `trap`. The ground is the same for all three. The icon and
+  the colour of the bar tell the kind. The ground has air above the first line and below the last. In the editor
+  it reaches `XS` into the lines beside it, so no line moves. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
 - **`==Words==`** have the soft mark colour (`highlight`) behind them, also in a table. The four signs stay, and are
@@ -1976,7 +1981,7 @@ with `In place` and `Mentions`. Its checkboxes choose the types.
 the end lists every match in place, eight rows tall. New words return to five. Beside `Show all <N>` each kind
 has its count (`Creatures 12`, `Spells 3`). A press puts its `type:` in the search, and the chip takes it out.
 They have one line, and the kinds that do not fit are in its menu `More` (`Kinds` when none fits). The rows are 40 px: the name
-and muted details, then an excerpt with the found words marked (`kit::marked`). A row that matched by its name
+and muted details, then an excerpt with the found words in the text colour and `Strong` weight (`kit::marked`), with no ground. A row that matched by its name
 has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
 note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
 and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
@@ -3175,12 +3180,14 @@ is armed the column says `HIT` and gives the chance to hit.
   at 0 HP keeps its place and its colours, and its row counts the death saves (`2 failed 1 saved`, each with its
   mark; a narrow row keeps the marks and the numbers).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
-  its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
+  its own mark and fill, and its name keeps its colour: a name in blue has the turn, in the row and in the title
+  of the panel. The row that the keyboard is on has a ring when it is not the selected row.
 - `State::turn_after` says who is next, for the chevron, for `Next: …` and for `Next turn`. A creature that
   waits to move to a lower total can be next again. That is a new turn: targets, shares and Amount clear.
 - Show current and maximum HP above a thin bar, with temporary HP as `+5 temp` and its own part
   of the bar. In a narrow row `temp` goes before the last change is cut. HP is bold on the current row and
-  when it is damaged. The card uses the same display (`roster::life`).
+  when it is damaged. Every number and word beside it stands on its baseline (`hp::beside`), because
+  GPUI lines up the boxes of two sizes and not their letters. The card uses the same display (`roster::life`).
 - Every row keeps its side mark and portrait. The right end of a row has its menu button, as in a list
   (`IconButton::on_row_hover`): on the selected row, and on another row under the pointer. The actor of an armed
   action shows the action's icon there, and each of several targets shows `½`, filled when the target takes half.
@@ -3291,6 +3298,7 @@ words do not fit. The steps last until the run closes, at most 100.
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
+- With nothing to undo, `Undo` keeps its place and has no frame.
 - A new step or roll ends Redo. Undo of an ending has no Redo. The header gives shortcuts only for
   steps the fight keys can take.
 - A change on a linked sheet ends only the steps that touched that row. The notice says so:

@@ -1230,6 +1230,7 @@ impl ChoiceFrame {
             .min_h(self.density.control())
             // A title is no taller than the line of a page header.
             .when(!title, |trigger| trigger.px(S).py(DROPDOWN_PADDING))
+            .when(title, |trigger| trigger.px(XS))
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(if title {
@@ -1269,7 +1270,8 @@ impl ChoiceFrame {
         v_flex()
             .when_some(self.width, |column, width| column.w(width))
             .when(self.width.is_none(), |column| column.w_full())
-            .child(trigger)
+            // The words of a title stay at the text edge, and its hover has room around them.
+            .child(div().when(title, |edge| edge.mx(-XS)).child(trigger))
     }
 }
 

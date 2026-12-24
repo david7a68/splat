@@ -413,11 +413,7 @@ pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
 }
 
 fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
-    let extra = Some(temp).filter(|temp| *temp > 0);
-    kit::h_flex()
-        .gap(S)
-        .child(kit::hp::readout(hp, max))
-        .children(extra.map(|temp| kit::hp::temp(temp, true)))
+    div().child(kit::hp::readout(hp, max).temp(temp))
 }
 
 fn life(hp: Hp, values: Option<&Values<'_>>) -> AnyElement {

@@ -24,10 +24,12 @@ pub fn secondary_text(words: impl Into<SharedString>) -> Div {
     text(Type::Small, colors().muted, words)
 }
 
+/// The words that a search found are stronger than the words around them, with no ground.
 pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[String]) -> Div {
     let words = words.into();
     let mark = gpui::HighlightStyle {
-        background_color: Some(colors().found),
+        color: Some(colors().text),
+        font_weight: Some(Type::Strong.weight()),
         ..gpui::HighlightStyle::default()
     };
     let marks = crate::matching::marks(&words, terms);

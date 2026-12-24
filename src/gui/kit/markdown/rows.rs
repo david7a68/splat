@@ -12,16 +12,26 @@ pub(super) struct Row {
     pub quotes: Vec<Quote>,
     /// It is the first row of the innermost quote.
     pub titled: bool,
+    /// It is the first and the last row of the outermost quote.
+    pub ends: [bool; 2],
 }
 
 pub(super) fn rows(blocks: &[Block], sources: &[Option<BlockSource>]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut quotes = Vec::new();
-    let mut open = false;
+    let (mut open, mut fresh) = (false, false);
     for (at, (block, source)) in blocks.iter().zip(sources).enumerate() {
         match block {
-            Block::QuoteStart(quote) => quotes.push(*quote),
-            Block::QuoteEnd => drop(quotes.pop()),
+            Block::QuoteStart(quote) => {
+                fresh |= quotes.is_empty();
+                quotes.push(*quote);
+            }
+            Block::QuoteEnd => {
+                quotes.pop();
+                if let Some(row) = rows.last_mut().filter(|_| quotes.is_empty()) {
+                    row.ends[1] = true;
+                }
+            }
             _ => {
                 let source = source.as_ref().map(|source| source.range.clone());
                 let end = rows.last().map_or(0, |row| row.source.end);
@@ -35,6 +45,7 @@ pub(super) fn rows(blocks: &[Block], sources: &[Option<BlockSource>]) -> Vec<Row
                         source: source.unwrap_or(end..end),
                         quotes: quotes.clone(),
                         titled: at > 0 && matches!(blocks[at - 1], Block::QuoteStart(_)),
+                        ends: [std::mem::take(&mut fresh), false],
                     }),
                 }
                 open = true;

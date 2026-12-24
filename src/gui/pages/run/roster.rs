@@ -15,7 +15,7 @@ use gpui::{
 };
 use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::known as number;
-use theme::{Density, RunScale, Type, TypeExt, colors};
+use theme::{Density, RunScale, Type, colors};
 
 const TURN_BAR: Pixels = px(6.0);
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
@@ -374,8 +374,9 @@ pub(super) fn life(
     run: &Run,
     index: usize,
     scale: RunScale,
-    column: Option<(Pixels, &Window)>,
+    column: Option<Pixels>,
     moving: Option<kit::hp::Moving>,
+    window: &Window,
 ) -> gpui::Div {
     let c = colors();
     let p = &run.rows()[index];
@@ -408,7 +409,7 @@ pub(super) fn life(
         Some((Type::Numeral, color, crate::design::signed(change)))
     });
     let column = column.filter(|_| p.temporary_hp > 0);
-    let whole = column.is_none_or(|(room, window)| {
+    let whole = column.is_none_or(|room| {
         let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
         let temp = kit::hp::temp_words(p.temporary_hp, true);
         let temp = theme::XS + kit::measure::width(window, Type::Small, &temp);
@@ -418,33 +419,32 @@ pub(super) fn life(
         let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
         hp + temp + change <= room
     });
-    let part = |ty, size, color, words| {
-        let line = div().ty(ty).text_size(px(size));
-        line.line_height(px(scale.hp))
-            .text_color(color)
-            .child(words)
-    };
+    let line = px(scale.hp);
+    // Every part stands on the baseline of the current HP.
+    let on = ((hp_type, scale.hp), line);
+    let part = |ty, size, words| kit::hp::beside(window, on, (ty, size), words);
     let tint = moving.and_then(|moving| kit::hp::changed_tint(moving, scale.hp));
     let reading = kit::flex_row()
         .relative()
-        .items_baseline()
         .children(tint)
-        .child(part(hp_type, scale.hp, hp_color, hp))
-        .child(part(Type::Numeral, scale.hp_max, c.muted, max));
+        .child(part(hp_type, scale.hp, kit::text(hp_type, hp_color, hp)))
+        .child(part(
+            Type::Numeral,
+            scale.hp_max,
+            kit::text(Type::Numeral, c.muted, max),
+        ));
     kit::v_flex()
         .flex_none()
         .child(
             kit::flex_row()
-                .items_baseline()
                 .child(reading)
                 .when(p.temporary_hp > 0, |line| {
-                    line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
+                    let temp = kit::hp::temp(p.temporary_hp, whole).ml(theme::XS);
+                    line.child(part(Type::Small, Type::Small.size(), temp))
                 })
                 .children(change.map(|(ty, color, words)| {
-                    let text = kit::text(ty, color, words.clone())
-                        .text_size(px(scale.hp * 0.8))
-                        .line_height(px(scale.hp))
-                        .ml(theme::S);
+                    let text = kit::text(ty, color, words.clone()).ml(theme::S);
+                    let text = part(ty, scale.hp * 0.8, text);
                     let of = if ty == Type::Numeral {
                         "HP for"
                     } else {
@@ -1308,8 +1308,6 @@ fn row(
     let face = if current { Type::Name } else { Type::Body };
     let color = if current {
         c.turn.current
-    } else if selected {
-        c.accent
     } else if run.state().sits_out(index) {
         c.participant.absent
     } else {
@@ -1361,8 +1359,9 @@ fn row(
             run,
             index,
             scale,
-            Some((hp, window)),
+            Some(hp),
             moving,
+            window,
         )));
 
     let mut result = row_result(run, index);

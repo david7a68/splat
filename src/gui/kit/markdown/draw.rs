@@ -242,8 +242,20 @@ impl Draw {
             return inner;
         }
         let mut titled = row.titled;
+        let mut within = row.quotes.len();
+        // In the editor each line keeps its place, so the band reaches into the lines beside it.
+        let reach = match self.doc.view.is_reader() {
+            true => [Pixels::ZERO; 2],
+            false => row.ends.map(|end| if end { XS } else { Pixels::ZERO }),
+        };
         let quoted = row.quotes.iter().rev().fold(inner, |inner, quote| {
             let (color, ground) = quote.colors();
+            within -= 1;
+            let reach = if within == 0 {
+                reach
+            } else {
+                Default::default()
+            };
             let icon = quote.icon().filter(|_| std::mem::take(&mut titled));
             // The words of the last row have the same space under them.
             let over = match icon.is_some() && self.doc.view.is_reader() {
@@ -254,7 +266,7 @@ impl Draw {
                 .relative()
                 .border_l(px(2.0))
                 .border_color(color)
-                .children(ground.map(|ground| self.grounds.under(ground, Pixels::ZERO)))
+                .children(ground.map(|ground| self.band(ground, color, reach)))
                 .pl(inset(*quote) - px(2.0))
                 .pt(over)
                 .when_some(icon, |row, icon| {
@@ -266,6 +278,24 @@ impl Draw {
                 .into_any_element()
         });
         self.measured(v_flex()).child(quoted).into_any_element()
+    }
+
+    /// The ground of a callout and its bar.
+    fn band(
+        &self,
+        ground: Hsla,
+        bar: Hsla,
+        [over, under]: [Pixels; 2],
+    ) -> impl IntoElement + use<> {
+        let grounds = self.grounds.clone();
+        kit::on_prepaint(move |mut bounds, window, _| {
+            bounds.origin.y -= over;
+            bounds.size.height += over + under;
+            grounds.add(bounds, ground, Pixels::ZERO, window);
+            bounds.origin.x -= px(2.0);
+            bounds.size.width = px(2.0);
+            grounds.add(bounds, bar, Pixels::ZERO, window);
+        })
     }
 
     fn measured(&self, element: Div) -> Div {

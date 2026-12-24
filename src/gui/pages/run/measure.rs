@@ -1,16 +1,11 @@
 //! Names cut to their room.
-pub(super) use crate::gui::kit::measure::exact_width as width;
 use crate::gui::kit::measure::shaped;
+pub(super) use crate::gui::kit::measure::{baseline_at, exact_width as width};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{Pixels, Window};
 
 pub(super) fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> Pixels {
     shaped(window, ty.font(), size, words)
-}
-
-/// How far the baseline lies under the middle of a line of this size.
-pub(super) fn baseline_at(window: &Window, ty: Type, size: Pixels) -> Pixels {
-    crate::gui::kit::measure::baseline(window, ty) * (size / ty.size_px())
 }
 
 pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {

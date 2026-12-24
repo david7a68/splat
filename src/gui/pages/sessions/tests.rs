@@ -1919,7 +1919,7 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
 #[test]
 fn the_header_keeps_its_place_in_each_state() {
     use crate::gui::kit::measure::exact_width;
-    use crate::gui::theme::{L, M, Type};
+    use crate::gui::theme::{L, M, Type, XS};
     for size in [
         (960., 640.),
         (960., 1080.),
@@ -1947,6 +1947,10 @@ fn the_header_keeps_its_place_in_each_state() {
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{word}");
             let whole = shell.read_window(|window, _| exact_width(window, Type::Title, label));
             let title = shell.expect_unclipped("Session picker value");
+            assert!(
+                title.left() - picker.left() >= XS,
+                "{view}: the hover has room"
+            );
             let end = shell
                 .expect_unclipped("More actions for this session")
                 .right();
@@ -2091,17 +2095,18 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
     assert!(list.rows.len() == 1_499 && known(&list) && list.row_of(night).is_none());
 }
 
-/// Whether the second line of a list row shows the color of a match over the color of the row.
+/// Whether the second line of a list row shows a match: brighter words, and no box behind them.
 fn paints_match(shell: &mut Shell, row: &str) -> bool {
     let row = shell.expect_unclipped(row);
     let picture = shell.screenshot();
-    let columns = f32::from(row.left()) as u32 + 5..f32::from(row.right()) as u32;
-    let lines = f32::from(row.center().y) as u32..f32::from(row.bottom()) as u32;
-    let [r, g, b, _] = picture.get_pixel(columns.start, lines.start).0;
-    let ground = u32::from_be_bytes([0, r, g, b]);
-    let found = gpui::Hsla::from(gpui::rgb(ground)).blend(crate::gui::theme::colors().found);
-    let mut places = columns.flat_map(|x| lines.clone().map(move |y| (x as f32, y as f32)));
-    places.any(|(x, y)| shell.has_ink(&picture, gpui::point(px(x), px(y)), found))
+    let c = crate::gui::theme::colors();
+    let corner = gpui::point(row.left() + px(5.), row.center().y);
+    let line = gpui::Bounds::from_corners(corner, row.bottom_right());
+    let [r, g, b, _] = picture
+        .get_pixel(f32::from(corner.x) as u32, f32::from(corner.y) as u32)
+        .0;
+    let ground = gpui::Hsla::from(gpui::rgb(u32::from_be_bytes([0, r, g, b])));
+    shell.paints(&picture, line, c.text) && !shell.paints(&picture, line, ground.blend(c.found))
 }
 
 /// The list: search in names and words, keys, twins, and the row of the keyboard.

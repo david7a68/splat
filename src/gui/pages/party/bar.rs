@@ -267,7 +267,7 @@ pub(crate) fn parts(
     let hp = kit::v_flex()
         .flex_none()
         .w(width)
-        .gap(px(2.0))
+        .gap(kit::hp::BAR_GAP)
         .child(readout)
         .child(kit::hp::bar(now, max, glance.temp, width));
     let state = kit::hp::word(now, max).map(|(icon, word, color)| {
@@ -315,7 +315,7 @@ pub(crate) fn parts(
     };
     let temp = || {
         let words = kit::hp::temp(glance.temp, step.state_word);
-        let words = words.ty_at(Type::Small, scale.condition);
+        let words = kit::hp::temp_beside(window, (now, max), scale, words);
         kit::target(words, format!("{} temporary HP", glance.name))
     };
     Parts {

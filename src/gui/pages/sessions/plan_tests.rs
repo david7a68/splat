@@ -27,6 +27,12 @@ fn saved(shell: &mut Shell) -> String {
 fn plan_open(shell: &mut Shell, title: &str) {
     new_session_on_page(shell, title);
     shell.click("Events");
+    // The box of the hover ends after the words, not at them.
+    let heading = shell.expect_unclipped("id:draft-events");
+    let words = shell.texts().into_iter().map(|(_, at)| at);
+    let words = words.filter(|at| heading.contains(&at.center()));
+    let end = words.map(|at| at.right()).fold(px(0.), gpui::Pixels::max);
+    assert!(end > heading.left() && heading.right() - end >= crate::gui::theme::XS);
 }
 
 #[test]

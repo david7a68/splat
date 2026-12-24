@@ -482,7 +482,13 @@ pub(super) fn history(
             - measure::width(window, Type::Body, &label);
         measure::fit_step(window, label.clone(), run.undo_short(), width - around)
     });
-    let button = kit::Button::secondary("run-undo", shown.unwrap_or_else(|| label.clone()))
+    // A frame with nothing to undo looks like an empty field.
+    let empty = run.last_step().is_none();
+    let make = match empty {
+        true => kit::Button::quiet,
+        false => kit::Button::secondary,
+    };
+    let button = make("run-undo", shown.unwrap_or_else(|| label.clone()))
         .name(label.clone())
         .density(density)
         .hint(if running && run.next_action(false).is_some() {
@@ -502,7 +508,7 @@ pub(super) fn history(
             }
         }),
     )
-    .blocked(run.last_step().is_none().then_some("Nothing to undo."));
+    .blocked(empty.then_some("Nothing to undo."));
     let undo = match width {
         Some((width, _)) => div().w(width).child(undo.full_width()).into_any_element(),
         None => undo.fit().into_any_element(),
