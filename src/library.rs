@@ -49,6 +49,7 @@ use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
 const RECENT: usize = 5;
 const COPY_KEPT: &str = "copy draft";
 const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
+const SAVE_ENTRY_FIRST: &str = "Save or discard the changes to this entry first.";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -180,6 +181,7 @@ pub struct Library {
     wanted: Option<Wanted>,
     pub lookup_match: Option<(FileId, ReaderMatch)>,
     draft_editor: Editor,
+    left_drafts: Vec<recovery::Left>,
     checkpoint: Option<recovery::Stamp>,
 
     pub content_changed: ContentChanges,
@@ -195,6 +197,14 @@ pub enum Focus {
     Line(usize),
     /// The place of what a creature does not have yet.
     Gap(&'static str),
+}
+
+fn owner_words(owner: &Owner) -> String {
+    match owner {
+        Owner::Package(module) => format!("the {} package", module.name),
+        Owner::Campaign(campaign) => format!("the {} campaign", campaign.name),
+        Owner::Builtin => "the built-in package".to_owned(),
+    }
 }
 
 fn not_there(file: &EntryFile) -> String {
@@ -295,14 +305,14 @@ impl Library {
     }
 
     /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The
-    /// editor stays as it is for a copy in another campaign and beside an unsaved draft.
+    /// editor stays as it is for a copy in another campaign and beside a draft whose file changed.
     pub fn copy_made(&mut self, copied: Copied, campaign: Option<Uuid>) {
         self.follow_campaign(campaign);
         let object = entry::file_object(&copied.path);
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
         self.made(object, copied.made, (copied.words, label), original);
-        if !copied.opens || self.dirty() {
+        if !copied.opens || !self.leave_draft() {
             return;
         }
         if let Some(original) = copied.original {
@@ -369,6 +379,7 @@ impl Library {
             self.acts.campaign(id);
             self.recent.clear();
             self.recent_shown = (None, Arc::default());
+            self.left_drafts.clear();
             if !self.dirty() {
                 self.set_loaded(None);
             }
@@ -453,6 +464,9 @@ impl Library {
         let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
         let edit_as = self.fields.edit_as;
+        // A draft of a package that is gone waits in the file of drafts until the package is back.
+        self.left_drafts
+            .retain(|left| left.stays(loaded.owners.iter().map(Owner::key)));
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
@@ -502,6 +516,10 @@ impl Library {
         self.note(self.open?)
     }
 
+    pub fn open_id(&self) -> Option<Uuid> {
+        Some(self.open_note()?.entry.as_ref()?.id)
+    }
+
     pub fn open_name(&self) -> Option<&str> {
         self.open_note().map(Note::name)
     }
@@ -523,29 +541,39 @@ impl Library {
     /// The name and the place of the unsaved entry.
     pub fn draft_place(&self) -> Option<(String, String)> {
         let note = self.open_note().filter(|_| self.dirty())?;
-        let place = match &note.owner {
-            Owner::Package(module) => format!("the {} package", module.name),
-            Owner::Campaign(campaign) => format!("the {} campaign", campaign.name),
-            Owner::Builtin => "the built-in package".to_owned(),
-        };
-        Some((note.name().to_owned(), place))
+        Some((note.name().to_owned(), owner_words(&note.owner)))
     }
 
-    /// Why an act that leaves the open entry waits.
+    /// The entry has words that are not in its file.
+    pub fn unsaved(&self, at: usize) -> bool {
+        self.open == Some(at) && self.dirty()
+            || self.note(at).is_some_and(|note| self.left_in(note))
+    }
+
+    /// A draft whose file changed keeps the page until the DM chooses.
+    pub fn draft_stays(&self) -> bool {
+        self.dirty() && self.disk.is_some()
+    }
+
+    /// Why the page must stay at the open entry. An ordinary draft waits when the DM leaves it.
     pub fn page_locked(&self) -> Option<&'static str> {
-        let campaign = self
-            .open_note()
-            .is_some_and(|note| matches!(note.owner, Owner::Campaign(_)));
+        let waits = self.loaded.is_none() && self.pending.is_some();
         match () {
             () if self.disk.is_some() => Some(CHANGED_FILE_FIRST),
-            () if !self.dirty() => {
-                let waits = self.loaded.is_none() && self.pending.is_some();
-                waits.then_some("Wait for the Library to load.")
-            }
-            () if campaign => {
-                Some("Save or discard to copy, add an entry, change packages or switch campaign.")
-            }
-            () => Some("Save or discard to copy, add an entry or change packages."),
+            () => waits.then_some("Wait for the Library to load."),
+        }
+    }
+
+    /// Why an act that uses the saved words of an entry waits.
+    pub fn entry_locked(&self, at: usize) -> Option<&'static str> {
+        let draft = self.unsaved(at).then_some(SAVE_ENTRY_FIRST);
+        self.page_locked().or(draft)
+    }
+
+    pub fn open_locked(&self) -> Option<&'static str> {
+        match self.open {
+            Some(at) => self.entry_locked(at),
+            None => self.page_locked(),
         }
     }
 
@@ -567,6 +595,7 @@ impl Library {
             self.wanted = None;
             self.count_recent();
         }
+        self.resume_draft(at);
     }
 
     /// The open entry is the first one of the next `Recent`.
@@ -603,14 +632,18 @@ impl Library {
         self.link_choices = None;
     }
 
-    /// A press on a row. An unsaved draft stays, and the entry opens beside it.
-    /// False when the draft of another entry holds the page, and Lookup cannot show this one.
+    /// A press on a row. The open draft waits for its entry. A draft whose file changed holds the page,
+    /// and the entry opens in Lookup. False when Lookup cannot show it.
     pub fn press(&mut self, at: usize) -> bool {
-        if self.dirty() {
-            return self.peek_at(at) || self.open == Some(at);
+        let same = self.open == Some(at) && self.dirty();
+        if !same && !self.leave_draft() {
+            return self.peek_at(at);
         }
         self.form = Form::Closed;
         self.reveal = None;
+        if same {
+            return true;
+        }
         // The rows that come can leave out this one, which the DM chose from the rows before them.
         let by = if self.rows_wait() {
             OpenedBy::Link
@@ -650,9 +683,10 @@ impl Library {
 
     /// Open an entry from elsewhere, and show a list that holds it.
     fn open_entry(&mut self, at: usize) {
-        let Some(loaded) = self.loaded.as_ref().filter(|_| !self.dirty()) else {
+        if !self.leave_draft() {
             return;
-        };
+        }
+        let Some(loaded) = &self.loaded else { return };
         let note = &loaded.notes[at];
         let name = note.name().to_owned();
         let widens = !note.is_manifest() && !loaded.in_scope(at, self.view.scope);
@@ -672,10 +706,10 @@ impl Library {
         self.reveal = Some(Reveal::Row);
     }
 
-    /// Open an entry from elsewhere. The words and the filter of a search stay, and so does a draft.
+    /// Open an entry from elsewhere. The words and the filter of a search stay.
     fn open_beside_search(&mut self, at: usize) {
         let searched = self.view.searching() || !self.view.filter().is_empty();
-        if self.dirty() {
+        if !self.leave_draft() {
             self.peek_at(at);
         } else if searched && self.note(at).is_some_and(|note| !note.is_manifest()) {
             self.form = Form::Closed;
@@ -689,7 +723,9 @@ impl Library {
     /// Open an entry that Splat just made, from New entry or from Copy, to write in it.
     fn open_to_edit(&mut self, at: usize) {
         self.open_beside_search(at);
-        self.show_source();
+        if self.open == Some(at) {
+            self.show_source();
+        }
     }
 
     /// The list goes to the section of an entry. A filter that this section kept and that hides the
@@ -717,7 +753,7 @@ impl Library {
         match file.filter(|file| file.id == entry.id && file.path == entry.path) {
             Some(file) => {
                 let find = find.map(|found| (entry.body.clone(), found));
-                self.wanted = Some(Wanted::Read {
+                self.want(Wanted::Read {
                     campaign,
                     file,
                     find,
@@ -731,12 +767,37 @@ impl Library {
         }
     }
 
+    /// The open draft waits from now on: a load starts only without one.
+    fn want(&mut self, wanted: Wanted) {
+        self.leave_draft();
+        self.wanted = Some(wanted);
+    }
+
     pub fn read_file(&mut self, file: EntryFile, campaign: Option<Uuid>) {
-        self.wanted = Some(Wanted::Read {
+        self.want(Wanted::Read {
             campaign,
             file,
             find: None,
         });
+    }
+
+    /// An act of the World page moved the file of a campaign note: the reader goes on with it.
+    pub fn follow_moved(&mut self, from: Uuid, to: Uuid, path: &str) {
+        let open = self.open_note().filter(|note| {
+            let own = matches!(note.owner, Owner::Campaign(_));
+            own && note.entry.as_ref().is_some_and(|entry| entry.id == from)
+        });
+        if open.is_none() {
+            return;
+        }
+        self.stale = true;
+        let file = EntryFile {
+            folder: crate::lookup::Folder::Campaign,
+            path: path.to_owned(),
+            id: to,
+            heading: None,
+        };
+        self.read_file(file, self.campaign);
     }
 
     pub fn cancel_lookup(&mut self) {
@@ -746,13 +807,13 @@ impl Library {
     }
 
     pub fn edit_copy(&mut self, id: Uuid, campaign: Option<Uuid>) {
-        self.wanted = Some(Wanted::Edit { campaign, id });
+        self.want(Wanted::Edit { campaign, id });
     }
 
     /// Open a file at the line to repair. `link` names the link that leads nowhere.
     pub fn repair_file_link(&mut self, path: PathBuf, link: Option<(Reference, String)>) {
         self.missing_link = link.map(|(target, words)| (path.clone(), target, words));
-        self.wanted = Some(Wanted::Repair(path));
+        self.want(Wanted::Repair(path));
         self.stale = true;
     }
 
@@ -783,9 +844,7 @@ impl Library {
             Some(Wanted::Edit {
                 campaign: asked, ..
             }) if asked != campaign => {}
-            Some(Wanted::Edit { .. }) if dirty => self
-                .acts
-                .refuse("Save or discard your changes before editing the note."),
+            Some(Wanted::Edit { .. }) if dirty => self.acts.refuse(CHANGED_FILE_FIRST),
             Some(Wanted::Edit { id, .. }) => match loaded.only_entry(id) {
                 Some(at) => self.open_to_edit(at),
                 None => self.acts.refuse(format!(
@@ -870,10 +929,11 @@ impl Library {
         let Some(at) = self.file_at(place.file.0, &place.file.1) else {
             return false;
         };
-        if self.dirty() {
-            if self.open != Some(at) {
-                self.peek_at(at);
-            }
+        if self.open == Some(at) && self.dirty() {
+            return false;
+        }
+        if !self.leave_draft() {
+            self.peek_at(at);
             return false;
         }
         self.form = Form::Closed;

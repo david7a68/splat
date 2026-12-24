@@ -299,7 +299,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     assert_eq!(shell.page(), Page::Run);
     shell.press("ctrl-k alt-left");
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Cinder Wolf"));
-    // A Library draft keeps Lookup from replacing it.
+    // A Library draft waits while Lookup opens another entry in its place.
     shell.press("escape");
     library_entry(&mut shell, "Ash Exposure");
     shell.click_through(&["Edit Markdown", "Markdown editor"]);
@@ -307,8 +307,10 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     shell.type_text("Unfinished ruling. ");
     shell.press("ctrl-k");
     shell.type_text("ashfall");
-    shell.expect_words("To open this in Library, save or discard the Library draft first.");
-    shell.press("escape");
+    shell.press("enter");
+    shell.click("Open in Library");
+    shell.expect_library_entry("Ashfall");
+    shell.open_draft(crate::gui::pages::library::tests::ASH_DRAFT);
     assert!(shell.library_draft().contains("Unfinished ruling. "));
 }
 

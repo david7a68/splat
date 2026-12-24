@@ -1,4 +1,5 @@
-//! Rename and delete, in the menu of a row and of the title, and the rename dialog.
+//! Rename and delete, in the menu of a row and of the title, and the rename dialog. The Library uses
+//! the dialog for the entries of the campaign.
 use super::{SplatRoot, footer::protect, on_key, on_words, reader::Host};
 use crate::gui::pages::canvas;
 use crate::lookup::{ContentIndex, Item};
@@ -21,16 +22,19 @@ impl Command {
         }
         root.app.world_page.press_note(self.note.id);
         if self.action == kit::RowAction::Rename {
-            root.app.world_page.files.rename = Some(Rename {
-                note: self.note.clone(),
-                words: self.note.name.clone(),
-            });
-            root.pages.world.focus_rename = true;
+            rename(root, self.note.clone());
         } else {
             protect(root);
             root.app.world_page.files.delete(&self.note);
         }
     }
+}
+
+/// Ask for the new name of the note.
+pub(crate) fn rename(root: &mut SplatRoot, note: Note) {
+    let words = note.name.clone();
+    root.app.world_page.files.rename = Some(Rename { note, words });
+    root.pages.world.focus_rename = true;
 }
 
 fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
@@ -147,7 +151,7 @@ fn close(root: &mut SplatRoot) {
     root.app.world_page.files.rename = None;
 }
 
-pub(super) fn dialog(
+pub(crate) fn dialog(
     root: &mut SplatRoot,
     index: &ContentIndex,
     window: &Window,

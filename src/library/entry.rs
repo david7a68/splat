@@ -1,7 +1,8 @@
 //! The open entry: its draft, its file on disk, and the acts on it.
 use super::*;
 use crate::content_workspace::{
-    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, note_id, repair_problem,
+    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, RepairKey, note_id,
+    repair_problem,
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{FileAct, Print};
@@ -754,7 +755,7 @@ impl Library {
             new,
             ..
         } = &**renamed;
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         let loaded = self
@@ -832,7 +833,7 @@ impl Library {
     }
 
     pub fn write_manifest(&mut self) {
-        let locked = self.page_locked().is_some();
+        let locked = self.open_locked().is_some();
         let Some(repair) = self.manifest_repair().filter(|_| !locked) else {
             return;
         };
@@ -1133,7 +1134,7 @@ impl Library {
         let Some((first, _)) = repair.copies.first() else {
             return Ok(());
         };
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         if !first.key().current(campaigns) {
@@ -1288,7 +1289,7 @@ impl Library {
     }
 
     fn copy_linked_entry(&mut self, id: Uuid, campaigns: &Campaigns) -> Result<(), String> {
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
         let (Some(note), Some(loaded)) = (self.open_note(), &self.loaded) else {
@@ -1328,25 +1329,37 @@ impl Library {
         Ok(())
     }
 
-    /// Move an entry of the campaign out of its folder, and open the next one of the list.
+    /// Move an entry of the campaign or of a package out of its folder, and open the next one of the
+    /// list.
     pub fn delete(&mut self, at: usize) -> Result<(), String> {
-        if let Some(why) = self.page_locked() {
+        if let Some(why) = self.entry_locked(at) {
             return Err(why.into());
         }
         let loaded = self.loaded.as_ref().ok_or(NOTE_CHANGED)?;
         let note = &loaded.notes[at];
-        let (Owner::Campaign(campaign), Some(file)) = (&note.owner, entry_file(note)) else {
-            return Err("Delete an entry of a package in its own folder.".into());
+        let (Some(root), Some(file)) = (note.owner.root(), entry_file(note)) else {
+            return Err(NOTE_CHANGED.into());
         };
-        let root = campaign.path.clone();
+        let root = root.to_owned();
+        let key = RepairKey {
+            owner: note.owner.key(),
+            root: root.clone(),
+        };
         let path = note_path(&root, &note.path)?;
         let locked = ReadOnly::of(&root, &path);
         locked.map_or(Ok(()), |locked| Err(locked.delete_reason()))?;
-        let (name, id) = (note.name().to_owned(), campaign.id);
-        let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
+        let name = note.name().to_owned();
+        let mut words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
+        let campaign = loaded.owners.iter().find_map(|owner| match owner {
+            Owner::Campaign(campaign) => Some(&campaign.name),
+            _ => None,
+        });
+        if let Some(campaign) = campaign.filter(|_| loaded.chose(at)) {
+            words.push_str(&format!(" {campaign} chose it."));
+        }
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
-        let reads = |at| self.note(at).is_some_and(|note| !note.has_own_page());
-        match self.found().and_then(|found| found.beside(at, reads)) {
+        let next = |found: &Arc<index::Found>| found.beside(at, |at| self.previews(at));
+        match self.found().and_then(next) {
             Some(next) => {
                 self.form = Form::Closed;
                 self.wanted = None;
@@ -1366,10 +1379,14 @@ impl Library {
             words,
             label,
             move |library, campaigns| {
-                campaigns.still_open(&Some((id, root.clone())))?;
+                if let OwnerKey::Campaign(id) = key.owner {
+                    campaigns.still_open(&Some((id, key.root.clone())))?;
+                } else if !key.current(campaigns) {
+                    return Err("Add the package to Splat again, then undo.".into());
+                }
                 act.undo()?;
-                library.wrote(root.clone());
-                library.read_file(file.clone(), Some(id));
+                library.wrote(key.root.clone());
+                library.read_file(file.clone(), campaigns.active_id());
                 Ok(())
             },
         );

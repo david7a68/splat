@@ -356,9 +356,7 @@ impl Splat {
                 "There is another copy of {path}. Keep one copy first."
             ));
         }
-        if self.world_note_unsaved(note)
-            || self.library.dirty() && self.library.open_note().is_some_and(|n| n.path == path)
-        {
+        if self.world_note_unsaved(note) || self.library.has_draft_at(&path) {
             return Err(format!(
                 "Save or discard the other changes to {path} first."
             ));

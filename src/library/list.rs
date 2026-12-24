@@ -283,8 +283,7 @@ impl Library {
         let first = || self.found().and_then(|found| found.first());
         let row = self.leading_row().or_else(|| first().filter(|_| !plain));
         let note = row.and_then(|row| self.found()?.note(row));
-        let previews = |at: usize| self.note(at).is_some_and(|note| !note.has_own_page());
-        let note = note.filter(|&at| self.open == Some(at) || previews(at));
+        let note = note.filter(|&at| self.open == Some(at) || self.previews(at));
         self.best_opens = false;
         match note {
             Some(at) if self.open == Some(at) => {}
@@ -294,8 +293,7 @@ impl Library {
     }
 
     /// The row that the reader shows, that Enter opens and that Down goes on from: the best match
-    /// for new words, beside a draft or with no open entry, else the open entry. A best match with a
-    /// page of its own opens on Enter only.
+    /// for new words, beside a draft or with no open entry, else the open entry.
     pub fn leading_row(&self) -> Option<usize> {
         let best = self.best_opens || self.draft_holds() || self.open.is_none();
         if self.view.searching() && best {
@@ -305,10 +303,17 @@ impl Library {
         }
     }
 
+    /// The list can open the entry by itself. One that takes the DM to another page or into a draft
+    /// opens on Enter only.
+    pub(super) fn previews(&self, at: usize) -> bool {
+        let note = self.note(at);
+        note.is_some_and(|note| !note.has_own_page() && !self.left_in(note))
+    }
+
     /// The name of the best match, when it opens on Enter only.
     pub fn waits_for_enter(&self) -> Option<&str> {
-        let note = self.note(self.found()?.note(self.leading_row()?)?)?;
-        note.has_own_page().then(|| note.name())
+        let at = self.found()?.note(self.leading_row()?)?;
+        self.note(at).filter(|_| !self.previews(at)).map(Note::name)
     }
 
     fn draft_holds(&self) -> bool {
@@ -485,17 +490,15 @@ impl Library {
         })
     }
 
-    /// False when the draft of an entry holds the page.
+    /// False when a draft whose file changed holds the page.
     pub fn open_about(&mut self) -> bool {
-        let (draft, open) = (self.dirty(), self.about_open());
-        if draft && !open {
-            let why = "Save or discard the open draft to read the package details.";
-            self.acts.refuse(why);
+        let Some(at) = self.about() else { return false };
+        if self.open != Some(at) && !self.leave_draft() {
+            self.acts.refuse(CHANGED_FILE_FIRST);
             return false;
         }
-        let Some(at) = self.about() else { return false };
         self.view.section = Section::All;
-        draft || self.press(at)
+        self.press(at)
     }
 
     fn hidden(&self) -> Option<(index::HiddenBy, usize)> {

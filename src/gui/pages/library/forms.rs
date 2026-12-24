@@ -96,7 +96,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             Ok(format!("{name}/{}", form.path()))
         }
     };
-    let waits = library.edit_blocker().is_some();
+    let waits = library.page_locked().is_some();
     let taken = library.name_taken(campaigns);
     let places = Library::new_places(campaigns);
     let kinds = NEW_KINDS
@@ -442,6 +442,18 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             let losing = app.encounters.with_creatures_of(module.id);
             app.library.unregister(&module, losing, &mut app.campaigns);
         };
+        let show = move |root: &mut SplatRoot| {
+            let library = &mut root.app.library;
+            library.form = Form::Closed;
+            library.choose_scope(library::Scope::Package(id));
+        };
+        let show = quiet(
+            named(format!("library-show-{id}")),
+            "Show entries",
+            show,
+            cx,
+        )
+        .name(format!("Show the entries of {label}"));
         let id = named(format!("library-unregister-{id}"));
         let button = quiet(id, "Remove from Splat", unregister, cx)
             .name(format!("Remove {label} from Splat"))
@@ -452,7 +464,14 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             .child(kit::text(Type::Strong, c.text, label))
             .child(kit::secondary_text(path));
         form = form
-            .child(kit::h_flex().gap(S).py(XS).child(words).child(button))
+            .child(
+                kit::h_flex()
+                    .gap(S)
+                    .py(XS)
+                    .child(words)
+                    .child(show)
+                    .child(button),
+            )
             .child(kit::rule());
     }
     let close = |root: &mut SplatRoot| root.app.library.form = Form::Closed;

@@ -229,7 +229,7 @@ pub struct Lookup {
     visits: world::passage::Visits,
     // What the app does next.
     pub files_changed: bool,
-    pub library_draft: bool,
+    pub library_waits: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -975,8 +975,9 @@ impl Lookup {
     }
 
     pub fn open_reason(&self) -> Option<String> {
-        (self.library_draft && self.open_action_label() == Some("Open in Library"))
-            .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
+        (self.library_waits && self.open_action_label() == Some("Open in Library")).then(|| {
+            "Library has a draft whose file changed. Choose there what to keep.".to_owned()
+        })
     }
 
     /// What a session or an event wrote, to open on its page. `source` is the byte of the match

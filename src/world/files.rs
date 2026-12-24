@@ -80,8 +80,22 @@ impl Note {
         if !edit::editable_text(item, index) || !item.is_private() {
             return None;
         }
+        Self::seen(item)
+    }
+
+    /// A Library entry of the campaign. Its links go by the name of its file, so the file must have
+    /// the name of the entry.
+    pub fn of_entry(index: &ContentIndex, id: Uuid, path: &str) -> Option<Self> {
+        let item = &index.items[index.at_file(id, path)?];
+        if !own_entry(item) || path_and_stem(path).1 != item.entry.name {
+            return None;
+        }
+        Self::seen(item)
+    }
+
+    fn seen(item: &Item) -> Option<Self> {
         Some(Self {
-            id,
+            id: item.entry.id,
             name: item.entry.name.clone(),
             path: item.entry.path.clone(),
             seen: item.source_text()?,
@@ -93,7 +107,7 @@ impl Note {
             .at_file(self.id, &self.path)
             .filter(|&at| {
                 let item = &index.items[at];
-                edit::editable_text(item, index)
+                (edit::editable_text(item, index) || own_entry(item))
                     && item.entry.name == self.name
                     && item.source_text() == Some(self.seen)
             })
@@ -104,6 +118,15 @@ impl Note {
         let path = &self.path;
         format!("{path} changed or moved. Check the note and try again.")
     }
+}
+
+/// An entry of the campaign that the Library keeps: World and Encounters have their own notes.
+fn own_entry(item: &Item) -> bool {
+    let entry = &item.entry;
+    item.is_private()
+        && crate::lookup::is_content(entry)
+        && !item.is_note()
+        && entry.kind != "world"
 }
 
 fn writable(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -388,7 +411,7 @@ pub enum SavedCard {
 /// A note that a file act took away, moved or brought back.
 pub enum Went {
     Gone(Uuid, Option<SavedCard>),
-    Moved { from: Uuid, to: Uuid },
+    Moved { from: Uuid, to: Uuid, path: String },
 }
 
 #[derive(Default)]
@@ -734,7 +757,8 @@ impl Files {
             from
         };
         self.moved_files(campaign, &moved);
-        self.went.push(Went::Moved { from, to: id });
+        let path = moved.to.clone();
+        self.went.push(Went::Moved { from, to: id, path });
         let object = Self::object(campaign, id);
         let file = campaign.path.join(&moved.to);
         self.watch
@@ -752,7 +776,11 @@ impl Files {
             let index = index.checked()?;
             let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
             files.moved_files(&campaign, &moved);
-            files.went.push(Went::Moved { from: id, to: from });
+            files.went.push(Went::Moved {
+                from: id,
+                to: from,
+                path: moved.from.clone(),
+            });
             // The file at the new name is gone, and that must not end the words about the Undo.
             files.watch.forget(&now);
             if let Some(words) = report.short() {

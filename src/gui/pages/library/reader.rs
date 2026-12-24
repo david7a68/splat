@@ -171,6 +171,7 @@ fn toolbar(
             }
             let tool = tool(root, &target, offer, window, cx);
             match act {
+                Act::Rename => last.push(tool.item),
                 Act::Delete => last.push(tool.item.removal()),
                 _ => tools.push(tool),
             }
@@ -321,7 +322,7 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             false => message.action(fix).into_any_element(),
         });
     };
-    let locked = library.page_locked();
+    let locked = library.open_locked();
     let write = |root: &mut SplatRoot| root.app.library.write_manifest();
     let message = kit::Message::new(manifest_fault_tone(repair.seen.is_some()), words);
     let message = message.action(quiet_choice(
@@ -365,7 +366,7 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
         let id = format!("library-correct-{at}-{label}");
         warn(words, quiet_choice(id, label, None, correct, cx));
     }
-    let locked = library.page_locked();
+    let locked = library.open_locked();
     let linked = index.map_or_else(Vec::new, |index| library.campaign_links(index));
     for (id, words, label) in linked {
         let copy = move |root: &mut SplatRoot| {
@@ -387,7 +388,7 @@ fn duplicates(
     if repairs.is_empty() {
         return None;
     }
-    let locked = root.app.library.page_locked();
+    let locked = root.app.library.open_locked();
     let words = "These two files claim to be the same entry.";
     let mut section = kit::QuietSection::new(
         named(format!("library-duplicate-{file:?}")),

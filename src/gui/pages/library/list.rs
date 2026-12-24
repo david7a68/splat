@@ -154,7 +154,7 @@ fn sections_list(
         Heading(AnyElement),
     }
     if let Some((label, mark)) = about(library) {
-        let unsaved = library.dirty() && about_open;
+        let unsaved = library.about().is_some_and(|at| library.unsaved(at));
         let row = section_row("library-about", label.into(), None, about_open, mark);
         let row = AnyRow::Row(row.unsaved(unsaved).into());
         rows.push((Some(("about".into(), None)), about_open, row));
@@ -572,7 +572,7 @@ pub(super) fn entries_column(
         let id = |part| ElementId::Name(format!("library-{part}-{at}").into());
         let words = format!("{name} · {}", entry.line.whole());
         let title = kit::list::title(name.clone(), open, &[]);
-        let unsaved = open && library.dirty();
+        let unsaved = library.unsaved(at);
         let content = if columns.table {
             let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
             columns.name(named(title, mark, &entry.line))

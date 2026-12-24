@@ -217,6 +217,14 @@ impl Splat {
                 root.review_library_source(source.clone());
             })
         });
+        let left = self.library.left_drafts().map(|(file, name, place)| {
+            let (id, file) = (format!("{scope:?}:{file:?}"), file.clone());
+            let label = format!("Library draft · {name} in {place}");
+            local(key::LIBRARY_SOURCE, id, label, "Library", move |root| {
+                root.app.page = Page::Library;
+                root.app.library.open_left(&file);
+            })
+        });
         let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());
         let open = open.map(|dialog| {
             let name = format!("Copy · {}", dialog.name);
@@ -233,6 +241,6 @@ impl Splat {
                 }
             })
         });
-        sources.chain(open).chain(copies).collect()
+        left.chain(sources).chain(open).chain(copies).collect()
     }
 }

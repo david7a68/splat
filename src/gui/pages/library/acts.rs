@@ -1,5 +1,5 @@
 //! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
-use crate::gui::pages::screen::placement;
+use crate::gui::pages::{screen::placement, world};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{FileId, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
 use gpui::{Context, SharedString, Window};
@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 const NEEDS_COPY: &str =
     "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
+const NEEDS_FILE_NAME: &str =
+    "Its file has another name, and links use that one. Change the name in Edit.";
 const NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +23,7 @@ pub(super) enum Act {
     NpcNote,
     Choose,
     Lookup,
+    Rename,
     Delete,
 }
 
@@ -57,9 +60,7 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     }
     let index = app.lookup.index()?;
     let place = index.position(entry.id)?;
-    let changed = library.dirty() || library.disk.is_some();
-    let unsaved = (changed && library.selected() == Some(at))
-        .then(|| "Save or discard the creature’s changes first.".to_owned());
+    let unsaved = library.entry_locked(at).map(str::to_owned);
     if draft {
         let builder = note.owner.editable() && app.encounters.builder_open();
         let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
@@ -112,7 +113,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     let Some(note) = library.loaded.as_ref().map(|all| &all.notes[at]) else {
         return Vec::new();
     };
-    let held = library.page_locked();
+    let held = library.entry_locked(at);
     let one_file = root
         .app
         .shares_library_id(at)
@@ -120,6 +121,8 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     let mut offers = Vec::new();
     let paged = note.has_own_page() && one_file.is_none();
     if note.owner.editable() && note.fault.is_none() && !(paged && library.selected() != Some(at)) {
+        // It goes on with an unsaved draft of the entry.
+        let held = library.page_locked();
         let held = held.filter(|_| library.selected() != Some(at));
         offers.push(Offer::new(Act::Edit, "Edit", held));
     }
@@ -176,7 +179,13 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     if campaigns.active_id().is_none() {
         offers.sort_by_key(|offer| offer.blocked.is_some());
     }
-    if campaign {
+    if campaign && content && kind != "world" && !note.has_own_page() {
+        let file = std::path::Path::new(&note.path).file_stem();
+        let other = file.is_none_or(|file| file != name.as_str());
+        let waits = one_file.or(held).or(other.then_some(NEEDS_FILE_NAME));
+        offers.push(Offer::new(Act::Rename, "Rename…", waits));
+    }
+    if note.owner.editable() && !note.is_manifest() {
         offers.push(Offer::new(Act::Delete, "Delete entry", held));
     }
     offers
@@ -223,6 +232,11 @@ pub(super) fn run(
         .loaded
         .as_ref()
         .and_then(|all| all.notes[at].entry.clone());
+    // The files change only without an open draft: the entry of the act takes its place.
+    let writes = matches!(act, Act::NpcNote | Act::Choose | Act::Delete);
+    if writes && library.dirty() && !library.press(at) {
+        return;
+    }
     match act {
         Act::Edit => library.edit(at),
         Act::AddToDraft | Act::Fight => {
@@ -253,6 +267,27 @@ pub(super) fn run(
         Act::Lookup => {
             if let Some(file) = library.note_file(at) {
                 root.app.open_library_file(&file);
+            }
+        }
+        Act::Rename => {
+            library.press(at);
+            let path = library
+                .loaded
+                .as_ref()
+                .map(|all| all.notes[at].path.clone());
+            let index = root.app.lookup.index();
+            let note = index
+                .zip(entry)
+                .zip(path)
+                .and_then(|((index, entry), path)| {
+                    crate::world::files::Note::of_entry(&index, entry.id, &path)
+                });
+            match note {
+                Some(note) => world::files::rename(root, note),
+                None => {
+                    let why = "Splat still reads this campaign. Try again in a moment.";
+                    root.app.library.report_error(why.into());
+                }
             }
         }
         Act::Delete => match library.delete(at) {
@@ -291,7 +326,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
     }
 }
 
-/// The acts as the commands of a row, with the link of the row before the last one, `Delete entry`.
+/// The acts as the commands of a row, with the link of the row before the acts on its file.
 pub(super) fn commands(
     root: &SplatRoot,
     at: usize,
@@ -302,14 +337,15 @@ pub(super) fn commands(
         return Vec::new();
     };
     let offers = offers(root, at);
-    let delete = offers.iter().position(|offer| offer.act == Act::Delete);
-    let link_at = delete.unwrap_or(offers.len());
+    let on_file = |offer: &Offer| matches!(offer.act, Act::Rename | Act::Delete);
+    let link_at = offers.iter().position(on_file).unwrap_or(offers.len());
     let command = |offer: Offer| {
         let (act, target) = (offer.act, target.clone());
         let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
             run(root, &target, act, window, cx);
         };
         let command = match act {
+            Act::Rename => kit::RowCommand::keyed(kit::RowAction::Rename, offer.label, press),
             Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
             _ => kit::RowCommand::menu(offer.label, press),

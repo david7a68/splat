@@ -241,7 +241,8 @@ impl Splat {
             Lock::Unsafe => !file.is_some_and(|file| file.drafts.is_open(work.draft)),
             Lock::Always => true,
         };
-        let held = self.editors().iter().any(holds);
+        // A draft that waits in the Library is for an entry of this campaign.
+        let held = self.library.left_drafts().next().is_some() || self.editors().iter().any(holds);
         held.then_some("Save or discard your changes to change campaigns.")
     }
 

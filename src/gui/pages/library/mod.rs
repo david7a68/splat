@@ -190,6 +190,9 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
     );
     let joined = super::run::added(root, "library-fight-add", "library", cx);
     lines.extend(joined);
+    let open = root.app.library.open_id();
+    let file = super::world::file_acts(root, "library-file-result", open, false, cx);
+    lines.extend(file);
     lines.extend(kit::acts(
         "library-acts",
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
@@ -218,6 +221,7 @@ pub(crate) fn render(
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
+    let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
     div()
         .id("library-page")
         .flex()
@@ -225,6 +229,7 @@ pub(crate) fn render(
         .size_full()
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
+        .children(rename)
         .into_any_element()
 }
 
