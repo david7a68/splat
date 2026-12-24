@@ -1117,8 +1117,21 @@ fn a_new_character_form_stands_still() {
         assert!(shell.read_app(
             |app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ana Brightwater"
         ));
-        shell.click("Discard");
-        expect_form_closed(shell);
+        for (field, words) in [("Armor class", "15"), ("Maximum HP", "22")] {
+            shell.replace_in(Query::under("party-hand-scroll:new", field), words);
+        }
+        shell.press("ctrl-s");
+        // Beside the fields, the open conditions are whole where the window has the room.
+        shell.scroll_into_view("Conditions");
+        shell.click("Conditions");
+        shell.scroll_into_view("Exhaustion");
+        shell.click("Exhaustion");
+        shell.capture_step("party-by-hand__conditions");
+        if shell.size().width >= px(1200.) {
+            for name in ["Name", "Exhaustion level"] {
+                shell.expect_unclipped(name);
+            }
+        }
         shell.size().height - place[2].bottom()
     });
     assert!(room.minimum >= px(0.), "the numbers show at every size");
@@ -1881,6 +1894,34 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.click_through(&["Poisoned", "Poisoned", "Exhaustion", "Exhaustion"]);
     let unsaved = shell.read_app(|app| app.party.by_hand.dirty());
     assert!(!unsaved, "off and on again is no change");
+    // One level up and back again gives the words of the note.
+    let note = shell.read_app(|app| app.party.by_hand.members()[0].path.clone());
+    let note = shell.campaign().path.join(note);
+    let words = std::fs::read_to_string(&note).unwrap();
+    let march = words.replacen("Exhaustion (2)", "Exhaustion (2) from the march", 1);
+    splat_campaign::file_batch::outside::write(&note, march.as_bytes()).unwrap();
+    shell.reload_from_disk();
+    shell.click("Party");
+    shell.scroll_into_view("Increase Exhaustion level");
+    shell.click("Increase Exhaustion level");
+    assert!(shell.read_app(|app| app.party.by_hand.dirty()));
+    shell.click("Decrease Exhaustion level");
+    let unsaved = shell.read_app(|app| app.party.by_hand.dirty());
+    assert!(!unsaved, "the first level has the words of the note");
+    // A wider window puts the open conditions beside the fields, and a smaller one puts them back.
+    let beside = |shell: &mut Shell| {
+        let conditions = shell.expect_bounds("Exhaustion level", "the section stays open");
+        conditions.left() > shell.expect_bounds("Name", "the form").right()
+    };
+    assert!(!beside(&mut shell));
+    shell.resize(1200., 800.);
+    assert!(beside(&mut shell));
+    shell.resize(960., 640.);
+    assert!(!beside(&mut shell));
+    splat_campaign::file_batch::outside::write(&note, words.as_bytes()).unwrap();
+    shell.reload_from_disk();
+    shell.click("Party");
+    shell.scroll_into_view("Poisoned");
     shell.click_through(&["Exhaustion", "Poisoned"]);
     shell.press("ctrl-s");
     let card = shell.target_starting("Bex Hand · ");

@@ -25,8 +25,12 @@ fn named(part: &str, key: &str) -> ElementId {
     ElementId::Name(format!("party-hand-{part}:{key}").into())
 }
 
+/// Three columns of boxes. With less room beside the fields, the conditions stand below them.
+const CONDITIONS_WIDTH: Pixels = px(420.);
+
 pub(super) fn pane(
     root: &mut SplatRoot,
+    room: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -79,8 +83,22 @@ pub(super) fn pane(
         .clone()
         .map(|error| kit::Message::new(kit::Tone::Error, error));
     let fields = fields(&draft, &place, disk, focus_name, cx);
-    let fields = fields.child(conditions(&draft, &place, disk, window, cx));
+    let conditions = conditions(&draft, &place, disk, window, cx);
+    let beside = room >= theme::READER_MEASURE + L + CONDITIONS_WIDTH;
+    let fields = if beside {
+        let fields = fields.w(theme::READER_MEASURE).flex_none();
+        let conditions = conditions.flex_1().min_w_0();
+        let row = kit::flex_row().items_start().gap(L);
+        row.child(fields).child(conditions)
+    } else {
+        fields.child(conditions.pt(L))
+    };
     let fields = kit::pane_step::reader(fields);
+    // The conditions have the width of the fields at most.
+    let width = match beside {
+        true => theme::READER_MEASURE * 2. + L,
+        false => theme::READER_MEASURE,
+    };
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))
@@ -96,7 +114,7 @@ pub(super) fn pane(
                 .child(kit::scroll_column(named("scroll", &place), fields)),
         )
         .size_full()
-        .max_w(theme::READER_MEASURE);
+        .max_w(width);
     if new {
         let leave = kit::on_act(cx, |root| root.app.party.by_hand.cancel());
         let form = kit::pane_step::page_form(Default::default(), leave);
@@ -153,7 +171,7 @@ fn conditions(
     disk: Option<&Form>,
     window: &Window,
     cx: &Context<SplatRoot>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let (held, saved) = (&draft.form.conditions, &draft.saved.conditions);
     let known = || CONDITIONS.iter().map(|(_, name)| *name);
     let mut names: Vec<_> = known().map(str::to_owned).collect();
@@ -177,11 +195,16 @@ fn conditions(
     let level = held.iter().find_map(|held| exhaustion(held));
     let level = level.map(|level| {
         let label = "Exhaustion level";
+        let saved = saved.clone();
         let level = kit::Stepper::new(named("exhaustion", place), label, level.into(), 1..=6)
             .beside()
             .on_enter_or_leave(kit::on_edit(cx, move |root, to: &i64| {
                 if *to != i64::from(level) {
-                    let name = format!("Exhaustion ({to})");
+                    // The level of the note comes back in the words of the note.
+                    let mut saved = saved.iter();
+                    let same = saved.find(|held| exhaustion(held).map(i64::from) == Some(*to));
+                    let name = same.cloned();
+                    let name = name.unwrap_or_else(|| format!("Exhaustion ({to})"));
                     root.app.party.by_hand.set_condition(&name, true);
                 }
             }));
@@ -197,7 +220,6 @@ fn conditions(
     let section = kit::Section::new(named("conditions", place), "Conditions", open);
     // A closed section does not hide what is on disk.
     kit::v_flex()
-        .pt(L)
         .gap(XS)
         .child(section.child(kit::v_flex().gap(XS).child(boxes).children(level)))
         .children(on_disk.map(kit::secondary_text))
