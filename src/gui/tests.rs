@@ -598,7 +598,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.expect_words("Splat reads the files again.");
     // Ctrl+Tab steps the tabs of the page from any place on it, and a note keeps its words.
     shell.click("World");
-    let view = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout.clone());
+    let view = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout);
     let outline = view(&mut shell);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-tab");

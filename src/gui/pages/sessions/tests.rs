@@ -825,7 +825,7 @@ fn notebook_layout() {
             } else {
                 assert_eq!(left.bottom(), main.bottom(), "one bottom edge");
             }
-            shell.expect_unclipped("Source in left editor");
+            shell.expect_unclipped("Markdown in left editor");
             shell.click("Left note text");
             shell.press("ctrl-h");
             shell.type_text("Mara");

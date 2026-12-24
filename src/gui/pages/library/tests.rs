@@ -1835,17 +1835,27 @@ fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
     items.into_iter().map(|(_, name)| name).collect()
 }
 
-/// The `acts` that the reader has, in their order: its tools, then its menu.
+/// The `acts` that the reader has, in their order: its tools, then its menu. The names are those of
+/// the row's menu, where the reader's view `Markdown` is the act `Edit Markdown`.
 fn reader_acts(shell: &mut Shell, acts: &[&str]) -> Vec<String> {
+    const NAMES: (&str, &str) = ("Edit Markdown", "Markdown");
+    let here = |act: &str| match act == NAMES.0 {
+        true => NAMES.1.to_owned(),
+        false => act.to_owned(),
+    };
     let tools = acts
         .iter()
-        .filter_map(|act| Some((shell.bounds(act)?.left(), *act)));
+        .filter_map(|act| Some((shell.bounds(&here(act))?.left(), *act)));
     let mut tools: Vec<_> = tools.collect();
     tools.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap());
     let mut all: Vec<_> = tools.iter().map(|(_, act)| (*act).to_owned()).collect();
     if let Some(rest) = acts.iter().find(|act| !all.iter().any(|tool| tool == *act)) {
         shell.click("id:library-more");
-        all.extend(menu_items(shell, rest));
+        let items = menu_items(shell, &here(rest)).into_iter();
+        all.extend(items.map(|item| match item == NAMES.1 {
+            true => NAMES.0.to_owned(),
+            false => item,
+        }));
         shell.press("escape");
     }
     all
