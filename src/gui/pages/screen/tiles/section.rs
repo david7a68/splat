@@ -294,7 +294,7 @@ fn writing(
     (heading == &section.heading && handle.focused(window, cx)).then_some(*draft)
 }
 
-const PLAY_FIRST: &str = "Play this session to write here.";
+pub(in super::super) const PLAY_FIRST: &str = "Play this session to write here.";
 /// Why Ctrl+J opened the Notes panel beside a grid with a log.
 const LOG_WAITS: &str = "The What happened tile takes words only in play, so Notes opened.";
 const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
@@ -1183,7 +1183,7 @@ pub(super) fn key(
     }
     let now = source(root, &section.target, None);
     if let Ok(Some(why)) = now.map(|now| now.read_only) {
-        root.app.screen.acts.refuse(why);
+        super::super::refuse(root, why.to_owned());
         cx.notify();
     } else {
         open(root, held, section, false, window, cx);

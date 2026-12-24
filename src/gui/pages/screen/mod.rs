@@ -68,8 +68,16 @@ pub(crate) struct Loaded {
 
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
-    /// The words of an act that changed no tile, and the tile that `Show` goes to.
-    chose: Option<(crate::design::ResultOrder, String, Option<TileKey>)>,
+    /// The words of an act that changed no tile, and where its button leads.
+    chose: Option<(crate::design::ResultOrder, String, Leads)>,
+}
+
+enum Leads {
+    Nowhere,
+    /// `Show` goes to this tile.
+    Tile(TileKey),
+    /// `Play session` starts the play of this session, which the page shows.
+    Play(uuid::Uuid),
 }
 
 #[derive(Default)]
@@ -86,6 +94,8 @@ pub struct State {
     /// The tile that had the keyboard last.
     last: Option<TileKey>,
     pinned: Option<Pinned>,
+    /// The tile that has the last pin, until the layout changes again.
+    fresh: Option<(TileKey, crate::design::memo::Revision)>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
     /// The tile with the keyboard gives it to this control in the next frame.
@@ -284,9 +294,25 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
             Some(done)
         }
         Err(why) => {
-            root.app.screen.acts.refuse(why);
+            refuse(root, why);
             None
         }
+    }
+}
+
+/// A refusal stands at the foot of the page. The one that play ends lies over the grid as a result
+/// does and leads to play, so no tile moves under the pointer.
+fn refuse(root: &mut SplatRoot, why: String) {
+    use crate::sessions::page::play::OnScreen;
+    match root.app.sessions.on_screen() {
+        OnScreen::Next(session) if why == tiles::section::PLAY_FIRST => {
+            end_refusal(root);
+            let from = (root.app.page, root.app.screen.revision());
+            let id = crate::design::ResultOrder::issue();
+            let chose = Some((id, why, Leads::Play(session)));
+            root.pages.screen.pinned = Some(Pinned { from, chose });
+        }
+        _ => root.app.screen.acts.refuse(why),
     }
 }
 
@@ -745,7 +771,7 @@ fn start_fight(
     };
     root.pages.screen.pinned = Some(Pinned {
         from: (page, root.app.screen.revision()),
-        chose: Some((crate::design::ResultOrder::issue(), started, None)),
+        chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
     });
     Ok(())
 }
@@ -933,26 +959,41 @@ pub(crate) fn pin_footer(
     _: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    use crate::sessions::page::play::OnScreen;
     let now = (root.app.page, root.app.screen.revision());
-    let pinned = &mut root.pages.screen.pinned;
-    pinned.take_if(|pinned| pinned.from != now);
-    let lines = match &pinned.as_ref()?.chose {
-        Some((id, words, tile)) => {
-            let build = || {
-                let message = kit::Message::new(kit::Tone::Info, words.clone());
-                let Some(tile) = tile.clone() else {
-                    return message;
-                };
-                let show = kit::Button::quiet("pin-show", SHOW).density(theme::Density::Read);
-                message.action(show.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.screen.show = Some(tile.clone());
-                })))
-            };
-            kit::results::report(cx, *id, build, false);
-            return None;
-        }
-        None => screen_acts(root, cx),
+    let next = match root.app.sessions.on_screen() {
+        OnScreen::Next(session) => Some(session),
+        _ => None,
     };
+    root.pages.screen.pinned.take_if(|pinned| {
+        let chose = &pinned.chose;
+        pinned.from != now
+            || matches!(chose, Some((.., Leads::Play(session))) if next != Some(*session))
+    });
+    if let Some((id, words, leads)) = &root.pages.screen.pinned.as_ref()?.chose {
+        let (tone, button) = match leads {
+            Leads::Nowhere => (kit::Tone::Info, None),
+            Leads::Tile(tile) => {
+                let tile = tile.clone();
+                let show = kit::Button::quiet("pin-show", SHOW).density(theme::Density::Read);
+                let show = show.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    root.app.screen.show = Some(tile.clone());
+                }));
+                (kit::Tone::Info, Some(show))
+            }
+            Leads::Play(session) => {
+                let play = planner::play_here(&mut root.app, *session, cx);
+                (kit::Tone::Warning, play)
+            }
+        };
+        let build = || match button {
+            Some(button) => kit::Message::new(tone, words.clone()).action(button),
+            None => kit::Message::new(tone, words.clone()),
+        };
+        kit::results::report(cx, *id, build, false);
+        return None;
+    }
+    let lines = screen_acts(root, cx);
     if lines.is_empty() {
         return None;
     }

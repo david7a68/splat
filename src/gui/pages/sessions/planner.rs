@@ -432,6 +432,21 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     enter_screen(root, id, cx);
 }
 
+/// The way to play from a message of the DM screen. None when play asks a question first: that one
+/// stands at `Play session` in the bar.
+pub(crate) fn play_here(
+    app: &mut crate::Splat,
+    id: Uuid,
+    cx: &Context<SplatRoot>,
+) -> Option<kit::Button> {
+    let sessions = &mut app.sessions;
+    let asks = sessions.play_question(id, &app.timeline);
+    let play = kit::Button::quiet("play-here", "Play session").density(Density::Read);
+    let play = play.blocked(sessions.resume_blocked(id));
+    asks.is_none()
+        .then(|| play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))))
+}
+
 /// Play of the open session starts, or the page says why not.
 fn plays(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> bool {
     let played = root.app.sessions.play_shown(id);

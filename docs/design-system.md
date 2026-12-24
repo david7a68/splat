@@ -1115,7 +1115,8 @@ Show the completed part and its Undo in the window as usual.
 The window shows the newest completed action above the footer and scroll bar, inside the page.
 It takes no space from a note, list or grid. When the DM presses a control where the message comes,
 the message stands above the pointer, so the DM can press that control again. A row of a menu goes with its
-menu, so its message comes at the usual place. When an act adds words to a
+menu, so its message comes at the usual place. A thing that the message is about, such as a new tile, has
+`kit::results::keep_clear`: the message goes above it, if the page has the room. When an act adds words to a
 note, they come into view above the message, if the note has the room. Put Undo after the words, then
 **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
@@ -4454,7 +4455,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the session has Timeline events.
 - A repeated heading says `This heading occurs more than once. Rename it or choose another.` and shows no words.
 - A note that the tile cannot edit is read-only in it, and Enter says why in the footer. **Open note** opens the
-  session, or the note in Lookup.
+  session, or the note in Lookup. Before play the words are `Play this session to write here.` with **Play session**.
+  They lie over the grid as a result does, because a press on a task is the usual way to them. When play asks a
+  question first, the button is only in the bar.
 - When the file of a World note changes under unsaved words, name the note and link to `Choose in Lookup`. The
   message at the foot of the page has the choices for a session's note. When a note's file is gone, name its path
   and offer **Copy draft text** for unsaved words.
