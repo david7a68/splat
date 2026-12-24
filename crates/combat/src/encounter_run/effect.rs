@@ -1,4 +1,5 @@
 //! A condition on one participant of a run, with the time, uses or recharge the DM gave.
+use super::State;
 use serde::{Deserialize, Serialize};
 pub use splat_content::combat::CONDITIONS;
 use splat_content::content::dice_text;
@@ -126,8 +127,7 @@ impl Effect {
                 let rolled = random.die(6)?;
                 let ready = (u32::from(recharge[0])..=u32::from(recharge[1])).contains(&rolled);
                 *spent = !ready;
-                let state = if ready { "ready again" } else { "still spent" };
-                let line = format!("{who}: {name}: rolled {rolled}, {state}.");
+                let line = format!("{who}: {name}{ROLLED}{rolled}, {}.", rolled_to(*spent));
                 return Ok(Some((line, true)));
             }
             (Move::Recharge, Time::Recharge { spent, .. }) => {
@@ -138,6 +138,22 @@ impl Effect {
         };
         Ok(Some((line, false)))
     }
+}
+
+const ROLLED: &str = ": rolled ";
+
+fn rolled_to(spent: bool) -> &'static str {
+    if spent { "still spent" } else { "ready again" }
+}
+
+/// The start of this turn rolled the recharge, and the action still has that result.
+pub fn rolled_now(state: &State, row: usize, condition: &Condition) -> bool {
+    let Some(Time::Recharge { spent, .. }) = condition.time() else {
+        return false;
+    };
+    let roll = format!("{}{ROLLED}", condition.name());
+    let result = |said: &String| said.starts_with(&roll) && said.ends_with(rolled_to(spent));
+    state.current() == Some(row) && state.said.iter().any(result)
 }
 
 const NO_COUNTER: &str = "That effect has no uses or recharge.";

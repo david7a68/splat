@@ -286,6 +286,13 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     // The keyboard does the same on its own row, and the letters act on that row.
     shell.press("escape");
     shell.click(CASTER);
+    // One plain target has no half, and H says so.
+    shell.press("h");
+    let refused = shell.read_run(|run| run.error.clone());
+    let why = "For one target, type the damage it takes.";
+    assert_eq!(refused.as_deref(), Some(why));
+    shell.expect_contains(why);
+    shell.capture("encounter-run__05c-no-half__1200x800");
     shell.press("ctrl-up");
     let key_row = shell.read_run(Run::key_row);
     let name = shell.read_run(|run| run.rows()[key_row].name.clone());
