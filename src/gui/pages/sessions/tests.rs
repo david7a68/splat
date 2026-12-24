@@ -4538,32 +4538,13 @@ fn the_page_uses_the_window() {
             .filter(|text| text.starts_with("Lantern line"))
             .count();
         let text = shell.expect_unclipped("Recording text").size.height;
-        // A group that opens in the plan leaves the note its room, or has its own column.
-        shell.click_through(&["Events", "Add a group", "New group"]);
-        shell.capture_layout("session-group");
-        let note = shell.expect_unclipped("Note text");
-        let beside = shell.expect_unclipped("Group name").right() <= note.left();
-        if beside {
-            let creatures = shell.texts().into_iter();
-            let creatures = creatures.filter(|(words, _)| words.starts_with("CR "));
-            let last = creatures
-                .map(|(_, at)| at.bottom())
-                .reduce(gpui::Pixels::max);
-            let last = last.expect("a creature to add");
-            assert!(last > note.bottom() - px(80.), "{last:?} beside {note:?}");
-        } else {
-            let tools = shell.expect_unclipped("Note state");
-            assert!(note.bottom() <= tools.top(), "{note:?} over {tools:?}");
-            assert!(note.size.height >= crate::gui::theme::Type::Prose.line_px() * 6.);
-        }
-        (rows, text, beside, cards)
+        (rows, text, cards)
     });
-    assert!(views.full_4k.2, "the group has its own column");
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);
     // Height adds whole cards to the canvas, and width adds more.
-    assert!(views.minimum.3 > 0 && views.minimum.3 < views.narrow.3);
-    assert!(views.narrow.3 < views.desktop.3 && views.compact.3 < views.desktop.3);
-    assert!(views.desktop.3 < views.tall.3 && views.tall.3 < views.full_4k.3);
+    assert!(views.minimum.2 > 0 && views.minimum.2 < views.narrow.2);
+    assert!(views.narrow.2 < views.desktop.2 && views.compact.2 < views.desktop.2);
+    assert!(views.desktop.2 < views.tall.2 && views.tall.2 < views.full_4k.2);
 }

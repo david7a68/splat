@@ -73,8 +73,8 @@ pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent}
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlannedFight, PlayedFault, Reveal, Row, Rows,
-    What, in_party_order, planned_fight, scene_logs,
+    AddFile, AddNames, PlanAct, PlannedFight, PlayedFault, Reveal, Row, Rows, What, in_party_order,
+    planned_fight, scene_logs,
 };
 pub use plan_order::{Item, RowId};
 pub use recap::{Comparison, LastTimeView};
@@ -112,7 +112,6 @@ pub struct Plan<'a> {
     pub fights_revision: design::memo::Revision,
     pub groups: &'a [Arc<crate::encounter_run::RunGroup>],
     pub group_blocked: Option<&'a str>,
-    pub group_open: bool,
     pub arrivals_open: bool,
     pub arrivals_source: Option<Uuid>,
     pub blocked: Option<&'a str>,
@@ -148,7 +147,6 @@ impl Plan<'_> {
             fights_revision: revision,
             groups: &[],
             group_blocked: None,
-            group_open: false,
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
@@ -293,7 +291,6 @@ pub struct Sessions {
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
-    pub group_session: Option<Uuid>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
 
@@ -778,25 +775,12 @@ impl Sessions {
         self.asks.push(Ask::SessionForm);
     }
 
-    pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {
-        match self.group_session.filter(|_| group_open) {
-            Some(id) => Some(id),
-            None => self.gv_list_playing(),
-        }
-    }
-
-    pub fn events_go_elsewhere(&mut self, group_open: bool) -> Option<String> {
+    pub fn events_go_elsewhere(&mut self) -> Option<String> {
         let played = self.gv_list_playing();
         if played == self.selected {
             return None;
         }
         let note = self.gv_selected_note()?.clone();
-        if group_open && let Some(group) = self.group_session.and_then(|id| self.gv_note_of(id)) {
-            let (open, group) = two_names(&note, group);
-            return Some(format!(
-                "You are preparing {open}. A group is being assembled in {group}."
-            ));
-        }
         if self.explicit_play().is_none() && self.running.is_none() && !self.recording() {
             return None;
         }
@@ -840,22 +824,6 @@ impl Sessions {
         Some(format!("Session {}", note.number))
     }
 
-    pub fn show_group_plan(&mut self) {
-        if let Some(session) = self.group_session {
-            self.open(session);
-            if self.selected == self.group_session && !self.gv_locked() {
-                self.agenda = Agenda::Open;
-            }
-        }
-    }
-
-    pub fn gv_editing_group_here(&self, group_open: bool) -> bool {
-        group_open
-            && self.group_session.is_some()
-            && self.group_session == self.selected
-            && self.agenda_open()
-    }
-
     pub fn gv_menu_choose(
         &mut self,
         group: bool,
@@ -882,11 +850,6 @@ impl Sessions {
 
     pub fn gv_event_open(&self) -> bool {
         self.scenes.open.is_some()
-    }
-
-    pub fn gv_group_opened(&mut self) {
-        self.group_session = self.selected;
-        self.show_group_plan();
     }
 
     pub fn tonight_groups(

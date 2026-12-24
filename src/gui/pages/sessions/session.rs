@@ -193,10 +193,8 @@ pub(super) fn render(
                 .child(kit::layer::room_end()),
         );
     }
-    // The rows and the note are one page under the Add strip. An open group has no rows: it scrolls
-    // by itself, and leaves the note the rest of the height.
-    let (head, rows) = plan.map_or((None, None), |plan| (Some(plan.head), plan.rows));
-    let head = head.map(|head| head.when(rows.is_none(), |head| head.max_h(gpui::relative(0.62))));
+    // The rows and the note are one page under the Add strip.
+    let (head, rows) = plan.map(|plan| (plan.head, plan.rows)).unzip();
     // Closed, Events keeps its Add strip at the same place.
     let head = match expanded {
         true => head,
@@ -274,11 +272,10 @@ fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
 }
 
 fn messages(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
-    let elsewhere = sessions.events_go_elsewhere(group_open).map(|words| {
+    let elsewhere = sessions.events_go_elsewhere().map(|words| {
         let message = kit::Message::new(kit::Tone::Info, words);
-        let target = sessions.events_session(group_open);
+        let target = sessions.gv_list_playing();
         let target = target.and_then(|id| sessions.gv_note_of(id));
         let Some((id, number)) = target.map(|note| (note.id, note.number)) else {
             return message;
@@ -561,8 +558,6 @@ pub(crate) fn navigate(
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
             if root.app.sessions.agenda_open() {
-                let group = root.app.encounters.group_open_in_plan();
-                root.app.encounters.focus_name |= root.app.sessions.gv_editing_group_here(group);
                 kit::pane_step::request("plan-add-fight-button".into(), window, cx);
             } else {
                 root.app.sessions.gv_focus_words();

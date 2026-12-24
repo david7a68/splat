@@ -453,7 +453,7 @@ a change with the [GUI tests](development.md#gui-tests).
 | T14.4 | A fight planned a second time can start a second time |
 | T14.5 | A new NPC joins the fight, and the run stays on screen |
 | T14.5 | After a restart, Close fight goes to the page the run began on, in the session the DM chose |
-| T14.6 | A group is assembled in the session’s **Events**, with the note beside it. It is linked in the plan when saved. With a fight open, its row leads to the fight in 1. A group with no member that can join offers its repair |
+| T14.6 | A group is named from the plan of a session and assembled in Encounters. It is linked in the plan when saved. With a fight open, its row leads to the fight in 1. A group with no member that can join offers its repair |
 | T14.7 | The generator gives a name and three attributes, and writes nothing until the DM saves |
 | T14.8 | After a fight, the DM sees the encounter’s loot and each downed creature’s, and a loot roll is one step of undo |
 | T15.1 | A page shows each line on another page that names it, under that page, and a press opens the line's page |

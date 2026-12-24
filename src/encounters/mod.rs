@@ -78,7 +78,6 @@ pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team};
 pub use edit::{Roster, RowMove, Table};
 pub use list::*;
 pub use open::Open;
-pub use plan::PlanOpen;
 pub use runs::*;
 pub use search::{DuplicateRepair, Found, ResultRow, ResultSort, UnusedCreature};
 pub use settings::*;
@@ -122,8 +121,6 @@ pub struct Encounters {
     // The editors.
     pub open: Open,
     waiting: BTreeMap<Uuid, Open>,
-    /// What to return to after a group in a plan.
-    aside: Option<Uuid>,
     pub reveal: Option<Reveal>,
     rolls: open::Rolls,
     /// Results of files and drafts.
@@ -213,7 +210,6 @@ impl Encounters {
         let same = self.active.as_ref().map(|c| c.id) == id;
         self.ledger.forget();
         // Recovery reopens the campaign's local drafts, also after a folder change.
-        self.aside = None;
         self.reveal = None;
         self.open = Open::default();
         self.waiting.clear();
@@ -367,7 +363,7 @@ impl Encounters {
     }
 
     pub fn editor_open(&self) -> bool {
-        self.open.draft.is_some() || self.open.group.is_some() && !self.open.in_plan
+        self.open.draft.is_some() || self.open.group.is_some()
     }
 
     /// Whether the open editor lies over the list with the row of this act: another note or a fight.
@@ -447,7 +443,7 @@ impl Encounters {
 
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
-        let session = self.open.from_session.filter(|_| !self.open.in_plan);
+        let session = self.open.from_session;
         let file = self.open.id();
         self.leave_for_list();
         self.asks

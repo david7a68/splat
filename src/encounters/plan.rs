@@ -208,12 +208,6 @@ pub struct PlanKept {
     pub names: Arc<PlanNames>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlanOpen {
-    Opened,
-    Failed,
-}
-
 use super::open::Destination;
 
 impl Encounters {
@@ -328,9 +322,19 @@ impl Encounters {
         self.start_blocked().or(reading)
     }
 
-    pub fn new_group_in_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
-        self.create(self.named_group("").into(), Destination::Plan(session));
-        PlanOpen::Opened
+    /// The first save puts the group in the plan of `session`. A group with a name goes on with its
+    /// creatures.
+    pub fn new_group_from_plan(&mut self, name: &str, session: Option<Uuid>) {
+        self.new_group_from_run(name);
+        self.for_plan(session);
+        if !name.trim().is_empty() {
+            (self.focus_name, self.focus_search) = (false, true);
+        }
+    }
+
+    fn for_plan(&mut self, session: Option<Uuid>) {
+        self.open.from_session = session;
+        self.open.plan_on_save = true;
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
@@ -356,33 +360,9 @@ impl Encounters {
         Doc::new_group(&name, None)
     }
 
-    pub fn open_group_in_plan(&mut self, id: Uuid, session: Option<Uuid>) -> PlanOpen {
-        match self.visit(id, Destination::Plan(session), None) {
-            Ok(()) if self.group_open_in_plan() => PlanOpen::Opened,
-            Ok(()) => PlanOpen::Failed,
-            Err(why) => {
-                self.fail(why);
-                PlanOpen::Failed
-            }
-        }
-    }
-
-    pub fn group_open_in_plan(&self) -> bool {
-        self.open.in_plan && self.open.group.is_some()
-    }
-
-    /// The discarded group of the plan can come back.
-    pub fn group_discard_in_plan(&self) -> Option<&design::acts::Act<Self>> {
-        let open = self.open.in_plan && self.open.group.is_none();
-        let mut acts = self.acts.newest_first().filter(|_| open);
-        acts.find(|act| act.object.starts_with(GROUP_DRAFT))
-    }
-
-    pub fn new_from_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
+    pub fn new_from_plan(&mut self, session: Option<Uuid>) {
         self.new_encounter();
-        self.open.from_session = session;
-        self.open.plan_on_save = true;
-        PlanOpen::Opened
+        self.for_plan(session);
     }
 
     pub fn new_encounter(&mut self) {
@@ -398,8 +378,7 @@ impl Encounters {
     }
 
     pub fn open_group_id(&self) -> Option<Uuid> {
-        let open = self.open.group.as_ref().filter(|_| !self.open.in_plan);
-        open.map(|group| group.id)
+        self.open.group.as_ref().map(|group| group.id)
     }
 
     pub fn group_name(&self, id: Uuid) -> Option<&str> {
@@ -429,7 +408,6 @@ impl Encounters {
 
     pub fn return_to(&mut self, id: Option<Uuid>) -> bool {
         let Some(id) = id else {
-            self.aside = None;
             self.leave_for_list();
             return true;
         };
@@ -442,10 +420,10 @@ impl Encounters {
         }
     }
 
+    /// The DM went to another page. A new note for a plan still goes there with its first save.
     pub fn end_session_route(&mut self) {
-        if !self.open.in_plan {
+        if !self.open.plan_on_save {
             self.open.from_session = None;
-            self.open.plan_on_save = false;
         }
     }
 

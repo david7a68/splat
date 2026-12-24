@@ -1538,15 +1538,9 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     );
     assert_eq!(desk.alone().id, group);
     assert_eq!(start(&mut desk), other);
-    assert_eq!(desk.page.new_from_plan(None), PlanOpen::Opened);
-    assert_eq!(
-        desk.page.new_group_in_plan(Some(Uuid::new_v4())),
-        PlanOpen::Opened
-    );
-    assert_eq!(
-        desk.page.open_group_in_plan(Uuid::new_v4(), None),
-        PlanOpen::Failed
-    );
+    desk.page.new_from_plan(None);
+    desk.page.new_group_from_plan("", Some(Uuid::new_v4()));
+    assert!(desk.page.edit_from_plan(Uuid::new_v4(), None).is_err());
     assert!(desk.page.resume_draft(group));
     assert_eq!(desk.alone().name, "Keep this");
     assert!(
@@ -1594,7 +1588,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         [format!("{} · Draft", plan[0]), plan[1].clone()]
     );
 
-    assert_eq!(desk.page.new_from_plan(Some(session)), PlanOpen::Opened);
+    desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
     let ford = desk.draft().id;
     desk.page.add_to_encounter(Some(ford), scout, 1).unwrap();
@@ -1967,13 +1961,10 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     assert!(desk.page.return_to(Some(group)));
     assert_eq!(desk.alone().id, group);
     desk.page.back();
-    assert_eq!(
-        desk.page.open_group_in_plan(group, Some(Uuid::new_v4())),
-        PlanOpen::Opened
-    );
+    let session = Some(Uuid::new_v4());
+    desk.page.edit_from_plan(group, session).unwrap();
     desk.alone().name = "Waiting".into();
     assert!(desk.page.return_to(Some(group)));
-    desk.page.on_page();
     assert_eq!(desk.alone().name, "Waiting");
     desk.page.back();
     let original = desk.text(RIVALS);
@@ -2034,7 +2025,7 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
     );
     desk.remove("Moved.md");
     desk.read();
-    assert_eq!(desk.page.open_group_in_plan(group, None), PlanOpen::Failed);
+    desk.page.edit_from_plan(group, None).unwrap();
     assert_eq!(desk.draft().id, id);
     assert!(desk.group().disk.file_gone());
     assert_eq!(desk.group().notes.as_str(), "Arrive later");
@@ -2224,78 +2215,51 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     let member = desk.alone().rows[0].key.clone();
     assert_eq!(desk.page.typed(&member, ROLL), Some("rings"));
 
-    // A group of a session plan goes back to its plan.
-    assert_eq!(
-        desk.page.new_group_in_plan(Some(Uuid::new_v4())),
-        PlanOpen::Opened
-    );
+    // A group for a session plan goes there with its first save, also after another page and a
+    // restart.
+    desk.page.new_group_from_plan("", Some(Uuid::new_v4()));
+    desk.page.end_session_route();
     let id = desk.scout;
     desk.page.add_creature(Roster::Group, id, true);
     assert!(!desk.alone().rows.is_empty());
     let key = desk.alone().rows[0].key.clone();
     desk.alone().name = "Ash Pack".into();
     desk.restart(&mut drafts);
-    assert!(desk.page.group_open_in_plan());
+    assert_eq!(desk.page.back_to().0, "Session");
     assert_eq!(desk.alone().rows[0].key, key);
     assert!(desk.page.save());
     let link = desk.plan_asks().0.unwrap();
     assert_eq!(link, "[[Encounter Groups/Ash Pack|Ash Pack]]");
-    assert!(desk.page.open.group.is_none());
+    desk.alone().name = "Ash Hounds".into();
+    assert!(desk.page.save());
+    assert_eq!(desk.plan_asks().0, None, "one link for one group");
+    desk.page.end_session_route();
+    assert_eq!(desk.page.back_to().0, "Encounters");
 }
 
 #[test]
-fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
+fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     let mut desk = Desk::patrol();
     let path = "Encounter Groups/Patrol.md";
     // A group that cannot be saved stays open, and says it once.
-    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
-    assert!(!desk.page.save() && desk.page.save_error().is_none());
-    assert!(desk.page.group_open_in_plan() && desk.plan_asks() == (None, None));
-    desk.alone().name = "Ash Pack".into();
-    desk.page.discard();
-    assert!(!desk.page.group_open_in_plan());
-    assert_eq!(desk.undo("Undo discard of Ash Pack"), None);
-    assert!(desk.page.group_open_in_plan());
+    desk.page
+        .new_group_from_plan("Ash Pack", Some(Uuid::new_v4()));
     assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
+    assert!(desk.page.focus_search && !desk.page.focus_name);
+    assert!(!desk.page.save() && desk.page.save_error().is_none());
+    assert_eq!(desk.plan_asks(), (None, None));
     desk.page.discard();
-    desk.page.on_page();
-    assert_eq!(desk.page.draft_name().unwrap(), "Patrol", "what was open");
-    let patrol = desk.alone().id;
-    desk.page.rename("Other words");
+    assert!(!desk.page.editor_open());
     assert_eq!(desk.undo("Undo discard of Ash Pack"), None);
-    desk.page.on_page();
-    assert_eq!(
-        desk.page.draft_name().as_deref(),
-        Some("Ash Pack"),
-        "Undo on Encounters"
-    );
-    assert!(!desk.page.group_open_in_plan());
-    assert!(desk.page.resume_draft(patrol));
-    assert_eq!(desk.alone().name, "Other words");
-    desk.page.discard();
-    // The editor that was set aside comes back by its identity, also after a move.
-    desk.page.on_page();
-    let (own, text) = (desk.alone().id, desk.text(path));
-    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
-    desk.rename(path, "Moved.md");
-    desk.write(
-        path,
-        &text.replace(&own.to_string(), &Uuid::new_v4().to_string()),
-    );
-    desk.read();
-    desk.page.discard();
-    desk.page.on_page();
-    let (alone, moved) = (desk.alone().id, desk.alone().path.clone());
-    assert_eq!(
-        (alone, &*moved),
-        (own, "Moved.md"),
-        "not the group at its old path"
-    );
-    desk.rename("Moved.md", path);
+    assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
+    let scout = desk.scout;
+    desk.page.add_creature(Roster::Group, scout, true);
+    assert!(desk.page.save());
+    assert!(desk.plan_asks().0.is_some(), "also after Undo of a discard");
+    let own = note_id(&desk.text(path)).unwrap();
     desk.read();
 
-    let opened = desk.page.open_group_in_plan(own, None);
-    assert_eq!(opened, PlanOpen::Opened);
+    desk.page.edit_from_plan(own, None).unwrap();
     desk.alone().name = "Scouts".into();
     assert!(desk.page.save());
     let renamed = Some(("Patrol".into(), "Scouts".into()));
@@ -2313,7 +2277,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     let twin = twin.replace(&id, &Uuid::new_v4().to_string());
     desk.write("Twin.md", &twin);
     desk.read();
-    desk.page.open_group_in_plan(own, None);
+    desk.page.edit_from_plan(own, None).unwrap();
     desk.alone().name = "Rangers".into();
     assert!(desk.page.save());
     assert_eq!(desk.plan_asks(), (None, None));
@@ -2325,12 +2289,12 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     assert_eq!(desk.draft().groups.len(), 1);
     desk.saves();
     assert!(desk.draft().groups.is_empty() && !desk.text(RIVALS).contains("splat_encounter:"));
-    desk.page.new_group_in_plan(Some(Uuid::new_v4()));
+    desk.page.new_group_from_plan("", Some(Uuid::new_v4()));
     desk.page.add_creature(Roster::Group, scout, true);
     let id = desk.alone().id;
     desk.page.set_owner(id, Some(arena));
     assert!(desk.page.save());
-    assert!(desk.plan_asks() == (None, None) && !desk.page.group_open_in_plan());
+    assert_eq!(desk.plan_asks(), (None, None));
 }
 
 #[test]

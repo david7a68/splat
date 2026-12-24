@@ -224,7 +224,6 @@ impl Encounters {
 
     /// Show a paused fight in the list, where the DM can resume it. The open editor waits.
     pub fn show_paused_run(&mut self, path: &Path) {
-        self.aside = None;
         self.leave();
         self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }

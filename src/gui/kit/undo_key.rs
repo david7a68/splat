@@ -44,35 +44,17 @@ impl Site {
         let app = &root.app;
         let session = app.sessions.gv_selected();
         let plan = app.page == Sessions && app.sessions.agenda_open();
-        let group = app
-            .sessions
-            .gv_editing_group_here(app.encounters.group_open_in_plan());
         let account = app.page == Settings && app.settings_tab == SettingsTab::Account;
         let campaign = |tab| app.page == Campaign && app.campaign_tab() == tab;
         let world = || pages::world::reading(root);
         let lookup = || pages::lookup::reading(root);
         match self {
             Rows => (
-                if app.encounters.group_open_in_plan() {
-                    Sessions.name()
-                } else {
-                    Encounters.name()
-                },
-                (app.page == Encounters || plan && group) && app.encounters.owns_row_act(owner),
+                Encounters.name(),
+                app.page == Encounters && app.encounters.owns_row_act(owner),
             ),
-            On(Encounters)
-                if plan
-                    && (group
-                        || app.sessions.group_session == session
-                            && app
-                                .encounters
-                                .group_discard_in_plan()
-                                .is_some_and(|act| act.id == id)) =>
-            {
-                (Sessions.name(), true)
-            }
             On(Timeline) => {
-                let plan = plan && !group && app.timeline.shows_act(owner, session);
+                let plan = plan && app.timeline.shows_act(owner, session);
                 let on_page = app.page == Timeline;
                 // The words typed in the event go with it, so its form must show them.
                 let words = !app.timeline.typed_since(id)

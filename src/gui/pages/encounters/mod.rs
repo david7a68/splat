@@ -77,8 +77,7 @@ fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
         return None;
     }
     if page.open.group.is_some() {
-        let in_plan = root.app.page == crate::Page::Sessions && root.app.sessions.gv_form_open();
-        return (!in_plan || group_owns_save(root)).then_some(SaveTarget::Group);
+        return Some(SaveTarget::Group);
     }
     page.open.draft.as_ref()?;
     let creature = page.creature_form().is_some() && page.creature_disk().is_none();
@@ -88,10 +87,6 @@ fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
         (SaveTarget::Creature, page.creature_dirty()),
     ];
     focus.owner(forms.into_iter().take(1 + usize::from(shown)))
-}
-
-pub(super) fn group_owns_save(root: &SplatRoot) -> bool {
-    root.pages.save.in_form(SaveTarget::Group)
 }
 
 fn save(root: &mut SplatRoot, target: SaveTarget) {
@@ -146,20 +141,6 @@ pub(crate) fn render(
     };
     let frame = div().key_context("Encounters").size_full().child(body);
     frame.into_any_element()
-}
-
-pub(crate) fn render_group_in_plan(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let mut context = super::save::scope(SaveTarget::Group);
-    context.add("Encounters");
-    div()
-        .key_context(context)
-        .size_full()
-        .child(editor::render(root, Roster::Group, window, cx))
-        .into_any_element()
 }
 
 pub(super) fn new_item(root: &mut SplatRoot) {
