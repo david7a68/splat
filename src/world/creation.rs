@@ -182,7 +182,16 @@ impl PlannedNote {
         campaign: &Campaign,
     ) -> Result<MadeNote, String> {
         let place = self.place.map(|place| ("in", place));
-        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
+        let id = crate::hermetic::new_uuid();
+        let made = create_at(
+            campaign,
+            id,
+            self.relative,
+            place,
+            &self.name,
+            &self.kind,
+            "",
+        )?;
         texts.file_written(&campaign.path.join(&made.relative));
         Ok(made)
     }

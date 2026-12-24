@@ -1,6 +1,7 @@
 //! The Party page and the party bar on the Session page.
 pub(crate) mod bar;
 mod by_hand;
+mod compare;
 mod inventory;
 mod list;
 mod member;
@@ -41,6 +42,8 @@ pub(crate) use rest::{lines as rest_lines, menu as rest_menu};
 #[derive(Default)]
 pub struct State {
     reviewing: bool,
+    comparing: bool,
+    compared: std::cell::RefCell<Memo<Stamp, gpui::SharedString>>,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
     measured: Memo<Stamp, Arc<Widths>>,
@@ -120,6 +123,7 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
 /// The page shows its members or their sheet, not the review or the inventory's keyboard.
 pub(crate) fn uncover(root: &mut SplatRoot) {
     root.pages.party.reviewing = false;
+    root.pages.party.comparing = false;
     root.pages.party.inventory.focus = false;
 }
 
@@ -131,7 +135,8 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
 /// The way back to the members, from everything that takes their place.
 fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let party = &mut root.app.party;
-    if party.by_hand.leave() {
+    let comparing = std::mem::take(&mut root.pages.party.comparing);
+    if comparing || party.by_hand.leave() {
         party.reader.inventory.close();
         root.app.party_sheet_open = false;
         root.pages.party.members.reset();
@@ -541,6 +546,23 @@ pub(crate) fn render(
     .into_any_element()
 }
 
+/// The DM's own World note about a character, beside the page. The first press makes it.
+fn notes(root: &SplatRoot, member: Uuid, name: &str, cx: &Context<SplatRoot>) -> kit::Link {
+    let there = root.app.lookup.member_note(member).is_some();
+    let words = if there { "Notes" } else { "Add notes" };
+    let title = name.to_owned();
+    kit::Link::new("party-notes", words)
+        .name(format!("{words} about {name}"))
+        .small()
+        .hint("Your own World note about this character")
+        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            let app = &mut root.app;
+            app.notes_give_way();
+            app.lookup
+                .open_member_note(member, &title, &mut app.world_page.files);
+        }))
+}
+
 fn narrow(room: Pixels) -> bool {
     room < px(720.)
 }
@@ -589,6 +611,7 @@ fn body(
 ) -> AnyElement {
     let narrow = narrow(room);
     let inventory_open = root.pages.party.inventory.shown.is_some();
+    let comparing = root.pages.party.comparing && !inventory_open;
     let party = &mut root.app.party;
     if let Some(PartyMember::ByHand(id)) = party.current()
         && !(narrow || inventory_open || party.by_hand.form.is_some())
@@ -601,6 +624,8 @@ fn body(
     let rest = || div().flex_1().min_h_0();
     let alone = if inventory_open && (narrow || empty) {
         Some(inventory::pane(root, room, window, cx))
+    } else if narrow && comparing {
+        Some(compare::pane(root))
     } else if narrow {
         by_hand::pane(root, cx).or_else(|| {
             (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
@@ -624,7 +649,9 @@ fn body(
     if narrow {
         return page.child(rest().child(ribbon)).into_any_element();
     }
-    let content = if let Some(form) = by_hand::pane(root, cx) {
+    let content = if comparing {
+        compare::pane(root)
+    } else if let Some(form) = by_hand::pane(root, cx) {
         form
     } else if inventory_open && root.app.party.selected_sheet().is_none() {
         inventory::pane(root, room, window, cx)

@@ -443,7 +443,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().inset().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens beside, in Lookup, and a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f).focus_selected(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f).focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab, a double-click or a right-click on a tab asks to rename it. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -3343,8 +3343,9 @@ first, and a refused write keeps the roster and the typed words.
   keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
-  is absent. A member joins with the HP that the session carries. A blank total rolls for a new member and puts
-  an absent one last.
+  is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new
+  member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
+  members who have no row, with `Add`, and the encounter list says `5 of 6 party`.
 - **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found. The search shows a
   folder when two groups share a name. Each group has a handle to drag to the roster, its side and count, `Fight after: XP 450 · Low`,
   its members, the total and Add.
@@ -4422,6 +4423,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **One member is current** (`Party::current`): the one that is open, or was open last. It has the mark, the keys and
   **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
   The form of a new character has no mark.
+- **Compare** stands after the cards, over `Party inventory`. It puts two tables in the place of the sheet: passive
+  scores and saves, then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
+  members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
+  only its icon, so that five cards fit.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -4477,6 +4482,12 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the spell's text directly below the tiles of its level, one for each character, with `Read in Lookup` when the
   library has the spell. Escape closes it and gives the tile the keyboard. Show the sheet's own words and
   numbers; Splat works out no upcasting. Only an attack that the sheet gives can roll.
+- The seven common actions stand as links at the foot of Actions. A press shows the rule under them, and the page
+  stands still. An action with no rule in the library opens Lookup's search (`ContentIndex::action_rule`).
+- `Notes` in a character's heading opens the DM's own World note about them, `<name> notes`, in Lookup. While there
+  is none it says `Add notes`, and the press makes the note with a link to the character. The note's id comes from
+  the character's (`Lookup::member_note`), so a new title keeps it. Another note or character of the same name is
+  not it, and a taken title gets a number.
 - The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters**
   chooses `Prepared`, `Ritual`, `Concentration` or another state of a spell. The words `Ritual: fire` do the same
   from the field.
@@ -4528,6 +4539,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   holds the HP, temporary HP, death saves and conditions of its members: the layer has `Open in the fight` and no
   number. When nobody can change a value now, the layer gives the reason and one step (`Turn on Combat sync`,
   `Connect D&D Beyond`). Such a value keeps its underline, because its press gives the reason.
+- Splat keeps the HP and temporary HP that no sheet can have now: those of a linked character without a
+  connection or with sync off, and those of a character made by hand (`Party::set_own`). The page shows them
+  as `From the Party page`, this computer keeps them, and the next fight starts with them. They count while
+  nothing newer gave the member HP: a fight, a paused fight that goes on, or a long rest of the same campaign takes
+  their place, and its Undo gives them back (`own::newer`). They stay when the DM deletes the fight or takes back the
+  rest that they came after. When the sheet can change again, the layer shows both numbers with
+  `Send Splat’s value` and `Use D&D Beyond’s value`.
+- In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.
 - A change has Undo. All the changes in one open layer are one act, also of two values. A change outside Splat, or
@@ -4564,7 +4583,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   linked and connected. It opens beside the sheet when both fit, in place of the checks at a middle width, and in
   place of the list below 720 px. Escape and the button close it; the inventory keeps its filter, scroll and fold.
 - The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
-  container that takes it. The search and `Add item…` follow on one line, at every size.
+  container that takes it. `Coins, moves ↗` at the end of that line goes to D&D Beyond for what Splat cannot do.
+  The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and
   Right fold and unfold. A filter also searches closed groups and shows each stack's place instead of the
   headings. From 760 px a group of 12 stacks or more reads down two columns (`KeyList::two_columns`).

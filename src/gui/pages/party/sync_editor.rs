@@ -267,7 +267,7 @@ fn block_label(words: impl Into<gpui::SharedString>) -> Div {
     div().pt(L).pb(XS).child(words)
 }
 
-fn row(label: &str, width: Pixels, value: impl IntoElement) -> Div {
+pub(super) fn row(label: &str, width: Pixels, value: impl IntoElement) -> Div {
     let label = kit::h_flex()
         .min_h(Density::Read.control())
         .w(width)
@@ -317,6 +317,7 @@ pub(super) fn step_row_of(
     .of(step.note.clone())
     .blocked(sync.edit_blocker(&step.key))
     .focus_selected(first)
+    .amounts(matches!(host, Host::Party(_)) && *step.range.start() >= 0)
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.set(root, &changed, *value);
     }));

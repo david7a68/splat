@@ -184,7 +184,7 @@ impl Encounters {
             party.sheet(creature.character.as_deref()?)
         });
         let line = if on {
-            crate::party::party_line(&sheets.collect::<Vec<_>>(), party.connected())
+            party.next_fight(&sheets.collect::<Vec<_>>())
         } else {
             Some("Nothing in this encounter reaches D&D Beyond.".into())
         };

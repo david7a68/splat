@@ -12,11 +12,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The HP and temporary HP of the players in a saved run.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedParty {
+    pub hp: BTreeMap<Uuid, (i64, i64)>,
+    /// The lines of its log. None after the end: a line that comes later is no play.
+    pub played: Option<usize>,
+}
+
 pub struct Observation {
     pub campaign: Uuid,
     pub stamp: Option<crate::stamp::Stamp>,
     pub id: Option<Uuid>,
-    pub party: BTreeMap<Uuid, (i64, i64)>,
+    pub party: SavedParty,
     pub print: Option<splat_campaign::file_batch::Print>,
 }
 
@@ -170,7 +178,7 @@ impl SavedRuns {
         rows.next().is_none().then_some(row)
     }
 
-    pub fn party(&self, id: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+    pub fn party(&self, id: Uuid) -> Option<&SavedParty> {
         let file = self.files.get(&self.unique(id)?.path)?;
         (file.id == Some(id)).then_some(&file.party)
     }

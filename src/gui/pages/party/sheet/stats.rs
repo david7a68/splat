@@ -337,15 +337,12 @@ impl Stats<'_> {
         };
         let left =
             |name: &str, left: AnyElement| kit::h_flex().gap(XS).child(label(name)).child(left);
-        let spent = &record.initial.hit_dice_spent;
-        let level = record.character.level;
-        let unspent = spent
-            .values()
-            .fold(level, |left, used| left.saturating_sub(*used));
-        let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
-        let dice = (level > 0 && !spent.is_empty())
-            .then(|| stat_block::left_of(Some(count(unspent)), count(level)));
-        let dice = dice.map(|dice| left("Hit Dice", dice.into_any_element()));
+        let dice = hit_dice(record).map(|(now, level)| {
+            left(
+                "Hit Dice",
+                stat_block::left_of(Some(now), level).into_any_element(),
+            )
+        });
         let pools = pools().filter(|(_, pool)| !stat_block::is_slot(pool));
         let pools = pools.map(|(key, pool)| {
             let now = record.initial.resources.get(key).copied();

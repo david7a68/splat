@@ -72,6 +72,7 @@ pub const ATTACK: &str = "\u{E5BA}"; // SWORD
 pub const REMOVE: &str = "\u{E4A6}"; // TRASH
 pub const GROUP: &str = "\u{E68C}"; // USERS_FOUR
 pub const PARTY: &str = "\u{E4D6}"; // USERS
+pub const COMPARE: &str = "\u{E476}"; // TABLE
 pub const WARN: &str = "\u{E4E0}"; // WARNING
 pub const ERROR: &str = "\u{E4E4}"; // WARNING_OCTAGON
 pub const AUDIO: &str = "\u{E802}"; // WAVEFORM

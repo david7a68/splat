@@ -105,12 +105,19 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         super::NEW_CHARACTER
     };
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
+    let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
     let conditions = draft.id().map(|id| super::conditions(root, id, None));
     let words = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
-        .child(kit::secondary_text("Made by hand"))
+        .child(
+            kit::h_flex()
+                .gap(M)
+                .children(hp)
+                .child(kit::secondary_text("Made by hand"))
+                .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
+        )
         .children(conditions.into_iter().flatten().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")

@@ -275,8 +275,17 @@ impl<'a> Sheet<'a> {
             "Ready",
             "Search",
         ];
-        kit::wrapping_row().gap_x(M).children(names.map(|name| {
-            Link::object(id(self.key(name)), name, None)
+        let index = self.root.app.lookup.index();
+        let mut texts = Vec::new();
+        let links = names.map(|name| {
+            let key = self.key(name);
+            let index = index.as_ref();
+            if let Some((index, rule)) = index.and_then(|i| Some((i, i.action_rule(name)?))) {
+                let text = || prose(Some(name), &index.rule_text(rule));
+                texts.extend(self.host.fold(&key, self.open(&key), text));
+                return self.fold_link(key, name, cx);
+            }
+            Link::object(id(key), name, None)
                 .name(format!("Look up {name}"))
                 .small()
                 .hint(format!("Find {name} in Lookup"))
@@ -284,7 +293,9 @@ impl<'a> Sheet<'a> {
                     root.app.notes_give_way();
                     root.app.lookup.open_words(name);
                 }))
-        }))
+        });
+        let links = kit::wrapping_row().gap_x(M).children(links);
+        kit::v_flex().child(links).children(texts)
     }
 
     fn casting(&self, mut levels: Levels, cx: &Context<SplatRoot>) -> Option<gpui::Div> {

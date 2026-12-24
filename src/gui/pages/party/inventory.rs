@@ -13,6 +13,8 @@ use splat_party::party_sync::Reader;
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+const LIMITS: &str = "Coins, moves to a character and custom items on D&D Beyond";
+
 /// The key context of the pane.
 pub(super) const PANE: &str = "PartyInventory";
 
@@ -302,7 +304,18 @@ fn header(
     let c = colors();
     let detail = detail.map(|words| kit::text::one_line(Type::Small, c.muted, words).min_w_0());
     let title = kit::text(Type::Title, c.text, title).flex_none();
-    let title = kit::h_flex().gap(S).child(title).children(detail);
+    let site = root.app.party.reader.remote_campaign();
+    let site = site.filter(|_| !adding).map(|id| {
+        let url = format!("https://www.dndbeyond.com/campaigns/{id}");
+        let link = kit::Link::new("inventory-ddb", "Coins, moves ↗").small();
+        let link = link.name(LIMITS).hint(LIMITS);
+        link.on_click(move |_, _, cx| cx.open_url(&url))
+    });
+    let title = kit::h_flex()
+        .gap(S)
+        .child(title)
+        .child(div().flex_1().min_w_0().children(detail))
+        .children(site.map(|link| div().flex_none().child(link)));
     let act = kit::h_flex().gap(S).child(search).child(action);
     kit::v_flex().gap(XS).child(title).child(act)
 }
