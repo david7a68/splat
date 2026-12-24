@@ -780,10 +780,10 @@ impl WorldPage {
         self.reader.show_passage(None, None);
     }
 
-    /// The notes that a file act moved: the id before, the id now and the file.
-    pub fn moved_notes(&self) -> impl Iterator<Item = (Uuid, Uuid, &str)> {
+    /// The notes that a file act moved: the id and the file before, and those now.
+    pub fn moved_notes(&self) -> impl Iterator<Item = [&(Uuid, String); 2]> {
         self.files.went.iter().filter_map(|went| match went {
-            Went::Moved { from, to, path } => Some((*from, *to, path.as_str())),
+            Went::Moved { from, to } => Some([from, to]),
             Went::Gone(..) => None,
         })
     }
@@ -814,7 +814,10 @@ impl WorldPage {
                     };
                     lookup.creation_undone(id, card);
                 }
-                Went::Moved { from, to, .. } => {
+                Went::Moved {
+                    from: (from, _),
+                    to: (to, _),
+                } => {
                     if let Layout::Within(scope) = &mut self.at.layout
                         && scope.place == from
                     {

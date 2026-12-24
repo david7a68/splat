@@ -429,6 +429,31 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let mut shell = Shell::new("play-combat", Seed::Campaign);
     new_session_on_page(&mut shell, "Today");
     let today = shell.selected_session();
+    // Enter on `[[Ford` makes a note without a type.
+    let untyped = |shell: &mut Shell, name: &str| {
+        let folder = shell.campaign().path.join("Notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{name}.md")), format!("# {name}\n")).unwrap();
+        shell.reload_index(Some(crate::world::note_id(&format!("Notes/{name}.md"))));
+    };
+    untyped(&mut shell, "Ford");
+    untyped(&mut shell, "Quay");
+    // A new name in Splat gives the note another id, and so does a type. Then a last name.
+    let rename_and_type = |shell: &mut Shell, [name, then, last]: [&str; 3]| {
+        let rename = |shell: &mut Shell, id, name: &str, to: &str| {
+            shell.open_note(id);
+            shell.choose_menu(&format!("More actions for {name}"), "Rename…");
+            shell.replace_in("New name", to);
+            shell.press("enter");
+        };
+        shell.show_page(Page::World);
+        let id = crate::world::note_id(&format!("Notes/{name}.md"));
+        rename(shell, id, name, then);
+        let typed = shell.world_entry(&format!("Notes/{then}.md"), "location", "");
+        rename(shell, typed, then, last);
+        shell.reload_index(Some(typed));
+        shell.show_page(Page::Sessions);
+    };
     let locked = |shell: &mut Shell| shell.read_app(|app| app.sessions.play_lock().is_some());
     crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert!(shell.played_session().is_none() && !locked(&mut shell));
@@ -516,11 +541,11 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let rain = "Rain.\n\n".repeat(40);
     shell.click("Resume play");
     shell.world_entry("NPCs/Hobb.md", "npc", "");
-    // Enter on `[[Weir` makes a note without a type.
-    let folder = shell.campaign().path.join("Notes");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("Weir.md"), "# Weir\n").unwrap();
-    shell.reload_index(Some(crate::world::note_id("Notes/Weir.md")));
+    untyped(&mut shell, "Weir");
+    untyped(&mut shell, "Reed");
+    // The notes from before play are no new notes with another id.
+    shell.world_entry("Notes/Quay.md", "location", "");
+    rename_and_type(&mut shell, ["Ford", "Old Ford", "Ferry"]);
     let fight = shell.read_app(|app| {
         let mut events = app.timeline.events().iter();
         events.find(|event| event.run.is_some()).unwrap().id.clone()
@@ -536,7 +561,11 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         ),
     );
     shell.click_through(&["DM screen", "End play"]);
-    shell.click("Add 2 new notes");
+    shell.expect_unclipped("Add 3 new notes");
+    // Weir takes the name of a new note that is gone: one file, so one link.
+    std::fs::remove_file(shell.campaign().path.join("Notes/Reed.md")).unwrap();
+    rename_and_type(&mut shell, ["Weir", "Mill Weir", "Reed"]);
+    shell.click("Add 3 new notes");
     let note = note_handle(&mut shell);
     let caret = shell.inspect(|cx| note.caret_bounds(cx)).unwrap();
     let result = shell.expect_bounds("Undo add 2 new notes", "what the act did");
@@ -544,7 +573,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         caret.bottom() <= result.top(),
         "the new words show above the result: {caret:?} {result:?}"
     );
-    let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]\n- [[Weir]]";
+    let people = "- [[Hobb|the scout]]\n- [[Reed]]\n- [[Venn Grey]]";
     assert_eq!(section(&mut shell, "People and places"), people);
     // Play again settles that result too, so the next End play leaves one message.
     shell.click_through(&["Play session", "End play"]);

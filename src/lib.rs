@@ -622,8 +622,9 @@ impl Splat {
 
     /// What the readers show of the run, the session in play and the Timeline.
     fn follow_world(&mut self, ctx: &StateContext) {
-        for (from, to, path) in self.world_page.moved_notes() {
-            self.library.follow_moved(from, to, path);
+        for [from, to] in self.world_page.moved_notes() {
+            self.library.follow_moved(from.0, to.0, &to.1);
+            self.sessions.follow_moved([from, to].map(Clone::clone));
         }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);

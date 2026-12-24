@@ -253,6 +253,8 @@ pub struct Sessions {
     ended: std::collections::HashSet<(Uuid, Uuid)>,
     /// The World notes from before the last play that began, for what the evening made.
     before_play: Option<Rc<evening::Before>>,
+    /// The notes that Splat moved: the id and the file before, and those after.
+    moves: Vec<[(Uuid, String); 2]>,
     /// The newest session, as the results last knew it.
     newest: Option<Uuid>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
@@ -439,6 +441,7 @@ impl Sessions {
         self.travel = Default::default();
         self.threads = threads::State::default();
         self.before_play = None;
+        self.moves.clear();
         self.event_act = None;
         self.wants_move_run = None;
         self.stays = None;

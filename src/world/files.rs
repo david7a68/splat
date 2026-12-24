@@ -481,7 +481,10 @@ pub enum SavedCard {
 /// A note that a file act took away, moved or brought back.
 pub enum Went {
     Gone(Uuid, Option<SavedCard>),
-    Moved { from: Uuid, to: Uuid, path: String },
+    Moved {
+        from: (Uuid, String),
+        to: (Uuid, String),
+    },
 }
 
 #[derive(Default)]
@@ -938,8 +941,8 @@ impl Files {
     /// The pages and the watch follow a file to its new name.
     fn follow_move(&mut self, campaign: &Campaign, [from, id]: [Uuid; 2], moved: &Moved) {
         self.moved_files(campaign, moved);
-        let path = moved.to.clone();
-        self.went.push(Went::Moved { from, to: id, path });
+        let (from, to) = ((from, moved.from.clone()), (id, moved.to.clone()));
+        self.went.push(Went::Moved { from, to });
         let file = campaign.path.join(&moved.to);
         let object = Self::object(campaign, id);
         self.watch
@@ -984,9 +987,8 @@ impl Files {
             let report = moved.undo(&files.texts, &campaign, &index, [id, from])?;
             files.moved_files(&campaign, &moved);
             files.went.push(Went::Moved {
-                from: id,
-                to: from,
-                path: moved.from.clone(),
+                from: (id, moved.to.clone()),
+                to: (from, moved.from.clone()),
             });
             // The file at the new name is gone, and that must not end the words about the Undo.
             files.watch.forget(&now);
