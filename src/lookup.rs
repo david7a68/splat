@@ -173,7 +173,7 @@ pub struct Item {
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
-    session_links: Option<String>,
+    pub(crate) session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     /// The headings, and whether each is the only one with its words.

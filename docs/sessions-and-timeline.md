@@ -71,6 +71,7 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. Double-click empty space for a text card.
+  To turn it into a note, choose **Make a World note…** on the card menu.
   **Add note** finds a note by its name or text.
   To use the name for a new card, select **Create note** for a plain note
   or **Create by type** for a World entry. **Another type…** lets you find
@@ -169,12 +170,12 @@ restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 
-- **Reminder in the plan** adds a task line to the session note. Tick it there.
-- **Timeline only** adds an event to the selected session. You can also record a rest
+- **Later** adds a task line to the session note. Tick it there.
+- **Already taken** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. **Ignore for starting HP** keeps the
   event without that effect. This never changes sheets.
-- **In play** applies the rest to the session in play and adds its event. The heading says whether
+- **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
@@ -394,6 +395,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   **Undo change to Session** below the event details.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
+  A link with a path, such as `[[./Ferry]]`, starts from the folder of the
+  Timeline file when that folder is in the campaign. `![[Ferry]]` shows the
+  words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
@@ -477,7 +481,7 @@ folder before creating more files.
 ## Record and process a session
 
 1. Tell the table before you record.
-2. Select **Record** on the session. Check the microphone and folder. Choose
+2. Select **Record** on the session. Check the microphone. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
    fight** before switching. Press **Ctrl+Shift+R** on any page or select
@@ -487,8 +491,9 @@ folder before creating more files.
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
    audio and text before you select **Process**. You can keep working.
-5. Review the generated text and suggested events. Use **Add** beside a
-   suggestion to put it on the Timeline. You can still use **Undo add** on
+5. Select **Summary** or **Transcript** on the row to read the result. **Working files**
+   holds the raw transcript and the steps between. Review the generated text and
+   suggested events. Use **Add** beside a suggestion to put it on the Timeline. You can still use **Undo add** on
    Timeline after you leave **Recordings**, until the event changes.
 
 Splat sends audio for processing when you select **Process**. It uses

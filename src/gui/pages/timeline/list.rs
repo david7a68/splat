@@ -143,7 +143,8 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
             .count();
         shown.max(1)
     });
-    let start = root.app.timeline_page.selected.clone();
+    let start = super::open_event(root);
+    let beside = !root.app.timeline_page.narrow && start.is_some();
     kit::Keys::new(
         count,
         page,
@@ -158,6 +159,21 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         },
     )
     .start_at(start)
+    .with_reader(beside, |root| {
+        let app = &mut root.app;
+        if app
+            .timeline_page
+            .selected
+            .as_ref()
+            .is_some_and(|id| app.timeline.event_unsaved(id))
+        {
+            app.timeline
+                .acts
+                .refuse("Kept the event open because it had unsaved changes.");
+            return false;
+        }
+        true
+    })
     .rows(index, commands)
 }
 
@@ -588,20 +604,25 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
     if line.is_empty() {
         return None;
     }
-    if line.contains("[[") {
+    if line.contains("[[") || line.contains("](") {
         let key = ElementId::Name(format!("timeline-note-{}", event.id).into());
         let text = match line.char_indices().nth(180) {
             Some((end, _)) => {
                 let preview = &line[..end];
-                let cut = preview
-                    .rsplit_once("[[")
-                    .filter(|(_, tail)| !tail.contains("]]"));
+                let wiki = preview.rsplit_once("[[");
+                let wiki = wiki.filter(|(_, tail)| !tail.contains("]]"));
+                let cut = wiki.or_else(|| {
+                    preview.rsplit_once('[').filter(|(_, tail)| {
+                        !tail.contains(')') && (tail.contains("](") || !tail.contains(']'))
+                    })
+                });
                 format!("{}…", cut.map_or(preview, |(text, _)| text))
             }
             None => line.to_owned(),
         };
         return Some(
             kit::markdown(key, text)
+                .document(super::notes::document(root))
                 .in_row()
                 .fields()
                 .full_width()

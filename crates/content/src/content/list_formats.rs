@@ -296,6 +296,10 @@ fn change_text(overrides: &Value, start: Option<i64>) -> String {
     terms.join(", ")
 }
 fn reference(text: &str) -> Result<Value, String> {
+    read_reference(text, true)
+}
+
+fn read_reference(text: &str, table: bool) -> Result<Value, String> {
     let raw = visible(text);
     if let Some((_, tail)) = raw.split_once("](splat:") {
         let key = tail.strip_suffix(')').ok_or("Creature: invalid link")?;
@@ -305,7 +309,11 @@ fn reference(text: &str) -> Result<Value, String> {
         if let Some(id) = machine(text, "id") {
             return Ok(map([("id", id.into()), ("link", raw.into())]));
         }
-        return Ok(map([("key", key.into())]));
+        // Package choices carry the key alone. Their draft must not replay an old label.
+        if !table {
+            return Ok(map([("key", key.into())]));
+        }
+        return Ok(map([("key", key.into()), ("link", raw.into())]));
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
         let target = raw[2..raw.len() - 2].split('|').next().unwrap_or("");
@@ -339,6 +347,9 @@ fn reference(text: &str) -> Result<Value, String> {
 }
 fn show_reference(value: &Value) -> String {
     if let Some(link) = value["link"].as_str() {
+        if value["key"].as_str() == Some(visible_target(link)) {
+            return link.to_owned();
+        }
         let mut shown = link.to_owned();
         for key in ["id", "key"] {
             if let Some(v) = value[key].as_str() {
@@ -485,7 +496,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
             '(' if square == 0 => round += 1,
             ')' if square == 0 => round = round.saturating_sub(1),
             ',' if square == 0 && round == 0 => {
-                values.push(reference(raw[start..at].trim())?);
+                values.push(read_reference(raw[start..at].trim(), false)?);
                 start = at + 1;
             }
             _ => {}
@@ -495,7 +506,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
         return Err("Only: link not closed".into());
     }
     if !raw.trim().is_empty() {
-        values.push(reference(raw[start..].trim())?);
+        values.push(read_reference(raw[start..].trim(), false)?);
     }
     Ok(values)
 }
@@ -753,14 +764,13 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         (raw, None)
                     };
                     let role = explicit.unwrap_or_else(|| default_role(side));
-                    let side = model
+                    let keys = model
                         .field("sides")
                         .as_mapping()
                         .into_iter()
                         .flat_map(Mapping::keys)
-                        .filter_map(Value::as_str)
-                        .find(|k| k.eq_ignore_ascii_case(side))
-                        .unwrap_or(side);
+                        .filter_map(Value::as_str);
+                    let side = super::sides::key(keys, side);
                     if side.is_empty() {
                         return Err("Side not set".into());
                     }
@@ -1331,9 +1341,6 @@ pub(super) fn patch_parsed(
                 let after = member_cells(b, group);
                 for (i, &(column, _)) in old.columns.iter().enumerate() {
                     let changed = match column {
-                        Column::Creature => {
-                            clean_reference(a.get("creature")) != clean_reference(b.get("creature"))
-                        }
                         Column::Changes if !group && old.needs_hp(was, b) => true,
                         Column::Note if !group && old.needs_slot(was, b) => true,
                         _ => before[i] != after[i],
@@ -1375,17 +1382,6 @@ pub(super) fn patch_parsed(
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)
-}
-fn clean_reference(value: Option<&Value>) -> Option<Value> {
-    value.map(|value| {
-        let mut value = value.clone();
-        if let Some(map) = value.as_mapping_mut()
-            && (map.contains_key("id") || map.contains_key("key"))
-        {
-            map.remove("link");
-        }
-        value
-    })
 }
 fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
     let mut existing = Mapping::new();
@@ -1430,24 +1426,41 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     write_resolved_except(text, entries, &Default::default())
 }
 
-fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> String {
+/// A generated label follows a rename. Compare it with the old path, before
+/// the target supplies a new path or changes the link to a package key.
+fn custom_label<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+    if let Some(inside) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+        let link = super::links::Inside::of(inside);
+        let label = link.label?;
+        let path = super::links::LinkText::of(link.target).name;
+        let stem = path.trim_end_matches(".md").rsplit('/').next()?;
+        let unsafe_char = |c: char| c.is_control() || "<>:\"/\\|?*#[]^".contains(c);
+        let file = label.trim().replace(unsafe_char, "-");
+        return (!label.is_empty() && file.trim_matches([' ', '.']) != stem).then_some(label);
+    }
+    package_label(raw).filter(|label| !super::links::same_name(label, name))
+}
+
+pub fn package_label(raw: &str) -> Option<&str> {
+    let (label, _) = raw
+        .strip_prefix('[')?
+        .strip_suffix(')')?
+        .split_once("](splat:")?;
+    Some(label)
+}
+
+fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
+    let label = if table {
+        custom_label(words(reference, "link"), &target.name).unwrap_or(&target.name)
+    } else {
+        &target.name
+    };
     let mut shown = if let Some(key) = &target.key {
-        let visible = original.map(visible).unwrap_or_default();
-        let label = visible
-            .strip_prefix('[')
-            .and_then(|s| s.split_once("](splat:"))
-            .map(|p| p.0)
-            .filter(|label| *label != key.rsplit('/').next().unwrap_or(key).replace('_', " "))
-            .unwrap_or(&target.name);
         format!("[{label}](splat:{key})")
     } else {
-        format!(
-            "[[{}|{}]]",
-            target.path.trim_end_matches(".md"),
-            target.name
-        )
+        format!("[[{}|{label}]]", target.path.trim_end_matches(".md"))
     };
-    let backup = if original.is_some() {
+    let backup = if table {
         target.key.is_none() || reference.get("key").is_none()
     } else {
         reference.get("id").is_some()
@@ -1485,7 +1498,7 @@ pub fn write_resolved_except(
                     Err(error) => return Err(error),
                 };
                 let target = entries.entry(id).ok_or("Creature not found")?;
-                let shown = resolved_link(target, &reference, Some(&cell.value));
+                let shown = resolved_link(target, &reference, true);
                 if cell.value != shown {
                     patches.push((cell.range.clone(), self::cell(&shown)));
                 }
@@ -1514,7 +1527,7 @@ pub fn write_resolved_except(
                     .ok()
                     .and_then(|id| entries.entry(id));
                 shown.push(if let Some(target) = target {
-                    resolved_link(target, &reference, None)
+                    resolved_link(target, &reference, false)
                 } else {
                     show_reference(&reference)
                 });
@@ -1557,7 +1570,11 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                     if !m.contains_key("id")
                         && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
-                        m.remove("link");
+                        if kind != Some("creature")
+                            || !raw.starts_with("[[") && package_label(&raw).is_none()
+                        {
+                            m.remove("link");
+                        }
                         m.insert("key".into(), key.clone().into());
                     } else {
                         m.remove("key");

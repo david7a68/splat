@@ -77,20 +77,15 @@ pub(super) fn values(
         true => reader.value_rows(item, index),
         false => Vec::new(),
     };
-    if let Some(picker) = &reader.picker
-        && picker.creation.is_none()
-        && !kit::menu::is_open(&picker_id(host, picker.key), window, cx)
+    if let Some(key) = reader.picker
+        && !kit::menu::is_open(&picker_id(host, key), window, cx)
     {
         reader.escape();
     }
-    let creation = reader.picker.as_ref().and_then(|picker| {
-        let creation = picker.creation.as_ref()?;
-        Some(relationships::preview(
-            host, id, picker.key, creation, index, window, cx,
-        ))
+    let creation = reader.link_draft(id).map(|draft| {
+        relationships::preview(host, id, draft.key, &draft.creation, index, window, cx)
     });
-    let picking = reader.picker.as_ref().filter(|_| creation.is_none());
-    let picking = picking.map(|picker| picker.key);
+    let picking = reader.picker;
     let (mut line, mut unset) = (Vec::new(), Vec::new());
     let (mut fields, mut under) = (Vec::new(), Vec::new());
     if edit::editable_text(item, index) {
@@ -478,9 +473,9 @@ fn picker_of(
                             words: &str,
                             window: &mut Window,
                             cx: &mut Context<SplatRoot>| {
-            let new = relationships::creation(root, host, id, key, words);
-            if let Some(picker) = &mut host.reader(root).picker {
-                picker.creation = new;
+            if let Some(new) = relationships::creation(root, host, id, key, words)
+                && host.reader(root).start_link(id, key, new)
+            {
                 kit::menu::open_popup(relationships::type_menu(host), window, cx);
             }
         };
@@ -505,8 +500,7 @@ fn picker_of(
             }
         };
         let reader = host.reader(root);
-        let open = reader.picker.as_ref().is_some_and(|open| open.key == key);
-        if !open || reader.showing() != Some(id) {
+        if reader.picker != Some(key) || reader.showing() != Some(id) {
             return kit::Answer::Took;
         }
         reader.pick(act);

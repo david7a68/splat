@@ -37,7 +37,8 @@ pub(super) fn render(
     let order = run.state().listed();
     let chrome = if compact { 330.0 } else { 220.0 };
     let guess = f32::from(window.viewport_size().height) - chrome;
-    let plan = roster::Plan::new(run, &order, f32::from(width), guess, window);
+    let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
+    let plan = roster::Plan::new(run, &order, line, guess, window);
     let total = plan.height * order.len() as f32;
     let drawn = f32::from(handle.bounds().size.height);
     let shown = if drawn > 1.0 { drawn } else { guess };

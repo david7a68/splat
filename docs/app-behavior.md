@@ -78,8 +78,9 @@ This reference describes how Splat behaves across pages. The
   a menu it finds only there. It ignores case by default and shows the position, such as
   `3 of 12`. **Find options** has **Match case** and **Whole word**, which reset when you close
   Find. Enter and Shift+Enter bring the next and the previous match into view. In a note,
-  Ctrl+Enter or **Find options → Edit match** puts the caret at the match. Escape closes the bar
-  and gives the keyboard back.
+  Escape closes the bar and selects the match, so the DM can write there. Ctrl+Enter or
+  **Find options → Edit match** does the same from each place. With no match to edit, Escape
+  gives the keyboard back.
 - In an editable note, Ctrl+H adds a `Replace with` row. Enter in it replaces the current match.
   Ctrl+Alt+Enter or `Replace all` replaces every editable match, and one Ctrl+Z in the note undoes
   it. Replace skips read-only previews and matches that cross formatting (`**bold** word`). It
@@ -119,7 +120,7 @@ This reference describes how Splat behaves across pages. The
 - Splat counts missing initiative and ties across the whole roster. Shared
   rolls need no tie ruling. Unread roster rows block **Start fight** and
   **Begin combat**, including starts from the plan and resumed setups.
-- **Correct** opens a participant's values and leaves sync as it was.
+- **Edit** opens a participant's values and leaves sync as it was.
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.

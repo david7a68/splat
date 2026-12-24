@@ -1105,16 +1105,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let Some(note) = root.app.lookup.written_at(at) else {
         return div().into_any_element();
     };
-    let session = match note.place {
-        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id),
-        WrittenIn::Event(_) => None,
+    let session = matches!(note.place, WrittenIn::Session(_));
+    let file = match note.place {
+        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id).map(|note| &*note.path),
+        WrittenIn::Event(_) => root.app.timeline.path(),
     };
-    let document = session
+    let document = file
         .zip(root.app.lookup.campaign())
-        .map(|(note, campaign)| {
-            let path = crate::world::indexed_path(&campaign.path, &note.path);
-            NoteFile::new(crate::world::note_id(&path), &path)
-        });
+        .map(|(file, campaign)| NoteFile::session(&campaign.path, file));
     let copy = match &note.place {
         WrittenIn::Session(_) => None,
         WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
@@ -1133,7 +1131,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     };
     let find = root.pages.lookup.jump.find.clone();
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
-    if let Some(document) = document.as_ref().filter(|_| jump) {
+    if let Some(document) = document.as_ref().filter(|_| jump && session) {
         let first = view.first.clone();
         view.excerpt =
             first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll));
@@ -1159,7 +1157,6 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         }
         column = column.child(kit::rule());
     }
-    let session = matches!(note.place, WrittenIn::Session(_));
     let text = SharedString::from(note.text.clone());
     let text = kit::markdown::Markdown::new(("lookup-written-text", at), text)
         .document(document)
