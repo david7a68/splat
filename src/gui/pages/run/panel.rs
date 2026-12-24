@@ -2,7 +2,7 @@
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
+use crate::encounter_run::{ON_RUN, Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
 use crate::gui::pages::party::sync_editor;
@@ -61,6 +61,8 @@ pub(super) fn render(
     let scroll = root.pages.run.panel_scroll(&id);
     let sync = run.syncs().get(&index);
     let sheet = run.sheet_for == Some(index) && run.sheet.is_some();
+    // In the fight the head has them, while it is about this creature alone.
+    let saves = p.shows_death_saves() && !(live && super::dock::head_has_saves(run));
 
     let mut top = kit::v_flex().flex_none();
     if live {
@@ -80,7 +82,7 @@ pub(super) fn render(
                 actions = reading.has_actions(content, chips);
                 // What needs the DM first stands over the stat block.
                 let first = sync.is_some_and(|sync| sync.state() == SyncState::Conflict)
-                    || p.shows_death_saves()
+                    || saves
                     || super::stat_block::adds_by_hand(p);
                 if new && !first {
                     reading.open_at_actions();
@@ -121,7 +123,7 @@ pub(super) fn render(
     if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
-    if !fight && panel != Panel::Record && p.shows_death_saves() {
+    if saves && !fight && panel != Panel::Record {
         body = body.child(correct::death_saves(run, index, cx));
     }
     if live
@@ -162,7 +164,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", ON_RUN, cx),
         _ => Vec::new(),
     };
     let row = if fight {
@@ -420,6 +422,9 @@ fn linked_sheet(
     kit::tabs::scope(kit::v_flex(), "run-sheet-pages")
         .gap(theme::XS)
         .w_full()
+        // First, so that they keep their place from one hero to the next.
+        .child(tabs)
+        .children((page != 2).then(kit::rule))
         .children(super::stat_block::changes(p, false))
         .child(
             kit::flex_row()
@@ -428,8 +433,6 @@ fn linked_sheet(
                 .children(art)
                 .child(facts),
         )
-        .child(tabs)
-        .children((page != 2).then(kit::rule))
         .child(page_body(root, record, page, Some(row), cx))
         .into_any_element()
 }
@@ -635,7 +638,7 @@ pub(super) fn compact_actions(
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none();
-    if run.rows()[run.page.selected].shows_death_saves() {
+    if run.rows()[run.page.selected].shows_death_saves() && !super::dock::head_has_saves(run) {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_side_closed = true));

@@ -49,6 +49,8 @@ pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
 const UNDO_LIMIT: usize = 100;
+/// The page of an arrival's result that has the fight's own Undo beside it.
+pub const ON_RUN: &str = "run";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadRunFile {
@@ -472,7 +474,7 @@ impl Run {
             let waits = !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
                 (waits, "amount", Panel::Reference, None),
-                (typed(Field::Note), "DM note", Panel::Record, note),
+                (typed(Field::Note), "note", Panel::Record, note),
                 (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
             ]
@@ -739,15 +741,19 @@ impl Run {
             }
             (first, before, format!("Move {who} before {other}"))
         });
-        let label = self.undo_label();
         // Travel clears this result. The run keeps the reverse step.
-        self.added
-            .swap_at(id, from, line, label, move |run: &mut Run| {
-                if run.next_step(false).map(|step| step.id) != Some(id) {
-                    return Err("The fight changed after this.".into());
-                }
-                run.travel(id)
-            });
+        if from == ON_RUN {
+            self.added.say(from, line);
+        } else {
+            let label = self.undo_label();
+            self.added
+                .swap_at(id, from, line, label, move |run: &mut Run| {
+                    if run.next_step(false).map(|step| step.id) != Some(id) {
+                        return Err("The fight changed after this.".into());
+                    }
+                    run.travel(id)
+                });
+        }
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
                 run.arrives(from, Command::MoveArrivalBefore(first, before));
@@ -2534,7 +2540,7 @@ mod tests {
             ),
             (
                 &|run| typed(run, Field::Note, "Fled"),
-                "Save or clear the DM note for Guard 2 first.",
+                "Save or clear the note for Guard 2 first.",
             ),
             (
                 &|run| typed(run, Field::Effect, "Bless"),
@@ -3966,7 +3972,7 @@ mod tests {
 
     /// Whose turn each Next gives, as (round, participant).
     fn arrived(run: &Run) -> (String, String, impl Fn(&mut Run) + use<>) {
-        let act = run.added.of("run").expect("the arrival's result");
+        let act = run.added.of(ON_RUN).expect("the arrival's result");
         let (offer, press) = act.offers[0].clone();
         (act.words.clone(), offer, move |run: &mut Run| press(run))
     }
@@ -4581,7 +4587,7 @@ mod tests {
         // The result keeps its own words when the Log goes on.
         late.state.log.push("Guard’s sheet changed.".into());
         let (said, words, press) = arrived(&late);
-        assert!(said.starts_with("Hero joins. "), "{said}");
+        assert!(said.starts_with("Hero joins at 10. "), "{said}");
         assert!(words.starts_with("Move Hero before Guard 3"), "{words}");
         press(&mut late);
         assert_eq!(
@@ -4615,7 +4621,12 @@ mod tests {
         late.initiative.grouping = Grouping::BySide;
         late.member_joins(id, None);
         let roll = |row: usize| late.row(row).shared_roll.clone();
-        assert!(roll(3) != roll(1) && late.last_log().contains(" = "));
+        assert_ne!(roll(3), roll(1));
+        let line = late.last_log();
+        assert!(
+            line.starts_with("Hero joins at ") && line.contains(" + 3)."),
+            "{line}"
+        );
     }
 
     /// Fight A, then fight B, which ends by mistake. After a restart only B goes on, by what
@@ -5355,7 +5366,7 @@ mod tests {
         next_turns(&mut run, 1);
         run.add_group(guard_group("Second", 2), Some(15)).unwrap();
         let before = json(&run);
-        run.say_added("run");
+        run.say_added(ON_RUN);
         let (said, words, press) = arrived(&run);
         assert!(
             said.ends_with(
@@ -5369,7 +5380,7 @@ mod tests {
             (run.state().order.as_slice(), run.current()),
             (&[0, 1, 5, 6, 3, 4, 2][..], Some(3))
         );
-        let result = run.added.of("run").unwrap();
+        let result = run.added.of(ON_RUN).unwrap();
         let late = "Guard 6 and Guard 7 act next round.";
         assert!(result.words.ends_with(late), "{}", result.words);
         assert!(result.offers.is_empty() && run.notice.is_none());
@@ -5382,7 +5393,7 @@ mod tests {
         // The tie is with a member who is present, and only who is tied moves.
         run.play(Command::Presence(5, false));
         run.add_group(guard_group("Third", 1), Some(15)).unwrap();
-        run.say_added("run");
+        run.say_added(ON_RUN);
         let (_, words, press) = arrived(&run);
         assert_eq!(words, "Move Third before Guard 7");
         press(&mut run);
@@ -5393,7 +5404,7 @@ mod tests {
         run.initiative.grouping = Grouping::Individual;
         run.fixture_state().random = Random::controlled([18, 6, 15]);
         run.add_group(mixed_group(), None).unwrap();
-        run.say_added("run");
+        run.say_added(ON_RUN);
         let (said, words, _) = arrived(&run);
         assert_eq!(words, "Move Guard 9 before Guard 1");
         assert!(said.ends_with("If you move Guard 9, the turn comes next round."));
@@ -5402,13 +5413,13 @@ mod tests {
         setup.initiative.roster_ties = true;
         setup.play(Command::Initiative(1, Some(15)));
         setup.add_group(guard_group("Late", 1), Some(15)).unwrap();
-        setup.say_added("run");
-        assert!(setup.added.of("run").unwrap().offers.is_empty());
+        setup.say_added(ON_RUN);
+        assert!(setup.added.of(ON_RUN).unwrap().offers.is_empty());
         // In the fight, the DM's move outlives Undo and Redo of other acts.
         let mut run = started();
         run.initiative.roster_ties = true;
         run.add_group(guard_group("Late", 1), Some(15)).unwrap();
-        run.say_added("run");
+        run.say_added(ON_RUN);
         arrived(&run).2(&mut run);
         for act in [Command::Next, Command::Initiative(2, Some(12))] {
             run.play(act);
@@ -5514,6 +5525,26 @@ mod tests {
                 "a typed total uses no dice: {grouping:?}"
             );
             assert!(run.last_log().contains("entered by the DM"));
+        }
+        // One creature by hand: the line has the total and how it came. Its row is new until the
+        // next step, and the Run page has the fight's own Undo.
+        for (total, line) in [(None, "joins at 9 (7 + 2)."), (Some(4), "joins at 4.")] {
+            let mut run = started();
+            run.fixture_state().random = Random::controlled([7]);
+            let join = Command::Join(guard_group("Guard", 1), total, Joins::Creature);
+            assert!(run.arrives(ON_RUN, join));
+            let row = run.rows().len() - 1;
+            let line = format!("{} {line}", run.row(row).name);
+            assert_eq!(*run.last_log(), line);
+            let act = run.added.of(ON_RUN).unwrap();
+            assert!(
+                act.words.starts_with(&line) && act.undo.is_none(),
+                "{}",
+                act.words
+            );
+            assert!(run.just_joined(row) && !run.just_joined(0));
+            run.play(Command::Damage(0, 1));
+            assert!(!run.just_joined(row) && run.added.is_empty());
         }
         // By side, each member joins its own side, and a side with no total rolls once.
         let mut run = started();

@@ -410,14 +410,19 @@ fn life((hp, max, temp): Hp, values: Option<&Values>) -> AnyElement {
 }
 
 pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> gpui::Div {
-    let [ac, pp, insight, dc] = numbers.map(known);
-    let others = format!("PP {pp} · Ins {insight} · DC {dc}");
+    let ac = known(numbers[0]);
     let row = kit::wrapping_row()
         .gap_x(S)
         .child(life(hp, values))
         .child(kit::secondary_text(format!("AC {ac}")))
-        .child(kit::secondary_text(others));
+        .child(passives(numbers));
     kit::target(row, "Sheet comparisons")
+}
+
+/// The numbers that the head of a fight's card does not show.
+fn passives(numbers: Numbers) -> gpui::Div {
+    let [_, pp, insight, dc] = numbers.map(known);
+    kit::secondary_text(format!("PP {pp} · Ins {insight} · DC {dc}"))
 }
 
 fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
@@ -490,10 +495,8 @@ pub(crate) fn page_body(
                 window.refresh();
             }
         });
-        let hp = (live.hp, live.max_hp, live.temporary_hp);
-        let compared = comparisons(hp, numbers(record), None);
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(compared).child(stats.panel());
+        let page = page.child(passives(numbers(record))).child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or(Host::Party, |_| Host::Run);

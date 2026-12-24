@@ -5,7 +5,7 @@ use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, Field, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
@@ -662,7 +662,7 @@ fn fight_layouts() {
         open_saved(shell, RUN);
         shell.click("Add to fight");
         shell.press("escape");
-        shell.type_in("Find a group", "Goblin Wave");
+        shell.type_in("Find a creature or a group", "Goblin Wave");
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");
         whole(shell, &["Initiative total for Goblin Wave"]);
@@ -1044,6 +1044,17 @@ fn fight_layouts() {
         }
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
+        // The note keeps its icon beside what waits, and a press opens its field.
+        let note = format!("Read the note on {HERO}");
+        shell.scroll_into_view(&*note);
+        shell.expect_unclipped(&*note);
+        shell.click(&note);
+        shell.type_text("Not yet");
+        let key = shell.read_run(|run| run.rows()[index_in(run, HERO)].key.clone());
+        let typed = shell.read_run(|run| run.typed(&key, Field::Note).map(str::to_owned));
+        assert_eq!(typed.as_deref(), Some("Not yet"));
+        shell.press("ctrl-a backspace");
+        shell.click("Close Edit");
         // A step for two creatures names neither of them as the one.
         let hit = Command::Damage(index(shell, "Cinder Wolf 7"), 3);
         let both = [hit, Command::Heal(row, 2)];

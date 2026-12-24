@@ -484,7 +484,7 @@ impl Run {
         let what = if let Some(number) = numbers.first() {
             format!("Apply or clear {}", dock::amount_words(&number.words))
         } else if typed(Field::Note) {
-            "Save or clear the DM note".into()
+            "Save or clear the note".into()
         } else if typed(Field::Effect) {
             "Add or clear the effect".into()
         } else if sync.is_some_and(|sync| sync.preparing_rest()) {

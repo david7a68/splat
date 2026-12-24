@@ -33,6 +33,7 @@ use gpui::{
 
 pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener};
+pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {
@@ -69,6 +70,7 @@ pub struct State {
     log: std::cell::RefCell<log::Shown>,
     roster_room: f32,
     side_open: bool,
+    beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
 }
@@ -218,9 +220,6 @@ pub(crate) fn render(
         setup::render(root, room, reading, window, cx)
     };
     let dialog = footer::dialog(root, window, cx);
-    if let Some(run) = root.app.encounters.run_mut() {
-        run.page.focus = None;
-    }
     div()
         .id("run-page")
         .flex()
@@ -230,6 +229,15 @@ pub(crate) fn render(
         .child(body)
         .children(dialog)
         .into_any_element()
+}
+
+/// The page is drawn, and the head beside Lookup or Notes too: what asked for the keyboard has it.
+pub(crate) fn end_draw(root: &mut SplatRoot) {
+    if root.app.page == crate::Page::Run
+        && let Some(run) = root.app.encounters.run_mut()
+    {
+        run.page.focus = None;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
