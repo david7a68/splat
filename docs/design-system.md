@@ -3203,7 +3203,7 @@ is armed the column says `HIT` and gives the chance to hit.
   scrolls the current and the next row into view.
 
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
-a due save and a number. Then death saves and concentration, the effects, and the plain conditions. When space is
+a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its first words as have room, else
 its icon alone. The first states, one condition and the count keep their room before that icon. Without it, the note is
@@ -3222,7 +3222,7 @@ sync state. The accessible name holds every word. Each part has its own press:
 | `time is up` | Removes the effect |
 | A count of uses | Spends one; at 0 opens the row's menu |
 | A recharge | Marks it spent. A spent one that rolls at a turn opens the row's menu, and another one rolls |
-| `Failed · Saved` | Records the open save of a target |
+| `Failed · Saved` after `Save?` | Records the open save of a target |
 | `Save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
 | `Apply 8 damage` | Applies the number that the DM left on the row |
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
@@ -3283,21 +3283,21 @@ The fight's header is two rows, and nothing in the fight changes their height or
    560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
    its smaller size, then both names are cut.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
-   the fight's name), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit
-   become `3 reminders`, then the number; a press opens the list. The menu has the acts on the whole fight: the way
+   the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit show the start of the first one and how many
+   more there are, `Lair action at 20 +2`, and only the number in the narrowest place; a press opens the list. The menu has the acts on the whole fight: the way
    out, the party sync with `Connect D&D Beyond`, `Pause fight` and `End fight…`. Below 560 px it has `Log` and
    `Prep` too.
 
 What waits for the DM stands in the messages below the roster (`header::alerts`): why no turn comes
-(`State::no_turns`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
+(`State::no_turns`), `All enemies are at 0 HP.` with `End fight…` (`Run::enemies_are_down`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
 row can take a turn, `Next turn` is blocked. The run strip shows that reason in the place of `Next: …`
 (`Run::next_words`). The heading keeps the name of a creature that died on its own turn. With no current turn it
 shows the reason itself.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
-fight it keeps one place and 42% of the row (180 to 300 px), so that it does not move under the pointer. When
-words do not fit, the creature stays and the words before it are cut, never inside a number:
-`Undo: spend Legend… on Ember Cultist`. Redo is an icon, and its hint names the step. Ctrl+Z works in the
+fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
+keeps its place too. When words do not fit, the act stays and the name is cut:
+`Undo: 11 damage, Kestrel…`. Only an act that is too long itself is cut, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
 several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
@@ -3314,7 +3314,8 @@ words do not fit. The steps last until the run closes, at most 100.
 
 **The Log** goes by round and turn (`src/gui/pages/run/log.rs`). The newest turn is first, and its lines stand in
 the order in which they happened. What the start of a turn does (a reminder, a refill, a recharge) stands in that
-turn. A turn with no lines shows only while it is the newest. Each line says who did what to whom: `Cinder Wolf 1, Bite → Iselle Marrowind: 19 vs AC 13 (1d20 + 4: [15]).`, then
+turn. A turn with no lines shows only while it is the newest. After Setup, one line says
+`Initiative set for 20 participants.`: the roster has the totals, and `Copy log` has each line. Each line says who did what to whom: `Cinder Wolf 1, Bite → Iselle Marrowind: 19 vs AC 13 (1d20 + 4: [15]).`, then
 `13 damage to Iselle Marrowind (Cinder Wolf 1, Bite); 14 HP left.` An attack line gives no verdict, because the DM
 can rule after it. The dice of a damage roll are muted. `Copy log` copies the text oldest first.
 
@@ -3336,7 +3337,9 @@ action or a target moves nothing.
 
 The head has one height for every creature, so the next turn moves no control. Its second line
 (`dock::head_line`) says who acts on the creature or names the targets. Else it has the death saves of a hero who
-is down, else the DM's note, else the side and the kind. While it names targets, the death saves stand under
+is down, else its concentration, conditions and effects in words and then the DM's note, else the side and the kind.
+A row that is too narrow only counts the conditions. This line has as many of them in whole words as have room,
+then `+2`, and the hint has them all. While it names targets, the death saves stand under
 their own heading (`Death saves: Iselle Marrowind`). A press on the note opens its field, and the hint has the
 whole note. The tabs of a hero's sheet come before the portrait and the sync state.
 
@@ -3490,8 +3493,8 @@ same target.
 Undo. No roll and no save result stays beside a number that it did not make.
 
 **A save.** Click each target, the caster too. A creature with a modifier rolls at once. A player or a creature
-without one shows `Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
-the keyboard goes to the next one. `Others failed` records the rest. A made save takes half or nothing by the
+without one shows `Save? Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
+the keyboard goes to the next one. With Notes open a letter is a word for the note, so the hint names no key (`RunPage::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
 first the one that `F` and `H` answer for.

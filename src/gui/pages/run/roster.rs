@@ -462,8 +462,6 @@ const NARROW: Pixels = px(152.0);
 /// A note shows its first words in the row, or its icon where they have no room. The card has the
 /// rest.
 const NOTE_LETTERS: usize = 28;
-/// A name or a note keeps this much of its first words, else it is counted or an icon.
-const FEW_LETTERS: Pixels = px(64.0);
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
@@ -644,9 +642,19 @@ impl States {
             );
         }
         if run.save_open(index) {
-            for (words, made) in SAVES {
+            // The question goes first where there is no room: the answers have presses.
+            let asks = Part {
+                said: true,
+                ..part("Save?", c.text)
+            };
+            first.push(asks);
+            for (at, (words, made)) in SAVES.into_iter().enumerate() {
                 let name = format!("{words}: the save of {who}");
-                first.push(part(words, c.accent).act(name, move |run, index| {
+                let answer = Part {
+                    joined: at == 0,
+                    ..part(words, c.accent)
+                };
+                first.push(answer.act(name, move |run, index| {
                     run.row_choice(index, RowChoice::Save(made));
                 }));
             }
@@ -719,11 +727,31 @@ impl States {
         }
     }
 
+    /// The concentration, the conditions and the effects, for the head of the card.
+    pub(super) fn of_head(run: &Run, index: usize) -> Vec<(String, Hsla)> {
+        let conc = colors().participant.concentrating;
+        let conc = ("Concentrating".to_owned(), conc);
+        let conc = run.rows()[index].concentrates().then_some(conc);
+        let Self { conditions, .. } = Self::new(run, index);
+        let only = Self {
+            first: Vec::new(),
+            conditions,
+            note: None,
+            last: Vec::new(),
+        };
+        conc.into_iter().chain(only.colored()).collect()
+    }
+
     pub(super) fn colored(self) -> impl Iterator<Item = (String, Hsla)> {
-        let whole = |mut parts: Vec<Part>| {
-            let words: Vec<_> = parts.iter().map(|part| part.words.clone()).collect();
-            parts.truncate(1);
-            parts.pop().map(|part| (words.join(" "), part.color))
+        let whole = |parts: Vec<Part>| {
+            let color = parts.first()?.color;
+            let mut words = String::new();
+            for part in parts {
+                let dot = if part.joined { " " } else { " · " };
+                words.push_str(if words.is_empty() { "" } else { dot });
+                words.push_str(&part.words);
+            }
+            Some((words, color))
         };
         let one = |part: Part| (part.words, part.color);
         let words = self.first.into_iter().map(one);
@@ -823,7 +851,8 @@ impl States {
         let all = groups.iter().map(|group| sum(group));
         let all = all.fold(px(0.0), |a, b| a + b);
         // The name of the first condition can be cut, down to a few letters.
-        let spare = |group: &[Part]| (group[0].width(scale, window) - FEW_LETTERS).max(px(0.0));
+        let spare =
+            |group: &[Part]| (group[0].width(scale, window) - measure::FEW_LETTERS).max(px(0.0));
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
@@ -882,7 +911,7 @@ impl States {
             let need = note.width(scale, window) - icon;
             if need <= free {
                 free -= need;
-            } else if free >= FEW_LETTERS {
+            } else if free >= measure::FEW_LETTERS {
                 // Only the note gives room: a condition that fits stays whole.
                 parts.iter_mut().for_each(|part| part.gives = false);
                 (free, whole) = (px(0.0), false);
@@ -1281,9 +1310,11 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
     run.row_badge(index).or_else(|| run.save_outcome(index))
 }
 
-fn badge(run: &Run, index: usize, words: String) -> impl IntoElement {
+/// On the line of the states, so that both stand on one baseline.
+fn badge(run: &Run, index: usize, words: String, line: Pixels) -> impl IntoElement {
     let p = &run.rows()[index];
-    let line = kit::text::one_line(Type::Small, colors().accent, words.clone());
+    let text = kit::text::one_line(Type::Small, colors().accent, words.clone());
+    let line = text.line_height(line);
     let name = format!("{} · {words}", p.shown_name());
     let badge = super::cut(named(format!("run-row-roll-{}", p.key)), line, words);
     kit::named_target(badge, gpui::Role::Label, name)
@@ -1398,17 +1429,11 @@ fn row(
         UNDER
     };
     let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
-    let result = result.map(|words| badge(run, index, words));
+    let result = result.map(|words| badge(run, index, words, line));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {
-        let result = result.map(|badge| {
-            div()
-                .min_w(taken - theme::S)
-                .flex_1()
-                .line_height(line)
-                .child(badge)
-        });
+        let result = result.map(|badge| div().min_w(taken - theme::S).flex_1().child(badge));
         kit::flex_row()
             .gap(theme::S)
             .h(theme::MIN_TARGET)

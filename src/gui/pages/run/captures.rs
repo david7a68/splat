@@ -12,7 +12,7 @@ use crate::gui::icons;
 use crate::gui::kit::{self, probe};
 use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
-use gpui::{Modifiers, ScrollDelta, point, px};
+use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
 use splat_campaign::file_batch::outside;
@@ -249,6 +249,8 @@ fn a_save_hits_each_target_by_its_own_result() {
     dice(&mut shell, &[6, 4, 10, 10, 10]);
     let actor = shell.target_starting("Ember Cultist · AC");
     let card = shell.expect_unclipped(&*actor);
+    // The keys answer before the damage too, and the panel says for whom.
+    shell.expect_words("4 targets. Click more. Sable Harrowgate: F failed, H saved.");
     shell.click("Roll damage");
     shell.expect_unclipped("All failed");
     shell.press("enter");
@@ -754,6 +756,101 @@ fn long_names_keep_the_header_and_the_roster_readable() {
     shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
 }
 
+/// In a fight of 20 the DM reads the conditions of the creature on turn, its reminder, the act that
+/// Undo takes back, an open save and the end of the enemies, with no hover and no press.
+#[test]
+fn a_long_fight_says_in_words_what_the_dm_must_hear() {
+    let views = layouts("fight-words", Seed::LargeRosters, |shell| {
+        open_saved(shell, RUN_20);
+        let wolf = turn(shell).unwrap();
+        for words in ["Frightened", "Bless 1 round"] {
+            give(shell, &wolf, words);
+        }
+        select(shell, &wolf);
+        let states =
+            format!("Conditions of {wolf}: Concentrating · Bless · last round · Frightened");
+        shell.expect_unclipped(&*states);
+        let reminder = shell.expect_unclipped("id:run-turn-reminders");
+        let word = |shell: &mut Shell, place: Bounds<Pixels>, starts: &str| {
+            let here = shell.drawn_words().into_iter();
+            let here = here.filter(|(_, at)| place.contains(&at.center()));
+            let here = Vec::from_iter(here.map(|(words, _)| words));
+            let shown = here.iter().any(|words| words.starts_with(starts));
+            assert!(shown, "{starts} is not in {here:?}");
+        };
+        // The smallest width has room for the count only.
+        let narrow = shell.size().width <= px(960.0);
+        let count = shell.read_run(|run| run.turn_reminders().unwrap().more + 1);
+        let count = count.to_string();
+        word(shell, reminder, if narrow { &count } else { "Bless" });
+        shell.capture_step("fight-words__01-turn");
+        // More than the line has room for: whole words, then how many more there are.
+        let redo = shell.expect_unclipped("id:run-redo");
+        let long = ["Held by the roots", "Blinded by ash", "Marked by the wolf"];
+        for words in long {
+            give(shell, &wolf, words);
+        }
+        let head = shell.target_starting(&*format!("Conditions of {wolf}: Concentrating"));
+        assert!(long.iter().all(|words| head.contains(words)), "{head}");
+        let head = shell.expect_unclipped(&*head);
+        word(shell, head, "\u{a0}·\u{a0}+");
+
+        // The act of the last step stays whole, and the name gives way.
+        select(shell, "Kestrel Dunmoor");
+        on_run(shell, |run| run.edit_amount("4".into()));
+        on_run(shell, |run| run.use_amount(None));
+        let undo = shell.expect_unclipped("id:run-undo");
+        assert!(!undo.intersects(&shell.expect_unclipped("id:run-turn-reminders")));
+        assert_eq!(shell.expect_unclipped("id:run-redo"), redo, "Redo stays");
+        word(shell, undo, "Undo: 4 damage");
+
+        // An answer to an open save has its question, and a result stands on the line of its row.
+        select(shell, "Ember Cultist 1");
+        on_run(shell, |run| {
+            run.arm_by_number(2);
+            for name in ["Sable Harrowgate", "Oren Thistlewick"] {
+                run.row_click(index_in(run, name), None);
+            }
+        });
+        let row = shell.expect_unclipped("Name of Sable Harrowgate");
+        let asks = shell.shows_text("Save?");
+        shell.capture_step("fight-words__02-save");
+        for _ in 0..2 {
+            shell.press("f");
+        }
+        shell.click("Roll damage");
+        let result = shell.target_starting("Sable Harrowgate · Failed · ");
+        let result = shell.expect_unclipped(&*result);
+        let off = f32::from(result.center().y - row.center().y).abs();
+        shell.capture_step("fight-words__03-result");
+        shell.press("enter escape");
+
+        let enemies = shell.read_run(|run| {
+            let rows = run.rows().iter().enumerate();
+            let rows = rows.filter(|(_, p)| p.side == "enemies");
+            Vec::from_iter(rows.map(|(row, p)| (row, p.hp().unwrap())))
+        });
+        let down = "All enemies are at 0 HP.";
+        assert!(!shell.has_target(down));
+        let hits = enemies
+            .into_iter()
+            .map(|(row, hp)| Command::Damage(row, hp));
+        play(shell, Command::Several(hits.collect()));
+        whole(shell, &[down, "End fight…"]);
+        shell.capture_step("fight-words__04-enemies-down");
+        shell.click("End fight…");
+        assert!(shell.read_run(Run::ending));
+        shell.press("escape");
+        on_run(shell, Run::undo);
+        assert!(!shell.has_target(down), "Undo ends the line");
+        (asks, off)
+    });
+    for (size, (asks, off)) in [("compact", &views.compact), ("desktop", &views.desktop)] {
+        assert!(asks, "{size}: the save asks");
+        assert!(*off <= 1.5, "{size}: the result is {off} px off its line");
+    }
+}
+
 /// One fight through its phases at each window size: more room shows more rows and more words.
 #[test]
 fn fight_layouts() {
@@ -893,6 +990,11 @@ fn fight_layouts() {
         shell.click("Stop");
         // Two more numbers wait: one with no target and one with an open save.
         shell.press("ctrl-2 9");
+        shell.click("Stop");
+        shell.press("ctrl-2");
+        shell.click("Sable Harrowgate");
+        shell.expect_words("1 target. Click more. Sable Harrowgate: F failed, H saved.");
+        shell.capture_step("fight-phases__04a-save-keys");
         shell.click("Stop");
         shell.press("ctrl-2");
         shell.click(HERO);

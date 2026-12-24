@@ -1405,7 +1405,11 @@ impl Run {
         self.open_saves().first().copied()
     }
 
+    /// The keys of the next open save, and none while a letter goes to the note.
     pub(super) fn save_keys(&self) -> Option<String> {
+        if !self.page.letters_are_keys() {
+            return None;
+        }
         let name = self.rows()[self.next_save()?].shown_name();
         Some(format!("{name}: F failed, H saved."))
     }
@@ -1510,9 +1514,13 @@ impl Run {
                     "Click each target.".to_owned()
                 } else {
                     let count = crate::design::count(targets.len(), "target", "targets");
-                    let keys = self.save_keys().filter(|_| self.has_save_amount());
-                    let hint = if let Some(keys) = keys {
-                        keys
+                    let hint = if let Some(keys) = self.save_keys() {
+                        let more = if self.has_save_amount() {
+                            ""
+                        } else {
+                            "Click more. "
+                        };
+                        format!("{more}{keys}")
                     } else if self.has_save_amount() {
                         let each = "Enter applies the damage shown for each target.";
                         self.pending_save().unwrap_or_else(|| each.to_owned())

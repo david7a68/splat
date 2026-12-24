@@ -2,7 +2,12 @@
 use crate::gui::kit::measure::shaped;
 pub(super) use crate::gui::kit::measure::{baseline_at, exact_width as width};
 use crate::gui::theme::{Type, TypeFace};
-use gpui::{Pixels, Window};
+use gpui::{Pixels, Window, px};
+
+/// A name, a note or a reminder keeps this much of its first words.
+pub(super) const FEW_LETTERS: Pixels = px(64.0);
+/// The act of a step comes before its name, so beside a long act the name keeps only its start.
+const NAME_START: Pixels = px(28.0);
 
 pub(super) fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> Pixels {
     shaped(window, ty.font(), size, words)
@@ -41,9 +46,9 @@ pub(super) fn fit_name_at(
         .unwrap_or_else(|| cut(1))
 }
 
-/// The words of a step in this room: all of them, else its act and its creature, else a part of
-/// the act, never of a number, and the creature: `Undo: spend Legend… on Ember Cultist`. A name with
-/// no room stays whole here, and the button cuts its end.
+/// The words of a step in this room: all of them, else its act and its creature, else the act and
+/// the start of the name: `Undo: 11 damage, Kestrel…`. Only an act that has no room itself is cut,
+/// never in a number: `Undo: spend Legend…, Ember…`.
 pub(super) fn fit_step(
     window: &Window,
     whole: String,
@@ -51,15 +56,33 @@ pub(super) fn fit_step(
     room: Pixels,
 ) -> String {
     let digit = |c: char| c.is_ascii_digit();
+    let fits = |words: &String| width(window, Type::Body, words) <= room;
     let short = format!("Undo: {act}{who}");
+    if let Some(words) = [whole, short].into_iter().find(fits) {
+        return words;
+    }
+    // ` to Kestrel Dunmoor` gives its name only.
+    let who = who.trim_start();
+    let who = who.split_once(' ').map_or(who, |(_, name)| name);
+    let named = |act: &str| {
+        let act = format!("Undo: {act}");
+        if who.is_empty() {
+            return act;
+        }
+        let act = format!("{act}, ");
+        let free = room - width(window, Type::Body, &act);
+        let name = fit_name(window, Type::Body, who, free.max(NAME_START));
+        format!("{act}{name}")
+    };
     let ends = act.char_indices().rev().map(|(at, _)| act.split_at(at));
     let cuts = ends
         .take_while(|(kept, _)| !kept.is_empty())
         .filter(|(kept, cut)| !(kept.ends_with(digit) && cut.starts_with(digit)))
-        .map(|(kept, _)| format!("Undo: {}…{who}", kept.trim_end()));
-    [whole, short.clone()]
+        .map(|(kept, _)| named(&format!("{}…", kept.trim_end())));
+    let whole = named(act);
+    [whole.clone()]
         .into_iter()
         .chain(cuts)
-        .find(|words| width(window, Type::Body, words) <= room)
-        .unwrap_or(short)
+        .find(fits)
+        .unwrap_or(whole)
 }

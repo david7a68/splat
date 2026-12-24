@@ -55,6 +55,11 @@ impl RunPage {
         matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
     }
 
+    /// A letter is a key of the fight, not a word for the note beside it.
+    pub fn letters_are_keys(&self) -> bool {
+        self.notes == NotesBeside::Closed
+    }
+
     pub fn return_to_side(&mut self) {
         self.focus = self.lookup_open.then_some(FocusTarget::Side);
     }

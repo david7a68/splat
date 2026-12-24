@@ -28,7 +28,7 @@ pub(super) fn view(room: &mut Room) -> View {
         .child(line(Type::Strong, head));
     let reminders = run.turn_reminders().filter(|_| running).map(|reminders| {
         if room.arranging {
-            return line(Type::Strong, reminders.0).into_any_element();
+            return line(Type::Strong, reminders.whole).into_any_element();
         }
         let width = room.content_width();
         let words = run::turn_reminder(room.id("reminders"), reminders, width, room.window);

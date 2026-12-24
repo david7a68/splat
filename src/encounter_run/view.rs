@@ -106,6 +106,16 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
     Status { icon, word, color }
 }
 
+/// What the DM must hear at the start of a turn. One reminder can have a dot of its own.
+pub struct Reminders {
+    pub whole: String,
+    pub first: String,
+    /// How many there are after the first.
+    pub more: usize,
+    /// With the name of the creature on turn.
+    pub full: String,
+}
+
 impl Run {
     pub fn step_exhaustion(&mut self, index: usize, up: bool) {
         let mut conditions = self.rows()[index].conditions.iter().enumerate();
@@ -757,7 +767,7 @@ impl Run {
         }
     }
 
-    pub fn turn_reminders(&self) -> Option<(String, String, String)> {
+    pub fn turn_reminders(&self) -> Option<Reminders> {
         if self.state.phase != Phase::Running {
             return None;
         }
@@ -776,12 +786,26 @@ impl Run {
             reminders.extend(theirs.map(|words| format!("{}: {words}", other.shown_name())));
         }
         reminders.splice(0..0, self.state.said.iter().cloned());
-        if reminders.is_empty() {
-            return None;
-        }
         let whole = reminders.join(" · ");
-        let full = format!("Reminders for {}: {whole}", p.shown_name());
-        Some((whole, reminders.len().to_string(), full))
+        Some(Reminders {
+            first: reminders.first()?.clone(),
+            more: reminders.len() - 1,
+            full: format!("Reminders for {}: {whole}", p.shown_name()),
+            whole,
+        })
+    }
+
+    /// Each enemy that is here has 0 HP, and somebody can still take a turn.
+    pub fn enemies_are_down(&self) -> bool {
+        let enemies = || {
+            self.state
+                .here()
+                .filter(|(_, p)| p.present && p.side == "enemies")
+        };
+        self.state.phase == Phase::Running
+            && self.state.no_turns().is_none()
+            && enemies().next().is_some()
+            && enemies().all(|(_, p)| p.hp() == Some(0))
     }
 
     /// The row of a creature in the fight. One that left has none, so nothing can act for it.
