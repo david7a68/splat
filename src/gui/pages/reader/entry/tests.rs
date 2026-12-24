@@ -361,16 +361,18 @@ fn printed_rules_roll_and_link() {
     shell.capture("reader-rules__01-fireball__1200x800");
     let rules = ["glossary/unconscious_condition", "glossary/hazard"].map(builtin);
     show(&mut shell, READER, rules.to_vec());
+    // The text can name one rule more than once, each time as a link.
+    let links = crate::gui::kit::probe::find_all;
     for name in ["Incapacitated", "Prone", "Burning", "Falling"] {
-        shell.expect_bounds(name, "a link to the rule");
+        assert!(!links(name).is_empty(), "{name}: a link to the rule");
     }
     assert!(!shell.has_target("Unconscious"), "no link to its own rule");
     shell.capture("reader-rules__02-links__1200x800");
-    let prone = shell.expect_bounds("Prone", "the condition");
+    let prone = links("Prone")[0];
     rest_pointer(&mut shell, prone.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
     shell.expect_unclipped("Link card");
-    shell.click("Prone");
+    shell.click_at(prone.center());
     assert!(shell.lookup_open());
     shell.expect_words("Prone [Condition]");
     let fireball = builtin("spells/fireball").id;
