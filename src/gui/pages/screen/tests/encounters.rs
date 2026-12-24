@@ -621,7 +621,9 @@ fn a_fight_that_stays_ended_starts_no_play() {
     shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     assert_eq!(state(&mut shell), (fight, true, 2));
     // The way out names the page where the fight began, and its session stands beside its name.
+    shell.click("Fight menu");
     shell.expect_unclipped("View DM screen");
+    shell.press("escape");
     let name = shell.read_app(|app| app.sessions.gv_name_of(session.unwrap()).unwrap());
     assert!(shell.has_text(|words| words.ends_with(&format!(" · {name}"))));
     shell.click("Undo: end fight");

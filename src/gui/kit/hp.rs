@@ -56,7 +56,7 @@ pub fn readout_in_slot(
         hp,
         max,
         slot,
-        temp: 0,
+        temp: None,
         scale: *scale,
     }
 }
@@ -67,12 +67,14 @@ pub struct Readout {
     hp: Option<i64>,
     max: Option<i64>,
     slot: Pixels,
-    temp: i64,
+    temp: Option<(i64, bool)>,
     scale: RunScale,
 }
 
 impl Readout {
-    pub fn temp(self, temp: i64) -> Self {
+    /// The temporary HP after the maximum, `whole` with its word.
+    pub fn temp(self, temp: i64, whole: bool) -> Self {
+        let temp = (temp > 0).then_some((temp, whole));
         Self { temp, ..self }
     }
 }
@@ -117,9 +119,9 @@ impl RenderOnce for Readout {
         let ((now, size), _) = on;
         let max = super::secondary_text(crate::design::fraction("", known(max)));
         let max = beside(window, on, (Type::Small, scale.hp_max), max);
-        let extra = (self.temp > 0).then(|| {
+        let extra = self.temp.map(|(now, whole)| {
             let small = (Type::Small, Type::Small.size());
-            beside(window, on, small, temp(self.temp, true)).ml(S)
+            beside(window, on, small, temp(now, whole)).ml(S)
         });
         flex_row()
             .flex_none()

@@ -473,11 +473,8 @@ impl<'a> Member<'a> {
         let c = colors();
         let g = self.glance;
         let small = |color, words: String| kit::text(Type::Small, color, words).flex_none();
-        let hp = kit::h_flex()
-            .gap(XS)
-            .flex_none()
-            .child(kit::hp::readout(g.hp, g.max_hp))
-            .children((g.temp > 0).then(|| kit::hp::temp(g.temp, room >= px(230.))));
+        let hp = kit::hp::readout(g.hp, g.max_hp).temp(g.temp, room >= px(230.));
+        let hp = div().flex_none().child(hp);
         let named = (g.temp == 0 && room >= px(156.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {

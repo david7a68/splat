@@ -413,7 +413,7 @@ pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
 }
 
 fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
-    div().child(kit::hp::readout(hp, max).temp(temp))
+    div().child(kit::hp::readout(hp, max).temp(temp, true))
 }
 
 fn life(hp: Hp, values: Option<&Values<'_>>) -> AnyElement {

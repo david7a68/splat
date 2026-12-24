@@ -763,7 +763,7 @@ fn starter_grid_layout() {
             shell.expect_unclipped(name);
         }
         shell.capture_layout("screen-planned");
-        shell.expect_hp_on_one_line("/62");
+        assert!(shell.expect_hp_on_one_line("/62") > 0, "the temporary HP");
         let before = places(shell);
         // The Notes panel leaves the least room for the page.
         shell.press("ctrl-j");

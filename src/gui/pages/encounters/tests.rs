@@ -578,7 +578,7 @@ fn encounter_list() {
     launch.replace_in("Search encounters, groups and fights by name", "");
     launch.click("Select Bridge Ambush");
     launch.show_page(Page::Run);
-    launch.click("Close fight");
+    launch.click_through(&["Fight menu", "Close fight"]);
     assert!(!launch.read_app(|app| app.encounters.has_run()));
     launch.press("enter");
     assert_eq!(launch.read_run(|run| run.id()), started);

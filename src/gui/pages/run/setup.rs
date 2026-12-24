@@ -61,9 +61,11 @@ pub(super) fn render(
     let list = arrivals::drop_zone(list, "run-setup-drop", cx)
         .child(kit::scroll_column("run-setup-rows", rows));
     let notes = super::footer::notes("run-messages", run.notes(), cx);
+    let alert = header::sync_alert(run, width - theme::L * 2.0, window, cx);
     let notes = not_here(run, cx)
         .into_iter()
         .chain(notes)
+        .chain(alert.map(IntoElement::into_any_element))
         .collect::<Vec<_>>();
     let main = kit::v_flex()
         .relative()
@@ -72,7 +74,6 @@ pub(super) fn render(
         .flex_none()
         .child(kit::layer::scroll_room_start(px(0.)))
         .child(top(root, run, begin, width, window, cx))
-        .child(kit::rule())
         .children(faults)
         .child(list)
         .children(kit::panes::message_footer("run-setup-rows", notes))
@@ -133,7 +134,7 @@ fn top(
         .name("Roll NPC initiative")
         .icon(icons::DICE)
         .density(Density::Glance)
-        .key("Ctrl+R")
+        .when(width >= header::NARROW, |button| button.key("Ctrl+R"))
         .hint(format!("Campaign default: {}", grouping.label()))
         .on_click(roll(cx, grouping));
     let begin = kit::Button::primary("run-begin-combat", "Start round 1")
@@ -150,11 +151,8 @@ fn top(
                 cx.notify();
             }),
         );
-    let title = kit::text::one_line(Type::Title, c.text, "Setup");
-    let first = kit::flex_row()
-        .items_start()
+    let acts = kit::h_flex()
         .gap(theme::S)
-        .child(title.flex_1().min_w_0())
         .child(kit::flex_row().gap(px(2.0)).child(roll).child(modes))
         .child(begin);
 
@@ -174,37 +172,25 @@ fn top(
         let rows = rows.map(|(at, p)| format!("{}. {}", at + 1, p.shown_name()));
         Vec::from_iter(rows).join("\n")
     });
-    let words = kit::secondary_text(words).id("run-setup-ready").min_w_0();
-    let words = match order {
-        Some(order) => words.with_tooltip(format!("Turn order\n{order}")),
-        None => words,
+    let hint = match order {
+        Some(order) => format!("{words}\nTurn order\n{order}"),
+        None => words.clone(),
     };
-    let ready = kit::flex_row()
-        .justify_end()
-        .items_start()
+    let line = kit::text::one_line(Type::Small, c.muted, words.clone());
+    let line = kit::target(line.id("run-setup-ready").with_tooltip(hint), words);
+    let ready = kit::h_flex()
+        .min_w_0()
         .gap(theme::XS)
         .when(ready, |line| {
             line.child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
         })
-        .child(words);
-    let history = header::history(run, Density::Read, None, cx).flex_1();
-    let actions = kit::button::toolbar(super::footer::close_button(run, cx))
-        .flex_wrap()
-        .gap(theme::XS)
-        .child(header::add_to_fight(run, width < px(500.0), cx))
-        .children(super::footer::sync_party(run, cx))
-        .child(history.min_w(px(170.0)));
-    let close = run.close_block().map(kit::secondary_text);
-    kit::v_flex()
-        .flex_none()
-        .gap(theme::XS)
-        .pb(theme::XS)
-        .child(header::path(root, run, cx))
-        .child(first)
-        .child(ready)
-        .child(actions)
-        .children(header::sync_alert(run, width, window, cx))
-        .children(close)
+        .child(line);
+    // A narrow list has room for the name alone. `Start round 1` says that this is Setup.
+    let title = match width < header::NARROW {
+        true => run.name.clone(),
+        false => format!("Setup: {}", run.name),
+    };
+    header::at_rest(root, run, (title, ready, acts), width, window, cx)
 }
 
 fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Div {

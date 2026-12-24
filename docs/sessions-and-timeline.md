@@ -135,7 +135,7 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   the encounter ID or a unique name. Each link plans one fight.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
   **Pause fight** on the run page returns to the page where you opened it.
-  In setup or after the fight ends, choose **Close fight**.
+  In setup, choose **Close fight** in the **Fight** menu. After the fight ends, choose it beside the title.
 - Open a row to read the event's title, length, place and notes or the
   fight's final HP and log.
 - Select **Scene** to add a task line to the plan. Escape keeps unfinished words for later.

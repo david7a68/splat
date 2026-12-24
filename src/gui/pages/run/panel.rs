@@ -1,6 +1,7 @@
 //! The panel beside the list: a participant's card, Conditions and Edit, or the fight's Log,
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
+use crate::content::dice_text::RollLink;
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::{ON_RUN, Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
@@ -94,7 +95,7 @@ pub(super) fn render(
             }
             // The rule parts the act and its target from the creature that acts.
             top = top
-                .child(action_status(run, actions, turn, cx))
+                .child(action_status(run, actions, inner, turn, cx))
                 .child(kit::rule())
                 .child(super::stat_block::facts(run, index))
                 .children(links);
@@ -524,9 +525,13 @@ fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
     }
 }
 
+/// Below this width three acts of a save have no room beside `Stop action`.
+const SHORT_STOP: Pixels = px(372.0);
+
 fn action_status(
     run: &Run,
     actions: bool,
+    room: Pixels,
     turn: f32,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -552,7 +557,7 @@ fn action_status(
                     .flex_wrap()
                     .gap(theme::S)
                     .pl(theme::S)
-                    .child(armed_controls(run, &armed, cx))
+                    .child(armed_controls(run, &armed, room < SHORT_STOP, cx))
                     .children(feedback),
             );
     }
@@ -600,13 +605,27 @@ fn action_status(
         .children(feedback)
 }
 
-fn armed_controls(run: &Run, view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn armed_controls(
+    run: &Run,
+    view: &rolls::ArmedView,
+    narrow: bool,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let enter = run.enter_does() == Some(Enter::RollDamage);
+    let short = narrow && matches!(view.link, RollLink::SaveDc { .. });
     kit::roll_link::armed_actions(
         view,
         |at| named(format!("run-armed-{at}")),
         |button, action| {
             let rolls = action == rolls::ArmedAction::RollDamage;
+            let button = match action {
+                rolls::ArmedAction::Stop if short => {
+                    kit::Button::quiet(named("run-armed-stop".to_owned()), "Stop")
+                        .name("Stop action")
+                        .density(Density::Read)
+                }
+                _ => button,
+            };
             button
                 .when(rolls, |button| button.key_when("Enter", enter))
                 .on_click(on_run(cx, move |run| run.armed_action(action)))
@@ -637,7 +656,7 @@ pub(super) fn compact_actions(
             .gap(theme::S)
             .min_h(px(rolls::BAR_BUTTONS + 4.0))
             .child(super::cut("run-compact-armed", words, title).flex_1())
-            .child(armed_controls(run, &armed, cx));
+            .child(armed_controls(run, &armed, false, cx));
         return kit::v_flex()
             .flex_none()
             .child(line)

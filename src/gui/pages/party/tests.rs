@@ -2143,6 +2143,8 @@ fn a_value_changes_where_it_stands() {
         let (spent, skill) = (left("1 spent, limit unknown"), left("Acrobatics"));
         assert!(spent.right() < skill.left() || spent.left() > skill.right());
         shell.capture(&step("01-sheet"));
+        // On the card and on the sheet.
+        assert!(shell.expect_hp_on_one_line("/62") > 1, "the temporary HP");
         shell.click("Change HP");
         shell.capture(&step("02-hp"));
         // The number has the keyboard and its text is selected.

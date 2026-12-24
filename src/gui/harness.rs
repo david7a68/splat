@@ -1722,8 +1722,9 @@ impl Shell {
     }
 
     /// The maximum HP `max`, and the temporary HP after it, stand on the line of the current HP.
+    /// Gives how many temporary HP it read.
     #[track_caller]
-    pub(crate) fn expect_hp_on_one_line(&mut self, max: &str) {
+    pub(crate) fn expect_hp_on_one_line(&mut self, max: &str) -> usize {
         let picture = self.screenshot();
         let texts = self.texts();
         let scale = picture.width() as f32 / f32::from(self.size().width);
@@ -1744,7 +1745,7 @@ impl Shell {
             };
             (1..14).map(|up| bottom - up as f32).find(|y| ink(*y))
         };
-        let mut readings = 0;
+        let (mut readings, mut temps) = (0, 0);
         for (_, whole) in texts.iter().filter(|(words, _)| words == max) {
             let beside = |at: &&(String, Bounds<Pixels>)| {
                 at.0.parse::<i64>().is_ok()
@@ -1764,6 +1765,7 @@ impl Shell {
                     && at.intersects(&now.dilate(px(60.)))
                     && (at.center().y - now.center().y).abs() < px(8.)
             });
+            temps += usize::from(temp.is_some());
             for part in [Some(whole), temp.map(|(_, at)| at)].into_iter().flatten() {
                 let foot = foot(part, now, 6.0).expect("each part has ink");
                 assert!(
@@ -1773,6 +1775,7 @@ impl Shell {
             }
         }
         assert!(readings > 0, "no HP reading with {max}");
+        temps
     }
 
     /// Whether this part of the picture has `color`.
