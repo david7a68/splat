@@ -1608,6 +1608,29 @@ fn the_gap_stays_at_the_pointer_while_the_rows_move() {
         probe::find("id:timeline-insert").unwrap_or_else(|| panic!("no plus {when}"))
     };
     let beside = gpui::point(list.left() + px(300.), list.top() + px(200.));
+    let width = || probe::find("Insertion line").map(|line| line.size.width);
+    for (y, by) in [30., 120.]
+        .into_iter()
+        .flat_map(|y| [12., 60., -60., 60., 60., -12., 300., -300.].map(|by| (y, by)))
+    {
+        let at = gpui::point(list.left() + px(10.), list.top() + px(y));
+        shell.input_frame(pointer::hover(at));
+        shell.display_frame(frame);
+        let was = width();
+        turn(&mut shell, at, by);
+        let now = width();
+        shell.display_frame(frame);
+        let next = width();
+        // Near the top a gap can be too high for the plus, and a jump shows rows that no frame knew.
+        let jump = by.abs() > 100.;
+        assert!(
+            jump || was.is_none() || now == was || now == next,
+            "a turn of {by} at {y}: the line was {was:?}, then {now:?}, then {next:?} wide"
+        );
+        shell.update_and_notify(|_| ());
+        shell.settle();
+        assert_eq!(next, width(), "one frame after a turn of {by} at {y}");
+    }
     let step = turn(&mut shell, beside, 12.).unwrap();
     let spine = gpui::point(list.left() + px(10.), list.top() + px(200.));
     shell.input_frame(pointer::hover(spine));
@@ -1620,9 +1643,7 @@ fn the_gap_stays_at_the_pointer_while_the_rows_move() {
         at_pointer(spine, "in the frame of the turn");
     }
     assert!(on_plus > 0, "the wheel turned on the plus");
-    assert!(turn(&mut shell, spine, 200.).is_none(), "no row of before");
-    shell.display_frame(frame);
-    let plus = at_pointer(spine, "one frame after a jump").center();
+    let plus = at_pointer(spine, "after the turns").center();
     // The plus still keeps the rest of the mouse from the row under it.
     shell.hint_at(plus, "Add event after…");
     shell.hold_and_move(plus, beside);
@@ -2326,6 +2347,20 @@ fn the_timeline_at_each_window_size() {
             );
         }
         assert_eq!(read[0], read[1], "the first whole row");
+        // A whole line of the last event of Day 3 is left, and then only its empty edge.
+        for (gone, day) in [(6., 3), (20., 4)] {
+            show_row(shell, 18);
+            shell.update_and_notify(|root| {
+                let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+                list.scroll_by(px(gone));
+            });
+            let day = format!("Day {day} · Session 1");
+            shell.expect_text(Query::under("timeline-place", &day));
+        }
+        show_row(shell, 0);
+        let words = shell.drawn_words();
+        let said = words.iter().any(|(words, _)| words == "Day 1 · Session 1");
+        assert!(!said, "the first row says it");
         shell.click("Add long rest to Timeline");
         let rest = selected(shell).unwrap();
         edit(shell, &rest, |event| {

@@ -11,8 +11,8 @@ use crate::timeline::page::{matching_passage, row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ListOffset, ListState, ParentElement, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -240,8 +240,8 @@ pub(crate) fn render(
     let gap =
         gap.and_then(|(why, near)| gap_at(root, why, near, &edges.borrow(), &scroll, window, cx));
     let first = first_whole(&scroll);
-    let top = scroll.logical_scroll_top();
-    let place = place_line(root, &rows, top);
+    let named = named_row(&scroll);
+    let place = place_line(root, &rows, (first > 0).then_some(named));
     let marks = Marks::of(root);
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
@@ -276,7 +276,7 @@ pub(crate) fn render(
                 }
             }
         }
-        if first_whole(&scroll) != first || scroll.logical_scroll_top().item_ix != top.item_ix {
+        if first_whole(&scroll) != first || named_row(&scroll) != named {
             kit::refresh_next_frame(window);
         }
     });
@@ -303,9 +303,10 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// The day and session of the top row, on a line of their own: a row that gets to the top of the
-/// list shows the same words as before. The line has its room also when it is empty.
-fn place_line(root: &SplatRoot, rows: &[usize], top: ListOffset) -> AnyElement {
+/// The day and session of a row, on a line of their own: a row that gets to the top of the list
+/// shows the same words as before. The line has its room also when it is empty. `row` is none at the
+/// start of the list, where the first row says it itself.
+fn place_line(root: &SplatRoot, rows: &[usize], row: Option<usize>) -> AnyElement {
     let line = kit::h_flex()
         .id("timeline-place")
         .flex_none()
@@ -313,15 +314,16 @@ fn place_line(root: &SplatRoot, rows: &[usize], top: ListOffset) -> AnyElement {
         .pb(XS)
         .pl(MIN_TARGET + XS + FOCUS_WIDTH + S)
         .gap(S);
-    let at = rows[top.item_ix.min(rows.len() - 1)];
+    let Some(row) = row else {
+        return line.into_any_element();
+    };
+    let at = rows[row.min(rows.len() - 1)];
     let (book, muted) = (&root.app.timeline, colors().muted);
     let day = book.shape().days[at];
     let day = (day > 0).then(|| format!("Day {day}"));
     let session = session_label(root, &book.events()[at]);
     let words: Vec<_> = day.into_iter().chain(session).collect();
-    // At the start of the list the first row says it itself.
-    let start = top.item_ix == 0 && top.offset_in_item <= XS;
-    if start || words.is_empty() {
+    if words.is_empty() {
         return line.into_any_element();
     }
     let words = kit::text::one_line(Type::Small, muted, words.join(" · "));
@@ -333,6 +335,8 @@ fn place_line(root: &SplatRoot, rows: &[usize], top: ListOffset) -> AnyElement {
 #[derive(Default)]
 pub(super) struct Gaps {
     edges: Rc<RefCell<HashMap<usize, Pixels>>>,
+    /// Where the last insertion line ended.
+    right: Option<Pixels>,
     press: Rc<Cell<Point<Pixels>>>,
     drag: Option<DragState>,
 }
@@ -461,11 +465,14 @@ fn gap_at(
     let y = y - view.top();
     let beside = [gap.checked_sub(1), Some(gap)].into_iter().flatten();
     let right = beside.filter_map(|row| edges.get(&row)).max().copied();
-    // The rows at the pointer came with this frame. The next one knows where their words end.
+    // The rows at the pointer came with this frame. The next one knows where their words end, and
+    // the line keeps its width until then.
+    let last = &mut root.pages.timeline.gaps.right;
     let right = right.unwrap_or_else(|| {
         kit::refresh_next_frame(window);
-        view.left() + MIN_TARGET
+        last.unwrap_or(view.left() + MIN_TARGET).min(view.right())
     });
+    *last = Some(right);
     let line = div()
         .absolute()
         .top(y)
@@ -503,13 +510,25 @@ fn gap_at(
     )
 }
 
-/// The rows this near to the view are measured, so a turn of the wheel brings no row whose height
-/// is a guess. A row with notes is much higher than the guess, and the rows would jump.
+/// The rows this near to the view are measured, so a turn of the wheel that is not longer brings no
+/// row whose height is a guess. A row with notes is much higher than the guess, and the rows would
+/// jump. A longer turn can still jump.
 const MEASURED: Pixels = px(400.);
 
 fn first_whole(list: &ListState) -> usize {
     let top = list.logical_scroll_top();
     (top.item_ix + usize::from(top.offset_in_item > XS)).min(list.item_count().saturating_sub(1))
+}
+
+/// The row that the line above the list is about: the top one, while a line of its words shows.
+fn named_row(list: &ListState) -> usize {
+    let top = list.logical_scroll_top().item_ix;
+    let left = |row: gpui::Bounds<Pixels>| row.bottom() - list.viewport_bounds().top();
+    let line = Type::Small.line_px() + XS;
+    match list.bounds_for_item(top) {
+        Some(row) if left(row) < line => first_whole(list),
+        _ => top.min(list.item_count().saturating_sub(1)),
+    }
 }
 
 /// Keep the reader's place when the events or the filters change.
