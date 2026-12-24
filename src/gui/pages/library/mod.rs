@@ -206,7 +206,10 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
-    root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    let pending = root.pages.library.keys.pending_reader(window);
+    root.app
+        .library
+        .begin(&root.ctx, &mut root.app.campaigns, pending);
     root.pages.library.form_origin.show(
         root.app.campaigns.active_id(),
         root.app.library.form != Form::Closed,

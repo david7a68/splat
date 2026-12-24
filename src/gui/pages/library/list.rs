@@ -665,7 +665,10 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     }
     let lead = library.leading_row().filter(|row| *row < count);
     let open = library.selected_row();
-    let shown = library.rows();
+    // A click and a paused arrow both use the exact row index drawn for this handler.
+    // Only the lookup of the chosen id uses the current load.
+    let ids = Rc::new(EntryIds(library.rows()));
+    let shown = ids.clone();
     let keys = kit::Keys::new(
         count,
         10,
@@ -673,7 +676,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         move |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
             // The row that the DM saw, also when another answer came after it.
-            let pressed = shown.as_ref().and_then(|rows| rows.id(row));
+            let pressed = shown.0.as_ref().and_then(|rows| rows.id(row));
             let note = pressed.and_then(|id| library.rows()?.note_of(&id));
             let Some(at) = note else {
                 return false;
@@ -685,11 +688,26 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         },
     )
     .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
-    .start_at(open.and_then(|row| library.rows()?.id(row)))
-    .rows(
-        |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
-        entry_commands,
-    );
+    .comparison(|root| {
+        root.app.library.peek_id()?;
+        super::super::lookup::shown_focus(root)
+    })
+    .start_at(
+        ids.0
+            .as_ref()
+            .and_then(|rows| library.selected().map(|at| rows.note_id(at))),
+    )
+    .with_reader(library.form == Form::Closed, |root| {
+        let library = &mut root.app.library;
+        if library.dirty() {
+            library
+                .acts
+                .refuse("Kept the entry open because it had unsaved changes.");
+            return false;
+        }
+        true
+    })
+    .rows(move |_| ids.clone(), entry_commands);
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();
