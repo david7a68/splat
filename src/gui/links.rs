@@ -2,10 +2,11 @@
 //! and the unfinished names and characters that belong to a note.
 use super::{SplatRoot, kit};
 use crate::design::ResultOrder;
+use crate::library::presentation::kind_label;
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
-use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach};
+use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, world_type};
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
@@ -404,7 +405,11 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
         let what = item.result_detail(None);
         Detail::Words(format!("{SPLAT_ONLY}{what}").into())
     } else if matches!(link, Ok(NoteLink::Vault(_))) {
-        Detail::Path(path.clone().into())
+        let untyped = item.entry.kind == "world" && world_type(&item.entry).is_none();
+        match item.note_role().is_some() || untyped {
+            true => Detail::Path(path.clone().into()),
+            false => Detail::Words(kind_label(&item.entry).into()),
+        }
     } else {
         Detail::Words(format!("{SPLAT_ONLY}{path}").into())
     };

@@ -762,7 +762,7 @@ impl Ed<'_, '_> {
         let (source, start) = state.model.style_source();
         let mut style = markdown_source::style_from(source, start);
         state.shown_links.clear();
-        if source.contains(['[', '<']) {
+        if source.contains(['[', '<']) || source.contains("://") {
             let links = markdown_source::link_ranges(source);
             let links = links.filter(|(range, _)| range.start >= start);
             let links = links.map(|(at, target)| (at.start - start..at.end - start, target));

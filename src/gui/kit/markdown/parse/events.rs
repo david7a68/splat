@@ -3,6 +3,7 @@ use super::{FoldMark, FoldOf, Inputs, Source};
 use crate::lookup::{ContentIndex, MISSING_LINK, NoteFile, WikiLink};
 use crate::markdown_view::NOTE_LINK;
 use pulldown_cmark::{CowStr, Event, HeadingLevel, LinkType, Tag, TagEnd};
+use splat_content_ui::note_editor::addresses::with_addresses;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -39,7 +40,8 @@ pub(super) fn events<'a>(
     let mut wiki: Option<(Range<usize>, Wiki)> = None;
     // Where the closing bracket of a captioned figure is.
     let mut bracket = None;
-    for (event, range) in splat_content_ui::note_editor::parse(note) {
+    let parsed = splat_content_ui::note_editor::parse(note);
+    for (event, range) in with_addresses(note, parsed) {
         if splat_content_ui::spelling::destination(&event) {
             destinations.push(range.clone());
         }

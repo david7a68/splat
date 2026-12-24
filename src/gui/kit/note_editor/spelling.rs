@@ -34,7 +34,8 @@ enum CellMenu {
 
 struct Link {
     at: usize,
-    label: Range<usize>,
+    /// `None`: a bare web address, which has no label and no marks to change.
+    label: Option<Range<usize>>,
     target: Option<LinkTarget>,
 }
 
@@ -171,9 +172,9 @@ impl Ed<'_, '_> {
             (None, None) => caret,
         };
         let link = at.and_then(|at| {
-            let (_, label) = model.link_around(at..at)?;
+            let label = model.link_around(at..at).map(|(_, label)| label);
             let target = self.source_link(at, self.cx).filter(LinkTarget::editable);
-            Some(Link { at, label, target })
+            (label.is_some() || target.is_some()).then_some(Link { at, label, target })
         });
         // Where the caret goes, and the line that the menu opens at.
         let place = match (point, drawn) {
@@ -336,8 +337,11 @@ impl Menu<'_> {
 
     fn link(&self, mut layer: LayerMenu, link: &Link, cx: &App) -> LayerMenu {
         let (at, label) = (link.at, link.label.clone());
-        let edit = MenuItem::new("Edit label");
-        layer = layer.item(self.item(edit, move |ed| ed.edit_range(label.clone(), false)));
+        let bare = label.is_none();
+        if let Some(label) = label {
+            let edit = MenuItem::new("Edit label");
+            layer = layer.item(self.item(edit, move |ed| ed.edit_range(label.clone(), false)));
+        }
         let links = &self.editor.host.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
@@ -351,6 +355,9 @@ impl Menu<'_> {
             layer = layer.item(self.item(follow, move |ed| {
                 field::follow_link(to.clone(), &ed.s.host.links, ed.window, ed.cx);
             }));
+        }
+        if bare {
+            return layer;
         }
         let change = MenuItem::new("Change link").key("Ctrl+K");
         let change = self.item(change, move |ed| {

@@ -245,7 +245,7 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
         (
             Mode::Reader,
             visual,
-            "Seen %% [[hidden]] %% seen.\n\n%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\nAfter.",
+            "Seen %% [[hidden]] https://a.example/x %% seen.\n\n%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\nAfter.",
             &["Seen ⋯ seen.", "blank", "hidden", "blank", "After."],
         ),
         (

@@ -107,7 +107,7 @@ pub struct Line {
     pub(super) markdown_paths: Box<[String]>,
     pub bare: bool,
     pub task: Option<bool>,
-    /// The task, and the line of the note that it is on.
+    /// The task or the question of a list item, and the line of the note that it is on.
     pub open_box: Option<Box<(usize, Task)>>,
     pub(super) reminder: Option<Box<str>>,
     log: bool,
@@ -244,6 +244,15 @@ fn list_marker(line: &str) -> Option<&str> {
         }
     }
     None
+}
+
+/// Where the words of a list item start.
+pub(super) fn item_words(line: &str) -> Option<usize> {
+    let mut text = line.trim_start();
+    while let Some(rest) = text.strip_prefix('>') {
+        text = rest.trim_start();
+    }
+    list_marker(text).map(|rest| line.len() - rest.len())
 }
 
 fn heading_words(line: &str) -> Option<(usize, &str)> {
@@ -506,7 +515,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                     names,
                 )
                 .map(|mut line| {
-                    if line.task.is_some() {
+                    if line.task.is_some() || super::checks::asks(&line) {
                         let under = above.iter().map(|(_, words)| words.clone()).collect();
                         line.open_box = first.map(|(at, words)| {
                             let which = (0, 0);
@@ -600,8 +609,14 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         header_row = false;
         if let Some(rest) = list_marker(text) {
             close(&mut found, &mut open, &heading, names);
-            let question =
-                task_prefix(rest.trim_start()).is_some() && source.find('[') == shown.find('[');
+            let question = match task_prefix(rest.trim_start()) {
+                Some(_) => source.find('[') == shown.find('['),
+                // A comment before the marker became spaces.
+                None => {
+                    source.trim_start().len() == shown.trim_start().len()
+                        && super::checks::under_questions(heading.0.as_deref())
+                }
+            };
             let reminder = source.starts_with("- [[")
                 && heading
                     .0

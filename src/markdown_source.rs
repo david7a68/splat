@@ -1,5 +1,5 @@
 //! Markdown source, styled where it is typed. Only the look changes: every character stays.
-use crate::note_editor::callout::callout;
+use crate::note_editor::{addresses::with_addresses, callout::callout};
 use pulldown_cmark::{Event, Tag};
 use splat_content::content::source_events;
 use std::{ops::Range, sync::Arc};
@@ -35,7 +35,7 @@ pub type Runs = Arc<Vec<(Range<usize>, Look)>>;
 /// The look of each stretch of a text. Together they cover all of it.
 pub fn source_looks(text: &str) -> Runs {
     let mut bytes = vec![Look::default(); text.len()];
-    for (event, range) in source_events(text) {
+    for (event, range) in with_addresses(text, source_events(text)) {
         // A block's own line break stays plain, or the empty line after it takes its height.
         let words = text[range.clone()].trim_end_matches(['\n', '\r']);
         let looks = &mut bytes[range.start..range.start + words.len()];

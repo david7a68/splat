@@ -290,16 +290,16 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
     ((Reverse(count), name), requests.keys().copied().collect())
 }
 
-fn under_questions(line: &super::lines::Line) -> bool {
-    let heading = line.heading.as_deref().unwrap_or_default().trim();
+pub(super) fn under_questions(heading: Option<&str>) -> bool {
+    let heading = heading.unwrap_or_default().trim();
     let own = ["Open questions", "Questions"];
     own.iter().any(|title| heading.eq_ignore_ascii_case(title))
 }
 
 /// Whether the line is a question of the DM with no check box: it stands under `Open questions`.
-fn asks(line: &super::lines::Line) -> bool {
+pub(super) fn asks(line: &super::lines::Line) -> bool {
     use super::lines::Kind;
-    under_questions(line)
+    under_questions(line.heading.as_deref())
         && (line.kind == Kind::Item || line.kind == Kind::Paragraph && line.text.ends_with('?'))
 }
 
@@ -337,7 +337,7 @@ impl Words {
             let found = |words: String| Found {
                 page,
                 source: line.source,
-                asks: under_questions(line) || words.trim_end().ends_with('?'),
+                asks: under_questions(line.heading.as_deref()) || words.trim_end().ends_with('?'),
                 words,
                 open_box: None,
             };
@@ -352,7 +352,10 @@ impl Words {
                 continue;
             }
             if line.task.is_none() && asks(line) {
-                questions.push(found(line.words()));
+                questions.push(Found {
+                    open_box: line.open_box.clone(),
+                    ..found(line.words())
+                });
             }
             if !dated && line.has_date() {
                 dates.push(found(line.words()));
@@ -482,6 +485,10 @@ pub fn answered(question: &str, answer: &str) -> Option<String> {
         return None;
     }
     let mut decided = crate::session_notes::ticked(question, !reopen);
+    if decided == question {
+        // A list item without a box gets one.
+        decided.insert_str(super::lines::item_words(question)?, "[x] ");
+    }
     if !answer.is_empty() {
         let visible = super::lines::visible(&decided);
         let end = visible.trim_end();
@@ -611,11 +618,11 @@ mod tests {
                 ("Setting", "One treaty or several?")
             ]
         );
-        let boxes = checks
+        let mut boxes = checks
             .questions
             .iter()
             .map(|found| found.open_box.is_some());
-        assert_eq!(boxes.collect::<Vec<_>>(), [true, false, true, true]);
+        assert!(boxes.all(|open| open), "each item takes an answer");
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
@@ -646,6 +653,13 @@ mod tests {
         let (reopened, open) = decide(&capital, &checked, "").expect("reopen");
         assert_eq!(reopened, file);
         assert_eq!(undo(&reopened, &open, &checked), Some(capital));
+        // An item without a box gets one with its answer, and Undo takes both away.
+        let plain = checks.questions.iter().nth(1).unwrap();
+        let (_, asked) = *plain.open_box.clone().unwrap();
+        let (saved, boxed) = decide(&file, &asked, "The guild").unwrap();
+        let answer = "- [x] Who pays the ringers The guild";
+        assert_eq!(saved, file.replacen("- Who pays the ringers", answer, 1));
+        assert_eq!(undo(&saved, &boxed, &asked).as_deref(), Some(&*file));
         let edited = format!("{ticked}- More words.\n");
         assert_eq!(
             undo(&edited, &now, &task).unwrap(),
