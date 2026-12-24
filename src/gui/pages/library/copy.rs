@@ -69,6 +69,7 @@ fn review(
         choices,
         dialog.destination,
     )
+    .letters()
     .on_select(kit::on_edit(cx, |root, key: &(bool, Uuid)| {
         act(root, |dialog, _| {
             dialog.edit(|dialog| dialog.destination = Some(*key));

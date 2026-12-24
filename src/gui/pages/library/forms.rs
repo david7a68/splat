@@ -136,15 +136,16 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     let help = kind_help(&form.kind).map(SharedString::new_static);
     let kind = kit::Dropdown::keyed("library-new-kind", "Kind of entry", kinds, Some(form.kind))
         .group_at(RARE_KINDS)
+        .letters()
         .on_select(kit::on_edit(cx, move |root, kind: &String| {
             edit(root, &|form| form.set_kind(kind))
         }));
     let place = owner.as_ref().map(Owner::key);
-    let place = kit::Dropdown::keyed("library-new-place", "Destination", places, place).on_select(
-        kit::on_edit(cx, move |root, key: &OwnerKey| {
+    let place = kit::Dropdown::keyed("library-new-place", "Destination", places, place)
+        .letters()
+        .on_select(kit::on_edit(cx, move |root, key: &OwnerKey| {
             edit(root, &|form| form.destination = Some(*key));
-        }),
-    );
+        }));
     let used = choose.then(|| {
         use_box(
             "library-new-used",

@@ -6,12 +6,13 @@ use crate::library::facts::{self, Fact, Sort};
 use crate::library::{EntryRow, Form, Library, Reveal, RowLine, Rows, Scope, Section};
 use crate::lookup::{ContentIndex, EntryFile};
 use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
-    SharedString, Styled, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
+    ScrollStrategy, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use splat_content::content::creature_filter::Filter;
 use std::{rc::Rc, sync::Arc};
 
+const SECTION_MENU: &str = "library-section";
 pub(super) const SEARCH_HINT: &str = "Search name or text…";
 
 pub(super) fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Dropdown<Scope> {
@@ -98,6 +99,7 @@ fn section_row(
 fn section_menu(
     root: &SplatRoot,
     count: Option<usize>,
+    focus: &FocusHandle,
     cx: &mut Context<SplatRoot>,
 ) -> Option<impl IntoElement + use<>> {
     let library = &root.app.library;
@@ -123,8 +125,9 @@ fn section_menu(
         return None;
     }
     let chosen = (!library.about_open()).then_some(library.view.section);
-    let menu = kit::Dropdown::keyed("library-section", "Section", choices, Some(chosen))
+    let menu = kit::Dropdown::keyed(SECTION_MENU, "Section", choices, Some(chosen))
         .placeholder("Section")
+        .track(focus)
         .small()
         .one_line();
     let menu = match (chosen, count) {
@@ -160,8 +163,32 @@ pub(super) fn sections_column(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let menu = section_focus(window, cx);
+    if kit::menu::is_open(&SECTION_MENU.into(), window, cx) {
+        kit::menu::close_open_popup(window, cx);
+        window.focus(&menu, cx);
+    }
+    keep_keyboard(
+        &menu,
+        &root.pages.library.sections.focus_handle(cx),
+        window,
+        cx,
+    );
     let sections = sections_list(root, window, cx);
     kit::scroll_column("library-sections", sections).into_any_element()
+}
+
+/// The keyboard place of the `Section` menu.
+fn section_focus(window: &mut Window, cx: &mut App) -> FocusHandle {
+    kit::focus::own_handle(&SECTION_MENU.into(), window, cx)
+}
+
+/// The sections are a list or a menu, as the page has room. The one that shows now takes the
+/// keyboard from the other.
+fn keep_keyboard(gone: &FocusHandle, shown: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if gone.is_focused(window) {
+        window.focus(shown, cx);
+    }
 }
 
 /// The sections that hold entries, and the package details as the row without a section.
@@ -507,7 +534,14 @@ pub(super) fn entries_column(
     let mut heading = kit::flex_row().flex_1().min_w_0().items_center().gap(S);
     let mut foot = None;
     if compact {
-        heading = heading.children(section_menu(root, counted.map(|_| entries), cx));
+        let focus = section_focus(window, cx);
+        keep_keyboard(
+            &root.pages.library.sections.focus_handle(cx),
+            &focus,
+            window,
+            cx,
+        );
+        heading = heading.children(section_menu(root, counted.map(|_| entries), &focus, cx));
         foot = match searching {
             true => Some(kit::searching().into_any_element()),
             false => more.map(IntoElement::into_any_element),

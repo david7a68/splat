@@ -17,13 +17,31 @@ struct Word {
     on: Option<WeakFocusHandle>,
 }
 
-/// Goes to the row whose words start with the letters typed now. One letter again and again goes
-/// through its rows. The answer is whether the key was a letter.
+/// Goes to the row whose words start with the letters typed now, or whose name after its kind does,
+/// as in `Package · Ashen`. One letter again and again goes through its rows. The answer is whether the key was a letter.
 pub(crate) fn type_ahead<S: AsRef<str>>(
     key: &gpui::Keystroke,
     at: usize,
     rows: &[FocusHandle],
     words: impl Fn(usize) -> S,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let go = |row: usize, window: &mut Window, cx: &mut App| {
+        if let Some(row) = rows.get(row) {
+            window.focus(row, cx);
+        }
+    };
+    typed_row(key, at, rows.len(), words, go, window, cx)
+}
+
+/// The same for rows that are not drawn: `go` gets the row.
+pub(super) fn typed_row<S: AsRef<str>>(
+    key: &gpui::Keystroke,
+    at: usize,
+    count: usize,
+    words: impl Fn(usize) -> S,
+    go: impl FnOnce(usize, &mut Window, &mut App),
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -36,12 +54,15 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
     let letter: String = typed.to_lowercase().collect();
     let now = cx.background_executor().now();
     let before = kept.filter(|word| now < word.until && word.letters != letter);
-    let count = rows.len();
     let find = |typed: &str, from: usize| {
         let starts = |&row: &usize| {
             let words = words(row).as_ref().to_lowercase();
-            let words = words.trim_start_matches(|c: char| !c.is_alphanumeric());
-            words.starts_with(typed)
+            let named = words.split_once(" · ").map(|(_, name)| name);
+            let mut starts = [Some(words.as_str()), named].into_iter().flatten();
+            starts.any(|words| {
+                let words = words.trim_start_matches(|c: char| !c.is_alphanumeric());
+                words.starts_with(typed)
+            })
         };
         (from..count + from)
             .map(|step| (at + step) % count)
@@ -50,9 +71,7 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
     let word = before.map(|word| word.letters + &letter);
     let whole = word.and_then(|word| Some((find(&word, 0)?, word)));
     let (row, letters) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
-    if let Some(row) = rows.get(row) {
-        window.focus(row, cx);
-    }
+    go(row, window, cx);
     super::layer::of(window, cx).focus.word = Some(Word {
         letters,
         until: now + WORD,
