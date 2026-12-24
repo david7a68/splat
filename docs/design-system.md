@@ -1692,9 +1692,8 @@ end or a capital letter makes no new words. Down starts from the open entry. The
 after a pause. A row that opens on Enter only (below) waits for Enter. Enter from the list goes into the
 reader. From Search it opens the entry and keeps the keyboard in Search. A form stays open through a pause. An
 unsaved edit keeps its reader through a pause, and the best match is then the active row
-(`Library::leading_row`). A press opens the other entry. While the file of the draft changed, it opens a
-comparison in Lookup, and Enter from the list gives that comparison the keyboard. Space and Enter from Search
-keep the keyboard in place. An entry that the DM opened stays while the DM changes the section or the filters
+(`Library::leading_row`). A press opens the other entry. Space and Enter from Search keep the keyboard in
+place. An entry that the DM opened stays while the DM changes the section or the filters
 and the list holds it. A change outside Splat never moves the reader to a better match. The heading is
 `Results` with a search, `Matches` with filters alone. When only close names match, say so
 (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter. A search starts
