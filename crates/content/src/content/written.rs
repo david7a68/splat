@@ -1,7 +1,12 @@
 //! The one reader of the links in a note. The parser says what is code, what is a comment and what
 //! is the destination of a link, so that a rename, a check before a delete, a count and the reader
 //! do not disagree about one `[[link]]`.
-use super::{comments, links::Inside, note_events, uses::link_spans};
+use super::{
+    comments,
+    links::{Inside, same_name},
+    note_events,
+    uses::link_spans,
+};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
@@ -236,7 +241,11 @@ impl<'w> Written<'w> {
         let at = at.start..at.end + if brackets { 2 } else { 0 };
         let borrowed = crate::markdown_events::borrowed_range(destination, &words[part.clone()]);
         let borrowed = borrowed.map(|to| part.start + to.start..part.start + to.end);
-        let Some(to) = borrowed.or_else(|| escaped(words, at.clone(), destination)) else {
+        let to = borrowed.or_else(|| match link_type {
+            LinkType::Inline => escaped(words, at.clone(), destination),
+            _ => defined(words, at.clone(), part, destination),
+        });
+        let Some(to) = to else {
             return;
         };
         let written = match link_type {
@@ -266,11 +275,33 @@ impl<'w> Written<'w> {
 fn escaped(words: &str, at: Range<usize>, destination: &str) -> Option<Range<usize>> {
     let link = &words[at.clone()];
     let rest = link.strip_suffix(')')?[link.rfind("](")? + 2..].trim_start();
+    written_as(rest, at.end - 1, destination)
+}
+
+/// The same for a link with a definition: the destination in the first definition of its key.
+fn defined(
+    words: &str,
+    at: Range<usize>,
+    part: &Range<usize>,
+    destination: &str,
+) -> Option<Range<usize>> {
+    let link = words[at].trim_end_matches("[]").strip_suffix(']')?;
+    let key = &link[link.rfind('[')? + 1..];
+    let mut end = part.start;
+    words[part.clone()].split_inclusive('\n').find_map(|line| {
+        end += line.len();
+        let (own, rest) = line.trim_start().strip_prefix('[')?.split_once("]:")?;
+        same_name(own, key).then(|| written_as(rest.trim_start(), end, destination))
+    })?
+}
+
+/// Where `destination` stands with its `\` at the start of `rest`, which ends at `end`.
+fn written_as(rest: &str, end: usize, destination: &str) -> Option<Range<usize>> {
     let (own, ends): (_, &[char]) = match rest.strip_prefix('<') {
         Some(own) => (own, &['>']),
         None => (rest, &[' ', '\t', '\n']),
     };
-    let start = at.end - 1 - own.len();
+    let start = end - own.len();
     let own = own.split(ends).next()?;
     (own.replace('\\', "") == destination).then(|| start..start + own.len())
 }

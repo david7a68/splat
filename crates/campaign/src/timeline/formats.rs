@@ -860,17 +860,20 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
     })
 }
 
-/// The Timeline with the edits that `find` gives for its words, and whether a day keeps its title.
+/// The edits that `find` gives for the words of the Timeline, in order, and whether a day keeps its
+/// title.
 ///
-/// The link of a `Session` line names a session, so it stays. A value changes inside its own words.
-/// Where that gives other words than an edit of the value (an escape, a quote), the value is
-/// written again. The id of an event that has none comes from its title, so the event gets that id
-/// with the new title; a day with no line for Splat has no place for one, and its title stays.
+/// The link of a `Session` line names a session, so it stays. A check and an own field are read as
+/// the words of their value, and only there: `find` gets those words, and where the value starts.
+/// For the rest it gets the whole text without these values. An edit goes into the value as the DM
+/// wrote it. Where that gives other words (an escape, a quote), the value is written again. The id
+/// of an event that has none comes from its title, so the event gets that id with the new title; a
+/// day with no line for Splat has no place for one, and its title stays.
 /// `None`: a list or a mapping would read in another way after its edit.
 pub fn map_words(
     text: &str,
-    mut find: impl FnMut(&str) -> Vec<Edit>,
-) -> Option<(Option<String>, bool)> {
+    mut find: impl FnMut(&str, Option<usize>) -> Vec<Edit>,
+) -> Option<(Vec<Edit>, bool)> {
     // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
     // but here it is one link.
     let without_comment = |value: &str| {
@@ -882,17 +885,51 @@ pub fn map_words(
         let before = unknown_value(value);
         one_link || before.is_string() || same_shape(&before, &unknown_value(new))
     };
-    let mut found = find(text).into_iter().peekable();
-    let mut before = |end: usize| {
-        let next = || found.next_if(|(at, _)| at.start < end);
-        std::iter::from_fn(next).collect::<Vec<_>>()
-    };
-    let (mut edits, mut title_stays) = (Vec::new(), false);
     let rows = if text.contains('[') {
         rows(text).0
     } else {
         Vec::new()
     };
+    let (mut edits, mut values) = (Vec::new(), Vec::new());
+    for (line, field) in rows.iter().flat_map(|row| &row.lines) {
+        let Some((_, value, at)) = labelled(&line.value) else {
+            continue;
+        };
+        if !matches!(field, Field::Checks | Field::Other) || !value.contains('[') {
+            continue;
+        }
+        let start = line.range.start + at;
+        let words = scalar(value);
+        let end = match words == value {
+            true => value.len(),
+            false => without_comment(value),
+        };
+        values.push((start..start + end, "x".repeat(end)));
+        let found = find(&words, Some(start));
+        if found.is_empty() {
+            continue;
+        }
+        let after = with_edits(&words, &found);
+        let own = as_written(value, &words, found);
+        let own = own.filter(|own| scalar(&with_edits(value, own)) == after);
+        let own = own.unwrap_or_else(|| {
+            let new = serde_json::to_string(&after).unwrap_or_default();
+            vec![(0..end, new)]
+        });
+        if *field == Field::Other && !reads_alike(value, &with_edits(value, &own)) {
+            return None;
+        }
+        let own = own.into_iter();
+        edits.extend(own.map(|(at, new)| (start + at.start..start + at.end, new)));
+    }
+    let mut found = find(&with_edits(text, &values), None)
+        .into_iter()
+        .peekable();
+    let mut before = |end: usize| {
+        let next = || found.next_if(|(at, _)| at.start < end);
+        std::iter::from_fn(next).collect::<Vec<_>>()
+    };
+    let mut title_stays = false;
     for row in &rows {
         edits.extend(before(row.head.range.start));
         let title = before(row.head.range.end);
@@ -903,42 +940,35 @@ pub fn map_words(
         } else {
             title_stays = true;
         }
-        for (line, field) in &row.lines {
-            let Some((_, value, at)) = labelled(&line.value) else {
-                continue;
-            };
-            let start = line.range.start + at;
-            edits.extend(before(start));
-            let own = before(start + value.len());
-            match field {
-                Field::Session => {}
-                Field::Checks | Field::Other => {
-                    let words = scalar(value);
-                    let after = with_edits(&words, &find(&words));
-                    let inside = own
-                        .iter()
-                        .map(|(at, new)| (at.start - start..at.end - start, new));
-                    let inside: Vec<_> = inside.map(|(at, new)| (at, new.clone())).collect();
-                    let new = with_edits(value, &inside);
-                    if *field == Field::Other && !reads_alike(value, &new) {
-                        return None;
-                    }
-                    if scalar(&new) == after {
-                        edits.extend(own);
-                    } else if after != words {
-                        let end = without_comment(value);
-                        let new = serde_json::to_string(&after).unwrap_or_default();
-                        edits.push((start..start + end, new));
-                    }
-                }
-                _ => edits.extend(own),
+        for (line, _) in row
+            .lines
+            .iter()
+            .filter(|(_, field)| *field == Field::Session)
+        {
+            if let Some((_, value, at)) = labelled(&line.value) {
+                let start = line.range.start + at;
+                edits.extend(before(start));
+                before(start + value.len());
             }
         }
     }
     edits.extend(before(text.len()));
     edits.sort_by_key(|(at, _)| at.start);
-    let after = (!edits.is_empty()).then(|| with_edits(text, &edits));
-    Some((after, title_stays))
+    Some((edits, title_stays))
+}
+
+/// The edits of the words of a value, at the same words in the value as the DM wrote it.
+fn as_written(value: &str, words: &str, edits: Vec<Edit>) -> Option<Vec<Edit>> {
+    if value.starts_with(words) {
+        return Some(edits);
+    }
+    let edits = edits.into_iter().map(|(at, new)| {
+        let old = &words[at.clone()];
+        let earlier = words[..at.start].matches(old).count();
+        let (start, _) = value.match_indices(old).nth(earlier)?;
+        Some((start..start + old.len(), new))
+    });
+    edits.collect()
 }
 
 #[cfg(test)]
@@ -1212,7 +1242,7 @@ mod tests {
 
     #[test]
     fn another_name_in_a_link_leaves_each_other_word_and_each_id() {
-        let wolf = |words: &str| {
+        let wolf = |words: &str, _: Option<usize>| {
             let names = words.match_indices("[[Wolf").map(|(at, _)| at + 2..at + 6);
             names.map(|at| (at, "Lynx's".to_owned())).collect()
         };
@@ -1249,15 +1279,18 @@ My words on [[Wolf]].
                 "- Travel: By [[Lynx's]]",
                 &format!("- Travel: By [[Lynx's]] ^{travel}"),
             );
-        let after = map_words(text, wolf).unwrap();
-        assert_eq!(after, (Some(expected.clone()), false));
+        let (after, title_stays) = map_words(text, wolf).unwrap();
+        assert_eq!(
+            (with_edits(text, &after), title_stays),
+            (expected.clone(), false)
+        );
         assert_eq!(ids(&expected), ids(text));
-        assert_eq!(map_words(&expected, wolf), Some((None, false)));
+        assert_eq!(map_words(&expected, wolf), Some((Vec::new(), false)));
         // Without a line for Splat, a day would get one, and that moves the lines below it.
         let day = "## Day 1: By [[Wolf]]\n\n- Travel: [[Wolf]]\n";
         let (after, title_stays) = map_words(day, wolf).unwrap();
         assert!(title_stays);
-        assert_eq!(ids(&after.unwrap()), ids(day));
+        assert_eq!(ids(&with_edits(day, &after)), ids(day));
     }
 
     #[test]
