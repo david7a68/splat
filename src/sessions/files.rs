@@ -211,7 +211,12 @@ impl Sessions {
             }
             DraftAct::Reload => {
                 if draft.reload_keeping_undo().is_ok() {
-                    let words = "Reloaded from disk. Undo before you edit, open another note or change the file.";
+                    let words = match template {
+                        true => {
+                            "Reloaded from disk. Undo before you edit, open another template or change the file."
+                        }
+                        false => "Reloaded from disk. Undo before you edit or change the file.",
+                    };
                     left = Some((Left::Dropped, words, "reload"));
                 }
             }

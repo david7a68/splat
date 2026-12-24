@@ -522,6 +522,21 @@ struct Watched {
     snapshot: Option<Snapshot>,
 }
 
+fn named(path: &Path, root: Option<&Path>) -> String {
+    let short = root.and_then(|root| path.strip_prefix(root).ok());
+    short.unwrap_or(path).display().to_string()
+}
+
+/// Two files have the id of one session, so only the DM can say which is its note.
+pub(super) fn two_files(path: &Path, also: &[PathBuf], root: Option<&Path>) -> String {
+    let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
+    let files = files.map(|path| named(path, root)).collect::<Vec<_>>();
+    format!(
+        "Two files claim this session’s note: {}.",
+        files.join(" and ")
+    )
+}
+
 impl Watched {
     fn look(
         id: Uuid,
@@ -529,17 +544,12 @@ impl Watched {
         also: &[PathBuf],
         root: Option<&Path>,
     ) -> Result<String, PlayedFault> {
-        let name = |path: &Path| {
-            let short = root.and_then(|root| path.strip_prefix(root).ok());
-            short.unwrap_or(path).display().to_string()
-        };
+        let name = |path: &Path| named(path, root);
         let fault = |words, next| Err(PlayedFault { words, next });
         const CHECK: &str = "Check the file, then open it in Session.";
         if !also.is_empty() {
-            let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
-            let files = files.map(name).collect::<Vec<_>>().join(" and ");
             return fault(
-                format!("Two files claim this session’s note: {files}."),
+                two_files(path, also, root),
                 "Merge the notes and keep one copy in the campaign.",
             );
         }
@@ -1022,8 +1032,8 @@ impl Sessions {
         true
     }
 
-    /// A rest of the party ticks its reminder in the plan.
-    pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
+    /// A rest of the party ticks its reminder in the plan. The error says why it did not.
+    pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<(), String> {
         self.words_revision(session);
         let words = self.words_of(session).unwrap_or_default();
         let mut lines = crate::sessions::plan_lines(words).into_iter();
@@ -1031,17 +1041,18 @@ impl Sessions {
             PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
             _ => None,
         });
-        let Some(task) = task else { return };
+        let Some(task) = task else { return Ok(()) };
         let line = ticked(&task.line, true);
         let done = self.with_note(session, |draft| {
             draft.insert(session, |text| {
                 change_line(text, task.at, &task.line, &line).ok_or(ActFault::LineChanged)
             })
         });
-        if let Err(fault) = done {
-            let why = fault.words();
-            self.acts.refuse(format!("“{rest}” was not changed. {why}"));
-        }
+        let name = self.gv_name_of(session);
+        done.map(drop).map_err(|fault| {
+            let why = fault.words_of(name.as_deref());
+            format!("“{rest}” is not ticked in the plan. {why}")
+        })
     }
 
     pub fn remove_row(&mut self, row: &Row) {

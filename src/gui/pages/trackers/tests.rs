@@ -94,7 +94,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
         );
         root.app.sessions.gv_note_set(&words);
         let id = root.app.sessions.gv_selected().unwrap();
-        assert!(root.app.sessions.gv_start_play(id));
+        assert!(root.app.sessions.play_shown(id).is_ok());
         root.app.sessions.flush();
     });
 }

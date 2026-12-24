@@ -168,7 +168,7 @@ pub(crate) fn create_default_session(app: &mut crate::Splat) {
 pub(crate) fn play_new_session(app: &mut crate::Splat) {
     create_default_session(app);
     let id = app.sessions.gv_selected().unwrap();
-    assert!(app.sessions.gv_start_play(id));
+    assert!(app.sessions.play_shown(id).is_ok());
 }
 
 pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
@@ -3909,16 +3909,18 @@ fn a_resume_that_does_nothing_says_why() {
         assert_eq!(shell.page(), Page::Sessions, "{act}");
         shell.expect_contains(why);
     };
-    // The file moves under the open form.
+    // The file moves under the open form. Play starts, and the form keeps its words.
     shell.click_through(&["id:nav-Session", "id:session-actions-button", "Rename…"]);
     shell.type_text("Pier");
     let moved = path.with_file_name("Moved.md");
     fs::rename(&path, &moved).unwrap();
     shell.click("DM screen");
-    let why = "The file of this session moved. Close its form";
-    refused(&mut shell, "Resume session", why);
-    shell.capture("resume-refused__01-moved__1200x800");
-    shell.click("Cancel");
+    shell.click("Resume session");
+    assert!(shell.explicit_play().is_some());
+    assert_eq!(session_file(&mut shell), moved);
+    assert_eq!(shell.session_form().title, "Pier");
+    shell.click_through(&["Session", "Cancel"]);
+    let mut shell = shell.reopen(name);
     // Two files claim the session, and Splat has not read the folder since.
     let twin = path.with_file_name("Twin.md");
     let two = "Two files claim this session";
@@ -3931,6 +3933,7 @@ fn a_resume_that_does_nothing_says_why() {
         }
         fs::copy(&moved, &twin).unwrap();
         refused(&mut shell, act, two);
+        shell.expect_unclipped("Make Twin.md a separate session");
         fs::remove_file(&twin).unwrap();
     }
     shell.refresh_sessions();

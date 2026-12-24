@@ -394,6 +394,8 @@ fn lower_group(
             app.sessions.notes_hint()
         } else if waiting {
             "Return to Notes (Ctrl+J)".to_owned()
+        } else if app.page == Page::Screen {
+            "Write in What happened, in its tile or beside the page (Ctrl+J)".to_owned()
         } else {
             "Open or close this session’s notes beside the page (Ctrl+J)".to_owned()
         })
