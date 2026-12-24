@@ -2220,7 +2220,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             "Aboleth",
             &[
                 "Start fight",
-                "Pin…",
+                "Pin to DM screen…",
                 "Copy to…",
                 "Make NPC note",
                 "Open in Lookup",
@@ -2231,7 +2231,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             &[
                 "Edit Markdown",
                 "Start fight",
-                "Pin…",
+                "Pin to DM screen…",
                 "Copy to…",
                 "Make NPC note",
                 "Open in Lookup",
@@ -2242,7 +2242,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             crate::fixtures::RUN,
             &[
                 "Edit Markdown",
-                "Pin…",
+                "Pin to DM screen…",
                 "Open in Encounters",
                 "Copy to…",
                 "Open in Lookup",
@@ -2275,7 +2275,13 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             assert_eq!(items, acts, "{name}");
             shell.press("escape");
         }
-        assert_eq!(reader_acts(&mut shell, acts), acts, "{name}");
+        // The button of the reader has the short words.
+        let short = |act: &&'static str| match *act {
+            "Pin to DM screen…" => "Pin…",
+            act => act,
+        };
+        let acts: Vec<_> = acts.iter().map(short).collect();
+        assert_eq!(reader_acts(&mut shell, &acts), acts, "{name}");
     }
 
     // An act on a row that is not open.

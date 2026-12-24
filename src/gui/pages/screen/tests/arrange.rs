@@ -99,9 +99,9 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     shell.expect_tile_focus("party", "with nothing moved, the first tile in view");
     shell.click_through(&["Arrange", "Remove tile “Fights and groups”"]);
     assert_eq!(tile_box(&mut shell, "party"), party, "one tile less");
-    shell.expect_tile_focus("what-happened", "the next tile");
+    shell.expect_tile_focus("lookup", "the next tile");
     shell.press("down down down");
-    let rows = tile_box(&mut shell, "what-happened").size.height;
+    let rows = tile_box(&mut shell, "lookup").size.height;
     assert!(
         tile_box(&mut shell, "party").top() < party.top(),
         "it scrolled"
@@ -109,14 +109,15 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     shell.click("Done");
     let fitted = tile_box(&mut shell, "party");
     assert_eq!(fitted.top(), party.top(), "the view from before");
-    assert!(tile_box(&mut shell, "what-happened").size.height < rows);
+    assert!(tile_box(&mut shell, "lookup").size.height < rows);
     for tile in ["party", "current-scene", "what-happened", "lookup"] {
         shell.expect_unclipped(&*format!("id:screen-tile-table-{tile}-box"));
     }
-    shell.expect_tile_focus("what-happened", "the tile that had it in Arrange");
+    shell.expect_tile_focus("lookup", "the tile that had it in Arrange");
     shell.capture("screen-arrange-view__01-done__1200x800");
     shell.click_through(&["Arrange", "Remove tile “What happened +1”"]);
-    shell.click_through(&["Remove tile “Lookup”", "Done"]);
+    shell.click_through(&["Remove tile “Lookup”", "Remove tile “Current section”"]);
+    shell.click("Done");
     let grown = tile_box(&mut shell, "party").size.height;
     assert!(grown > party.size.height, "fewer rows grow into the room");
 
@@ -144,10 +145,12 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
     shell.expect_tile_focus("clues", "the tile that had it in play");
 
-    // The view from before shows a strip of the new tile. It moves to show the title.
-    shell.update_app(|app| app.screen_kept.row_height = Some(108));
+    // The view from before shows a strip of the new tile. It moves to show the title. A tile of
+    // three rows is too small to take Lookup as a tab.
+    shell.update_app(|app| app.screen_kept.row_height = Some(152));
+    let low = super::play::THREE.replace("\"rows\": 4", "\"rows\": 3");
     for ends in ["Done", "escape"] {
-        write_screen(&mut shell, super::play::THREE);
+        write_screen(&mut shell, &low);
         shell.click("Arrange");
         shell.choose_menu("Add tile", "Lookup");
         match ends {

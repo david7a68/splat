@@ -485,7 +485,7 @@ fn beyond_rolls_show_in_their_tab_and_on_the_band() {
     assert_eq!(unread(&mut shell), 0, "the tab shows them");
     // The reading place stays when a roll arrives. The top reads it.
     let place = |shell: &mut Shell| tab_state(shell, "what-happened", |tab| tab.body.offset().y);
-    shell.press("alt-5 pagedown");
+    shell.press("alt-3 pagedown");
     let down = place(&mut shell);
     rolls(&mut shell, 30..31, "Sable", false);
     assert_eq!((place(&mut shell), unread(&mut shell)), (down, 1));

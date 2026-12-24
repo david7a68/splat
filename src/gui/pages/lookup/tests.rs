@@ -1058,7 +1058,7 @@ fn npc_in_lookup() {
     shell.type_text("Goblin Warrior");
     let before = fighters(&mut shell);
     shell.right_click("id:lookup-result-0");
-    shell.expect_unclipped(Query::menu("Pin…"));
+    shell.expect_unclipped(Query::menu("Pin to DM screen…"));
     shell.capture("npc-in-lookup__05-row-menu-in-a-fight__1200x800");
     shell.click(Query::menu("Add to fight"));
     assert_eq!(fighters(&mut shell), before + 1);
