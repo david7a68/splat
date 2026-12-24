@@ -526,6 +526,8 @@ pub enum OnDisk<'a> {
 #[derive(Default)]
 pub struct ByHand {
     draft_editor: recovery::Editor,
+    /// A new character put aside with Escape. The open member can have edits of its own.
+    held: Option<Draft>,
     root: Option<(Uuid, PathBuf)>,
     read: Revised<Read>,
     pub form: Option<Draft>,
@@ -564,12 +566,21 @@ impl ByHand {
             }
         }
         checkpoint.changes(drafts, self.dirty(), || &self.form);
+        let (checkpoint, held) =
+            drafts.claim::<Draft>(&self.draft_editor, recovery::Kind::PARTY_HELD);
+        if self.held.is_none() {
+            self.held = held;
+        }
+        checkpoint.changes(drafts, self.held.is_some(), || &self.held);
     }
 
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
             self.acts.campaign(campaign.as_ref().map(|(id, _)| *id));
             self.root = campaign;
+            self.held = None;
+            self.back = None;
+            self.made = None;
             self.form = None;
             self.reload();
         }
@@ -667,11 +678,15 @@ impl ByHand {
         leave
     }
 
+    pub fn held_name(&self) -> Option<&str> {
+        Some(&self.held.as_ref()?.form.name)
+    }
+
     pub fn add(&mut self) {
         if self.may_leave() && self.form.as_ref().is_none_or(|form| form.of.is_some()) {
             self.back = self.form.take().and_then(|form| form.id());
             self.made = None;
-            self.form = Some(Draft::of_new());
+            self.form = Some(self.held.take().unwrap_or_else(Draft::of_new));
         }
     }
 
@@ -714,22 +729,34 @@ impl ByHand {
             return;
         };
         self.reload();
-        match draft.id() {
-            Some(id) => self.open(id),
-            None => self.form = Some(Draft::of_new()),
-        }
+        let (name, undo) = if let Some(id) = draft.id() {
+            self.open(id);
+            (
+                draft.saved.name.as_str(),
+                format!("Undo discard {}", draft.saved.name),
+            )
+        } else {
+            self.return_to_member();
+            let name = match draft.form.name.trim() {
+                "" => "New character",
+                name => name,
+            };
+            (name, format!("Undo discard of {name}"))
+        };
         if draft.dirty() {
-            let undo = format!("Undo discard {}", draft.saved.name);
-            let words = "Discarded the draft.";
-            self.acts
-                .done(draft.key(), words, undo.trim_end(), move |hand| {
-                    if hand.dirty() {
-                        return Err(SAVE_OR_DISCARD.into());
-                    }
-                    hand.form = Some(draft.clone());
-                    hand.chosen = draft.id();
-                    Ok(())
-                });
+            let words = crate::design::discarded_draft(name);
+            self.acts.done(draft.key(), words, undo, move |hand| {
+                if hand.dirty() || (draft.id().is_none() && hand.held.is_some()) {
+                    return Err(SAVE_OR_DISCARD.into());
+                }
+                if draft.id().is_none() {
+                    hand.back = hand.form.as_ref().and_then(Draft::id);
+                    hand.made = None;
+                }
+                hand.form = Some(draft.clone());
+                hand.chosen = draft.id();
+                Ok(())
+            });
         }
     }
 
@@ -769,11 +796,15 @@ impl ByHand {
     }
 
     pub fn cancel(&mut self) {
-        if self.may_leave() {
-            self.form = None;
-            if let Some(id) = self.back.take() {
-                self.open(id);
-            }
+        if self.form.as_ref().is_some_and(|draft| draft.id().is_none()) {
+            self.held = self.form.take().filter(Draft::dirty);
+            self.return_to_member();
+        }
+    }
+
+    fn return_to_member(&mut self) {
+        if let Some(id) = self.back.take() {
+            self.open(id);
         }
     }
 

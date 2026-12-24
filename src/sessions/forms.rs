@@ -208,12 +208,23 @@ impl Sessions {
         }
     }
 
+    /// Keep the one new session first, so the page need not scan all the detail drafts.
+    pub fn held_new(&self) -> Option<&Form> {
+        self.other_forms
+            .first()
+            .filter(|form| form.owner().is_none())
+    }
+
     pub fn leave_form(&mut self) {
-        let form = self.form.take().filter(Form::changed);
-        self.other_forms.extend(form.map(|form| Form {
-            recovered: false,
-            ..form
-        }));
+        if let Some(mut form) = self.form.take().filter(Form::changed) {
+            form.recovered = false;
+            let first = form.owner().is_none();
+            self.other_forms.push(form);
+            if first {
+                let last = self.other_forms.len() - 1;
+                self.other_forms.swap(0, last);
+            }
+        }
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
@@ -239,11 +250,17 @@ impl Sessions {
             return;
         };
         let owner = form.owner();
-        let name = match &form.editing {
-            Some(note) => format!("details for {}", note.label()),
-            None => "new session".to_owned(),
+        let (name, words) = if let Some(note) = &form.editing {
+            let name = format!("details for {}", note.label());
+            let words = format!("Discarded {name}.");
+            (name, words)
+        } else {
+            let name = match form.title.trim() {
+                "" => "New session",
+                title => title,
+            };
+            (name.to_owned(), crate::design::discarded_draft(name))
         };
-        let words = format!("Discarded {name}.");
         let undo = format!("Undo discard of {name}");
         self.acts
             .done(form_key(owner), words, undo, move |sessions| {
@@ -441,6 +458,13 @@ impl Sessions {
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
             self.other_forms = others;
+            if let Some(at) = self
+                .other_forms
+                .iter()
+                .position(|form| form.owner().is_none())
+            {
+                self.other_forms.swap(0, at);
+            }
             if let Some(mut form) = active {
                 form.recovered = true;
                 let owner = form.owner();

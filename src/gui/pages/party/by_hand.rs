@@ -8,7 +8,7 @@ pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
     let hand = &mut root.app.party.by_hand;
     hand.add();
-    root.pages.party.focus_name = !hand.dirty();
+    root.pages.party.focus_name = hand.form.as_ref().is_some_and(|draft| draft.id().is_none());
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {

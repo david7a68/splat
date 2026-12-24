@@ -36,9 +36,12 @@ pub(super) fn render(
     };
     let mut column = kit::v_flex().size_full();
     let held = |id: &'static str, title, name: &str, open: fn(&mut WorldPage)| {
-        let show = kit::Link::new(id, "Show").name(format!("Show the {title}"));
-        let show = show.on_click(kit::clicked(cx, move |root| open(&mut root.app.world_page)));
-        kit::npc_card::held_row(&format!("Unsaved {title}"), name, show)
+        kit::pane_step::held_form(
+            id,
+            title,
+            name,
+            kit::clicked(cx, move |root| open(&mut root.app.world_page)),
+        )
     };
     let page = &root.app.world_page;
     let npc = page.held_name();

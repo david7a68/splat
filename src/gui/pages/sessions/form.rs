@@ -84,7 +84,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .placeholder("3 January")
         .focus_selected(wanted == Some(FormField::Date));
     let discards = !old && form.changed();
-    let cancel = if discards { "Discard draft" } else { "Cancel" };
+    let cancel = if discards { "Discard" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)
         .when(old, |button| button.compact())
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel()));

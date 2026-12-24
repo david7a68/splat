@@ -473,6 +473,22 @@ impl Splat {
                 ..Work::page("character", "Character draft", Page::Party)
             });
         }
+        if let Some(name) = party.by_hand.held_name() {
+            let name = if name.trim().is_empty() {
+                "New character"
+            } else {
+                name
+            };
+            rows.push(Work {
+                line: format!("The new character “{name}” is not saved."),
+                draft: key::PARTY_HELD,
+                lock: Lock::Unsafe,
+                ..Work::new("held-character", name, Page::Party.name(), |root| {
+                    root.app.page = Page::Party;
+                    pages::party::show_held(root);
+                })
+            });
+        }
         let inventory = party.reader.inventory.writing().then(|| {
             "D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned()
         });

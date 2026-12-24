@@ -160,6 +160,13 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     }
 }
 
+pub(crate) fn show_held(root: &mut SplatRoot) {
+    if root.app.party.by_hand.held_name().is_some() {
+        uncover(root);
+        by_hand::add(root);
+    }
+}
+
 pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.app.page = crate::Page::Party;
     root.pages.party.inventory.focus = false;
@@ -439,9 +446,19 @@ pub(crate) fn render(
     actions.push(context.into());
     let jump = !reviewing && (narrow(room) || list::Fit::of(root, room).hides(members.len()));
     let jump = (jump && root.app.party.has_members()).then(|| list::jump(root, window, cx));
+    let held = root
+        .app
+        .party
+        .by_hand
+        .held_name()
+        .filter(|_| !reviewing)
+        .map(|name| {
+            kit::pane_step::held_form("party-held", "character", name, kit::clicked(cx, show_held))
+        });
     let page = kit::v_flex()
         .size_full()
-        .child(kit::page_header_with("Party", jump, actions));
+        .child(kit::page_header_with("Party", jump, actions))
+        .children(held);
     let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
         pending::pane(root, cx)
