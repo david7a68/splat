@@ -125,7 +125,7 @@ impl Effect {
                 let ready = (u32::from(recharge[0])..=u32::from(recharge[1])).contains(&rolled);
                 *spent = !ready;
                 let state = if ready { "ready again" } else { "still spent" };
-                let line = format!("{who}: {name}: Rolled {rolled} · {state}.");
+                let line = format!("{who}: {name}: rolled {rolled}, {state}.");
                 return Ok(Some((line, true)));
             }
             (Move::Recharge, Time::Recharge { spent, .. }) => {
@@ -708,11 +708,11 @@ mod tests {
                 "Fire Breath recharge 5-6, start of turn",
                 &[
                     (Move::Recharge, "spent", "Drake: Fire Breath spent."),
-                    (own, "spent", "Drake: Fire Breath: Rolled 2 · still spent."),
+                    (own, "spent", "Drake: Fire Breath: rolled 2, still spent."),
                     (
                         Move::Recharge,
                         "ready",
-                        "Drake: Fire Breath: Rolled 5 · ready again.",
+                        "Drake: Fire Breath: rolled 5, ready again.",
                     ),
                     (own, "ready", ""),
                     (Move::Recharge, "spent", "Drake: Fire Breath spent."),

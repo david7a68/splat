@@ -233,6 +233,7 @@ impl Run {
         );
         self.dock.reroll = None;
         self.error = None;
+        self.kept_temp = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
         if replaced {
             self.end_cast(false);

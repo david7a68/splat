@@ -774,7 +774,16 @@ impl State {
         };
         // What the new turn starts stands in its line, not in the turn before.
         let started = effect::turn(self, Start, starting)?;
-        Ok(self.turn_line(started.into_iter().map(|(line, _)| line).collect()))
+        // The header says the rolls with the reminders of this turn.
+        let own = format!("{}: ", self.participants[starting].shown_name());
+        let rolls = started.iter().filter(|(_, rolled)| *rolled);
+        let rolls = Vec::from_iter(rolls.map(|(line, _)| {
+            let roll = line.strip_prefix(&own).unwrap_or(line);
+            roll.trim_end_matches('.').to_owned()
+        }));
+        let line = self.turn_line(started.into_iter().map(|(line, _)| line).collect());
+        self.said.extend(rolls);
+        Ok(line)
     }
 
     /// A creature that is not here never has the turn while another one can act.

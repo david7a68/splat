@@ -297,6 +297,8 @@ pub struct Run {
     pub connected: bool,
     pub simulate_connection: bool,
     pub notice: Option<String>,
+    /// Rows that kept temporary HP higher than this amount, until the next act.
+    kept_temp: Option<(Vec<usize>, i64)>,
     pub recording_notice: Option<&'static str>,
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
@@ -2118,7 +2120,7 @@ mod tests {
             run.play(Command::Next);
             let line = run.last_log();
             assert!(line.ends_with(&format!(
-                "{}: Fire Breath: Rolled 6 · ready again.",
+                "{}: Fire Breath: rolled 6, ready again.",
                 names[0]
             )));
             assert!(line.contains("’s turn. Rally at 25.") && !line.contains("Lair action"));
@@ -2126,7 +2128,8 @@ mod tests {
             let refill = format!("{}: Legendary actions back to 2.", names[0]);
             let said = run.state().log.iter().filter(|it| it.contains(&refill));
             assert!(line.contains(&refill) && said.count() == 1, "{line}");
-            assert_eq!(reminders(&run), Some("Rally at 25".into()));
+            let said = "Rally at 25 · Fire Breath: rolled 6, ready again";
+            assert_eq!(reminders(&run), Some(said.into()));
             assert_eq!(
                 counters(&run),
                 ["Legendary actions 2 of 2", "Fire Breath ready"]
@@ -2143,7 +2146,7 @@ mod tests {
         run.play(Command::Next);
         assert!(
             run.last_log()
-                .ends_with("Fire Breath: Rolled 1 · still spent.")
+                .ends_with("Fire Breath: rolled 1, still spent.")
         );
         // A counter is its place in the stat block, not its name: `Fly 10 rounds` typed on the
         // row is a timer beside the spent counter, and the file keeps both.
