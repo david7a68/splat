@@ -13,6 +13,16 @@ pub(crate) struct Finding {
 thread_local! {
     static REVIEW: RefCell<Option<Vec<Finding>>> = const { RefCell::new(None) };
     static MENU: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+    static WORDS: RefCell<Option<Vec<Drawn>>> = const { RefCell::new(None) };
+}
+
+type Drawn = (String, Bounds<Pixels>);
+
+/// The words of each label that `draw` paints in view, as they are drawn: cut words end with `…`.
+pub(crate) fn drawn_words(draw: impl FnOnce()) -> Vec<Drawn> {
+    WORDS.set(Some(Vec::new()));
+    draw();
+    WORDS.take().unwrap_or_default()
 }
 
 pub(crate) fn begin() {
@@ -75,6 +85,12 @@ pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pi
 }
 
 pub(crate) fn label(layout: &TextLayout, window: &Window) {
+    WORDS.with_borrow_mut(|words| {
+        let seen = layout.bounds().intersects(&window.content_mask().bounds);
+        if let Some(words) = words.as_mut().filter(|_| seen) {
+            words.push((layout.text(), layout.bounds()));
+        }
+    });
     REVIEW.with_borrow_mut(|review| {
         let Some(issues) = review else { return };
         let room = window.content_mask().bounds;

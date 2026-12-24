@@ -486,7 +486,7 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;
     if list_formats::resolves_fields(&original) {
-        return list_formats::patch_parsed(&text, original, changes, None);
+        return list_formats::patch_parsed(&text, original, changes);
     }
     let roots = if stat_blocks::owns(
         &original.kind,
@@ -659,6 +659,25 @@ impl Readable {
             .map(|&i| &self.entries[i])
             .filter(|e| keep(e))
             .collect()
+    }
+
+    /// The one package that has this name, as far as Splat can read the packages.
+    pub fn package(&self, raw: &str) -> Option<Uuid> {
+        self.resolve(raw, |entry| entry.kind == "package").ok()
+    }
+
+    /// This package has the name. Another one can have it too.
+    pub fn can_mean(&self, raw: &str, (id, name): (Uuid, &str)) -> bool {
+        let own = |entry: &Entry| entry.kind == "package" && entry.id == id;
+        self.resolve(raw, own).is_ok() || fold(Self::bare(raw)) == fold(name)
+    }
+
+    /// The words of a link, or the name itself.
+    pub fn bare(mut raw: &str) -> &str {
+        while let Some(target) = Self::link_target(raw) {
+            raw = target;
+        }
+        raw
     }
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {

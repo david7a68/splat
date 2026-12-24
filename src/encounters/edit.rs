@@ -10,6 +10,13 @@ pub enum Table {
     Group(Uuid),
 }
 
+/// Rows belong to one opening. The list of groups belongs to the encounter across reloads.
+#[derive(Clone, Copy)]
+pub(super) enum Owner {
+    Rows(Table),
+    Groups,
+}
+
 /// Where the finder adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roster {
@@ -121,27 +128,25 @@ impl Encounters {
         }
     }
 
-    /// The opening of the note that holds this table. A read of the file again makes another.
-    fn opening(&self, table: Table) -> Option<Uuid> {
-        match table {
-            Table::Roster => self.open.draft.as_ref().map(|draft| draft.key),
-            Table::Group(id) => self.group(id).map(|group| group.key),
-        }
+    fn result_owner(&self, owner: Owner) -> Option<Uuid> {
+        Some(match owner {
+            Owner::Rows(Table::Roster) => self.open.draft.as_ref()?.key,
+            Owner::Rows(Table::Group(id)) => self.group(id)?.key,
+            Owner::Groups => self.open.draft.as_ref()?.id,
+        })
     }
 
-    /// Whether an act of this owner is on an open table. A later act on the same row can hide its
-    /// result, and Ctrl+Z still takes it back here.
-    pub fn owns_row_act(&self, owner: &str) -> bool {
-        let groups = self.all_groups().map(|group| group.key);
-        let mut open = groups.chain(self.opening(Table::Roster));
-        open.any(|key| owner.starts_with(&key.to_string()))
-    }
-
-    /// The results of the open tables. Those of a table that was read again stay with that
-    /// opening, and come back with it.
     pub fn row_results(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
-        let acts = self.open.row_acts.newest_first();
-        acts.filter(|act| Acts::is_refusal(act) || self.owns_row_act(&act.object))
+        let groups = self.all_groups().map(|group| group.key);
+        let draft = self
+            .open
+            .draft
+            .iter()
+            .flat_map(|draft| [draft.key, draft.id]);
+        let open: Vec<_> = groups.chain(draft).map(|id| id.to_string()).collect();
+        self.open
+            .row_acts
+            .shown(move |owner| open.iter().any(|key| key == owner))
     }
 
     /// The one way to leave a result of the open editor. A later act on the object takes the
@@ -149,35 +154,36 @@ impl Encounters {
     /// the object with what this act left, and answers `None` when it changed since.
     pub(super) fn row_done(
         &mut self,
-        table: Table,
+        owner: Owner,
         object: &str,
         words: String,
         label: String,
         undo: impl Fn(&mut Self) -> Option<()> + 'static,
     ) {
-        let Some(opening) = self.opening(table) else {
+        let Some(key) = self.result_owner(owner) else {
             return;
         };
         let undo = move |world: &mut Self| {
-            let mine = world.opening(table) == Some(opening);
+            let mine = world.result_owner(owner) == Some(key);
             let done = mine.then(|| undo(world)).flatten();
             done.ok_or_else(|| CHANGED.into())
         };
-        let object = format!("{opening}:{object}");
+        let object = format!("{key}:{object}");
         self.open.row_acts.checked(object, words, label, undo);
+        self.open.row_acts.owned_by(key);
     }
 
     /// The object changed by other means: its result ends.
-    pub(super) fn row_changed(&mut self, table: Table, object: &str) {
-        if let Some(opening) = self.opening(table) {
-            self.open.row_acts.changed(format!("{opening}:{object}"));
+    pub(super) fn row_changed(&mut self, owner: Owner, object: &str) {
+        if let Some(key) = self.result_owner(owner) {
+            self.open.row_acts.changed(format!("{key}:{object}"));
         }
     }
 
     /// The row is gone with the act that made it: no step of it can work.
-    fn row_gone(&mut self, table: Table, key: &str) {
-        if let Some(opening) = self.opening(table) {
-            self.open.row_acts.forget(format!("{opening}:{key}"));
+    fn row_gone(&mut self, table: Table, row: &str) {
+        if let Some(key) = self.result_owner(Owner::Rows(table)) {
+            self.open.row_acts.end(format!("{key}:{row}"));
         }
     }
 
@@ -200,7 +206,7 @@ impl Encounters {
         edit(row);
         if *row != before {
             self.unrecorded_edit();
-            self.row_changed(table, key);
+            self.row_changed(Owner::Rows(table), key);
             self.include_sides(&self.sides());
         }
     }
@@ -365,7 +371,7 @@ impl Encounters {
             .collect();
         let brought = self.include_sides(from);
         self.close_lost_row();
-        self.row_done(table, object, words, label, move |world| {
+        self.row_done(Owner::Rows(table), object, words, label, move |world| {
             let (rows, typed) = world.rows_mut(table)?;
             let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
             let as_made =
@@ -708,7 +714,7 @@ impl Encounters {
     // The groups of the open encounter.
 
     fn settle_group(&mut self, id: Uuid) {
-        self.row_changed(Table::Roster, &format!("group:{id}"));
+        self.row_changed(Owner::Rows(Table::Group(id)), &format!("group:{id}"));
     }
 
     pub fn new_owned_group(&mut self) {
@@ -750,18 +756,24 @@ impl Encounters {
             let words = format!("Copied “{name}” for later.");
             let label = format!("Undo copy {name}");
             let object = format!("group:{id}");
-            self.row_done(Table::Roster, &object, words, label, move |world| {
-                let groups = &mut world.open.draft.as_mut()?.groups;
-                let same = |group: &Doc<Team>| {
-                    group.id == id
-                        && group.typed.is_empty()
-                        && **group == *made
-                        && group.notes.as_str() == made.notes.as_str()
-                };
-                let at = groups.iter().position(same)?;
-                groups.remove(at);
-                Some(())
-            });
+            self.row_done(
+                Owner::Rows(Table::Group(id)),
+                &object,
+                words,
+                label,
+                move |world| {
+                    let groups = &mut world.open.draft.as_mut()?.groups;
+                    let same = |group: &Doc<Team>| {
+                        group.id == id
+                            && group.typed.is_empty()
+                            && **group == *made
+                            && group.notes.as_str() == made.notes.as_str()
+                    };
+                    let at = groups.iter().position(same)?;
+                    groups.remove(at);
+                    Some(())
+                },
+            );
         }
         self.focus_group = Some(id);
         self.pane = NarrowPane::Roster;
@@ -810,11 +822,17 @@ impl Encounters {
         let words = format!("{name} moves to {to} when you save.");
         let label = format!("Undo move {name}");
         let object = format!("group:{id}");
-        self.row_done(Table::Roster, &object, words, label, move |world| {
-            let group = world.group_mut(id).filter(|g| g.more.encounter == owner);
-            group?.more.encounter.clone_from(&from);
-            Some(())
-        });
+        self.row_done(
+            Owner::Rows(Table::Group(id)),
+            &object,
+            words,
+            label,
+            move |world| {
+                let group = world.group_mut(id).filter(|g| g.more.encounter == owner);
+                group?.more.encounter.clone_from(&from);
+                Some(())
+            },
+        );
     }
 
     /// The group's file goes with the next save.
@@ -834,7 +852,7 @@ impl Encounters {
         draft.deleted.push(group);
         let object = format!("group:{id}");
         let label = "Undo delete group".into();
-        self.row_done(Table::Roster, &object, words, label, move |world| {
+        self.row_done(Owner::Groups, &object, words, label, move |world| {
             let draft = world.open.draft.as_mut()?;
             let gone = draft.deleted.iter().position(|group| group.id == id)?;
             let group = draft.deleted.remove(gone);

@@ -1,5 +1,5 @@
 //! Dispatch before the instance lock, keyring, or window is opened.
-use splat_campaign::folder_check;
+use splat_combat::folder_check;
 use std::{io::Write, path::Path};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

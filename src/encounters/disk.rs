@@ -143,13 +143,18 @@ impl Conflict {
         Some(change)
     }
 
-    pub fn view(&self, draft: &str, (what, name): (&str, &str)) -> Option<DiskView> {
+    pub fn view(
+        &self,
+        (what, name): (&str, &str),
+        source: impl FnOnce() -> Result<String, String>,
+        fields: impl FnOnce() -> String,
+    ) -> Option<DiskView> {
         let change = self.change.as_ref()?;
         let copies = change
             .copies
             .iter()
             .map(|path| format!("Another file claims to be this {what}: {path}. Both files stay."));
-        let (keep, lose) = match &change.text {
+        let (mut keep, lose) = match &change.text {
             Some(_) => (design::OVERWRITE_DRAFT, design::RELOAD_DRAFT.to_owned()),
             None => (
                 "Save my draft again",
@@ -157,6 +162,16 @@ impl Conflict {
             ),
         };
         let text = change.text.as_deref();
+        let (draft, differences) = match source() {
+            Ok(draft) => {
+                let rows = text.map_or_else(Vec::new, |text| differences(&draft, text));
+                (draft, Ok(rows))
+            }
+            Err(why) => {
+                keep = "Edit my draft";
+                (fields(), Err(why))
+            }
+        };
         Some(DiskView {
             effect: None,
             error: None,
@@ -165,8 +180,9 @@ impl Conflict {
                 .collect(),
             keep,
             lose,
-            differences: text.map_or_else(Vec::new, |text| differences(draft, text)),
-            draft: draft.to_owned(),
+            differences,
+            draft,
+            unfinished: String::new(),
             disk: text.map(|text| (change.path.clone(), text.to_owned())),
         })
     }
@@ -180,6 +196,9 @@ fn changed_on_disk(what: &str, name: &str) -> String {
     format!("{name} changed on disk. Your draft is safe until you choose.")
 }
 
+const RECOVERY: &str = "Recovery text from Splat, not a note. Use the fields at the end. \
+     The text before them does not have these words.";
+
 /// A conflict as the page shows it: what happened, the two choices, what differs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiskView {
@@ -188,12 +207,24 @@ pub struct DiskView {
     pub facts: Vec<String>,
     pub keep: &'static str,
     pub lose: String,
-    pub differences: Vec<(String, String)>,
+    /// Only a complete note can be compared. Otherwise the copy holds the form itself.
+    pub differences: Result<Vec<(String, String)>, String>,
     pub draft: String,
+    // These words belong on the clipboard, outside the source comparison and the file.
+    pub(super) unfinished: String,
     pub disk: Option<(String, String)>,
 }
 
 impl DiskView {
+    /// The draft for the clipboard. With unfinished fields, the first line stands before the
+    /// properties, so nothing reads the copy as a note with old values.
+    pub fn copy_text(&self) -> String {
+        if self.unfinished.is_empty() {
+            return self.draft.clone();
+        }
+        format!("{RECOVERY}\n\n{}{}", self.draft, self.unfinished)
+    }
+
     /// The two files side by side. Rows that name one creature in two forms match.
     pub fn compare(text: [&str; 2]) -> design::Aligned {
         let row_key = row_keys(text);
