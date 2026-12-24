@@ -2655,6 +2655,24 @@ fn a_failed_canvas_search_needs_an_explicit_create() {
     assert!(!campaign.path.join("Notes/Beacon.md").exists());
     shell.expect_contains("Splat could not read the newest files");
     shell.expect_contains("different ID");
+
+    // Following the write of one new note has not read the copied folder.
+    shell.replace_in("Find or create a note", "Lighthouse");
+    shell.click("Create note");
+    assert_eq!(last_card(&mut shell).0, "Notes/Lighthouse.md");
+    shell.expect_unclipped("Canvas note text");
+    shell.press("escape");
+    let with_lighthouse = read(&mut shell, BOARD);
+    shell.type_in("Add note", "Beacon");
+    shell.press("enter");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        with_lighthouse,
+        "one write cannot make an old index current"
+    );
+    assert!(!campaign.path.join("Notes/Beacon.md").exists());
+    shell.expect_contains("Splat could not read the newest files");
+    shell.expect_contains("different ID");
     shell.click("Create note");
     assert!(campaign.path.join("Notes/Beacon.md").is_file());
     assert_eq!(last_card(&mut shell).0, "Notes/Beacon.md");

@@ -378,8 +378,10 @@ impl Lookup {
             self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
         }
         self.reader.many = None;
+        if index.last_full_read == index.generation {
+            self.error = None;
+        }
         self.index = Some(Arc::new(index));
-        self.error = None;
         self.check_target();
         self.restart_search();
         if self.load.next == Changed::Nothing {

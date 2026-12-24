@@ -297,6 +297,8 @@ pub struct ContentIndex {
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
     generation: u64,
+    /// Generation of the last successful read of all folders. Following a note keeps it.
+    last_full_read: u64,
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
     tables: Arc<load::Tables>,
