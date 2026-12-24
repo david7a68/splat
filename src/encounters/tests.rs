@@ -1971,11 +1971,10 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
         let id = Uuid::new_v4();
         let head =
             format!("splat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Bridge");
-        let text = format!("---\n{head}\n{fields}---\n\nThe ice is thin.\n");
-        (
-            Entry::parse("Bridge.md", &text).unwrap(),
-            Revised::new(()).revision(),
-        )
+        let text = format!("---\n{head}\n---\n\nThe ice is thin.\n");
+        let mut entry = Entry::parse("Bridge.md", &text).unwrap();
+        entry.fields.extend(map(fields));
+        (entry, Revised::new(()).revision())
     };
     let slot = |key: &str, creature: &str, side: &str, more: &str| {
         format!(
