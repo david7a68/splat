@@ -119,12 +119,13 @@ impl Reading {
                 });
             let bar = div().h(theme::FOCUS_WIDTH).w_full();
             kit::v_flex()
+                .flex_none()
                 .child(jump)
                 .child(bar.when(active == Some(name), |bar| {
                     kit::target(bar, format!("Active section: {name}")).bg(colors().turn.current)
                 }))
         });
-        let row = kit::h_flex().justify_between().flex_wrap();
+        let row = kit::h_flex().gap_x(XS).flex_wrap();
         Some(row.children(links).into_any_element())
     }
 }
@@ -260,6 +261,26 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     row(spend, restore)
 }
 
+/// The uses or the recharge of the action that this paragraph prints.
+pub(super) fn counter_of(out: &Out<'_>, prose: &str) -> Option<AnyElement> {
+    let plain = prose.replace('*', "");
+    let of_action = |(condition, _): &(Condition, bool)| {
+        let Condition::Effect(effect) = condition else {
+            return None;
+        };
+        let from = effect.from.clone().filter(|f| f.starts_with("action "))?;
+        let rest = plain.strip_prefix(&effect.name)?;
+        rest.starts_with(" (").then_some(from)
+    };
+    let source = if plain.starts_with("Legendary Action Uses:") {
+        Some("legendary".to_owned())
+    } else {
+        let card = out.view.combat.as_ref();
+        card.and_then(|card| card.counters.iter().find_map(of_action))
+    };
+    source.and_then(|source| counter(out, &source))
+}
+
 pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {
     let plain = prose.replace('*', "");
     section(out, &plain);
@@ -283,23 +304,6 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {
         let printed = out.document_of(printed);
         out.push(kit::QuietSection::new(id, title).child(printed));
         return true;
-    }
-    let of_action = |(condition, _): &(Condition, bool)| {
-        let Condition::Effect(effect) = condition else {
-            return None;
-        };
-        let from = effect.from.clone().filter(|f| f.starts_with("action "))?;
-        let rest = plain.strip_prefix(&effect.name)?;
-        rest.starts_with(" (").then_some(from)
-    };
-    let source = if plain.starts_with("Legendary Action Uses:") {
-        Some("legendary".to_owned())
-    } else {
-        let card = out.view.combat.as_ref();
-        card.and_then(|card| card.counters.iter().find_map(of_action))
-    };
-    if let Some(control) = source.and_then(|source| counter(out, &source)) {
-        out.push(control);
     }
     if let Some(title) = plain.strip_prefix("### ") {
         out.push(kit::text::stat_heading(title.to_owned()).pt(XS));

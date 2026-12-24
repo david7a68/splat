@@ -34,7 +34,8 @@ pub(super) fn render(
         window.focus(&focus, cx);
     }
     let order = run.state().listed();
-    let guess = f32::from(window.viewport_size().height) - 160.0;
+    // A message under the list is in this number, so it moves no row.
+    let guess = f32::from(window.viewport_size().height) - 172.0;
     let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
     let plan = roster::Plan::new(run, &order, line, guess, window);
     let total = plan.height * order.len() as f32;

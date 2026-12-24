@@ -104,9 +104,13 @@ pub(super) fn render(
         }
         top = match panel {
             Panel::Reference | Panel::Conditions => top,
-            // The targets can be several. Edit is about one, by name.
-            Panel::Record if run.several().is_some() => {
-                top.child(heading(panel, format!("Edit {}", p.shown_name()), cx))
+            Panel::Groups | Panel::Record => {
+                let title = match run.several() {
+                    // The targets can be several. Edit is about one, by name.
+                    Some(_) if panel == Panel::Record => format!("Edit {}", p.shown_name()),
+                    _ => fight_title(panel).to_owned(),
+                };
+                top.child(form(cx).child(heading(panel, title, cx)))
             }
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };
@@ -115,9 +119,7 @@ pub(super) fn render(
     }
 
     let mut body = match panel {
-        Panel::Groups | Panel::Record | Panel::Conditions => {
-            kit::pane_step::form(Default::default(), super::on_run_plain(cx, leave))
-        }
+        Panel::Groups | Panel::Record | Panel::Conditions => form(cx),
         _ => kit::v_flex(),
     }
     .w_full()
@@ -249,6 +251,11 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         format!("Close {title}"),
     )
     .on_click(on_run(cx, leave))
+}
+
+/// Escape anywhere in a form of the panel closes it, also from its heading.
+fn form(cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::pane_step::form(Default::default(), super::on_run_plain(cx, leave))
 }
 
 pub(super) fn leave(run: &mut Run) {
@@ -707,12 +714,27 @@ pub(super) fn compact_actions(
         let id = chip_key(run, row, at);
         let ask = chip_ask(chip, row, &actor.name);
         let button = named(format!("run-compact-{id}"));
-        let button = kit::Button::secondary(button, chip.label.clone())
-            .icon(rolls::icon(&chip.link))
-            .density(Density::Read)
-            .hint(rolls::with_mode_hint(&chip.link, chip.text.clone()));
-        room -= button.width(window) + theme::XS;
-        if room >= px(0.0) {
+        let button = |words: String| {
+            kit::Button::secondary(button.clone(), words)
+                .name(chip.label.clone())
+                .icon(rolls::icon(&chip.link))
+                .density(Density::Read)
+                .hint(rolls::with_mode_hint(&chip.link, chip.text.clone()))
+        };
+        let whole = button(chip.label.clone());
+        let need = whole.width(window) + theme::XS;
+        room -= need;
+        // The first action keeps its button, with the words that have room.
+        if room >= px(0.0) || at == 0 {
+            let button = match room >= px(0.0) {
+                true => whole,
+                false => {
+                    let words = super::measure::width(window, Type::Body, &chip.label);
+                    let words = (words + room).max(super::measure::FEW_LETTERS);
+                    let words = super::measure::fit_name(window, Type::Body, &chip.label, words);
+                    button(words)
+                }
+            };
             let inspired = run.can_buy_advantage(row);
             line = line.child(kit::roll_link::button(button, ask, inspired));
             continue;

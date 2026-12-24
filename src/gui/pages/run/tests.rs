@@ -2333,17 +2333,15 @@ fn effects_and_counters_act_on_their_own_row() {
     on_run(&mut shell, |run| run.roll_dice("1d1+3").unwrap());
     assert!(!shell.has_target("Copied"));
 
-    // With an attack armed, a press on a rule's card reaches no row under it.
+    // A press on a rule's card reaches no row under it.
     give(&mut shell, PLAYER, "Unconscious");
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
     shell.click(CASTER);
-    shell.press("ctrl-1");
     let now = |shell: &mut Shell| {
         let armed = shell.read_run(|run| (run.armed().is_some(), run.log_len(), run.page.selected));
         (armed, aim(shell))
     };
     let held = now(&mut shell);
-    assert!(held.0.0);
     shell.click("Rule: Blinded");
     let card = shell.expect_unclipped("Link card");
     let under = shell.expect_unclipped(OTHER);
@@ -2355,9 +2353,18 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.press("escape");
     assert_eq!(now(&mut shell), held);
     // A control outside it works at the first press.
-    shell.click_through(&["Rule: Blinded", "Stop attack"]);
+    shell.click_through(&["Rule: Blinded", "Log"]);
     shell.expect_no_target("Link card", "a press outside ends the card");
-    assert!(!now(&mut shell).0.0);
+    assert_eq!(panel(&mut shell), Panel::Log);
+    // While an attack waits for its target, the words of a row are a part of the target.
+    let words = shell.expect_unclipped("Rule: Blinded").center();
+    shell.press("ctrl-1");
+    shell.click_at(words);
+    let wolf = index(&mut shell, WOLF);
+    let struck = shell.read_run(|run| (run.strike().is_some(), run.targets()));
+    assert_eq!(struck, (true, vec![wolf]), "the row is the target");
+    shell.expect_no_target("Link card", "no rule opens");
+    on_run(&mut shell, Run::disarm);
     // A long rule scrolls to its end in the smallest window.
     shell.resize(960.0, 640.0);
     shell.click("Rule: Unconscious");
@@ -2370,6 +2377,26 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.press("pagedown pagedown pagedown");
     assert!(end(&mut shell));
     shell.capture("run-effects__06-long-rule__960x640");
+    // Escape on the heading of a form closes the form, and Notes stay.
+    shell.press("escape");
+    shell.resize(1920.0, 1080.0);
+    shell.press("ctrl-j");
+    for (opens, form) in [("Add to fight", Panel::Groups), ("Edit", Panel::Record)] {
+        shell.click(opens);
+        if form == Panel::Groups {
+            shell.press("escape");
+        }
+        assert_eq!(panel(&mut shell), form);
+        let close = shell.expect_unclipped(&*format!("Close {opens}"));
+        let reached = (0..40).any(|_| {
+            shell.press("shift-tab");
+            crate::gui::kit::probe::focused().is_some_and(|(at, _)| at == close)
+        });
+        assert!(reached, "{opens}");
+        shell.press("escape");
+        assert_ne!(panel(&mut shell), form, "{opens}");
+        assert!(shell.notes_open(), "{opens}");
+    }
 }
 
 /// A total that does not read stays in its field. A press elsewhere drops the field.
