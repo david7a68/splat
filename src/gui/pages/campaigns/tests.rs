@@ -64,7 +64,7 @@ fn link_and_folder() {
     );
     shell.type_in("id:session_folder", " more");
     shell.click("Packages");
-    shell.open_draft("Session folder draft");
+    shell.open_draft("Session folder · Campaign");
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)));
@@ -154,7 +154,7 @@ fn packages_choose_and_discard() {
     let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
     shell.click(&format!("id:content-use-{first}"));
     shell.update_and_notify(|root| root.checkpoint());
-    shell.expect_unclipped("Unsaved changes");
+    shell.expect_unclipped("1 draft");
     shell.click("Add package…");
     assert_eq!(shell.page(), Page::Library);
     shell.click("Campaign");
@@ -168,10 +168,10 @@ fn packages_choose_and_discard() {
     shell.click_starting("D&D 2024 · SRD");
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.type_in("Find an entry in this package", "zzzznotfound");
-    assert!(shell.shows_text(&crate::design::no_matches("entries")));
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click_starting("Included automatically");
     assert!(shell.read_app(|app| app.campaign_content.module.is_none()));
-    assert!(shell.shows_text(&crate::design::no_matches("entries")));
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
     shell.capture("campaign-content__02-required-dependencies__1200x800");
@@ -194,16 +194,17 @@ fn packages_choose_and_discard() {
     let checked = rows[builtin_row].checked;
     shell.type_in("Find an entry in this package", "Wraith");
     assert!(shell.has_text(|s| s.starts_with("1 of ") && s.ends_with(" match")));
+    shell.expect_words("4 of 6 chosen");
     shell.click("Choose whole package");
-    shell.expect_words("Whole package, including future additions");
+    shell.expect_words("Whole package");
     let previous = shell.read_app(|a| a.campaign_content.acts.of(rows[marches].id).unwrap().id);
     shell.click("Use Ash Wraith");
     shell.update_app(|a| {
         crate::design::acts::undo(&mut a.campaign_content, |page| &mut page.acts, previous)
     });
-    shell.expect_words("Current choices only");
+    shell.expect_words("5 of 6 chosen");
     shell.click("Undo change to Ashen Marches");
-    shell.expect_words("Whole package, including future additions");
+    shell.expect_words("Whole package");
     shell.click_through(&["id:content-discard", "Choose whole package"]);
     let other = format!("id:content-use-{}", rows[builtin_row].id);
     shell.click(&other);
@@ -214,7 +215,7 @@ fn packages_choose_and_discard() {
         checked
     );
     shell.click_through(&["id:content-discard", "Clear whole package"]);
-    shell.expect_words("Required entries only");
+    shell.expect_words("0 of 6 chosen");
     assert!(!shell.shows_text("Not used"));
     let required = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(required[marches].detail(), "0 of 6 chosen · 3 required");
@@ -241,7 +242,7 @@ fn packages_choose_and_discard() {
     assert!(now[marches].mixed() && !now[marches].checked);
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
     assert_eq!(now[marches].detail(), "5 of 6 chosen · 1 required");
-    shell.expect_words("Current choices only");
+    shell.expect_words("5 of 6 chosen");
     shell.expect_contains("package entries after saving");
     shell.capture("campaign-content__04-selection-changed__1200x800");
     let (id, checked) = (rows[0].id, rows[0].checked);
@@ -305,6 +306,12 @@ fn campaign_tab_layouts() {
             shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
+            let uses = "Whole package · 2,065";
+            let shown = shell.expect_text(uses.into()).size.width;
+            let whole = shell.read_window(|window, _| {
+                crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, uses)
+            });
+            assert!(shown >= whole, "{shown} of {whole}");
             let list = shell.expect_unclipped("Entries in this package");
             let first = shell.update_app(|app| app.campaign_content.entry_ids()[0]);
             let source = format!("id:content-entry-file-{first}");
@@ -505,7 +512,11 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Rules and runs");
     shell.press("ctrl-z");
     assert_eq!(folder(&mut shell), saved, "the folder is on the other tab");
-    shell.click_through(&["Link and folder", "Undo discard of run folder"]);
+    shell.click_through(&[
+        "Link and folder",
+        "Recent actions",
+        "Undo discard of run folder",
+    ]);
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
     shell.click("id:session_folder");
     shell.press("end");
@@ -523,7 +534,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.type_text("New name");
     shell.press("ctrl-s");
     assert_eq!(shell.campaign().name, "New name");
-    shell.click("Undo link campaign");
+    shell.click_through(&["Recent actions", "Undo link campaign"]);
     assert!(shell.campaign().dndbeyond_campaign_id.is_some());
     assert_eq!(shell.campaign().name, "New name");
     shell.press("ctrl-s");
@@ -1016,7 +1027,7 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
         }
     }
-    shell.click("Undo remove Missing");
+    shell.click_through(&["Recent actions", "Undo remove Missing"]);
     shell.expect_campaign_content();
     assert!(
         fs::read_to_string(&path)
@@ -1032,7 +1043,7 @@ fn list_formats_campaign() {
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
     crate::gui::pages::library::tests::loaded(shell);
-    shell.expect_contains("Line 3 opens a list with [ that never closes.");
+    shell.expect_contains("Line 3 opens a list with [ that never closes. Add ] at its end.");
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
     shell.click("Try again");

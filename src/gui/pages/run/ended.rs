@@ -68,7 +68,7 @@ pub(super) fn render(
             panel::heading(run.page.panel, title, cx)
         });
         let column = if run.page.panel == Panel::Log {
-            panel::log(&root.pages.run, run, Type::Small, cx)
+            super::log::render(&root.pages.run, run, Type::Small, cx)
         } else {
             let prep = opened.then(|| panel::prep(root, run, &scroll, cx));
             let column = kit::v_flex().gap(theme::XS).children(sync).children(prep);
@@ -88,7 +88,7 @@ pub(super) fn render(
     let notes = super::footer::notes("run-messages", run.notes(), cx);
     kit::v_flex()
         .size_full()
-        .child(header::path(run, None, cx))
+        .child(header::path(root, run, cx))
         .child(top(run, room, cx))
         .child(kit::rule())
         .child(kit::gap(theme::S))

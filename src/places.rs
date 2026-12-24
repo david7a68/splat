@@ -5,6 +5,8 @@ use crate::design::memo::Revision;
 use crate::history::{Step, Trail};
 use crate::sessions::page::View;
 use crate::{EncounterSection, Page, PageTab, Splat};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(crate) const KEPT: usize = 200;
@@ -14,6 +16,8 @@ pub(crate) struct Place {
     campaign: Option<Uuid>,
     item: Item,
     card: Option<Box<CardVisit>>,
+    /// An entry of Lookup opened on its own page from here. The way back shows Lookup again.
+    lookup: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,8 +34,10 @@ pub(crate) enum CanvasTarget {
     View(gpui::Point<gpui::Pixels>, f32),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Item {
+/// The saved form of a place is `Item::kept`: `ui-state.json` holds one for each campaign.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Item {
     Page(Page),
     World(Box<crate::world::page::Place>),
     Session(Uuid),
@@ -80,6 +86,19 @@ impl Item {
         }
     }
 
+    /// The page, tab and open item, without searches and scroll positions. Session and Party keep
+    /// their own open item, and an open fight comes back by itself.
+    fn kept(&self) -> Option<Self> {
+        Some(match self {
+            Self::Run(_) | Self::Page(Page::Run) => return None,
+            Self::Session(_) => Self::Page(Page::Sessions),
+            Self::Sheet(..) => Self::Page(Page::Party),
+            Self::World(at) => Self::World(Box::new(at.kept())),
+            Self::Library(at) => Self::Library(Box::new(at.kept())),
+            item => item.clone(),
+        })
+    }
+
     fn holds(&self, target: &Self) -> bool {
         (!matches!(self, Self::Page(_)) || matches!(target, Self::Page(_))) && self.same(target)
     }
@@ -117,9 +136,72 @@ pub(crate) struct Places {
     trail: Trail<Place>,
     here: Option<Place>,
     arrival: Arrival,
+    /// Where the DM was in each campaign.
+    pub(crate) last: BTreeMap<Uuid, Item>,
+    /// The campaign of the last frame.
+    campaign: Option<Uuid>,
+    /// The last place of a campaign that just opened, until its page can show it.
+    arriving: Option<Item>,
+}
+
+impl From<BTreeMap<Uuid, Item>> for Places {
+    fn from(last: BTreeMap<Uuid, Item>) -> Self {
+        Self {
+            last,
+            ..Self::default()
+        }
+    }
 }
 
 impl Places {
+    /// Before the frame: a campaign opens where the DM left it. True asks for another frame.
+    pub(crate) fn arrive(&mut self, app: &mut Splat) -> bool {
+        let now = app.campaigns.active_id();
+        let opened = std::mem::take(&mut app.campaigns.opened);
+        if self.campaign != now {
+            let from = std::mem::replace(&mut self.campaign, now);
+            // Another change of the campaign (a removed one, its Undo, a checked folder) shows its
+            // result on a page of its own.
+            let arrives = opened || self.here.is_none();
+            let last = now.filter(|_| arrives).and_then(|id| self.last.get(&id));
+            // At the start, and with no campaign, the DM has a page already.
+            let goes = opened && (from.is_some() || app.page == Page::Settings);
+            let last = last.filter(|last| goes || last.page() == app.page);
+            self.arriving = last.cloned();
+            if let Some(last) = &self.arriving {
+                app.page = last.page();
+            }
+            return self.arriving.is_some();
+        }
+        if self
+            .arriving
+            .as_ref()
+            .is_some_and(|last| last.page() != app.page)
+        {
+            self.arriving = None;
+        }
+        if app.settled()
+            && let Some(mut item) = self.arriving.take()
+        {
+            if let Item::Library(at) = &mut item {
+                let Some(place) = app.library.arriving(at) else {
+                    return false;
+                };
+                **at = place;
+            }
+            let (campaign, card) = (now, None);
+            let place = Place {
+                campaign,
+                item,
+                card,
+            };
+            if place.title(app).is_some() {
+                app.open_place(&place);
+            }
+        }
+        false
+    }
+
     /// A link leaves its source on Back.
     pub(crate) fn visit_card(&mut self, from: Option<CardVisit>, to: CardVisit) {
         if let Some(here) = &mut self.here {
@@ -150,6 +232,13 @@ impl Places {
         }
     }
 
+    /// Lookup gives the page of its entry the room.
+    pub(crate) fn left_lookup(&mut self) {
+        if let Some(here) = &mut self.here {
+            here.lookup = true;
+        }
+    }
+
     pub(crate) fn card(&self) -> Option<&CardVisit> {
         self.here.as_ref()?.card.as_deref()
     }
@@ -170,6 +259,8 @@ impl Places {
 
     /// Until another press, a reveal or a change of owner belongs to the history step.
     pub(crate) fn pressed(&mut self, moving: bool) {
+        // The DM acts before the page is read: it stays as the DM leaves it.
+        self.arriving = None;
         if !moving || self.arrival == Arrival::History {
             self.arrival = Arrival::Visit;
         }
@@ -180,13 +271,30 @@ impl Places {
         self.observe_from(app, None);
     }
 
-    pub(crate) fn observe_from(&mut self, app: &Splat, preview: Option<gpui::ElementId>) {
+    /// After the draw. True when the last place of the campaign is another one.
+    pub(crate) fn observe_from(&mut self, app: &Splat, preview: Option<gpui::ElementId>) -> bool {
         let Some(now) = app.place() else {
-            return;
+            return false;
         };
+        // Back and Forward set `here` themselves, so this comes before the check of a new place.
+        let kept = now.campaign.zip(now.item.kept());
+        let kept =
+            kept.filter(|(id, item)| self.arriving.is_none() && self.last.get(id) != Some(item));
+        let moved = kept.is_some();
+        self.last.extend(kept);
         let same = |here: &Place| (here.campaign, &here.item) == (now.campaign, &now.item);
-        if self.here.as_ref().is_some_and(same) {
-            return;
+        if let Some(here) = self.here.as_mut().filter(|here| same(here)) {
+            // The entry did not open, or it stood here already: this visit goes on.
+            here.lookup = false;
+            return moved;
+        }
+        // Revealing another row can update the stored scroll position before a pause
+        // opens that row. It is still part of the same walk through the list.
+        if matches!(self.arrival, Arrival::Preview(_))
+            && self.here.as_ref().is_some_and(|here| here.holds(&now))
+        {
+            self.here = Some(now);
+            return moved;
         }
         let next = preview.map_or(Arrival::Visit, Arrival::Preview);
         let walking = matches!(next, Arrival::Preview(_)) && self.arrival == next;
@@ -207,10 +315,24 @@ impl Places {
                 leave(&mut self.trail, here);
             }
         }
+        moved
     }
 
     pub(crate) fn destination(&self, step: Step, app: &mut Splat) -> Option<&Place> {
         self.visits(step, app).next().map(|(_, place)| place)
+    }
+
+    /// Where an arrow leads. When a World note stays open, the tab says what changes.
+    pub(crate) fn way(&self, step: Step, app: &mut Splat) -> Option<String> {
+        let to = self.destination(step, app)?;
+        if let (Some(Item::World(here)), Item::World(at)) =
+            (self.here.as_ref().map(|here| &here.item), &to.item)
+            && here.note == at.note
+            && here.tab() != at.tab()
+        {
+            return Some(at.tab().to_owned());
+        }
+        Some(to.label(app).0)
     }
 
     pub(crate) fn visits<'a>(
@@ -259,6 +381,11 @@ impl Places {
         for _ in 0..=offset {
             let here = self.here.take();
             self.here = self.trail.go(step, here, |_| Some(())).map(|(at, ())| at);
+        }
+        if let Some(here) = &mut self.here
+            && std::mem::take(&mut here.lookup)
+        {
+            app.in_lookup(crate::lookup::Lookup::show);
         }
         self.trail.retain(|place| place.title(app).is_some());
         true
@@ -337,7 +464,10 @@ impl Place {
 
     pub(crate) fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
-            Item::World(at) => at.passage_detail(app.lookup.index()?.as_ref()),
+            Item::World(at) => {
+                let passage = at.passage_detail(app.lookup.index()?.as_ref());
+                passage.or_else(|| Some(at.tab().to_owned()))
+            }
             Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
             Item::Event(id) => Some(format!("Event {}", app.timeline.position(id)? + 1)),
             Item::Library(at) => app.library.place_source(at),
@@ -377,8 +507,7 @@ impl Splat {
     pub(crate) fn reveal_encounter(&mut self) {
         use crate::encounters::Reveal;
         self.encounter_section = match self.encounters.reveal {
-            Some(Reveal::Note(_, section)) => section,
-            Some(Reveal::Run(_)) => EncounterSection::History,
+            Some(Reveal::Note(_, section) | Reveal::Run(_, section)) => section,
             // The list finds the tab of the row.
             Some(Reveal::Row(_)) | None => return,
         };
@@ -390,7 +519,7 @@ impl Splat {
             return Item::Page(self.page);
         };
         let item = match page {
-            Page::World => self.world_page.place().map(Box::new).map(Item::World),
+            Page::World => Some(Item::World(Box::new(self.world_page.place()))),
             Page::Sessions if self.sessions.gv_templates_shown() => Some(Item::Templates),
             Page::Sessions => self.sessions.gv_selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
@@ -432,6 +561,7 @@ impl Splat {
             campaign: self.campaigns.active_id(),
             item: self.current_item(),
             card: None,
+            lookup: false,
         })
     }
 
@@ -553,6 +683,7 @@ mod tests {
             campaign: Some(Uuid::from_u128(7)),
             item: Item::Page(Page::Timeline),
             card: None,
+            lookup: false,
         }));
         visit(&mut app, &mut places, &[Page::Party]);
         assert!(!places.go(Step::Back, None, &mut app));

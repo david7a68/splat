@@ -284,8 +284,9 @@ impl Sessions {
         if there {
             return Ok(());
         }
-        let mut undo =
-            written.map_err(|fault| format!("Plan line not added. {}", fault.words()))?;
+        let session = self.gv_name_of(note);
+        let why = |fault: ActFault| fault.words_of(session.as_deref());
+        let mut undo = written.map_err(|fault| format!("Plan line not added. {}", why(fault)))?;
         self.acts.swap(
             road_key(journey),
             said,

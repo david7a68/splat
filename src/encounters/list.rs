@@ -74,7 +74,8 @@ fn item(words: impl Into<Cow<'static, str>>, action: ListAction, blocked: Option
         _ if matches!(action, ListAction::StartDraft(_)) => Some(ItemKey::Start),
         _ if matches!(action, ListAction::Rename(_)) => Some(ItemKey::Rename),
         START_FIGHT => Some(ItemKey::Start),
-        "Resume" | "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
+        _ if matches!(action, ListAction::Draft(_)) => Some(ItemKey::Enter),
+        "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
         _ => None,
     };
     RowItem {
@@ -228,7 +229,9 @@ impl Ledger {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum EncounterSection {
     #[default]
     Ready,
@@ -246,9 +249,10 @@ impl EncounterSection {
     }
 }
 
+/// The row to show, and the tab that has it.
 pub enum Reveal {
     Note(Uuid, EncounterSection),
-    Run(PathBuf),
+    Run(PathBuf, EncounterSection),
     /// A row that an Undo brought back, by its id.
     Row(String),
 }
@@ -601,8 +605,8 @@ impl Encounters {
         ended: bool,
         active: &Campaign,
     ) -> Result<ReadRun, String> {
-        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_combat::encounter_run::saved_summary(&saved);
         if summary.ended != ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Reload from disk.".into());
         }
@@ -667,7 +671,7 @@ impl Encounters {
                 self.go_on(&target, active, Self::continue_saved_run)
             }
             ListAction::ReadHistory(path) => {
-                self.reveal = Some(Reveal::Run(path));
+                self.reveal = Some(Reveal::Run(path, EncounterSection::History));
                 Ok(())
             }
             ListAction::Delete(target) => self.delete_run(&target, active),
@@ -715,17 +719,8 @@ impl Encounters {
         let undo = format!("Undo delete {noun} {name}");
         self.acts
             .done(format!("note:{}", shown.id), words, undo, move |world| {
-                world.read_now()?;
                 let back = |why: String| format!("The {noun} did not come back: {why}");
-                let taken = world.snapshot.as_ref().is_some_and(|snapshot| {
-                    let mut entries = snapshot.catalogue.entries.values();
-                    snapshot.own_file(shown.id).is_some()
-                        || entries.any(|e| e.private && e.entry.path == shown.path)
-                });
-                if taken {
-                    let why = "a note with its id or its path is in the campaign now.";
-                    return Err(back(why.into()));
-                }
+                world.can_come_back(shown.id, &shown.path).map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
                 let kind = if shown.group { "group" } else { "encounter" };
@@ -733,6 +728,21 @@ impl Encounters {
                 Ok(())
             });
         self.read_after_write();
+        Ok(())
+    }
+
+    /// Reads the campaign, and names the file that has the id or the path of a deleted note now.
+    fn can_come_back(&mut self, id: Uuid, path: &str) -> Result<(), String> {
+        let (campaign, catalogue) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(&campaign.path, snapshot)?;
+        if let Some(file) = files.claiming(id).first() {
+            return Err(format!("{file} has its id now."));
+        }
+        let mut notes = catalogue.entries.values().filter(|e| e.private);
+        if notes.any(|e| e.entry.path == path) {
+            return Err(format!("{path} is another note now."));
+        }
         Ok(())
     }
 
@@ -778,20 +788,31 @@ impl Encounters {
         self.focus_name = true;
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
-                let open = world.open.id() == Some(id);
-                if world.has_draft(id) {
-                    return Err(creature::unsaved(&name));
-                }
-                if world.saved_runs().any_of(id) {
-                    return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
-                }
-                act.undo()?;
-                if open {
-                    world.leave();
-                }
-                world.read_after_write();
-                Ok(())
+                world.unmake(id, &name, || act.undo())
             });
+        Ok(())
+    }
+
+    /// Takes back the file of an act that made it, or puts it there again. The file stays while it
+    /// has other work.
+    fn unmake(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        step: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let open = self.open.id() == Some(id);
+        if self.has_draft(id) {
+            return Err(creature::unsaved(name));
+        }
+        if self.saved_runs().any_of(id) {
+            return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
+        }
+        step()?;
+        if open {
+            self.leave();
+        }
+        self.read_after_write();
         Ok(())
     }
 
@@ -839,6 +860,42 @@ impl Encounters {
             });
         self.read_after_write();
         Ok(())
+    }
+
+    /// Makes an encounter with only the party and a name, and gives the link to it. The open
+    /// editor keeps its work.
+    pub fn make_named(&mut self, name: &str) -> Result<String, String> {
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_mut().ok_or(STILL_READING)?;
+        let taken = |known: &NameIndex| known.taken(name, Uuid::nil());
+        if taken(&snapshot.encounter_names) || taken(&snapshot.group_names) {
+            return Err(format!(
+                "An encounter or a group is named {name}. Choose it, or type another name."
+            ));
+        }
+        let mut made = Encounter::for_party(snapshot);
+        name.clone_into(&mut made.name);
+        if let Some(fault) = made.fault(snapshot) {
+            return Err(fault.words);
+        }
+        let mut act = made.save(&campaign, snapshot)?;
+        snapshot.put_saved(&made, &mut self.note_words)?;
+        self.asks.push(Ask::CampaignWritten);
+        let link = splat_session_records::encounters::file_link(&made.path, &made.name);
+        let (id, name, path) = (made.id, name.to_owned(), made.path.clone());
+        self.acts.swap(
+            format!("note:{id}"),
+            format!("Made the encounter “{name}”."),
+            format!("Undo create {name}"),
+            move |world| {
+                if act.files().iter().all(|file| file.after.is_none()) {
+                    let back = |why| format!("The encounter did not come back: {why}");
+                    world.can_come_back(id, &path).map_err(back)?;
+                }
+                world.unmake(id, &name, || act.swap())
+            },
+        );
+        link
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {
@@ -896,7 +953,7 @@ impl Open {
         } else {
             "Draft"
         };
-        let mut items = vec![item("Resume", ListAction::Draft(id), None)];
+        let mut items = vec![item("Show", ListAction::Draft(id), None)];
         if let Some(start) = start {
             let mut action = item(start.word, ListAction::StartDraft(id), None);
             action.blocked = start.blocked().map(str::to_owned);

@@ -1,20 +1,22 @@
 //! Rolls and references in a fight, the page's layouts at each size, and its scale.
+use super::measure;
 use super::tests::*;
 use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, Field, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
 use crate::gui::kit::{self, probe};
+use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
-use gpui::{point, px};
+use gpui::{Modifiers, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use splat_campaign::encounter_run::NOBODY_ACTS;
 use splat_campaign::file_batch::outside;
+use splat_combat::encounter_run::NOBODY_ACTS;
 use std::sync::Arc;
 
 fn armed(shell: &mut Shell) -> Option<Mode> {
@@ -226,6 +228,65 @@ fn a_save_hits_each_target_by_its_own_result() {
     );
     shell.click("Stop");
 
+    // Four players answer by key, on the row, and with one button for the rest.
+    let players = ["Sable Harrowgate", HERO, PLAYER, "Oren Thistlewick"];
+    let life = |shell: &mut Shell| {
+        players.map(|name| {
+            let p = row(shell, name);
+            p.hp().unwrap() + p.temporary_hp
+        })
+    };
+    let before = life(&mut shell);
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click_through(&players);
+    // Two for the damage. The others are for the saves of the wolf below.
+    dice(&mut shell, &[6, 4, 10, 10, 10]);
+    let actor = shell.target_starting("Ember Cultist · AC");
+    let card = shell.expect_unclipped(&*actor);
+    shell.click("Roll damage");
+    shell.expect_unclipped("All failed");
+    shell.press("enter");
+    // The first name is the player that F and H act on, also below the others in the list.
+    let asks = |shell: &mut Shell, who: &str| {
+        let asks = shell.texts().into_iter();
+        let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
+        asks.retain(|words| words.contains("Save needed"));
+        let ask = format!("Save needed: {who} and 1 more.");
+        assert_eq!(asks, [ask.clone()], "one refusal names them");
+        shell.expect_unclipped(&*ask);
+    };
+    asks(
+        &mut shell,
+        "Sable Harrowgate, Brannoch Vale, Iselle Marrowind",
+    );
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
+    shell.capture("run-rolls__07e-four-saves__1200x800");
+    shell.press("ctrl-down");
+    asks(
+        &mut shell,
+        "Brannoch Vale, Iselle Marrowind, Oren Thistlewick",
+    );
+    shell.press("ctrl-up f");
+    // A key that is held answers for one player.
+    shell.repeat_key("f");
+    shell.repeat_key("h");
+    shell.expect_contains("Brannoch Vale: F failed, H saved.");
+    shell.press("h");
+    shell.expect_contains("Iselle Marrowind: F failed, H saved.");
+    whole(&mut shell, &["Failed: the save of Iselle Marrowind"]);
+    shell.click("Saved: the save of Iselle Marrowind");
+    shell.expect_contains("Oren Thistlewick: F failed, H saved.");
+    assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
+    shell.click("Others failed");
+    assert!(shell.read_run(|run| run.open_saves().is_empty()));
+    shell.capture("run-rolls__07f-saves-recorded__1200x800");
+    shell.press("enter");
+    let after = [(0, 10), (1, 5), (2, 5), (3, 10)].map(|(at, hit)| before[at] - hit);
+    assert_eq!(life(&mut shell), after);
+    shell.click("id:run-undo");
+    shell.click("Stop");
+
     // The action's save and a concentration save are two choices.
     play(
         &mut shell,
@@ -275,7 +336,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     shell.update_app(|app| app.lookup.open_id(wolf));
     shell.click("Bite");
     let preview = shell.attack_preview("Bite").expect("Lookup previews Bite");
-    shell.scroll_into_view(&*preview);
+    shell.expect_unclipped(&*preview);
     assert_eq!(
         (shell.read_run(fight), armed(&mut shell)),
         (before.clone(), None)
@@ -302,7 +363,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     // A Library draft keeps Lookup from replacing it.
     shell.press("escape");
     library_entry(&mut shell, "Ash Exposure");
-    shell.click_through(&["Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text("Unfinished ruling. ");
     shell.press("ctrl-k");
@@ -367,7 +428,12 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let add = |run: &mut Run, file: &str| {
         let path = format!("definitions/creatures/{file}.md");
         let source = splat::content::definitions::source_file(&path).unwrap();
-        let entry = splat::content::Entry::parse(&path, source).unwrap();
+        // The dragon casts Ice Knife two times a day here.
+        let knife = "Ice Knife (level 2 version)";
+        let will = "At Will: Detect Magic, Hold Monster, ";
+        let daily = format!("2/Day Each: {knife}\n\n{will}");
+        let source = source.replace(&format!("{will}{knife}, "), &daily);
+        let entry = splat::content::Entry::parse(&path, &source).unwrap();
         run.add_entry_to_fight(Arc::new(entry), None).unwrap();
         run.rows().len() - 1
     };
@@ -386,6 +452,11 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     };
     let bolt = || Query::under("run-reader", "Lightning Bolt");
     on_run(&mut shell, |run| run.select(mage));
+    // A long card opens at its actions, and not at its start.
+    shell.expect_target("Active section: Actions", "where the card opens");
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Reference, mage));
+    let scroll = shell.read(|root| root.pages.run.panel_scroll(&id));
+    assert!(scroll.offset().y < px(0.0), "the start is above the view");
     shell.click("Spells");
     shell.capture("run-spells__05-spells__1200x800");
     shell.click(Query::under("run-reader", "Prestidigitation"));
@@ -442,7 +513,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.click("Spend Legendary actions · 3 of 3 left");
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
     shell.capture("run-spells__09-legendary__1200x800");
-    // An attack and a save of one spell are one cast.
+    // An attack and a save of one spell are one cast, and spend one use.
     let silver = on_run(&mut shell, |run| add(run, "ancient_silver_dragon"));
     on_run(&mut shell, |run| run.select(silver));
     shell.click("Spells");
@@ -458,10 +529,44 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
         shell.read_run(|run| run.armed_view().unwrap().occurrence.unwrap())
     });
     assert_eq!(casts[0], casts[1]);
+    shell.click("Roll damage");
+    assert_eq!(left(&mut shell, silver, "Ice Knife"), 1);
     shell.press("escape");
+    // The first roll of an action that recharges spends it, on the row and in the card.
+    shell.click("Actions");
+    shell.scroll_into_view(Query::under("run-reader", "Mark Cold Breath spent"));
+    on_run(&mut shell, |run| {
+        let mut chips = run.chips(silver).into_iter();
+        let breath = chips.position(|chip| chip.label.starts_with("Cold Breath"));
+        run.arm_by_number(breath.unwrap() + 1);
+    });
+    shell.click_through(&[OTHER, "Roll damage"]);
+    shell.expect_unclipped("Cold Breath is spent");
+    let name = shell.read_run(|run| run.rows()[silver].shown_name());
+    let menu = format!("Cold Breath of {name} rolls by itself: open its menu");
+    shell.scroll_into_view(&*menu);
+    shell.capture("run-spells__10-recharge-spent__1200x800");
+    shell.click(&menu);
+    shell.expect_unclipped(Query::menu("Mark Cold Breath ready"));
+    assert!(!shell.shows_text("Roll the recharge of Cold Breath"));
+    shell.press("escape escape");
     open_saved(&mut shell, RUN);
     assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
+    // Printed words keep their book in a fight: the rules that they name are links.
+    shell.expect_index();
+    let [wolf, fanatic] = on_run(&mut shell, |run| {
+        ["wolf", "cultist_fanatic"].map(|file| add(run, file))
+    });
+    on_run(&mut shell, |run| run.select(wolf));
+    shell.scroll_into_view(Query::under("run-reader", "Prone"));
+    on_run(&mut shell, |run| run.select(fanatic));
+    shell.click("Spells");
+    shell.click(Query::under("run-reader", "Hold Person"));
+    let link = shell.scroll_into_view(Query::under("run-reader", "Paralyzed"));
+    shell.capture("run-spells__10-names-of-rules__1200x800");
+    shell.click_at(link);
+    shell.expect_words("Paralyzed [Condition]");
 }
 
 #[test]
@@ -526,7 +631,11 @@ fn a_long_roster_builds_only_the_rows_in_view() {
 
     // An open Log builds the lines in view, and the newest is first.
     on_run(&mut shell, |run| {
-        let lines = (0..500).map(|at| format!("Line {at} of the Log"));
+        let line = |at| match at % 5 {
+            0 => format!("Round {}: Turn {at}’s turn.", 2 + at / 100),
+            _ => format!("Line {at} of the Log"),
+        };
+        let lines = (0..500).map(line);
         run.fixture_state().log.extend(lines);
         run.page.show(Panel::Log);
     });
@@ -647,11 +756,21 @@ fn fight_layouts() {
             ],
         );
         shell.click(&format!("Initiative for {PLAYER}"));
+        shell.type_text("x");
+        let field = shell.expect_unclipped(&format!("Initiative for {PLAYER}"));
+        let wrong = shell.expect_unclipped(&format!("{PLAYER}: Enter a whole number."));
+        let beside = (wrong.left() - field.left()).abs();
+        assert!(
+            wrong.top() >= field.bottom() && beside <= px(2.0),
+            "{wrong:?} is not under {field:?}"
+        );
+        assert!(!shell.shows_text("No initiative"));
         shell.capture_step("fight-phases__01-setup");
+        shell.press("backspace");
         open_saved(shell, RUN);
         shell.click("Add to fight");
         shell.press("escape");
-        shell.type_in("Find a group", "Goblin Wave");
+        shell.type_in("Find a creature or a group", "Goblin Wave");
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");
         whole(shell, &["Initiative total for Goblin Wave"]);
@@ -660,9 +779,20 @@ fn fight_layouts() {
         shell.click("Close Edit");
 
         // An attack is rolled, applied and passed: the verdict is whole and moves nothing.
+        on_run(shell, |run| {
+            let other = index_in(run, OTHER);
+            run.fixture_state().participants[other].armor_class = Some(15);
+        });
         shell.click(WOLF);
         shell.press("ctrl-1");
+        // Each number stands under the name of its own creature: the target has the band, and the
+        // name of the one that acts comes over its card.
+        let card = |shell: &mut Shell, start: &str| {
+            let name = shell.target_starting(start);
+            shell.expect_unclipped(&*name)
+        };
         let still = ["Stop", OTHER].map(|name| shell.expect_unclipped(name));
+        let own = card(shell, "AC 13");
         dice(shell, &[20, 4, 4, 4, 4, 6, 6]);
         shell.click(OTHER);
         assert_eq!(
@@ -671,6 +801,11 @@ fn fight_layouts() {
         );
         let verdict = "Hit · Natural 20 · 30 damage";
         whole(shell, &[verdict, "Make it a miss"]);
+        let target = shell.expect_unclipped("AC 15 · Bite by Cinder Wolf 1");
+        assert!(target.bottom() <= shell.expect_unclipped("Amount").top());
+        let actor = card(shell, "Cinder Wolf 1 · AC 13");
+        assert_eq!(actor.top(), own.top(), "a target moves no card");
+        assert!(still[0].bottom() <= actor.top());
         enter_is_on(shell, "Damage");
         shell.capture_step("fight-phases__09-attack");
         shell.press("m");
@@ -678,7 +813,7 @@ fn fight_layouts() {
         shell.press("i enter");
         let trace = shell.read_run(|run| run.hp_change(index_in(run, OTHER)));
         assert!(trace.is_some_and(|change| change < 0));
-        whole(shell, &["Bite again"]);
+        whole(shell, &["Bite again", "AC 15 · Bite by Cinder Wolf 1"]);
         shell.capture_step("fight-phases__10-attack-applied");
         shell.press("ctrl-1");
         let next = shell.read_run(|run| (run.enter_does(), index_in(run, OTHER)));
@@ -688,18 +823,32 @@ fn fight_layouts() {
         whole(shell, &[verdict]);
         shell.press("m enter escape");
 
-        // Arming, rolling and a half move nothing.
+        // The card opens at the actions, and later at the place where the DM left it.
         shell.click(CASTER);
-        let still = shell.expect_unclipped("Init +1");
+        let first = shell.target_starting("Scorching Sickle");
+        assert!(shell.expect_unclipped(&*first).top() > card(shell, "AC 12").bottom());
+        let id =
+            shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
+        let scroll = shell.read(|root| root.pages.run.panel_scroll(&id));
+        scroll.set_offset(gpui::Point::default());
+        shell.click_through(&[WOLF, CASTER]);
+        assert_eq!(scroll.offset().y, px(0.0));
+        // Arming, rolling and a half move nothing.
+        let still = card(shell, "AC 12");
+        let init = shell.expect_unclipped("Init +1");
         shell.press("ctrl-2");
         dice(shell, &[9, 10, 3, 4]);
         shell.click_through(&[WOLF, OTHER]);
-        let controls = ["Stop", "Apply", "Heal", "Replace temporary HP"];
+        whole(
+            shell,
+            &["Selected: 2 targets", "Ember Burst by Ember Cultist"],
+        );
+        let controls = ["Stop", "Apply", "Heal", "Give temporary HP"];
         let before = controls.map(|name| shell.expect_unclipped(name));
         // The next act stays in the line of Amount while the Log hides the action's controls.
         on_run(shell, |run| run.page.show(Panel::Log));
         enter_is_on(shell, "Roll damage");
-        let line = ["Amount", "Heal", "Replace temporary HP"];
+        let line = ["Amount", "Heal", "Give temporary HP"];
         let line = line.map(|name| shell.expect_unclipped(name).center().y);
         assert!(line[0] == line[1] && line[1] == line[2], "{line:?}");
         on_run(shell, |run| run.page.show(Panel::Reference));
@@ -707,7 +856,8 @@ fn fight_layouts() {
         shell.click("Roll damage");
         assert_eq!(controls.map(|name| shell.expect_unclipped(name)), before);
         enter_is_on(shell, "Apply");
-        assert_eq!(shell.expect_unclipped("Init +1"), still);
+        assert_eq!(card(shell, "Ember Cultist · AC 12").top(), still.top());
+        assert_eq!(shell.expect_unclipped("Init +1"), init);
         whole(
             shell,
             &[
@@ -763,7 +913,7 @@ fn fight_layouts() {
                 "Selected: Cinder Wolf 2",
                 "Amount",
                 "Stop",
-                "Hit · 18 vs AC 13 · 5 damage",
+                "Hit · 18 vs AC 15 · 5 damage",
                 "Make it a miss",
                 OTHER,
             ],
@@ -772,12 +922,22 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__06-beside-lookup");
         on_run(shell, |run| run.make_it(false));
         enter_is_on(shell, "Go on");
+        // After the attack the actions still say whose they are.
+        on_run(shell, Run::enter);
+        if shell.shows_text("Ember Cultist:") {
+            let actor = shell.expect_text(Query::from("Ember Cultist:"));
+            let action = shell.target_starting("Scorching Sickle");
+            assert!(actor.right() <= shell.expect_unclipped(&*action).left());
+        } else {
+            // A wide window keeps the panel, with the name over the card.
+            card(shell, "Ember Cultist · AC 12");
+        }
         on_run(shell, |run| {
             run.arm_by_number(2);
             run.row_click(index_in(run, OTHER), None);
         });
         enter_is_on(shell, "Roll damage");
-        let beside = roster(shell).size;
+        let lookup = roster(shell).size;
         shell.click("Stop");
         shell.press("ctrl-shift-d");
         shell.expect_unclipped("Roll dice");
@@ -882,7 +1042,6 @@ fn fight_layouts() {
             play(shell, Command::Damage(row, amount));
         }
         select(shell, "Cinder Wolf 4");
-        shell.expect_contains("Sync on · Not connected");
         let still = shell.expect_unclipped("id:run-undo");
         assert_eq!(still, undo, "no notice and no step moves Undo");
         // The chosen row keeps its face beside its menu, and no mark stands without its word.
@@ -900,9 +1059,45 @@ fn fight_layouts() {
             !words.is_empty() && !alone,
             "a mark without its word: {words:?}"
         );
+        // Two rows of header: the turn and who is next, then Undo and the fight's menu.
         let next = shell
             .text_bounds(|words| words.starts_with("Next: "))
             .unwrap();
+        let title = shell.target_starting("Turn heading: ");
+        let title = shell.expect_unclipped(&*title);
+        let menu = shell.expect_unclipped("Fight menu");
+        assert!(
+            still.bottom() - title.top() <= px(92.0) && menu.center().y == still.center().y,
+            "{title:?} {still:?} {menu:?}"
+        );
+        let beside = next.left() >= title.right();
+        if beside {
+            let words = [&title, &next].map(|at| at.center());
+            shell.update(|root, window, _| {
+                let run = root.app.encounters.run().unwrap();
+                let turn = format!("{}’s turn", run.rows()[run.current().unwrap()].shown_name());
+                let wide =
+                    |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
+                let (scale, small) = (theme::RUN_REGULAR, theme::RUN_COMPACT.name);
+                let sizes = [scale.hp, scale.name].into_iter();
+                let mut sizes = sizes.filter(|size| {
+                    (wide(Type::Title, *size, &turn) - title.size.width).abs() <= px(1.0)
+                });
+                let size = sizes.next().expect("the turn has one of its two sizes");
+                let line = run.next_words().unwrap();
+                assert!(
+                    next.size.width >= wide(Type::Name, small, &line) - px(1.0),
+                    "who is next keeps its size: {next:?}"
+                );
+                let base = |ty: Type, size: f32| measure::baseline_at(window, ty, px(size));
+                let turn = words[0].y + base(Type::Title, size);
+                let next = words[1].y + base(Type::Name, small);
+                assert!(
+                    (turn - next).abs() <= px(1.0),
+                    "one baseline: {turn:?} {next:?}"
+                );
+            });
+        }
         let due = shell.text_bounds(|words| words.ends_with("DC 10"));
         assert!(
             due.is_some_and(|at| list.contains(&at.center())),
@@ -916,6 +1111,9 @@ fn fight_layouts() {
         let row = index(shell, OTHER);
         let menu = shell.read_run(|run| format!("id:run-row-more-{}", run.rows()[row].key));
         let link = shell.target_starting("Apply 3 damage to");
+        // It is in the last row.
+        let end = ScrollDelta::Pixels(point(px(0.0), px(-900.0)));
+        shell.scroll(list.center(), end, Modifiers::default());
         let link = shell.expect_unclipped(&*link);
         shell.hint_at(link.center(), "");
         let menu = shell.expect_unclipped(&*menu);
@@ -945,12 +1143,26 @@ fn fight_layouts() {
                 continue;
             }
             let row = shell.expect_unclipped(name);
-            let mut words = shell.texts().into_iter();
-            let shown = words.any(|(words, at)| words.trim() == last && row.contains(&at.center()));
+            let words = shell.texts().into_iter();
+            let words = Vec::from_iter(words.filter(|(words, _)| words.trim() == last));
+            let whole = words.iter().map(|(_, at)| at.size.width).max();
+            let mut own = words.iter().filter(|(_, at)| row.contains(&at.center()));
+            let shown = own.any(|(_, at)| Some(at.size.width) == whole);
             assert!(shown, "{name} hides {last} and does not say so");
         }
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
+        // The note keeps its icon beside what waits, and a press opens its field.
+        let note = format!("Read the note on {HERO}");
+        shell.scroll_into_view(&*note);
+        shell.expect_unclipped(&*note);
+        shell.click(&note);
+        shell.type_text("Not yet");
+        let key = shell.read_run(|run| run.rows()[index_in(run, HERO)].key.clone());
+        let typed = shell.read_run(|run| run.typed(&key, Field::Note).map(str::to_owned));
+        assert_eq!(typed.as_deref(), Some("Not yet"));
+        shell.press("ctrl-a backspace");
+        shell.click("Close Edit");
         // A step for two creatures names neither of them as the one.
         let hit = Command::Damage(index(shell, "Cinder Wolf 7"), 3);
         let both = [hit, Command::Heal(row, 2)];
@@ -959,6 +1171,10 @@ fn fight_layouts() {
         on_run(shell, Run::undo);
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
+        shell.expect_contains("Not connected");
+        shell.click("Fight menu");
+        whole(shell, &["Stop sync", "Connect D&D Beyond"]);
+        shell.capture_step("fight-phases__18-fight-menu");
         shell.click("End fight…");
         whole(shell, &["Outcome", "Back to fight"]);
         shell.capture_step("fight-phases__07-outcome");
@@ -974,7 +1190,7 @@ fn fight_layouts() {
             ],
         );
         shell.capture_step("fight-phases__08-ended");
-        (panel, beside, log, next.size.height)
+        (panel, lookup, log, beside)
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -990,8 +1206,8 @@ fn fight_layouts() {
         "a wide window adds the Log"
     );
     assert!(
-        views.desktop.3 > views.compact.3,
-        "a wide roster has larger words"
+        views.compact.3 && views.desktop.3 && views.full_4k.3,
+        "who is next stands beside the turn"
     );
 }
 
@@ -1030,7 +1246,7 @@ fn the_panel_splitter_keeps_the_dm_width() {
 #[test]
 fn the_run_folder_form_counts_before_it_moves() {
     use crate::encounter_settings::CombatFolder;
-    use splat_campaign::encounter_run::{body_reads, read_saved};
+    use splat_combat::encounter_run::{body_reads, read_saved};
     let mut shell = Shell::new("run-folder-defect", Seed::Campaign);
     shell.show_page(Page::Campaign);
     shell.click("Link and folder");

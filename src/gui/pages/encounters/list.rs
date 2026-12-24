@@ -83,6 +83,8 @@ pub(crate) enum Line {
         count: usize,
     },
     Words(String),
+    /// The words of the search that found nothing here.
+    NoMatches(String),
     /// The names of the number columns.
     Columns,
     Divider,
@@ -146,13 +148,11 @@ impl Column {
         }
         let rows = &sections[section as usize];
         let searched = !words.trim().is_empty();
-        if counts[section as usize] == 0 {
-            lines.extend(
-                nothing(&ledger, section, searched)
-                    .into_iter()
-                    .map(Line::Words),
-            );
-            lines.extend((section == Section::Groups && !searched).then_some(Line::NewGroup));
+        if counts[section as usize] == 0 && searched {
+            lines.push(Line::NoMatches(words.clone()));
+        } else if counts[section as usize] == 0 {
+            lines.extend(nothing(&ledger, section).into_iter().map(Line::Words));
+            lines.extend((section == Section::Groups).then_some(Line::NewGroup));
         } else if !rows.is_empty() && section != Section::History {
             lines.push(Line::Columns);
         }
@@ -277,11 +277,8 @@ fn around(words: &str, terms: &[String]) -> SharedString {
 }
 
 /// Why a section has no rows, and what to do.
-fn nothing(ledger: &Ledger, section: Section, searched: bool) -> Vec<String> {
-    let things = ["encounters", "groups", "fights"][section as usize];
-    let none = crate::design::no_matches(things);
+fn nothing(ledger: &Ledger, section: Section) -> Vec<String> {
     match section {
-        _ if searched => vec![none],
         Section::Ready => {
             let played = "Played encounters are in History. Choose Keep in Ready to reuse one.";
             let played = ledger.played.then(|| played.to_owned());
@@ -498,8 +495,15 @@ pub(super) fn render(
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
     if !matches!(body, Body::Empty(_)) {
-        actions.push(new_button(root, "encounters-new", false, cx).into());
-        actions.push(new_button(root, "encounters-new-group", true, cx).into());
+        // Ctrl+N makes what the tab shown lists.
+        let groups = root.app.encounter_section == crate::EncounterSection::Groups;
+        for (id, group) in [("encounters-new", false), ("encounters-new-group", true)] {
+            let button = new_button(root, id, group, cx);
+            actions.push(match group == groups {
+                true => button.new_key(window, cx).into(),
+                false => button.into(),
+            });
+        }
     }
     actions.push(reload.into());
     let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
@@ -516,7 +520,7 @@ pub(super) fn render(
         Body::Nothing => div().into_any_element(),
         Body::Empty(found) => {
             let first = new_button(root, "encounters-first", false, cx);
-            let first = first.name("Create a first encounter");
+            let first = first.name("Create a first encounter").new_key(window, cx);
             let group = new_button(root, "encounters-first-group", true, cx);
             let steps = kit::empty::steps([first, group]);
             let (page, icon) = (crate::Page::Encounters, icons::ENCOUNTERS);
@@ -572,7 +576,7 @@ fn ledger_body(
     use crate::encounters::Reveal;
     let mut wanted = match root.app.encounters.reveal.take() {
         Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
-        Some(Reveal::Run(path)) => {
+        Some(Reveal::Run(path, _)) => {
             let key = ledger.run(&path).map(|row| row.id.clone());
             if let Some(key) = &key {
                 root.pages.encounters.list.details.show_log(key);
@@ -731,7 +735,7 @@ fn ledger_body(
         });
         let button = kit::Button::quiet("show-paused", format!("Show {count} fights in progress"));
         let button = button.density(Density::Read).icon(icons::RUN);
-        kit::button::inset_toolbar(button.on_click(show))
+        kit::button::flush_toolbar(button.on_click(show))
     });
     let left = kit::v_flex()
         .size_full()
@@ -788,8 +792,15 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot, id| {
             let column = root.pages.encounters.list.column.as_ref();
             let row = column.and_then(|column| column.row(column.index.row_of(id)?));
-            row.map(|row| row.items.iter().map(command).collect())
-                .unwrap_or_default()
+            let Some(row) = row else { return Vec::new() };
+            let mut commands: Vec<_> = row.items.iter().map(command).collect();
+            let at = row
+                .items
+                .iter()
+                .position(|item| item.removes)
+                .unwrap_or(commands.len());
+            commands.splice(at..at, file_commands(root, row));
+            commands
         },
     )
     .no_menus()
@@ -822,8 +833,65 @@ pub(super) fn key_words(key: ItemKey) -> String {
     }
 }
 
+/// Both the row and the details use the chosen file, never the open editor.
+fn file_commands(root: &SplatRoot, row: &ListRow) -> Vec<kit::RowCommand<SplatRoot>> {
+    let (RowKind::Ready { note, .. } | RowKind::Group { note, .. }) = &row.kind else {
+        return Vec::new();
+    };
+    let Some(campaign) = root.app.campaigns.active_campaign() else {
+        return Vec::new();
+    };
+    let mut commands = Vec::new();
+    if let Some(edit) = row.enter.clone() {
+        commands.push(kit::RowCommand::rename(
+            move |root: &mut SplatRoot, _, cx| {
+                run(root, edit.clone());
+                root.app.encounters.focus_name = root.app.encounters.editor_open();
+                cx.notify();
+            },
+        ));
+    }
+    let link = root.app.lookup.index().and_then(|index| {
+        let at = index.campaign_file(campaign.id, &note.path)?;
+        if let Some(file) = index.entry_file(at) {
+            commands.push(kit::RowCommand::keyed(
+                kit::RowAction::Beside,
+                "Open in Lookup",
+                move |root: &mut SplatRoot, _, cx| {
+                    if let Err(why) = root.app.open_entry_file(&file) {
+                        root.app.encounters.acts.refuse(why);
+                    }
+                    cx.notify();
+                },
+            ));
+        }
+        let id = SharedString::from(row.id.clone());
+        Some(kit::RowCommand::keyed(
+            kit::RowAction::CopyLink,
+            "Copy link",
+            move |root: &mut SplatRoot, window, cx| {
+                root.pages.encounters.list.keys.copy_link(
+                    id.clone(),
+                    index.link_to(at),
+                    window,
+                    cx,
+                );
+            },
+        ))
+    });
+    commands.push(link.unwrap_or_else(kit::RowCommand::unavailable_link));
+    commands.extend(kit::OpenFile::commands(campaign.path.join(&note.path)));
+    commands
+}
+
 /// The menu of a row's commands, without those that `shown` buttons give.
-pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
+pub(super) fn menu(
+    root: &SplatRoot,
+    id: String,
+    row: &ListRow,
+    shown: &[&str],
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let items = row
         .items
         .iter()
@@ -846,7 +914,17 @@ pub(super) fn menu(id: String, row: &ListRow, shown: &[&str], cx: &mut Context<S
             _ => menu,
         }
     });
-    let items = items.collect();
+    let mut items: Vec<_> = items.collect();
+    let at = row
+        .items
+        .iter()
+        .filter(|item| !shown.contains(&&*item.words))
+        .position(|item| item.removes)
+        .unwrap_or(items.len());
+    let extra = file_commands(root, row)
+        .into_iter()
+        .map(|item| item.into_item(&row.id, cx));
+    items.splice(at..at, extra);
     row_menu(name_id(id), &row.name, items)
 }
 
@@ -870,9 +948,11 @@ fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Di
     kit::v_flex().pt(S).pb(S).child(tabs).child(kit::rule())
 }
 
+const SEARCH: &str = "encounters-list-search";
+
 fn search(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>) -> Div {
     let field = kit::TextField::search_for(
-        "encounters-list-search",
+        SEARCH,
         words.to_owned(),
         "Search encounters, groups and fights by name",
         "Find by name, creature, session or note…",
@@ -915,6 +995,10 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             return kit::group_heading(title, *count, at == 0).into_any_element();
         }
         Some(Line::Words(words)) => return kit::secondary_text(words.clone()).into_any_element(),
+        Some(Line::NoMatches(words)) => {
+            let things = ["encounters", "groups", "fights"][column.section as usize];
+            return kit::NoMatches::new(SEARCH, things, words).into_any_element();
+        }
         Some(Line::Columns) => return column_names(column.section, compact).into_any_element(),
         Some(Line::NewGroup) => {
             let new = new_button(root, "encounters-tab-group", true, cx);
@@ -965,12 +1049,25 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let mut content = Vec::new();
     match &row.kind {
         RowKind::Unread(_) => {}
-        RowKind::Draft { id, .. } => {
-            content.push(facts.child(small(&row.detail)).into_any_element());
-            let resume = kit::Button::quiet(name_id(format!("resume-draft:{id}")), "Resume")
-                .name(format!("Resume {}", row.name))
+        RowKind::Draft { id, group } => {
+            let kind = if *group {
+                "Unsaved group"
+            } else {
+                "Unsaved encounter"
+            };
+            let show = kit::Link::new(name_id(format!("resume-draft:{id}")), "Show")
+                .name(format!("Show {}", row.name))
                 .on_click(act(cx, ListAction::Draft(*id)));
-            content.push(resume.into_any_element());
+            let held = kit::pane_step::held_row(kind, &row.name, show);
+            let warning = (row.detail != "Draft").then(|| small(&row.detail));
+            content.push(
+                kit::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(held)
+                    .children(warning)
+                    .into_any_element(),
+            );
         }
         RowKind::Run {
             encounter,
@@ -1076,10 +1173,10 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         }
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
-        content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+        content.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
-        .listed(keys.listed())
+        .listed(keys.listed(at))
         .height(Density::Scan.row().max(MIN_TARGET) + M)
         .grows()
         .selected(chosen)
