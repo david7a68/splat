@@ -1967,7 +1967,7 @@ with the entry that the DM chose and no list (`Seen::chosen`). The next Ctrl+K s
 
 With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
 open, fold them into `Recent (<N>)`. From the search, Up, Down and Enter move in the open list, as in the
-results. Another campaign starts Lookup again with its own `Recent`. The UI state keeps ten for each campaign,
+results. Down opens a folded list, this one or `Show <N> results`. Another campaign starts Lookup again with its own `Recent`. The UI state keeps ten for each campaign,
 so `Recent` is there after a restart.
 
 **The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
@@ -1976,7 +1976,8 @@ link, the name after `Generate NPC`, else the search. So no key runs a command o
 Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
 card away, and the next Escape closes Lookup.
 
-**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words
+**The reader.** In a narrow panel the acts of a creature fill one line, and `Pin to DM screen…` stands in the menu
+beside its name. Back and Forward put back the words that stood beside the entry, its row when those words
 found it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that
 matches several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
 change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`, `Open this

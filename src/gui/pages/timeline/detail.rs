@@ -113,11 +113,11 @@ fn header(
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
     let menu = kit::MenuButton::icon(part(id, "menu"), more)
         .item(
-            kit::MenuItem::new(super::copy_words(false, event.kind))
-                .detail(crate::timeline::reference(event, day))
-                .on_click(cx.listener(move |root, _, window, cx| {
+            kit::MenuItem::new(super::copy_words(false, event.kind)).on_click(cx.listener(
+                move |root, _, window, cx| {
                     super::copy_event(root, &copied, window, cx);
-                })),
+                },
+            )),
         )
         .item(
             kit::MenuItem::new("Delete event")

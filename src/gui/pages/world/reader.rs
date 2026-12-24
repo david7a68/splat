@@ -1194,6 +1194,15 @@ pub(crate) fn lookup_header(
         });
         first.push(kit::MenuItem::new("Edit fields").on_click(edit));
     }
+    if pin_in_menu(root, host, index, at)
+        && let Some((file, blocked)) = placement::pins(root, id)
+    {
+        let pin = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            placement::pin_file(root, &file, window, cx);
+        });
+        let item = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
+        first.push(item.on_click(pin));
+    }
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let line = kit::flex_row()
         .items_start()
@@ -1208,6 +1217,16 @@ pub(crate) fn lookup_header(
         .children(menu);
     let open = session_open(root, host, item, cx);
     kit::v_flex().child(line).children(open).into_any_element()
+}
+
+/// Below this width the acts of a creature fill the line in Lookup, and its pin goes to the menu.
+const PIN_LINE: gpui::Pixels = gpui::px(440.);
+
+fn pin_in_menu(root: &SplatRoot, host: Host, index: &ContentIndex, at: usize) -> bool {
+    host == Host::Lookup
+        && root.pages.lookup.room < PIN_LINE
+        && root.app.lookup.reading_section().is_none()
+        && add_to::offered(root, index, at)
 }
 
 /// The act of a fight. With no run open, a note without a stat block has it in its menu.
@@ -1259,6 +1278,7 @@ fn acts_of(
         button.density(theme::Density::Read).flush()
     };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
+    let pinned = pinned && !pin_in_menu(root, host, index, at);
     let pin = placement::pin_control(host.id("world-pin")).flush();
     let pin = pinned.then(|| placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
