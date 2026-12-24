@@ -76,7 +76,7 @@ fn manifest(package: &Registered) -> Result<Entry, &'static str> {
         return Err("Bring the folder back");
     }
     let mut found = package_files(&package.path);
-    if found.is_empty() && !package.path.join("Package.md").exists() {
+    if found.is_empty() && !unreadable(&package.path.join("Package.md")) {
         // The file can have another name. Only this rare case reads all the notes.
         let folder = super::read_folder(&package.path).ok();
         found.extend(folder.iter().flat_map(|folder| packages(&folder.entries)));
@@ -86,6 +86,17 @@ fn manifest(package: &Registered) -> Result<Entry, &'static str> {
     }
     let own = found.pop().filter(|manifest| manifest.id == package.id);
     own.ok_or("Repair its Package.md")
+}
+
+/// The file is there, and Splat cannot tell what it is. A note of another kind is no fault.
+fn unreadable(path: &Path) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let (note, faults) = super::file_reading("Package.md", &text);
+            !faults.is_empty() || note && Entry::parse("Package.md", &text).is_err()
+        }
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// `Package.md`, and the copies that a sync puts beside it.

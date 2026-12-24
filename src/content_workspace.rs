@@ -787,17 +787,23 @@ pub struct EntryRef {
 }
 impl PartialEq for EntryRef {
     fn eq(&self, other: &Self) -> bool {
-        self.identity() == other.identity()
+        self.words() == other.words()
     }
 }
 impl Eq for EntryRef {}
 impl EntryRef {
-    /// A link counts only where neither an ID nor a key names the entry. Its label is no part of it.
-    pub fn identity(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
+    /// A link counts only where neither an ID nor a key names the entry. Two links to a lost note
+    /// with other labels can be two creatures.
+    fn words(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
         let named = self.id.is_some() || self.key.is_some();
         let link = self.link.as_deref().filter(|_| !named);
-        let link = link.map(content::formats::Readable::bare);
         (self.id, self.key.as_deref(), link)
+    }
+
+    /// The entry that these words name. The label of a link is no part of it.
+    pub fn target(&self) -> (Option<Uuid>, Option<&str>, Option<&str>) {
+        let (id, key, link) = self.words();
+        (id, key, link.map(content::formats::Readable::bare))
     }
 
     pub fn id(id: Uuid) -> Self {
@@ -2287,8 +2293,8 @@ impl CampaignDocument {
             (None, _) | (_, Some(Selection::All)) => false,
             (Some(Selection::All), _) => true,
             (Some(Selection::Selected { entries }), Some(Selection::Selected { entries: now })) => {
-                let now: BTreeSet<_> = now.iter().map(EntryRef::identity).collect();
-                entries.iter().any(|entry| !now.contains(&entry.identity()))
+                let now: BTreeSet<_> = now.iter().map(EntryRef::target).collect();
+                entries.iter().any(|entry| !now.contains(&entry.target()))
             }
             (Some(Selection::Selected { entries }), None) => !entries.is_empty(),
         };
@@ -3986,6 +3992,14 @@ mod tests {
             assert_eq!(walked, modules.len() + 1, "each folder is read once");
             let ids: Vec<_> = document.selections.iter().map(|s| s.package.id).collect();
             assert_eq!(ids, chosen.map(Some).into_iter().collect::<Vec<_>>());
+            // An act changes the task that the page reads.
+            if tasks.contains('^') {
+                let names = PackageNames::read(registered(modules));
+                let package = (Some(guide), "Guide");
+                let act = document.take(package, Take::All, &names.known, &names);
+                let all = tasks.replace("[ ]", "[x]");
+                assert_eq!(act.unwrap().text, format!("{head}## Packages\n\n{all}"));
+            }
         }
 
         // The name can be either package. The task with the name stays, and the chosen package
