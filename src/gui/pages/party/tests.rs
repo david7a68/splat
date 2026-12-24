@@ -779,6 +779,8 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
             let (menu, page) = menu.split_last().unwrap();
             shell.click_through(page);
             let closed = asked(&mut shell);
+            // Session asks each sheet in other parts too.
+            costs.extend((page == ["Party"]).then_some(closed));
             shell.click(menu);
             assert_eq!(asked(&mut shell), closed + count, "{page:?}");
             shell.press("escape");
@@ -1065,6 +1067,8 @@ fn a_party_made_by_hand() {
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    assert!(in_lookup(&mut shell, ana), "Lookup has the new character");
     assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
     assert_eq!(focused(), Some(field), "the DM still writes in the field");
     shell.press("backspace");
@@ -1072,6 +1076,13 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
     assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    shell.expect_index();
+    let found = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(ana).unwrap()];
+        item.entry.fields.stat("passive_perception")
+    });
+    assert_eq!(found, Some(14), "Lookup has the saved value");
     assert_eq!(focused(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
@@ -1198,6 +1209,12 @@ fn a_party_made_by_hand() {
     delete_by_hand(&mut shell, &file);
 }
 
+/// Lookup finds the note without a return to the window.
+fn in_lookup(shell: &mut Shell, id: uuid::Uuid) -> bool {
+    shell.expect_index();
+    shell.read_app(|app| app.lookup.index().unwrap().position(id).is_some())
+}
+
 /// Delete waits while the form has unsaved values. Its Undo puts the note's exact bytes back,
 /// leaves a new form alone, and refuses while another note or file holds Ana's place.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
@@ -1228,7 +1245,13 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         "the embedded image"
     );
     // The form of a new member keeps its typed values through Ana's Delete and its Undo.
-    shell.click("New character…");
+    // Her name is taken: the refusal names the name, and her note stays as it is.
+    let ana_bytes = std::fs::read(ana).unwrap();
+    shell.new_member("Ana Brightwater", "15", "22");
+    shell.press("ctrl-s");
+    shell.capture("party__19-name-taken__960x640");
+    shell.expect_words("Another note in Characters has this name. Change the name to save.");
+    assert_eq!(std::fs::read(ana).ok().as_ref(), Some(&ana_bytes));
     shell.replace_in("Name", "Bram Oakes");
     let typed = |shell: &mut Shell| {
         shell.read(|root| {
@@ -1240,10 +1263,11 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
                 .map(|draft| draft.form.name.clone())
         })
     };
-    let ana_bytes = std::fs::read(ana).unwrap();
+    let id = shell.read_app(|app| app.party.by_hand.members()[0].id);
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
+    assert!(!in_lookup(shell, id), "Lookup lost her");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
     shell.press("ctrl-z");
@@ -1252,6 +1276,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         Some(&ana_bytes),
         "the exact bytes"
     );
+    assert!(in_lookup(shell, id), "Undo gives her back to Lookup");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.
@@ -1969,6 +1994,17 @@ fn party_sheet_review() {
     shell.click("Party");
     assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
     shell.click(Query::under("party-review", "Unsent sheet changes"));
+    // The row of a new character opens its form over the review.
+    shell.click_through(&["Session", "Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.click_through(&["Session", "Unsent sheet changes"]);
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+    shell.open_draft("Character draft");
+    shell.expect_unclipped("id:party-hand-discard");
+    shell.click("Name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Taryn", "the form is on screen");
+    shell.click("id:party-hand-discard");
     shell.click_through(&["Session", "Unsent sheet changes"]);
     assert_eq!(shell.page(), Page::Party);
     // An empty offline cache does not prove a character left the party.
@@ -2352,6 +2388,10 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.expect_no_target("More actions for the selected row", "nothing to choose");
     let card = shell.target_starting("Iselle Marrowind · ");
     shell.right_click(&card);
+    shell.capture("party-bar-crowded__05-linked-menu__1200x800");
+    shell.expect_words(
+        "Remove this character from the D&D Beyond campaign, then refresh the party.",
+    );
     shell.click("Copy sheet details");
     let details = shell.clipboard_text().unwrap();
     assert!(details.contains("Character check:"), "{details}");
@@ -2682,6 +2722,8 @@ fn party_rest_from_the_header() {
     };
     let before = rests(&mut shell);
     let place = shell.expect_unclipped("Rest party");
+    let rule = |shell: &mut Shell| shell.bounds("Page header rule").unwrap().top();
+    let one_line = rule(&mut shell);
     let stopped = |shell: &mut Shell, item: &str, why: &str| {
         shell.click_through(&["Party", "Rest party"]);
         let items = shell.visible_words().filter(|words| words == why);
@@ -2714,6 +2756,7 @@ fn party_rest_from_the_header() {
     shell.click(LONG);
     assert_eq!(rests(&mut shell), before + 1);
     let full = hp(&mut shell);
+    assert_eq!(full.len(), hurt.len());
     assert!(full.iter().all(|(hp, max)| hp == max), "{full:?}");
     shell.expect_unclipped(UNDO);
     assert_eq!(shell.expect_unclipped("Rest party"), place);
@@ -2742,6 +2785,11 @@ fn party_rest_from_the_header() {
     // The sheets get the rest only after an answer. Ana has no sheet.
     let before = rests(&mut shell);
     shell.press("ctrl-s");
+    // Six members bring the search. Signed out, the header still has one line.
+    shell.expect_unclipped("Find a party member");
+    shell.expect_unclipped("Connect D&D Beyond");
+    shell.capture("party-rest__02b-signed-out-six__960x640");
+    assert_eq!(rule(&mut shell), one_line);
     shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
     shell.wait_until("the party's sheets", |root| {
         let reader = &root.app.party.reader;
@@ -2763,7 +2811,7 @@ fn party_rest_from_the_header() {
     assert_eq!(rests(&mut shell), before, "nothing was taken");
 
     crowded_fight(&mut shell);
-    stopped(&mut shell, ASKED, crate::encounters::REST_BLOCKED_BY_RUN);
+    stopped(&mut shell, ASKED, "Close the open fight before a rest.");
 }
 
 /// The bar and the DM screen's tile leave out the same values, and passive Perception last.

@@ -53,16 +53,21 @@ pub enum Content {
 }
 
 /// Both cards and arrows take the six JSON Canvas colours or the author’s own RGB.
+pub const COLORS: [(&str, &str, &str); 6] = [
+    ("1", "Red", "fb464c"),
+    ("2", "Orange", "e9973f"),
+    ("3", "Yellow", "e0de71"),
+    ("4", "Green", "44cf6e"),
+    ("5", "Cyan", "53dfdd"),
+    ("6", "Purple", "a882ff"),
+];
+
 fn color(value: &str) -> Option<crate::design::Color> {
-    let hex = match value {
-        "1" => "fb464c",
-        "2" => "e9973f",
-        "3" => "e0de71",
-        "4" => "44cf6e",
-        "5" => "53dfdd",
-        "6" => "a882ff",
-        custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
-    };
+    let hex = COLORS
+        .iter()
+        .find(|c| c.0 == value)
+        .map(|c| c.2)
+        .or_else(|| value.strip_prefix('#').filter(|rgb| rgb.len() == 6))?;
     u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
 }
 
@@ -744,7 +749,11 @@ impl Board {
     }
 
     pub fn card(&self, id: &str) -> Option<&Card> {
-        Some(&self.layout.cards[*self.layout.positions.get(id)?])
+        Some(&self.layout.cards[self.card_index(id)?])
+    }
+
+    pub fn card_index(&self, id: &str) -> Option<usize> {
+        self.layout.positions.get(id).copied()
     }
 
     pub fn edges(&self) -> &[Edge] {
@@ -774,14 +783,9 @@ impl Board {
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
         self.receipt = Receipt::watch(&self.path);
-        let more = if (verb, object) == ("add", "card") {
-            " Undo keeps the note."
-        } else {
-            ""
-        };
         self.wrote = Some(Wrote {
             act: Arc::new(act),
-            words: format!("{did} {object}.{more}"),
+            words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
         });
     }
@@ -924,6 +928,34 @@ impl Board {
         self.card(id)
             .filter(|card| card.editable())
             .ok_or_else(|| "Choose a card on this canvas.".into())
+    }
+
+    pub fn set_color(&mut self, id: &str, code: Option<&str>) -> Result<(), String> {
+        let card = self.card(id).ok_or("Choose a card on this canvas.")?;
+        if card.color.as_deref() == code {
+            return Ok(());
+        }
+        self.change(("Changed", "change"), "card colour", |file| {
+            item(&mut file.nodes, id).edit(|node| match code {
+                Some(value) => node["color"] = value.into(),
+                None => {
+                    node.as_object_mut().unwrap().remove("color");
+                }
+            });
+        })
+    }
+
+    pub fn resize(&mut self, id: &str, size: (i32, i32)) -> Result<(), String> {
+        let card = self.require(id)?;
+        if size == (card.width, card.height) {
+            return Ok(());
+        }
+        self.change(("Resized", "resize"), "card", |file| {
+            item(&mut file.nodes, id).edit(|node| {
+                node["width"] = size.0.into();
+                node["height"] = size.1.into();
+            });
+        })
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {

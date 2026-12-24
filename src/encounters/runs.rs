@@ -13,7 +13,6 @@ pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
-pub const REST_BLOCKED_BY_RUN: &str = "Close the open fight before a rest.";
 
 /// Leave for a run opens it by its file lock, which only a window may take.
 pub struct InWindow(());
@@ -186,7 +185,7 @@ impl Encounters {
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
         let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
-                self.reveal = Some(Reveal::Run(path.to_owned()));
+                self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());
             }
             self.open_paused(path, active)
@@ -194,6 +193,13 @@ impl Encounters {
         if let Err(error) = opened {
             self.fail(error);
         }
+    }
+
+    /// Show a paused fight in the list, where the DM can resume it. The open editor waits.
+    pub fn show_paused_run(&mut self, path: &Path) {
+        self.aside = None;
+        self.leave();
+        self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }
 
     /// Open an ended fight and ask to take its end away.
@@ -749,6 +755,66 @@ impl Encounters {
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
         self.add_new(self.adding()?, id, name);
         Some(self.open.row_acts.newest_first().next()?.id)
+    }
+
+    /// The encounters and the groups that have a creature of this package, saved or in an editor. Two
+    /// of one name have their folders.
+    pub fn with_creatures_of(&self, package: Uuid) -> [Vec<String>; 2] {
+        let Some(snapshot) = &self.snapshot else {
+            return Default::default();
+        };
+        let catalogue = &snapshot.catalogue;
+        let own = |id: Uuid| {
+            let entry = catalogue.entries.get(&id);
+            entry.is_some_and(|entry| entry.owner == package && entry.entry.kind == "creature")
+        };
+        let in_rows = |rows: &[Row]| rows.iter().filter_map(|row| row.id_in(catalogue)).any(own);
+        let saved = |path: &str| {
+            let roster = snapshot.previews.get(path).map(|preview| &preview.roster);
+            let mut rows = roster.into_iter().flatten();
+            rows.any(|(_, row)| row.creature.is_some_and(own))
+        };
+        let mut found = [BTreeMap::new(), BTreeMap::new()];
+        let templates = snapshot
+            .templates
+            .iter()
+            .map(|row| (0, row.id, &row.name, &row.path));
+        let groups = snapshot
+            .groups
+            .shared()
+            .iter()
+            .map(|row| (1, row.id, &row.name, &row.path));
+        for (kind, id, name, path) in templates.chain(groups) {
+            if saved(path) {
+                found[kind].insert(id, (name.clone(), path.clone()));
+            }
+        }
+        for open in self.editors() {
+            let draft = open
+                .draft
+                .iter()
+                .map(|draft| (0, &draft.doc.id, &draft.name, &draft.path, &draft.rows));
+            let groups = open
+                .draft
+                .iter()
+                .flat_map(|draft| &draft.groups)
+                .chain(&open.group);
+            let groups = groups.map(|group| (1, &group.id, &group.name, &group.path, &group.rows));
+            for (kind, id, name, path, rows) in draft.chain(groups) {
+                if in_rows(rows) {
+                    found[kind].insert(*id, (name.clone(), path.clone()));
+                }
+            }
+        }
+        found.map(|found| {
+            let folder = |path| Path::new(path).parent().unwrap_or(Path::new(""));
+            let found = found
+                .values()
+                .map(|(name, path)| (name.as_str(), folder(path)));
+            let mut labels: Vec<_> = crate::campaigns::folder_labels(found).collect();
+            labels.sort();
+            labels
+        })
     }
 
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {

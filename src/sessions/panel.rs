@@ -195,7 +195,7 @@ impl Sessions {
 
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
-            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+            return "Press Escape to leave the form, then press Ctrl+J for Notes.".into();
         }
         let Some(id) = self.notes_session() else {
             let words = match self.resume_offer() {

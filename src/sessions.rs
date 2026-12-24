@@ -1208,10 +1208,11 @@ impl Draft {
             .to_owned()
     }
 
-    fn follow_rewards(&mut self, note: &Note) -> bool {
+    /// The draft of a closed note opens again with its Undo, while the file has its words.
+    fn follow_undo(&mut self, note: &Note) -> bool {
         if !note.also.is_empty()
             || self.unsaved()
-            || self.rewards_now().is_none()
+            || (self.rewards_now().is_none() && self.dropped.is_none())
             || self.file_text().is_none_or(|text| {
                 std::fs::read_to_string(&note.path).ok().as_deref() != Some(text)
             })
@@ -1513,6 +1514,17 @@ impl ActFault {
                 "A code block in the note is not closed, so nothing was written."
             }
             Self::NotShown(_) => "The note would not show these lines, so nothing was written.",
+        }
+    }
+
+    /// As `words`, for a place that does not show the note: a note that waits has its name.
+    pub fn words_of(&self, note: Option<&str>) -> String {
+        match (self, note) {
+            (Self::Changed | Self::Missing, Some(note)) => {
+                let named = format!("The note of {note}");
+                self.words().replacen("The note", &named, 1)
+            }
+            _ => self.words().to_owned(),
         }
     }
 }
@@ -1951,15 +1963,23 @@ mod tests {
             let note = create_note(dir.path(), &new_note(number, "", body));
             note.unwrap().id
         });
-        let read = || {
+        let read = |book: &crate::timeline::Book| {
             let folder = scanned(dir.path());
-            ids.map(|id| folder.prior_xp(id, &book))
+            ids.map(|id| folder.prior_xp(id, book))
         };
-        assert_eq!(read(), [None, None, Some(true), Some(true)]);
+        assert_eq!(read(&book), [None; 4]);
+        book.edit_event(&fight, |event| {
+            event.record_play(None, 1);
+        });
+        assert_eq!(read(&book), [None, None, Some(true), Some(true)]);
         fs::create_dir(dir.path().join("Archive")).unwrap();
         let broken = dir.path().join("Archive/Session 2.md");
         fs::write(broken, "---\nsession_id: [\n---\n").unwrap();
-        assert_eq!(read(), [None; 4], "an unreadable note stops the search");
+        assert_eq!(
+            read(&book),
+            [None; 4],
+            "an unreadable note stops the search"
+        );
     }
 
     #[test]

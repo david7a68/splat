@@ -524,7 +524,7 @@ fn recording_tab() {
     assert!(!shell.has_target("Undo change to second pass instructions"));
     let in_use =
         |shell: &mut Shell| shell.read_app(|app| app.processing.in_use().clean_prompt.clone());
-    let rail = |shell: &mut Shell| shell.has_target("Unsaved changes");
+    let rail = |shell: &mut Shell| shell.has_target("1 draft");
     assert_eq!(in_use(&mut shell), defaults.0);
     assert!(rail(&mut shell));
     shell.click("Campaigns and account");

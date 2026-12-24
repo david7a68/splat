@@ -798,6 +798,11 @@ impl Shell {
         self.read_app(|app| app.trackers.due())
     }
 
+    /// The rail's line for work that waits is amber: a file took no save.
+    pub(crate) fn rail_warns(&mut self) -> bool {
+        self.update(|root, _, _| root.unsaved_work().iter().any(|work| work.stuck))
+    }
+
     pub(crate) fn library_dirty(&mut self) -> bool {
         self.read_app(|app| app.library.dirty())
     }
@@ -1543,6 +1548,16 @@ impl Shell {
 
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         let sent = self.dispatch_key(self.key(keystroke));
+        self.after_dispatch(sent);
+    }
+
+    /// An OS repeat after key_down, even if the first press moved focus.
+    pub(crate) fn repeat_key(&mut self, key: &str) {
+        let sent = self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: self.key(key),
+            is_held: true,
+            prefer_character_input: false,
+        }));
         self.after_dispatch(sent);
     }
 

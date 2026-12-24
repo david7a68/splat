@@ -310,7 +310,7 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
                 return true;
@@ -581,9 +581,17 @@ impl SplatRoot {
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -594,6 +602,7 @@ impl SplatRoot {
     }
 
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }

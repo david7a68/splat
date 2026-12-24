@@ -969,6 +969,7 @@ impl Run {
                 Phase::Ended { outcome } => RunState::Ended(outcome.clone()),
             },
             steps: self.dm_steps,
+            past_outcomes: self.state.past_outcomes.clone(),
         }
     }
 
@@ -1647,7 +1648,7 @@ mod tests {
         let rows = Run::list(dir.path(), campaign).unwrap().runs;
         let twice = rows
             .iter()
-            .filter(|row| row.label.contains("Duplicate identity"));
+            .filter(|row| row.label.contains("Two files have this fight"));
         assert_eq!(twice.count(), 2);
         fs::remove_file(dir.path().join("conflict.json")).unwrap();
         // The renamed file keeps its identity, and the fight that is saved again gets its own.
@@ -2966,7 +2967,7 @@ mod tests {
             (
                 text.replace("\"splat_schema\": 2", "\"splat_schema\": 1")
                     .into_bytes(),
-                "Unsupported content schema; expected 2",
+                "splat_schema must be 2",
             ),
         ] {
             fs::write(path, &bytes).unwrap();
@@ -4609,7 +4610,7 @@ mod tests {
     /// the Timeline's file says at the press, and Undo goes back through all of it.
     #[test]
     fn the_fight_played_last_goes_on_and_an_older_one_says_why_not() {
-        use crate::timeline::{Book, FILE};
+        use crate::timeline::{Book, FILE, last_play};
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("Runs");
         fs::create_dir(&dir).unwrap();
@@ -4634,8 +4635,38 @@ mod tests {
             let place = run.configure_storage(campaign, &dir, Initiative::default());
             place.unwrap();
             let mut said = run.timeline_fact();
+            let previous = last_play(book.events());
             begin(&mut run);
             tell(&mut book, &mut said, &mut run);
+            if let Some(earlier) = previous {
+                let path = temp.path().join(FILE);
+                let words = fs::read_to_string(&path).unwrap();
+                let noted = words.replace("Result: Round 1", "Result: The orcs fled.");
+                assert_ne!(words, noted);
+                fs::write(&path, &noted).unwrap();
+                assert!(book.read_if_changed());
+                run.undo();
+                tell(&mut book, &mut said, &mut run);
+                let saved = open();
+                assert_eq!(saved.events().len(), 2);
+                assert_eq!(continue_blocked(saved.events(), true, earlier), None);
+                let played_fights = |saved: &Book| {
+                    saved
+                        .party_state(Some(played))
+                        .fights
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(played_fights(&saved), [earlier]);
+                run.redo();
+                tell(&mut book, &mut said, &mut run);
+                assert_eq!(last_play(open().events()), Some(run.id));
+                assert_eq!(played_fights(&open()), [earlier, run.id]);
+                assert_eq!(fs::read_to_string(&path).unwrap(), noted);
+                fs::write(&path, words).unwrap();
+                assert!(book.read_if_changed());
+            }
             run.play(Command::End("Won".into()));
             tell(&mut book, &mut said, &mut run);
             run.path().unwrap().to_owned()
@@ -4685,6 +4716,146 @@ mod tests {
             Standing::Ended
         );
         assert_eq!(result(&book, &run), "Won, round 1");
+
+        // Sync brings back an ending after Continue or Undo has saved the round.
+        let path = temp.path().join(FILE);
+        let ended = fs::read_to_string(&path).unwrap();
+        let saved = fs::read(&b).unwrap();
+        // Before runs kept outcomes, only the last ending was in the phase.
+        let mut older = Run::open(&b, campaign).unwrap();
+        assert_eq!(
+            older.state.log.pop().unwrap(),
+            "Ended in round 1. Outcome: Won."
+        );
+        older.state.phase = Phase::Running;
+        older.play(Command::End("Victory!".into()));
+        older.unend(&mut book);
+        assert!(!older.ended());
+        while older.state().round < 2 {
+            older.play(Command::Next);
+        }
+        older.play(Command::End("Truce".into()));
+        let mut file = older.saved_form(campaign, older.state());
+        file.state.past_outcomes = Default::default();
+        let older = serde_json::to_vec(&file).unwrap();
+        // Both spellings put “Truce.” in the log. The phase tells them apart.
+        for (outcome, correction) in [("Truce.", "Truce"), ("Truce", "Truce.")] {
+            file.state.phase = Phase::Ended {
+                outcome: outcome.into(),
+            };
+            fs::write(&b, serde_json::to_vec(&file).unwrap()).unwrap();
+            let edited = format!("{correction}, round 2");
+            fs::write(&path, ended.replace("Won, round 1", &edited)).unwrap();
+            let mut book = open();
+            let mut run = Run::open(&b, campaign).unwrap();
+            let mut said = run.timeline_fact();
+            run.unend(&mut book);
+            assert!(!run.ended());
+            tell(&mut book, &mut said, &mut run);
+            assert_eq!(result(&open(), &run), edited, "keep the DM’s period edit");
+        }
+        fs::write(&b, &saved).unwrap();
+        fs::write(&path, &ended).unwrap();
+        // After Continue, the period in the log is the only trace of the bare “Truce”.
+        let line = file.state.continue_fight().unwrap();
+        file.state.log.push(line);
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let continued = SavedRun::reopen(&bytes, Some(campaign)).unwrap();
+        assert!(continued.state.past_outcomes.contains("Truce"));
+        #[derive(Debug, PartialEq)]
+        enum Way {
+            Continue,
+            UndoEnd,
+            UndoEndThenUndoRedoContinue,
+            Restart,
+            OlderFile,
+        }
+        use Way::*;
+        for way in [
+            Continue,
+            UndoEnd,
+            UndoEndThenUndoRedoContinue,
+            Restart,
+            OlderFile,
+        ] {
+            let undo = matches!(way, UndoEnd | UndoEndThenUndoRedoContinue);
+            let outcome = match way {
+                OlderFile => "Victory!",
+                _ if undo => "Truce",
+                _ => "Won",
+            };
+            let round = if way == OlderFile { 2 } else { 1 };
+            let punctuated = format!("{outcome}.");
+            for (old, automatic) in [
+                (outcome, true),
+                ("The orcs fled", false),
+                (&punctuated, false),
+            ] {
+                for end in [None, Some(outcome), Some("Fled")] {
+                    if way == OlderFile {
+                        fs::write(&b, &older).unwrap();
+                        fs::write(&path, ended.replace("Won, round 1", "Truce, round 2")).unwrap();
+                    }
+                    let mut book = open();
+                    let mut run = Run::open(&b, campaign).unwrap();
+                    let mut said = run.timeline_fact();
+                    run.unend(&mut book);
+                    tell(&mut book, &mut said, &mut run);
+                    assert_eq!(result(&open(), &run), format!("Round {round}"));
+                    if undo {
+                        run.play(Command::End(outcome.into()));
+                        tell(&mut book, &mut said, &mut run);
+                        assert_eq!(result(&open(), &run), "Truce, round 1");
+                        run.undo();
+                        tell(&mut book, &mut said, &mut run);
+                        assert_eq!(result(&open(), &run), "Round 1");
+                        if way == UndoEndThenUndoRedoContinue {
+                            run.undo();
+                            tell(&mut book, &mut said, &mut run);
+                            assert_eq!(result(&open(), &run), "Won, round 1");
+                            run.redo();
+                            tell(&mut book, &mut said, &mut run);
+                            assert_eq!(result(&open(), &run), "Round 1");
+                        }
+                    }
+                    if way != Continue {
+                        run = Run::open(&b, campaign).unwrap();
+                        book = open();
+                        said = run.timeline_fact();
+                    }
+                    let (before, after) = ended.rsplit_once("Result: Won, round 1").unwrap();
+                    let synced = format!("{before}Result: {old}, round 1{after}");
+                    fs::write(&path, synced).unwrap();
+                    assert!(book.read_if_changed());
+                    assert_eq!(result(&book, &run), format!("{old}, round 1"));
+                    let next = round + 1;
+                    while run.state().round < next {
+                        run.play(Command::Next);
+                    }
+                    if let Some(words) = end {
+                        run.play(Command::End(words.into()));
+                    }
+                    tell(&mut book, &mut said, &mut run);
+                    let expected = if automatic {
+                        end.map_or_else(
+                            || format!("Round {next}"),
+                            |words| format!("{words}, round {next}"),
+                        )
+                    } else {
+                        format!("{old}, round 1")
+                    };
+                    assert_eq!(result(&open(), &run), expected, "{way:?} {old} {end:?}");
+                    if way == OlderFile {
+                        let read = Run::open(&b, campaign).unwrap();
+                        let outcomes = &read.state().past_outcomes;
+                        assert!(outcomes.contains("Victory!") && outcomes.contains("Truce"));
+                        assert!(!outcomes.contains("Truce."));
+                    }
+                    fs::write(&b, &saved).unwrap();
+                    fs::write(&path, &ended).unwrap();
+                }
+            }
+        }
 
         // Another copy of Splat rules a long rest after B. The act reads the file first.
         let mut noted = open();

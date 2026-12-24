@@ -745,7 +745,15 @@ fn unsent_words_stay_with_their_row() {
     shell.type_in("Amount", "7");
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    open_saved(&mut shell, RUN);
+    // The rail keeps one line for the paused fight. It leads to the fight, also with another
+    // encounter open for editing.
+    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Ashfall Crossing");
+    shell.show_page(Page::Timeline);
+    shell.click("2 drafts");
+    shell.click_starting("Fight · ");
+    shell.click(&format!("id:resume:{}", fight.display()));
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
     assert_eq!(turn(&mut shell), now, "the saved turn comes back");
@@ -1125,6 +1133,12 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Day 1”. Press again to redo.");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-shift-z");
     shell.expect_contains("next turn");
     assert_eq!(turn(&mut shell).unwrap(), current);

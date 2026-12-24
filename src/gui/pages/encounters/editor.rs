@@ -147,37 +147,60 @@ pub(super) fn render(
     let editor = kit::pane_step::form(Default::default(), leave).size_full();
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
-    if let Some((id, disk)) = conflict {
+    let (id, acts) = if group {
+        ("group-editor", "group-editor-footer")
+    } else {
+        ("encounter-editor", "encounter-editor-footer")
+    };
+    if let Some((note, disk)) = conflict {
         let name = if group {
             "group-disk"
         } else {
             "encounter-disk"
-        };
-        let choose = move |root: &mut SplatRoot, keep| {
-            root.app.encounters.disk_choice(id, keep);
         };
         let (word, label) = root.app.encounters.back_to();
         let back = kit::Button::quiet("disk-back", word)
             .icon(icons::HISTORY_BACK)
             .name(label)
             .on_click(page_act(cx, Encounters::back));
-        return editor
-            .child(kit::button::inset_toolbar(back))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(creature::disk(name, &disk, choose, cx)),
-            )
-            .into_any_element();
+        let body = creature::disk(name, &disk, Some(note), cx);
+        let pane = kit::Pane::editor(id, kit::button::inset_toolbar(back), body)
+            .messages(results(acts, root, cx));
+        return editor.child(pane).into_any_element();
     }
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);
+    let form = root.app.encounters.creature_form().is_some();
+    if root.app.encounters.focus_search {
+        root.pages
+            .encounters
+            .loot
+            .values_mut()
+            .for_each(loot::State::close);
+    }
+    let picker = if form || content < NARROW || group || !root.app.encounters.is_read() {
+        None
+    } else {
+        loot::picker(root, window, cx)
+    };
+    // Keep the roster. Give up the notes column first, then the separate reader.
+    let split = !form
+        && picker.is_none()
+        && !beside_lookup(root)
+        && root.pages.encounters.finder.creatures()
+        && content >= NARROW + PANEL_MIN_WIDTH;
+    let share = (content * 0.235)
+        .round()
+        .clamp(PANEL_MIN_WIDTH, COLUMN_MOST);
+    let natural = if split { share } else { natural };
     let range = PANEL_MIN_WIDTH..=COLUMN_MOST;
     let add = kit::EdgeColumn::new(kit::edge::ADD, kit::edge::Side::Right, natural, range)
         .page_keeps(PANEL_MIN_WIDTH);
     let add_width = add.width(content, cx);
-    let layout = Layout::new(content, add_width, window);
+    let available = content - add_width - (NARROW - PANEL_MIN_WIDTH);
+    let block = (split && available >= PANEL_MIN_WIDTH).then_some(share.min(available));
+    let remaining = content - block.unwrap_or_default();
+    let layout = Layout::new(remaining, add_width, window);
     let target = if group {
         SaveTarget::Group
     } else {
@@ -186,7 +209,7 @@ pub(super) fn render(
     let scope = super::super::save::scope(target);
     let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
     let body = if root.app.encounters.is_read() {
-        body(root, which, (layout, add), window, cx)
+        body(root, which, (layout, add, block, picker), window, cx)
     } else {
         kit::flex_row()
             .gap(S)
@@ -197,11 +220,6 @@ pub(super) fn render(
                 "Reading this campaign…",
             ))
             .into_any_element()
-    };
-    let (id, acts) = if group {
-        ("group-editor", "group-editor-footer")
-    } else {
-        ("encounter-editor", "encounter-editor-footer")
     };
     let page = &root.app.encounters;
     let mut lines = Vec::new();
@@ -231,7 +249,7 @@ pub(super) fn render(
         .child(
             div()
                 .size_full()
-                .max_w(editor_limit(add_width))
+                .max_w(editor_limit(add_width) + block.unwrap_or_default())
                 .overflow_hidden()
                 .child(pane),
         )
@@ -355,7 +373,7 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
 fn body(
     root: &mut SplatRoot,
     which: Roster,
-    (layout, add): (Layout, kit::EdgeColumn),
+    (layout, add, block, picker): (Layout, kit::EdgeColumn, Option<Pixels>, Option<AnyElement>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -364,18 +382,6 @@ fn body(
     let content = root.pages.encounters.room.get();
     let content = content.unwrap_or_else(|| root.page_width(window, cx));
     let form = root.app.encounters.creature_form().is_some();
-    if root.app.encounters.focus_search {
-        root.pages
-            .encounters
-            .loot
-            .values_mut()
-            .for_each(loot::State::close);
-    }
-    let picker = if form || narrow || group {
-        None
-    } else {
-        loot::picker(root, window, cx)
-    };
     let page = &root.app.encounters;
     let table = page.open.group.as_ref().filter(|_| group);
     let table = table.map_or(Table::Roster, |open| Table::Group(open.id));
@@ -412,7 +418,7 @@ fn body(
     let side = (adding || !narrow).then(|| match picker {
         _ if form => creature::pane(root, cx),
         Some(picker) => picker,
-        None => finder::render(root, which, narrow, window, cx),
+        None => finder::render(root, which, narrow, block.is_some(), window, cx),
     });
     if !narrow {
         let side = div()
@@ -422,10 +428,21 @@ fn body(
             .pl(M - HAIRLINE_WIDTH)
             .children(side);
         let side = kit::target(div().size_full().child(side), "column encounter_add");
+        let reader = block.map(|width| {
+            div()
+                .h_full()
+                .flex_none()
+                .w(width)
+                .pl(M)
+                .border_l(HAIRLINE_WIDTH)
+                .border_color(colors().hairline)
+                .child(finder::reader(root, which, window, cx))
+        });
         return kit::flex_row()
             .size_full()
             .child(div().flex_1().min_w_0().h_full().pr(S).children(rows))
             .child(add.render(content, side, window, cx))
+            .children(reader)
             .into_any_element();
     }
     let (id, list, other) = match (group, form) {

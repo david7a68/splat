@@ -65,6 +65,11 @@ pub trait PickerSource<V>: 'static {
         None
     }
 
+    /// The detail of the other ways to create, in the order that the picker got them.
+    fn alternate_detail(&self, _: &V, _way: usize, _words: &str) -> Option<Detail> {
+        None
+    }
+
     /// Why the typed name can be no choice, when no row shows it. With `creates`, also why the
     /// usual new choice cannot have it. The line takes the place of the command that makes one. The
     /// second way to create stays.
@@ -254,6 +259,9 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
+    /// The folder of a file whose name another file has, and then its facts. The end of the folder
+    /// stays visible.
+    PathThen(SharedString, SharedString),
     /// The suffix distinguishes equal titles. Keep it visible when the title is cut.
     Suffix(SharedString, Option<SharedString>),
 }
@@ -263,11 +271,18 @@ impl Detail {
         Some(match self {
             Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
-            Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
-                Some(folder) => SharedString::from(folder.to_owned()),
-                None => path.clone(),
-            },
+            Self::Path(path) => Self::folder(path, words),
+            Self::PathThen(path, facts) => {
+                format!("{} · {facts}", Self::folder(path, words)).into()
+            }
         })
+    }
+
+    fn folder(path: &SharedString, words: &str) -> SharedString {
+        match crate::design::layout::picker_folder(path, words) {
+            Some(folder) => SharedString::from(folder.to_owned()),
+            None => path.clone(),
+        }
     }
 }
 
@@ -286,7 +301,25 @@ pub enum Answer {
 }
 
 type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
-type Alternate<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
+type Act<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
+
+/// Another way to make a new choice than the usual one.
+struct Alternate<V> {
+    label: SharedString,
+    /// The label ends with the typed name.
+    named: bool,
+    act: Act<V>,
+}
+
+impl<V> Alternate<V> {
+    fn new(
+        (label, named): (SharedString, bool),
+        act: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        let act = Rc::new(act);
+        Self { label, named, act }
+    }
+}
 
 /// What a row holds. With the density it gives the height of the row, see `Choices::row_height`.
 #[derive(Clone, Copy, PartialEq)]
@@ -307,7 +340,7 @@ struct Choices<V: 'static, S: PickerSource<V>> {
     clear: Option<SharedString>,
     removal: Option<SharedString>,
     create: Option<SharedString>,
-    alternate: Option<(SharedString, Alternate<V>)>,
+    alternates: Vec<Alternate<V>>,
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     density: Density,
@@ -325,7 +358,7 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
             clear: None,
             removal: None,
             create: None,
-            alternate: None,
+            alternates: Vec::new(),
             start: None,
             on_pick: None,
             density: Density::Read,
@@ -397,7 +430,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         label: impl Into<SharedString>,
         action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.choices.alternate = Some((label.into(), Rc::new(action)));
+        let made = Alternate::new((label.into(), false), action);
+        self.choices.alternates.push(made);
         self
     }
 
@@ -451,7 +485,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 enum Active<K> {
     Clear,
     Create,
-    Alternate,
+    Alternate(usize),
     Removal,
     Row(K),
 }
@@ -461,7 +495,7 @@ impl<K> Active<K> {
         Some(match self {
             Self::Clear => Active::Clear,
             Self::Create => Active::Create,
-            Self::Alternate => Active::Alternate,
+            Self::Alternate(way) => Active::Alternate(*way),
             Self::Removal => Active::Removal,
             Self::Row(key) => Active::Row(row(key)?),
         })
@@ -478,23 +512,20 @@ struct Layout {
     matches: usize,
     /// The matches before the heading of the second part.
     first_part: Option<usize>,
-    made: &'static [Slot],
+    create: bool,
+    alternates: usize,
     /// The last row takes the value away. It stands under the list, which scrolls.
     removal: bool,
 }
 
 impl Layout {
-    fn new(clear: bool, create: bool, alternate: bool, matches: usize) -> Self {
+    fn new(clear: bool, create: bool, alternates: usize, matches: usize) -> Self {
         Self {
             lead: usize::from(clear),
             matches,
             first_part: None,
-            made: match (create, alternate) {
-                (true, true) => &[Slot::Create, Slot::Alternate],
-                (true, false) => &[Slot::Create],
-                (false, true) => &[Slot::Alternate],
-                (false, false) => &[],
-            },
+            create,
+            alternates,
             removal: false,
         }
     }
@@ -516,7 +547,8 @@ impl Layout {
 
     /// The rows of the list, without the removal under it.
     fn listed(&self) -> usize {
-        self.lead + self.matches + usize::from(self.first_part.is_some()) + self.made.len()
+        let made = usize::from(self.create) + self.alternates;
+        self.lead + self.matches + usize::from(self.first_part.is_some()) + made
     }
 
     fn count(&self) -> usize {
@@ -540,7 +572,11 @@ impl Layout {
         };
         match at.checked_sub(self.matches) {
             None => Some(Slot::Row(at)),
-            Some(at) => self.made.get(at).copied(),
+            Some(0) if self.create => Some(Slot::Create),
+            Some(at) => {
+                let way = at - usize::from(self.create);
+                (way < self.alternates).then_some(Slot::Alternate(way))
+            }
         }
     }
 
@@ -548,9 +584,8 @@ impl Layout {
         let row = match slot {
             Slot::Clear => 0,
             Slot::Row(at) => self.lead + at,
-            Slot::Create | Slot::Alternate => {
-                self.lead + self.matches + self.made.iter().position(|made| *made == slot)?
-            }
+            Slot::Create => self.lead + self.matches,
+            Slot::Alternate(way) => self.lead + self.matches + usize::from(self.create) + way,
             Slot::Removal => return self.removal.then(|| self.listed()),
         };
         let row = row + usize::from(self.heading().is_some_and(|heading| heading <= row));
@@ -613,7 +648,7 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         let layout = Layout::new(
             choices.clear.is_some() && !named,
             creates && unusable.is_none(),
-            creates && choices.alternate.is_some(),
+            if creates { choices.alternates.len() } else { 0 },
             source.count(&matches),
         )
         .second_part(source.second_part(&matches).map(|part| part.0))
@@ -806,9 +841,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 Active::Clear | Active::Removal => Pick::Clear,
                 Active::Create => Pick::Create(words.trim().to_owned()),
                 Active::Row(key) => Pick::Row(key),
-                Active::Alternate => {
-                    if let Some((_, action)) = &choices.alternate {
-                        action(view, words.trim(), window, cx);
+                Active::Alternate(way) => {
+                    if let Some(made) = choices.alternates.get(way) {
+                        (made.act)(view, words.trim(), window, cx);
                     }
                     return Answer::Took;
                 }
@@ -853,9 +888,15 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     let detail = choices.source.create_detail(view, words);
                     (fixed(Active::Create, label, detail), Some(icons::ADD))
                 }
-                Slot::Alternate => {
-                    let label = choices.alternate.as_ref()?.0.clone();
-                    (fixed(Active::Alternate, label, None), Some(icons::ADD))
+                Slot::Alternate(way) => {
+                    let made = choices.alternates.get(way)?;
+                    let label = match made.named {
+                        true => format!("{} “{words}”", made.label).into(),
+                        false => made.label.clone(),
+                    };
+                    let detail = choices.source.alternate_detail(view, way, words);
+                    let row = fixed(Active::Alternate(way), label, detail);
+                    (row, Some(icons::ADD))
                 }
                 Slot::Removal => {
                     let row = fixed(Active::Removal, choices.removal.clone()?, None);
@@ -923,6 +964,15 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     super::text::one_line(Type::Small, c.muted, shown.clone())
                 }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+                Detail::PathThen(path, facts) => {
+                    let folder = Detail::folder(&path, &words);
+                    let folder = super::text::path_line(Type::Small, c.muted, folder);
+                    let facts = format!(" · {facts}");
+                    let facts = super::text::one_line(Type::Small, c.muted, facts);
+                    flex_row()
+                        .child(folder.flex_none().max_w(gpui::relative(0.6)))
+                        .child(facts.min_w_0())
+                }
             };
             Some((shown, line.min_w_0()))
         });
@@ -1013,7 +1063,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         label: impl Into<SharedString>,
         action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.with(|choices| choices.alternate = Some((label.into(), Rc::new(action))))
+        self.alternate(Alternate::new((label.into(), false), action))
+    }
+
+    /// Another kind of new choice. Its row says the typed name, as the usual one does.
+    pub fn create_kind(
+        self,
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut V, &str, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        self.alternate(Alternate::new((label.into(), true), action))
+    }
+
+    fn alternate(self, made: Alternate<V>) -> Self {
+        self.with(|choices| choices.alternates.push(made))
     }
 
     pub(crate) fn suggestions(
@@ -1213,26 +1276,27 @@ mod tests {
 
     #[test]
     fn clear_comes_first_and_a_new_name_or_the_removal_last() {
-        let layout = |clear, create, alternate| Layout::new(clear, create, alternate, 2);
-        let removal = |matches| Layout::new(false, false, false, matches).removal(true);
+        let layout = |clear, create, alternates| Layout::new(clear, create, alternates, 2);
+        let removal = |matches| Layout::new(false, false, 0, matches).removal(true);
         for (layout, expected) in [
             (
-                layout(true, true, true),
+                layout(true, true, 2),
                 vec![
                     Slot::Clear,
                     Slot::Row(0),
                     Slot::Row(1),
                     Slot::Create,
-                    Slot::Alternate,
+                    Slot::Alternate(0),
+                    Slot::Alternate(1),
                 ],
             ),
             (
-                layout(false, true, false),
+                layout(false, true, 0),
                 vec![Slot::Row(0), Slot::Row(1), Slot::Create],
             ),
             (
-                layout(true, false, true),
-                vec![Slot::Clear, Slot::Row(0), Slot::Row(1), Slot::Alternate],
+                layout(true, false, 1),
+                vec![Slot::Clear, Slot::Row(0), Slot::Row(1), Slot::Alternate(0)],
             ),
             (removal(1), vec![Slot::Row(0), Slot::Removal]),
             (removal(0), vec![Slot::Removal]),
@@ -1251,7 +1315,7 @@ mod tests {
     /// The heading is a row with no choice, between two choices.
     #[test]
     fn a_second_part_has_a_heading() {
-        let layout = Layout::new(true, true, false, 3).second_part(Some(1));
+        let layout = Layout::new(true, true, 0, 3).second_part(Some(1));
         let slots: Vec<_> = (0..layout.count()).map(|row| layout.slot(row)).collect();
         let row = |at| Some(Slot::Row(at));
         let (clear, create) = (Some(Slot::Clear), Some(Slot::Create));
@@ -1259,11 +1323,11 @@ mod tests {
         for (at, slot) in slots.into_iter().enumerate() {
             assert!(slot.is_none_or(|slot| layout.row(slot) == Some(at)));
         }
-        let layout = Layout::new(false, false, false, 2).second_part(Some(1));
+        let layout = Layout::new(false, false, 0, 2).second_part(Some(1));
         let last = layout.removal(true);
         assert_eq!((last.listed(), last.slot(3)), (3, Some(Slot::Removal)));
         for alone in [0, 3] {
-            let layout = Layout::new(false, false, false, 3).second_part(Some(alone));
+            let layout = Layout::new(false, false, 0, 3).second_part(Some(alone));
             assert_eq!((layout.heading(), layout.count()), (None, 3));
         }
     }

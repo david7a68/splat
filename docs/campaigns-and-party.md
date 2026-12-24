@@ -14,7 +14,9 @@
   drafts menu to review, copy or discard the unfinished import. Connect and
   refresh to resume it when the campaign returns.
 - **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
-  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. To remove
+  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. Splat saves
+  your notes before the change, and unfinished forms wait for their campaign. When something needs
+  a decision first, the menu says what and opens it. To remove
   a registration, open **More actions** on its row. The campaign files stay.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a
@@ -92,11 +94,13 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 
 1. In **Party**, select **New character** and type the name.
 2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
-   initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
+   initiative modifier and passive scores. Select **Guest** to show that word beside the
+   character. Delete the character when the player leaves.
    To leave an empty form, press Escape.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
 
-Select **Delete character** to remove the note. Undo in the Party footer puts it back.
+Select **Delete character** to remove the note. Undo in the Party footer puts it back. To remove
+a linked character, remove it from the D&D Beyond campaign, then select **Refresh party**.
 
 To bring in other players later, choose **Connect D&D Beyond**. If you are signed in,
 choose **Open Link and folder** to link this campaign.
