@@ -2217,7 +2217,7 @@ to update path links after a move by hand. The help of each folder starts with w
 **Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
 `If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
 with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
-warning below it offers the two choices: `Move files and save` or `Move runs and save`, and
+warning below it offers the two choices: `Move files and save` or `Move fights and save`, and
 `Save without moving`. So a second press where Save was never moves files. A move of runs copies only verified
 runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says
 before the press that it has no Undo.
@@ -3833,7 +3833,7 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 `On the Timeline` and `In the plan`.
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
-  planned fight. A saved run offers **Resume fight**; **Start another fight** and **Delete the saved run** are
+  planned fight. A saved fight offers **Resume fight**; **Start another fight** and **Delete the saved fight** are
   in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
   encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has

@@ -1355,15 +1355,15 @@ fn the_run_folder_form_counts_before_it_moves() {
     shell.type_text("Elsewhere");
     shell.settle();
     assert_eq!(body_reads() - start, 2001, "one pass over the source");
-    let ready = |shell: &mut Shell| shell.has_target("Move runs and save");
+    let ready = |shell: &mut Shell| shell.has_target("Move fights and save");
     for _ in 0..200 {
         if ready(&mut shell) {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
     }
-    whole(&mut shell, &["Move runs and save", "Save without moving"]);
-    shell.expect_contains("1 saved run in");
+    whole(&mut shell, &["Move fights and save", "Save without moving"]);
+    shell.expect_contains("1 saved fight in");
     shell.expect_contains(
         "1 is unfinished. Splat cannot read 1, so whether it is unfinished is unknown. ",
     );

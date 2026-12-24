@@ -379,8 +379,8 @@ name and all the details. A new roll in that note ends this Undo.
 
 ### Manage planned fights
 
-Use **Resume fight** to reopen a saved run. Its menu offers **Start another fight**
-and **Delete the saved run**, with Undo for deletion. **Remove from plan**
+Use **Resume fight** to reopen a saved fight. Its menu offers **Start another fight**
+and **Delete the saved fight**, with Undo for deletion. **Remove from plan**
 removes the plan link and keeps the words around it. To put the fight or group
 back, use **Undo** below the rows before you edit that session's note.
 Open a played fight for
