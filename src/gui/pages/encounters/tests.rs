@@ -4669,8 +4669,9 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     assert_eq!(kept, Some(360.0));
 }
 
+/// Read the folder again, as `Try again` beside a fault does.
 fn reload(shell: &mut Shell) {
-    shell.click("Reload from disk");
+    shell.update_app(|app| app.encounters.reload());
     ready(shell);
 }
 

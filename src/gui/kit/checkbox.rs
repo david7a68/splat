@@ -16,10 +16,12 @@ pub struct Toggle<const SWITCH: bool> {
     count: Option<(usize, gpui::Pixels)>,
     checked: bool,
     mixed: bool,
+    brief: bool,
 }
 
 impl<const SWITCH: bool> Toggle<SWITCH> {
     pub(crate) const MARK_SIZE: gpui::Pixels = px(16.0);
+    const MARK_WIDTH: gpui::Pixels = if SWITCH { px(28.0) } else { Self::MARK_SIZE };
 
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool) -> Self {
         let label = label.into();
@@ -34,7 +36,27 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
             count: None,
             checked,
             mixed: false,
+            brief: false,
         }
+    }
+
+    pub(super) fn width(&self, window: &Window) -> gpui::Pixels {
+        Self::MARK_WIDTH + self.words_width(window) + XS
+    }
+
+    /// The part of the width that [`Self::brief`] takes away.
+    pub(super) fn words_width(&self, window: &Window) -> gpui::Pixels {
+        S + super::measure::width(window, Type::Body, &self.label)
+    }
+
+    /// The mark alone, with the words in the hint.
+    pub(super) fn brief(mut self) -> Self {
+        self.brief = true;
+        self.press.hint = Some(match self.press.hint.take() {
+            Some(hint) => format!("{}. {hint}", self.label).into(),
+            None => self.label.clone(),
+        });
+        self
     }
 
     pub(super) fn counted(mut self, count: usize, row_width: gpui::Pixels) -> Self {
@@ -64,7 +86,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
         let track = super::h_flex().flex_none().h(Self::MARK_SIZE);
         let mark = if SWITCH {
             track
-                .w(px(28.))
+                .w(Self::MARK_WIDTH)
                 .px(px(2.))
                 .rounded(px(8.))
                 .bg(if checked {
@@ -80,7 +102,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                 }))
         } else {
             track
-                .w(Self::MARK_SIZE)
+                .w(Self::MARK_WIDTH)
                 .justify_center()
                 .rounded(RADIUS_CONTROL)
                 .border(HAIRLINE_WIDTH)
@@ -116,7 +138,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             .rounded(RADIUS_CONTROL)
             .aria_toggled(toggled)
             .child(mark)
-            .child(words);
+            .children((!self.brief).then_some(words));
         let line = if self.press.name == value {
             line
         } else {

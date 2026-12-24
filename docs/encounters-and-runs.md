@@ -46,9 +46,8 @@ Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
 entry. [Roster change fields](design/campaign-schema.md#overrides)
 
-After refreshing a linked **Party**, use **Reload from disk** in Encounters to pick up
-new local copies. If a roster entry cannot be read, follow its repair link or
-remove the entry before starting.
+After refreshing a linked **Party**, press F5 to pick up new local copies. If a roster
+entry cannot be read, follow its repair link or remove the entry before starting.
 
 ### Prepare loot
 

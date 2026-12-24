@@ -479,7 +479,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
 | Pane steps (`pane_step`) | `pane_step::home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `Detour::show(owner, open, page, window, cx)`, `form(context, leave)`, `held_form(id, kind, name, show)`, `held_row(what, name, link)` | A held form shows its kind, name and a **Show** link. After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return. Call `home` for the list or document each draw. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
-| Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.title(control, width)` when the name is a control; `.scope(Option<Dropdown>, least, window)` for the one menu that chooses what the whole page shows (the sources of the Library). It stands after the name, and `least` is the width that it keeps | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. `page_header(..)` and `title::reload(..)` serve the pages whose header still wraps. `title::header_line(heading, actions)` serves Session and Templates: one line, and the heading is cut first. See [Page headers](#page-headers) |
+| Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.title(control, width)` when the name is a control; `.scope(Option<Dropdown>, least, window)` for the one menu that chooses what the whole page shows (the sources of the Library). It stands after the name, and `least` is the width that it keeps. `.picker(Option<control>, width)` takes that place for a control that keeps its width (`Find member`); `.switch(Option<Switch>)` for a setting of the whole page; `.news(Status)` for what work in the background says | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. `title::header_line(heading, actions)` serves Session: one line, and the heading is cut first. See [Page headers](#page-headers) |
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
@@ -814,10 +814,13 @@ A title line holds a title, its context and its actions.
 rule keep their place when the DM changes the page or opens a side panel.
 
 - **Left:** the page's name, a menu of what the page shows (Library's scope), its views as tabs, a count in
-  a few plain words, and a state that opens what it names. **Right:** at most two quiet acts, the main act, then `⋯` with the rare acts.
+  a few plain words, a switch for the whole page, and a state that opens what it names. **Right:** at most two quiet
+  acts, the main act, then `⋯` with the rare acts.
+- What work in the background says (a read, a connection) is the header's news. It stands last at the left and has
+  the room that the other parts leave. New words are cut and never move a control. The hint has all the words.
 - When the room ends, the header gives up one part at a time: the last quiet act first (it goes into
   `⋯`), then the count, the row of tabs (it becomes a drop-down with the same keys), and the words of the
-  state (its icon stays, and the hint has the words). Then the words of the scope menu are cut, and the
+  state and of a switch (its icon or mark stays, and the hint has the words). Then the words of the scope menu are cut, and the
   title last. The main act always shows.
 - The main act is what the DM comes to the page to make. A page without one has no framed button.
 - A count of nothing says nothing: hand in `None`.
@@ -2755,8 +2758,8 @@ tables** writes a marker line above a table that has dice as its first heading.
 Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
 splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
 the list. One footer below both panes holds refusals and a fault of the run folder with
-`Edit run folder`. The header holds New encounter, New group and Reload from disk. On an empty page the header has none of
-them, and the first act stands in the page.
+`Edit run folder`. The header holds New group and New encounter. On an empty page the header has none of
+them, and the first act stands in the page. The list of the notes that Splat cannot read has `Try again`.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
@@ -4493,7 +4496,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
   only its icon, so that five cards fit.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
-  has more cards than fit, or the page is below 720 px.
+  has more cards than fit, or the page is below 720 px. A page below 720 px has it in the line above the list or
+  the sheet, and not in the header.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
   header's state names the source of most members once, when it is not the sheets. A card names a source only when
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
@@ -4501,11 +4505,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it. `Delete character` is off there and says that the character leaves on D&D Beyond.
-- The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
-  and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
+- The [header](#page-headers) has `Find member`, the `Combat sync` switch, the state, `Rest`, one button for the next
+  step to the sheets and `New character`. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
   last waits with the retry time after a failure. The state gives the connection, `Last read …` and the HP
-  source in a fixed width, so a background read moves no control.
+  source. It is the header's news, so a background read moves no control.
   The switch works without a connection: the state then says `Sync on · Not connected`. When the open fight has its
   own sync off, the state says `Party sync on. This fight: off`.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens

@@ -1196,8 +1196,8 @@ impl ChoiceFrame {
             .w_full()
             .gap(if title { S } else { XS })
             .min_h(self.density.control())
-            .when(!title, |trigger| trigger.px(S))
-            .py(DROPDOWN_PADDING)
+            // A title is no taller than the line of a page header.
+            .when(!title, |trigger| trigger.px(S).py(DROPDOWN_PADDING))
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(if title {

@@ -898,13 +898,13 @@ fn a_side_panel_moves_no_list() {
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
     let starts = RefCell::new(HashMap::new());
-    // `first` are the first words of the content, or the `id:` of its first control.
+    // `first` is the first control of the content, or its first words.
     let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
         let rule = shell.expect_unclipped("Page header rule");
         let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
-        let start = match first.starts_with("id:") {
+        let start = match shell.has_target(first) {
             true => shell.expect_unclipped(first),
             false => shell.expect_text(first.into()),
         };
@@ -928,9 +928,14 @@ fn the_pages_share_one_header() {
                     Page::Campaign,
                     "Choose which packages this campaign can use. Search, fights and Lookup use this list.",
                 ),
+                (Page::Encounters, "id:encounters-list-search"),
+                (Page::Party, "Party members"),
             ] {
                 shell.show_page(page);
-                header(shell, page.name(), first);
+                // A narrow Party has a line above its list, with the picker.
+                let one_pane = page == Page::Party && shell.has_target("Find a party member");
+                let name = if one_pane { "Party in one pane" } else { page.name() };
+                header(shell, name, first);
                 if page == Page::Library {
                     let line = shell.expect_unclipped("Page header");
                     let scope = shell.expect_unclipped("id:library-scope");
@@ -941,6 +946,14 @@ fn the_pages_share_one_header() {
                     shell.capture_layout(&format!("gpui-header-{slug}"));
                 }
             }
+            if !lookup {
+                shell.show_page(Page::Sessions);
+                let rule = shell.expect_unclipped("Page header rule").top();
+                assert_eq!(place.get().map(|(_, top, ..)| top), Some(rule), "Session");
+                shell.click_through(&["id:session-actions-button", "Templates"]);
+                header(shell, "Templates", "id:templates-back");
+            }
+            shell.show_page(Page::Campaign);
             shell.expect_campaign_content();
             let menu = "id:page-more-button-Campaign";
             let add = shell.expect_unclipped("Add package…");

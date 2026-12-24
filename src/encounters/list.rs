@@ -428,7 +428,7 @@ struct Now {
 }
 
 const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
-const CHANGED: &str = "This encounter changed. Reload from disk before keeping it in Ready.";
+const CHANGED: &str = "This encounter changed. Press F5, then keep it in Ready.";
 
 impl Encounters {
     pub fn saved_runs(&self) -> SavedRuns {
@@ -607,7 +607,7 @@ impl Encounters {
         let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
         let summary = splat_combat::encounter_run::saved_summary(&saved);
         if summary.ended != ended || Some(summary.id) != target.id {
-            return Err("This saved fight changed. Reload from disk.".into());
+            return Err("This saved fight changed. Press F5 to read it again.".into());
         }
         Ok(read_run(summary, Rewards::from_saved(&saved)))
     }

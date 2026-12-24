@@ -17,8 +17,8 @@ use crate::design::Tone;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::kit::{self, Button, Link, Message};
 use crate::gui::theme::{
-    L, LIST_MEASURE, PARTY_SMALL, PARTY_TIGHT, READER_MEASURE, RUN_COMPACT, RUN_LARGE, RUN_REGULAR,
-    RunScale, S, Type, TypeFace, colors,
+    L, LIST_MEASURE, PARTY_SMALL, PARTY_TIGHT, RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale, S,
+    colors,
 };
 use crate::gui::{SplatRoot, icons};
 use crate::rests::AskedIn;
@@ -161,6 +161,7 @@ fn new_character(
 ) -> Button {
     Button::primary_when(primary, id, NEW_CHARACTER)
         .opens_form()
+        .icon(icons::ADD)
         .focus_handle(focus)
         .on_click(kit::clicked(cx, by_hand::add))
 }
@@ -188,29 +189,28 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.pages.party.reviewing = true;
 }
 
+const CONNECT: &str = "Connect D&D Beyond";
+const CONNECT_HINT: &str = "Open Settings to connect. Press Alt+Left to return to Party.";
+
 fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
-    Link::new(id, "Connect D&D Beyond")
-        .hint("Open Settings to connect. Press Alt+Left to return to Party.")
+    Link::new(id, CONNECT)
+        .hint(CONNECT_HINT)
         .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
 }
 
 /// The step that brings the sheets: connect, then link, then read.
-fn read_sheets(
-    root: &SplatRoot,
-    connected: bool,
-    linked: bool,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
+fn read_sheets(root: &SplatRoot, connected: bool, linked: bool, cx: &Context<SplatRoot>) -> Button {
     if !connected {
-        return connect("party-connect", cx).into_any_element();
+        return Button::quiet("party-connect", CONNECT)
+            .hint(CONNECT_HINT)
+            .on_click(kit::clicked(cx, |root| root.app.open_sign_in()));
     }
     if !linked {
-        return Link::new("party-link", "Open Link and folder")
+        return Button::quiet("party-link", "Open Link and folder")
             .hint("Open Campaign to link this party. Press Alt+Left to return.")
             .on_click(kit::clicked(cx, |root| {
                 root.app.open_campaign(crate::CampaignTab::Link)
-            }))
-            .into_any_element();
+            }));
     }
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
@@ -221,7 +221,6 @@ fn read_sheets(
                 root.app.party.check_current();
             }
         }))
-        .into_any_element()
 }
 
 type FightParty = BTreeMap<Uuid, FightRow>;
@@ -438,49 +437,38 @@ pub(crate) fn render(
     let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());
     let (icon, words) =
         splat_party_page::page_status(party, (connected, linked, apart), showing_sheet, from);
-    let context = kit::status(&kit::Status::new(icon, words, c.muted));
-    // A background reply must not wrap the whole action group onto another row
-    // and move a different HP stepper under the pointer. Let the status wrap instead.
-    let context = kit::v_flex()
-        .w((room * 0.23).clamp(px(184.), READER_MEASURE))
-        .flex_none()
-        .min_h(Type::Small.line_px() * 2.)
-        .justify_center()
-        .child(context);
     let empty = !root.app.party.has_members()
         && root.pages.party.inventory.shown.is_none()
         && root.app.party.by_hand.form.is_none();
-    let mut actions = Vec::new();
-    if linked && !root.app.party.reader.members.is_empty() {
+    let has_members = root.app.party.has_members();
+    let sync = (linked && !root.app.party.reader.members.is_empty()).then(|| {
         let live = root.app.party.combat_sync();
-        actions.push(
-            kit::Switch::new(
-                "party-combat-sync",
-                splat_party::combat_sync::COMBAT_SYNC,
-                live,
-            )
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.party.request_combat_sync(!live);
-            }))
-            .into(),
-        );
-    }
-    if root.app.party.has_members() {
-        actions.push(rest::button(&mut root.app, window, cx).into());
+        kit::Switch::new(
+            "party-combat-sync",
+            splat_party::combat_sync::COMBAT_SYNC,
+            live,
+        )
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.party.request_combat_sync(!live);
+        }))
+    });
+    // A narrow page has the picker above its list or its sheet.
+    let hides = !narrow(room) && list::Fit::of(root, room).hides(members.len());
+    let jump = (hides && has_members && !reviewing).then(|| list::jump(root, room, window, cx));
+    let (jump, jump_width) = jump.unzip();
+    let mut header = kit::Header::new("Party")
+        .picker(jump, jump_width.unwrap_or_default())
+        .switch(sync)
+        .news(kit::Status::new(icon, words, c.muted));
+    if has_members {
+        header = header.quiet(rest::button(&mut root.app, window, cx));
     }
     if reviewing || !empty {
-        actions.push(read_sheets(root, connected, linked, cx).into());
-        if !reviewing && root.app.party.has_members() {
-            actions.push(
-                new_character("party-add", false, &add, cx)
-                    .new_key(window, cx)
-                    .into(),
-            );
-        }
+        header = header.quiet(read_sheets(root, connected, linked, cx));
     }
-    actions.push(context.into());
-    let jump = !reviewing && (narrow(room) || list::Fit::of(root, room).hides(members.len()));
-    let jump = (jump && root.app.party.has_members()).then(|| list::jump(root, window, cx));
+    if !reviewing && has_members {
+        header = header.main(new_character("party-add", false, &add, cx));
+    }
     let held = root
         .app
         .party
@@ -492,7 +480,7 @@ pub(crate) fn render(
         });
     let page = kit::v_flex()
         .size_full()
-        .child(kit::page_header_with("Party", jump, actions))
+        .child(header.draw(room, window, cx))
         .children(held);
     let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
@@ -639,9 +627,9 @@ fn body(
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| show_members(root, window, cx)));
-        let back = kit::button::flush_line([back]).pb(crate::gui::theme::M);
+        let line = list::line([back], root, room, window, cx);
         return page
-            .child(back)
+            .child(line.pb(crate::gui::theme::M))
             .child(rest().child(pane))
             .into_any_element();
     }

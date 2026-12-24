@@ -4214,11 +4214,13 @@ fn shared_inventory_container_actions() {
     let scrolled = |shell: &mut Shell| {
         let query = shell.read_app(|app| app.party.reader.inventory.query().to_owned());
         assert_eq!(query, "scroll", "the filter stays");
-        shell.expect_bounds("id:inventory-row-96", "the last stack stays in view")
+        shell.expect_bounds("id:inventory-row-66", "the stack stays in view")
     };
     shell.type_in("Filter party inventory", "scroll");
     shell.click("id:inventory-row-17");
     shell.press("end");
+    // Up from the end, so a higher page beside Lookup does not reach it.
+    shell.press(&["up"; 30].join(" "));
     let before = scrolled(&mut shell);
     shell.press("escape");
     shell.expect_no_target("Filter party inventory", "Escape closes the inventory");

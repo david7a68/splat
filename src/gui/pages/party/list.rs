@@ -156,8 +156,9 @@ pub(super) fn list(
             let button = kit::Button::quiet(view_id(words), words).icon(icon);
             button.on_click(kit::clicked(cx, press))
         });
-        let buttons = kit::button::flush_line(buttons).pb(S);
-        let page = kit::v_flex().size_full().child(buttons);
+        let buttons: Vec<_> = buttons.collect();
+        let line = line(buttons, root, width, window, cx).pb(S);
+        let page = kit::v_flex().size_full().child(line);
         return page
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
@@ -579,11 +580,30 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     }
 }
 
-pub(super) fn jump(
+/// The first line of a narrow page: its buttons, then the way to each member.
+pub(super) fn line(
+    buttons: impl IntoIterator<Item = kit::Button>,
     root: &mut SplatRoot,
+    room: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
+    let jump = root.app.party.has_members();
+    let jump = jump.then(|| self::jump(root, room, window, cx).0);
+    kit::h_flex()
+        .justify_between()
+        .gap(S)
+        .child(kit::button::flush_line(buttons))
+        .children(jump)
+}
+
+/// The picker of a member, and its width.
+pub(super) fn jump(
+    root: &mut SplatRoot,
+    room: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Pixels) {
     const PICKER: &str = "party-find-member";
     let glances = super::glances(root);
     let stamp = super::stamp(root);
@@ -601,16 +621,15 @@ pub(super) fn jump(
         root.pages.party.members.choices = choices;
         root.pages.party.members.choices_of = Some(stamp);
     }
-    let wide = window.viewport_size().width >= px(1200.);
     let n = glances.len();
-    let label = if wide {
-        format!("Find member · {n}")
-    } else {
-        n.to_string()
+    // A header with every other control has room for the number alone.
+    let (label, width) = match super::narrow(room) || room >= px(960.) {
+        true => (format!("Find member · {n}"), px(154.)),
+        false => (n.to_string(), px(54.)),
     };
     let picker = kit::Picker::new(PICKER, "Find a party member", members(), cx)
         .chosen(label, root.app.party.current().map(|id| id.to_string()))
-        .width(if wide { px(154.) } else { px(54.) })
+        .width(width)
         .choices_width(LIST_MEASURE)
         .search_name("Find a character, class or condition")
         .on_pick(|root, pick, _, cx| {
@@ -620,11 +639,10 @@ pub(super) fn jump(
             }
             kit::Answer::Took
         });
-    kit::h_flex()
-        .gap(XS)
-        .child(kit::icon(icons::SEARCH, Type::Body, colors().muted))
-        .child(picker)
-        .into_any_element()
+    let icon = kit::icon(icons::SEARCH, Type::Body, colors().muted);
+    let whole = width + XS + kit::measure::icon_width(window, Type::Body, icons::SEARCH);
+    let picker = kit::h_flex().gap(XS).child(icon).child(picker);
+    (picker.into_any_element(), whole)
 }
 
 fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {

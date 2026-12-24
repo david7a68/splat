@@ -146,28 +146,31 @@ pub(super) fn render(
     // The form has the header to itself, but for a recording and the question before one.
     let acts = open.filter(|_| !editing);
     let record = (live || acts.is_some() || session::asks_to_record(root, window, cx))
-        .then(|| kit::title::Action::from(session::record_control(root, compact, window, cx)));
+        .then(|| session::record_control(root, compact, window, cx));
     let no_folder = folder_missing.then_some(super::NO_FOLDER);
-    let mut actions = Vec::new();
     if templates {
+        let count = root.app.sessions.templates.len();
+        let count = (count > 0 && !folder_missing)
+            .then(|| crate::design::count(count, "template", "templates"));
+        let mut header = kit::Header::new("Templates").count(count);
         if !root.app.sessions.gv_new_template_open() {
-            actions.push(
+            header = header.main(
                 kit::Button::secondary("template-new", "New template")
                     .opens_form()
                     .icon(icons::ADD)
-                    .hint(kit::new_key::hint("New template"))
                     .blocked(no_folder)
-                    .on_click(kit::clicked(cx, super::new_item))
-                    .into(),
+                    .on_click(kit::clicked(cx, super::new_item)),
             );
         }
-        let count = root.app.sessions.templates.len();
-        let context = (count > 0 && !folder_missing)
-            .then(|| crate::design::count(count, "template", "templates").into());
-        actions.extend(record);
-        return kit::page_header("Templates", context, actions).into_any_element();
+        // A recording goes on here. Its words wrap, so they have a line of their own.
+        return kit::v_flex()
+            .flex_none()
+            .child(header.draw(page, window, cx))
+            .children(record.map(|record| div().pb(L).child(record)))
+            .into_any_element();
     }
-    actions.extend(record);
+    let mut actions = Vec::new();
+    actions.extend(record.map(kit::title::Action::from));
     if let Some(id) = acts.filter(|_| can_play) {
         actions.extend(planner::play_controls(root, id, compact, cx));
     }
@@ -207,7 +210,7 @@ pub(super) fn render(
     let acts = L * (actions.len() * 6 + if compact { 14 } else { 17 }) as f32;
     let one_line = !live && !editing && page >= acts;
     let heading = kit::h_flex()
-        .min_h(Density::Glance.control())
+        .min_h(Density::Scan.control())
         .min_w_0()
         .max_w_full()
         .gap(XS)
