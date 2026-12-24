@@ -3,11 +3,11 @@ use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
 use crate::encounter_run::dying::Fate;
-use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
+use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, prelude::*, px,
 };
 use kit::WithTooltip as _;
 use theme::{Density, Type, TypeFace, colors};
@@ -58,7 +58,6 @@ pub(super) fn render(
         .key_context("RunAmount")
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
-        .on_key_down(super::keys::listener(cx, amount_keys))
         .child(field);
     let enter = Amount::read(run.amount())
         .and_then(|amount| amount.act(None))
@@ -449,26 +448,6 @@ pub(super) fn amount_feedback(
     }
     run.target_hint(panel)
         .map(|hint| kit::secondary_text(hint).into_any_element())
-}
-
-fn amount_keys(
-    root: &mut SplatRoot,
-    event: &KeyDownEvent,
-    _: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    let keys = &event.keystroke;
-    let command = keys.modifiers.control || keys.modifiers.alt;
-    let letter = |typed: &&String| typed.chars().any(char::is_alphabetic) && !command;
-    if let Some(run) = root.app.encounters.run_mut()
-        && run.page.notes == NotesBeside::TakesWords
-        && let Some(typed) = keys.key_char.as_ref().filter(letter)
-    {
-        run.for_note = Some(format!("{}{typed}", run.take_note_prefix()));
-        run.page.focus = Some(FocusTarget::Side);
-        cx.stop_propagation();
-        cx.notify();
-    }
 }
 
 pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {

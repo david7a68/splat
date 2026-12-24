@@ -2237,8 +2237,14 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.press("ctrl-j");
     shell.expect_words("No session yet.");
     let steps = shell.read_run(Run::step_count);
-    for place in ["Amount", CASTER] {
-        shell.click(place);
+    for place in ["Amount", CASTER, "Damage"] {
+        if place == "Damage" {
+            shell.click("Amount");
+            shell.press("tab");
+            shell.expect_focus(place);
+        } else {
+            shell.click(place);
+        }
         let before = (aim(&mut shell), panel(&mut shell));
         shell.type_text("he came if a");
         assert_eq!((aim(&mut shell), panel(&mut shell)), before, "{place}");
@@ -2312,17 +2318,32 @@ fn keys_go_to_the_pane_that_has_them() {
     assert!(shell.notes_open() && !shell.lookup_open());
     assert_eq!(sessions::note_words(&mut shell), words);
     // F and H are letters of the note here, so the hint of a save does not name them.
-    on_run(&mut shell, |run| {
-        run.select(index_in(run, CASTER));
-        run.arm_by_number(2);
-        run.row_click(index_in(run, HERO), None);
-    });
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(HERO);
     shell.expect_words("1 target. Click more or roll damage.");
-    on_run(&mut shell, Run::disarm);
-    // A letter in Amount takes the keyboard back to the note.
+    // Escape puts the save aside, and the next words are still the note's.
+    shell.press("escape");
+    assert!(shell.read_run(|run| run.armed().is_none()));
+    let fight = |shell: &mut Shell| {
+        let effect = shell.read_run(|run| run.page.effect_open.clone());
+        (aim(shell), panel(shell), effect)
+    };
+    let before = fight(&mut shell);
+    let goes = |shell: &mut Shell, words: &str, from: &str| {
+        shell.type_text(words);
+        let note = sessions::note_words(shell);
+        assert!(note.contains(words), "from {from}: {note}");
+        assert_eq!(fight(shell), before, "from {from}");
+    };
+    goes(&mut shell, "cole", "the page");
+    // A number in Amount is a part of the words, and a button is no command for a letter.
     shell.click("Amount");
-    shell.type_text("c");
-    assert_ne!(sessions::note_words(&mut shell), words);
+    goes(&mut shell, "3 wolves", "Amount");
+    shell.click("Amount");
+    shell.press("tab");
+    shell.expect_focus("Damage");
+    goes(&mut shell, "escaped", "a button");
     // On a link the key is the note's.
     let link = "## What happened\n\n[[No such note]]";
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(link));
