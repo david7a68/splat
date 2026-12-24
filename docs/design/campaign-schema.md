@@ -82,8 +82,9 @@ External IDs are mappings, not character-sheet snapshots. D&D Beyond campaign
 link and campaign-name cache live in the campaign manifest as
 `splat_dndbeyond_campaign_id` and `splat_dndbeyond_campaign_name` (nullable strings).
 `splat_name` supplies the local display name. `splat_old_names` is a list of the names that the
-campaign had before. The DM can write one name as a text. A rename in Splat adds to it, and Undo gives
-the lines from before back. A file without it has no
+campaign had before. The DM can write one name as a text, and a number counts as a name. A rename in
+Splat adds a row and leaves the other rows and their comments. When a comment cannot stay in its place,
+the rename stops and says so. Undo gives the lines from before back. A file without it has no
 old names. Splat uses the list to know its own line `<date>, <campaign name>` in a session note. Each local campaign registration
 holds only its folder and expected UUID. Startup and reload read the manifest.
 An absent or null link ID disconnects the campaign. A display name alone cannot

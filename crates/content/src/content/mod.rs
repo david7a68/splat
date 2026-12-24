@@ -1038,9 +1038,21 @@ pub fn line_key(line: &str) -> Option<String> {
     }
 }
 
-/// True for a line that can belong to the key above it.
+/// True for a line that can belong to the key above it. A `]` can end a list over several lines.
 pub fn below_key(line: &str) -> bool {
-    line.is_empty() || line.starts_with([' ', '\t', '-', '#'])
+    line.is_empty() || line.starts_with([' ', '\t', '-', '#', ']', '}'])
+}
+
+/// The lines of a list, from its key to its last row, as `patch_fields` finds them.
+pub fn list_lines(lines: &[&str], key: &str) -> Option<std::ops::Range<usize>> {
+    let is_key = |line: &&str| line_key(line).as_deref() == Some(key);
+    let start = lines.iter().position(is_key)?;
+    let below = lines[start + 1..].iter();
+    let below = below.take_while(|line| below_key(line) && **line != "---");
+    let len = below.count();
+    let own = |line: &&str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
+    let last = lines[start..=start + len].iter().rposition(own)?;
+    Some(start..start + last + 1)
 }
 
 pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
