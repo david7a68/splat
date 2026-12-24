@@ -2905,8 +2905,8 @@ the named note. Keep the other forms and the files they started from.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 
-Each row, group and file owns its last result with its Undo. An edit of the row ends it. The result of a split
-or a duplicate stays when the new row moves, so Ctrl+Z takes back the move and then the row. Save ends the
+Each row, group and file owns its last result with its Undo. An edit of the row ends it. A later act on
+the same object takes its place on screen, and Ctrl+Z still takes back both, one press each. Save ends the
 results of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
 dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
