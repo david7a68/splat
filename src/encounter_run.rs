@@ -1200,7 +1200,7 @@ impl Run {
             // `Guard 2` is a Guard, and `Rook the Guard` is found by both names.
             let number = p.name.strip_prefix(kind).map(str::trim_start);
             let numbered = number.is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
-            let own = Some(&*p.name).filter(|_| !numbered);
+            let own = (!numbered).then_some(&*p.name);
             for name in [kind].into_iter().chain(own) {
                 if !creatures.contains(&name) {
                     creatures.push(name);
