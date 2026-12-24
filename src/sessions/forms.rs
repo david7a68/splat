@@ -295,7 +295,9 @@ impl Sessions {
         }
         self.flush();
         self.refresh();
-        let number = self.notes.iter().map(|note| note.number).max().unwrap_or(0) + 1;
+        let number = self.notes.iter().map(|note| note.number).max();
+        // The first session follows the notes that are not sessions yet.
+        let number = number.unwrap_or_else(|| self.old_notes().last_number()) + 1;
         let last = self.notebook().and_then(|book| book.template.as_deref());
         let first = super::super::BUILT_IN_TEMPLATES[0].0;
         let named = |name| self.templates.iter().find(|template| template.name == name);

@@ -234,12 +234,22 @@ fn walk(root: &Path, files: &mut Vec<PathBuf>) {
     let _ = splat::content::walk_files(root, &mut |file| files.extend(file));
 }
 
+/// Whether the note is a file of Splat's own, such as an entry or the timeline.
+pub fn is_own_file(front: &str) -> bool {
+    let own = [
+        "splat_",
+        "timeline_version:",
+        "trackers_version:",
+        crate::sheet_writer::KEY,
+    ];
+    front
+        .lines()
+        .any(|line| own.iter().any(|name| line.starts_with(name)))
+}
+
 fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) -> Option<Role> {
     let has = |name: &str| front.is_some_and(|front| front.lines().any(|l| l.starts_with(name)));
-    if has("splat_")
-        || has("timeline_version:")
-        || has("trackers_version:")
-        || has(crate::sheet_writer::KEY)
+    if front.is_some_and(is_own_file)
         || splat_campaign::trackers::ledger::is_ledger(relative, front)
     {
         return None;
