@@ -525,7 +525,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. T adds text. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom. Ctrl+0 restores 100%. Shift+1 fits the board.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. T adds text. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
     )
 }
 
@@ -533,6 +533,14 @@ pub(super) fn zoom(root: &mut SplatRoot, act: Zoom, at: Option<Point<Pixels>>, w
     if let Some(tab) = root.pages.canvas.tab_mut() {
         tab.view.zoom(act, at, &tab.board, window);
     }
+}
+
+/// The board shows and the keyboard is not in words, so the zoom keys are the board's.
+pub(crate) fn takes_zoom_keys(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    super::shown(root)
+        && super::board(root).is_some()
+        && !kit::field::typing(window)
+        && !root.modal_open(window, cx)
 }
 
 pub(crate) fn zoom_key(
@@ -543,11 +551,8 @@ pub(crate) fn zoom_key(
 ) {
     let key = &event.keystroke;
     let held = key.modifiers;
-    if !super::shown(root)
-        || super::board(root).is_none()
+    if !takes_zoom_keys(root, window, cx)
         || (cx.has_active_drag() && root.pages.canvas.viewport().pull().is_none())
-        || kit::field::typing(window)
-        || root.modal_open(window, cx)
     {
         return;
     }

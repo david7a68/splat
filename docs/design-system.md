@@ -233,14 +233,16 @@ Ctrl+W closes the side panel that shows, F5 reads the files again and says so, a
 renames the row with the ring in a list, else the open World note or session. Ctrl+digit stays with the DM
 screen and the fight. A status starts with a capital on every page, whatever the file holds.
 
-`Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
-area. Show the focused editor’s keys first, then the page’s own keys, `On every page`,
-`Navigation` and the other controls. Put New under its page heading and show each list key once.
-Use strong headings. At the default window size there is room for two columns.
-Balance the groups without splitting any group. Tab reaches `Report a problem` and
-`Copy system details` at the end. Enter and Space act only on a focused, visible control.
-Escape, F1 or a press outside closes
-the panel. Distinguish a Lookup panel from a tile, text Undo from the last action, and
+`Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard in `Find a key`.
+Its words match a key, what the key does or the name of a group, and each group shows the keys that match.
+With no words, show `Everyday keys`, `Go to a page` and the page’s own keys. The other groups stay closed
+until the DM opens one. When a note had the keyboard, `In a note` is open before the page’s own keys. Put New under its page heading
+and show each list key once. At the default window size there is room for two columns.
+Balance the groups without splitting any group. The arrows, Page Up and Page Down scroll the panel while
+the keyboard is in the filter. Tab reaches `Report a problem` and `Copy system details` at the end.
+Enter and Space act only on a focused, visible control: a key that scrolls the panel takes the keyboard from
+a button, and the next Tab starts at the filter. The key of a page closes the panel and goes there.
+Escape clears a filled filter first. Then Escape closes the panel, as F1 and a press outside do. Distinguish a Lookup panel from a tile, text Undo from the last action, and
 local drafts from work that needs a decision on close. In tables, Tab and Shift+Tab move between
 cells and Enter moves down.
 
@@ -1235,6 +1237,13 @@ name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 - After a failed switch the current campaign stays open and its row says `Still open`. The rail says `Switch
   failed`, gives both names in the reason, and opens Campaigns and account in Settings.
 
+**The last place.** Each campaign keeps its last place on this computer: the page, its tab, view and layout,
+and the open World note, session, encounter or group, Library entry, event or sheet. When the DM opens a
+campaign from another campaign or from Settings, it opens there. A campaign that opens with a result of its own
+(a removed campaign, its Undo, a linked folder) shows that result. At the start Splat opens the last campaign on
+its last page. An item that is gone leaves the page, with no message. Text, searches and filters are not part
+of a place.
+
 **Back and Forward.** Two arrows beside Splat in the rail, Alt+Left and Alt+Right, and the mouse's side
 buttons step through the places the DM visited in this window.
 
@@ -1319,8 +1328,8 @@ that hold it. The close dialog reads the same list.
 
 - Packages, Rules and runs, and Recording keep a [local draft](#keeping-a-draft). The folders and the details
   are short, so they keep none.
-- Two settings apply at once and say so: the touchpad's scrolling speed, which the DM feels while scrolling,
-  and the D&D Beyond link, where each change has its own Undo.
+- Three settings apply at once and say so: the text size, which the DM sees at once, the touchpad's scrolling
+  speed, which the DM feels while scrolling, and the D&D Beyond link, where each change has its own Undo.
 - `Save settings` includes pasted API keys. Keep API keys and sign-in cookies out of local drafts and out of
   Undo. Discard asks first when it would lose a pasted key.
 - Recording and processing use the saved settings, never the draft.
@@ -4563,7 +4572,8 @@ apply](#how-settings-apply) for saving.
 - Ask before a sign-in replaces or removes a saved one, and before `Disconnect`. The safe choice comes first.
 - When the system's key store refuses a save or a removal, say what may still be stored and offer `Try again`.
 - **About Splat** gives the version, `Keys` (F1), `Report a problem`, which opens the issue page, and
-  `Copy system details`. Splat sends nothing itself.
+  `Copy system details`. Splat sends nothing itself. After a press on `Report a problem`, one line gives the
+  address with `Copy address`, for a computer where no browser opened. The line goes with the page or the panel.
 
 ### Recording services
 
@@ -4573,11 +4583,14 @@ apply](#how-settings-apply) for saving.
   Name inputs with one description by their device. Say which recorders Splat can use when none is there. A new
   input applies to the next recording.
 - **Speech service** and **Transcript and summary** each have a service, an address, a model and a key, side by
-  side when both columns fit. Keep the address and model of each service while the DM changes the choice. A
+  side when both columns fit. For a service that Splat knows, the address and the model stay closed in one line
+  that gives both. The line is open for another service and while one of the two is blank.
+  Keep the address and model of each service while the DM changes the choice. A
   field that processing needs says so below itself.
 - **Keys.** Keep one key for each purpose, service and address in the system's key store, never in the settings
   file. A key is never sent to another service or address; say which one it is for. The masked field takes a new
-  key, and the line under it says what is saved. Ask before a saved key is replaced or removed, before a change
+  key, and the line under it says what is saved. `Needed before you can process a recording.` stands under a
+  key that is missing, and not again at the end of the page. Ask before a saved key is replaced or removed, before a change
   of service drops a pasted key, and before Discard drops one. A key that could not be saved lasts until Splat
   closes; offer `Try again` and warn before closing.
 - **Saved keys** lists the keys of other services with `Remove key`. Never show a key.
@@ -4590,8 +4603,17 @@ apply](#how-settings-apply) for saving.
 
 ### This computer
 
-The group stands under the account, above About Splat. **Scrolling speed** of a touchpad applies at once and
-is kept on this computer. Rows below it let the DM try the speed. `Reload from disk` reads the list of
+The group stands under the account, above About Splat. **Text and display** has two settings that apply at
+once and are kept on this computer.
+
+- **Text size** is 100%, 115%, 130% or 150%. Ctrl+= and Ctrl+- step through the sizes, and Ctrl+0 goes back to
+  100%. On a canvas these keys zoom the board, and in a note outside the DM screen Ctrl+0 makes the line plain text. The whole window grows with the text, so every size, space and
+  control comes from the same tokens and a line keeps its shape. Layouts follow the room that is left. Splat
+  never leaves less room than the smallest window has: in a small window the text grows as far as that allows,
+  and the line under the setting gives the size in use. A larger window then uses the size that the DM chose.
+- **Scrolling speed** of a touchpad. Rows below it let the DM try the speed.
+
+Under **Files**, `Reload from disk` reads the list of
 campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
 says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
 own place: the row of its campaign, the Campaign page or the Library. While something holds the open

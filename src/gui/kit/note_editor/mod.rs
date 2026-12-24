@@ -507,6 +507,9 @@ impl NoteEditor {
         } else if editor.escape_armed {
             context.add("NoteEscaped");
         }
+        if !self.in_tile {
+            context.add(NOTE_LEVELS);
+        }
         let right = state.clone();
         let (search, replace) = (find.clone(), find.clone());
         let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
@@ -862,6 +865,7 @@ use NoteKeyAct as Act;
 
 const NOTE_EDITOR: &str = "NoteEditor";
 const LINK_PICKER: &str = "LinkPicker";
+const NOTE_LEVELS: &str = "NoteLevels";
 
 const FOLD_KEYS: &[Chord] = &[
     CtrlShift("["),
@@ -918,6 +922,12 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
         vec![(action, Some(NOTE_EDITOR))]
     };
     super::key_table::bindings(KEYS, act, cx)
+}
+
+/// The note with the keyboard takes Ctrl with a digit for the level of a line (`keys::keys`).
+pub fn takes_level_keys(window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|context| context.contains(NOTE_LEVELS))
 }
 
 /// An open link picker takes Escape before the page does.

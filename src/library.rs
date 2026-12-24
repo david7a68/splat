@@ -816,8 +816,10 @@ impl Library {
     }
 
     pub fn place(&self) -> Option<Place> {
+        let note = self.open_note()?;
         Some(Place {
-            file: self.open_note()?.file(),
+            file: note.file(),
+            id: note.entry.as_ref().map(|entry| entry.id),
             view: self.view.clone(),
             sort: self.kind_sort(),
             preview: self.opened_by == OpenedBy::Preview,
@@ -826,8 +828,17 @@ impl Library {
         })
     }
 
+    /// The file of a place, unless another entry stands in it now.
+    fn place_at(&self, place: &Place) -> Option<usize> {
+        let at = self.file_at(place.file.0, &place.file.1)?;
+        let now = self.note(at)?.entry.as_ref().map(|entry| entry.id);
+        now.zip(place.id)
+            .is_none_or(|(now, then)| now == then)
+            .then_some(at)
+    }
+
     fn placed(&self, place: &Place) -> Option<&Note> {
-        self.note(self.file_at(place.file.0, &place.file.1)?)
+        self.note(self.place_at(place)?)
     }
 
     pub fn place_name(&self, place: &Place) -> Option<&str> {
@@ -867,8 +878,26 @@ impl Library {
                 .is_some_and(|note| note.file() == place.file)
     }
 
+    /// A kept place, with the search and the order that the page has now. A search that stays shows
+    /// its first hit itself.
+    pub fn arriving(&self, kept: &Place) -> Option<Place> {
+        if kept.preview && self.view.searching() {
+            return None;
+        }
+        let mut place = kept.clone();
+        place.view = View {
+            scope: kept.view.scope,
+            section: kept.view.section,
+            ..self.view.clone()
+        };
+        let sort = self.sorts.get(&place.view.section);
+        place.sort = sort.copied().unwrap_or_default();
+        place.recent = self.recent.as_slice().into();
+        Some(place)
+    }
+
     pub fn open_place(&mut self, place: &Place) -> bool {
-        let Some(at) = self.file_at(place.file.0, &place.file.1) else {
+        let Some(at) = self.place_at(place) else {
             return false;
         };
         if self.dirty() {

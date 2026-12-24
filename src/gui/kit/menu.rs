@@ -340,15 +340,24 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
         super::focus::show_again(window, cx);
         return false;
     }
+    // A filter over words to read leaves the keys that scroll them.
+    let scrolls = reading && matches!(key, "down" | "up" | "pagedown" | "pageup");
     if keystroke.modifiers.modified()
-        || super::field::typing(window)
+        || super::field::typing(window) && !scrolls
         || super::key_list::walking(window)
     {
         return false;
     }
     let steps = matches!(key, "down" | "up") && !reading && !frame.is_focused(window);
-    steps && step_in(&frame, key == "down", window, cx)
-        || super::scroll::key_step(&scroll, gpui::Axis::Vertical, key, window)
+    if steps && step_in(&frame, key == "down", window, cx) {
+        return true;
+    }
+    let scrolled = super::scroll::key_step(&scroll, gpui::Axis::Vertical, key, window);
+    // A reader who moves on leaves the button, so a later Enter cannot press it out of view.
+    if scrolled && reading && !super::field::typing(window) {
+        window.focus(&frame, cx);
+    }
+    scrolled
 }
 
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
