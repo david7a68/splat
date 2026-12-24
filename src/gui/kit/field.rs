@@ -426,8 +426,12 @@ impl RenderOnce for TextField {
         }
         for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
+                let input = input.clone();
                 frame = frame.on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
+                    if event.keystroke.key == key
+                        && !event.keystroke.modifiers.modified()
+                        && (key != "enter" || !input.read(cx).is_composing())
+                    {
                         act(window, cx);
                         cx.stop_propagation();
                     }

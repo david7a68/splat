@@ -362,6 +362,9 @@ fn controls<V: Host>(
         .name("Name")
         .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
+        .on_enter(kit::on_act(cx, |root| {
+            root.gallery_mut().record("Submitted name")
+        }))
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));

@@ -322,7 +322,7 @@ Read the part's doc comment and its callers. See
 | Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A new value replaces a valid number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
 | Edit a name at the head of a page | [`TextField::text_type`](../src/gui/kit/field.rs) gives the type its full line height | The name and type |
-| Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit | Which keys to send and the new value |
+| Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit. The input method keeps Enter while composing | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters. Use `with_shortcuts` to put frequent choices on the bar | Which words to insert or remove |
 | Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
@@ -422,7 +422,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
 | Link (`link`) | `link(id, words)` for a move to a place or a web address, `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place, never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default. `.wrap()` is for words of unknown length: in a row it gives way to the other parts and wraps. `.cut()` gives way and keeps one line, cut with `…`. For `Link::object`, the host finds the destination `to` once; the link then has its card, and a middle click opens the object beside, in Lookup. A link to a place or a web address has no second place to open in |
 | Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, list, row, window)` for Lookup results and links in a session outline; every note link in the reader's Markdown (`Markdown::destinations` for a host with its own rule) | See [Link cards](#link-cards) |
-| Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked().disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` or `text_type(Type::Title)` fits the full line of a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
+| Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked().disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. While an input method composes text, Enter does not submit the field. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` or `text_type(Type::Title)` fits the full line of a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
 | Field block (`field`) | `field(caption, Option<help>, Option<error>, control)`, `help(words)` | A caption, its control, the error, the help, then `L`. See [Fields and help](#fields-and-help) |
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).fill().inset().read_only(..).focus(bool).handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
@@ -2108,7 +2108,7 @@ and **Remove canvas**, which keeps all World notes and has an Undo. A name field
 is open.
 
 **Text cards.** Double-click empty space, press T or paste plain text with Ctrl+V on the board.
-Right-click empty space or press Shift+F10 on the board for **Add text** and **Add note here…**.
+Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Paste** and **Fit**.
 Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
@@ -2134,7 +2134,7 @@ is full, pan to show the picker. Cancel reverses that pan until the DM pans or z
 the picker's place. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
-presses Down. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
+presses Down. With no matches, Enter creates a plain note for a valid unfiltered name. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
 a name in the field, offer **Create note** for a plain note and a menu of World types, with the same place
 picker as the World form. In World, Ctrl+N opens **Add note**, or **New canvas** when there is none.
 
@@ -2156,10 +2156,15 @@ whole lines of the note as fit. Enter opens the note in World.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
-editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
-colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
+editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths.
+**Card colour…** offers the six JSON Canvas colours and **No colour**. On an item with no other
+actions, open the colours directly. Use the title or border of a group. Keep an imported RGB
+colour until the DM changes it. Keep the colour visible inside the selection border.
+Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
+Drag the lower right corner of a selected note or text card to resize it, or press Ctrl+Shift
+and an arrow key on the title. Save the size on release. Escape cancels a drag.
 Drag a note or text card to move it. While editing a note, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
 from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
@@ -2173,6 +2178,8 @@ The note card menu has **Copy note** (the full Markdown with unsaved edits), **C
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
+For a move, put Undo beside **Find a card** or the zoom controls so the board keeps its height. When a new note and its
+card share an Undo, show the creation result once. Keep the separate card Undo after an edit.
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
 including both names of a rename. A later write that was undone does not prevent the exchange.
