@@ -62,6 +62,8 @@ struct Place {
     foot: Pixels,
     bar: Bounds<Pixels>,
     came: Option<Came>,
+    /// The newest result then.
+    newest: ResultOrder,
 }
 
 /// Where the pointer was when the bar came, and whether the DM pressed a control there.
@@ -226,12 +228,19 @@ pub(super) fn caret_at(at: Bounds<Pixels>, selected: Range<usize>, window: &Wind
 }
 
 /// An Undo in the bar takes one result away, and the next older one can have an Undo too. Or it
-/// gives its reason in the pane, and the bar goes above that.
+/// gives its reason in the pane, and the bar goes above that. An Undo on the page does neither.
 pub(super) fn undone(window: &Window, cx: &mut App) {
     let at = window.mouse_position();
+    let results = &layer::of(window, cx).results;
+    let focus = results.shown.as_ref().map(|shown| shown.focus.clone());
+    let bar = results.place.as_ref().map(|place| place.bar);
+    let inside = match window.last_input_was_keyboard() {
+        true => focus.is_some_and(|focus| focus.contains_focused(window, cx)),
+        false => focus.is_some() && bar.is_some_and(|bar| bar.contains(&at)),
+    };
     let results = &mut layer::of(window, cx).results;
-    results.undone = results.shown.is_some();
-    if let Some(place) = &mut results.place {
+    if let Some(place) = results.place.as_mut().filter(|_| inside) {
+        results.undone = true;
         place.came = Some(Came { at, pressed: false });
     }
 }
@@ -370,15 +379,20 @@ fn place(
     let at = |bottom| Bounds::new(point(area.left() + M, bottom - bar.height), bar);
     let fits = |bar: &Bounds<Pixels>| bar.top() >= area.top();
     let usual = area.bottom() - Density::Read.row() - S * 3. - SCROLL_BAR_WIDTH;
+    // The bar with the gap under it. One pixel less, so a bar just above a thing is clear of it.
+    let meets = |thing: &Bounds<Pixels>, bar: &Bounds<Pixels>| {
+        let gap = size(bar.size.width, bar.size.height + S - px(1.));
+        thing.intersects(&Bounds::new(bar.origin, gap))
+    };
     let stays = |bar: &Bounds<Pixels>| {
-        bar.bottom() <= usual && fits(bar) && !clear.iter().any(|thing| thing.intersects(bar))
+        bar.bottom() <= usual && fits(bar) && !clear.iter().any(|thing| meets(thing, bar))
     };
     if let Some(bar) = last.map(at).filter(stays) {
         return bar;
     }
     let mut bar = at(usual);
     loop {
-        let under = clear.iter().filter(|thing| thing.intersects(&bar));
+        let under = clear.iter().filter(|thing| meets(thing, &bar));
         match under.map(|thing| at(thing.top() - S)).find(fits) {
             Some(above) => bar = above,
             None => return bar,
@@ -463,6 +477,9 @@ fn settle(
                 at: pointer,
                 pressed: false,
             });
+        } else if covers && results.newest > stands.newest {
+            // A result that came with the message shows above it.
+            stands.came = None;
         } else if covers && results.shown.is_some() {
             results.shown = None;
             super::refresh_next_frame(window);
@@ -494,11 +511,13 @@ fn settle(
         // What the bar covers was laid out before it.
         super::refresh_next_frame(window);
     }
-    layer::of(window, cx).results.place = Some(Place {
+    let results = &mut layer::of(window, cx).results;
+    results.place = Some(Place {
         page,
         foot: area.bottom(),
         bar: place,
         came: Some(came),
+        newest: results.newest,
     });
     Some(place.origin)
 }
@@ -509,7 +528,8 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         let bar = super::menu::floating_bar().occlude().id("window-notice");
         return notice.map(|notice| bar.p(S).child(notice));
     };
-    let body = super::v_flex().gap(S).pt(S).pl(XS);
+    let body = super::v_flex().gap(S).pt(XS).pl(XS);
+    let notice = notice.map(|notice| div().pt(XS).child(notice));
     let body = body.children(notice).child(lines);
     let bar = keeps_keyboard(super::menu::floating_bar())
         // A press beside its controls closes it, and reaches nothing that it hides.
@@ -536,7 +556,7 @@ fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Sta
         })
         .child(
             super::scroll_column("window-results-scroll", body)
-                .foot(S)
+                .foot(XS)
                 .fit()
                 .results(),
         );
@@ -628,4 +648,22 @@ fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> 
         );
     }
     Some((body, open, shown.focus.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_keeps_its_gap_above_a_thing_that_it_does_not_cover() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(600.)));
+        let bar = size(px(300.), px(36.));
+        let usual = place(bar, area, &[], None);
+        let near = |gap| Bounds::new(point(px(0.), usual.bottom() + gap), size(px(900.), px(40.)));
+        for last in [None, Some(usual.bottom())] {
+            let (close, clear) = (near(px(3.)), near(S));
+            assert_eq!(place(bar, area, &[close], last).bottom(), close.top() - S);
+            assert_eq!(place(bar, area, &[clear], last), usual);
+        }
+    }
 }

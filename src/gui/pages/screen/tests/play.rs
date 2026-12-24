@@ -1283,7 +1283,17 @@ fn the_results_do_not_cover_the_grid() {
             let reason = shell.text_bounds(|words| words.contains(&format!("Locked {which}.")));
             let reason = reason.expect("the reason");
             let bar = shell.expect_unclipped("Window results");
-            assert!(bar.bottom() <= reason.top(), "{bar:?} over {reason:?}");
+            let gap = reason.top() - bar.bottom();
+            assert!(gap >= crate::gui::theme::S * 2., "{bar:?} over {reason:?}");
         }
+        // An Undo of the pane is not one of the bar: the next message closes the bar.
+        shell.wait(wait);
+        shell.update_app(|app| app.screen.add_grid("Grid 6").unwrap());
+        shell.expect_unclipped("Window results");
+        shell.click("Undo one");
+        shell.expect_unclipped("Window results");
+        shell.update_app(|app| app.screen.acts.warn("bell", "The bell is cracked."));
+        shell.expect_words("The bell is cracked.");
+        shell.expect_no_target("Window results", "a message came under it");
     }
 }

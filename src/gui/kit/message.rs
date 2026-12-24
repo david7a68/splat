@@ -169,6 +169,8 @@ pub struct Message {
     whole: Option<(ElementId, SharedString)>,
     hang: Pixels,
     stacked: bool,
+    /// The words have their middle in a row as high as the controls.
+    centred: bool,
 }
 
 impl Message {
@@ -185,6 +187,7 @@ impl Message {
             whole: None,
             hang: px(0.),
             stacked: false,
+            centred: false,
         }
     }
 
@@ -296,6 +299,7 @@ impl Message {
                 super::IconButton::new("hide-result", crate::gui::icons::CLOSE, "Hide result");
             self = self.dismiss(close.on_click(|_, window, cx| super::results::hide(window, cx)));
         }
+        self.centred = true;
         self.small()
     }
 
@@ -343,7 +347,8 @@ impl RenderOnce for Message {
         };
         let band = (!self.choices.is_empty()).then(|| self.choices.row());
         // With no actions, the Dismiss stays beside the words.
-        let full_width = self.dismiss.is_some() && band.is_some();
+        let has_band = band.is_some();
+        let full_width = self.dismiss.is_some() && has_band;
         let body = v_flex()
             .min_w_0()
             .when(self.dismiss.is_none() || full_width, |body| body.flex_1());
@@ -375,7 +380,12 @@ impl RenderOnce for Message {
             .text_color(color)
             .flex_none()
             .child(SharedString::new_static(icon));
+        // The row is as high as its controls, and the words have their middle.
         let message = flex_row().items_start().min_w_0();
+        let message = message.when(self.centred, |message| {
+            let message = message.pt(overhang);
+            message.when(!has_band, |message| message.pb(overhang))
+        });
         // The icon says that it is done. A bar as well is for what needs the DM.
         let bar = match self.tone {
             Tone::Success => gpui::transparent_black(),

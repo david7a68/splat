@@ -2970,6 +2970,18 @@ fn the_notes_of_a_vault_become_sessions() {
     shell.expect_words("The wheel turns.");
     let bar = shell.expect_unclipped("Window results");
     assert!(bar.bottom() <= warning.top(), "{bar:?} over {warning:?}");
+    // The pointer rests on the bar, and a result comes together with one more message.
+    shell.pointer_batch(vec![crate::gui::harness::pointer::hover(bar.center())]);
+    shell.update_app(|app| {
+        app.sessions.acts.warn("rope", "The rope is thin.");
+        app.sessions.acts.owned_by(every_page);
+        app.sessions.acts.say("lamp", "The lamp is lit.");
+        app.sessions.acts.owned_by(every_page);
+    });
+    shell.expect_words("The lamp is lit.");
+    let warning = shell.expect_text(Query::from("The rope is thin."));
+    let bar = shell.expect_unclipped("Window results");
+    assert!(bar.bottom() <= warning.top(), "{bar:?} over {warning:?}");
 
     // Another session has unsaved words, and a sync tool deletes its file. The Undo keeps them.
     let (other, id) = (folder.join("Session 9.md"), uuid::Uuid::from_u128(9));

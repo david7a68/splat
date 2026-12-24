@@ -412,6 +412,28 @@ fn encounter_list() {
         }
     });
     assert!(lists(&mut shell, "Scale fight 198"));
+    // The last row goes clear of a result, and stays there when the result goes.
+    shell.update_app(|app| app.encounters.acts.say("moon", "The moon is up."));
+    let bar = shell.expect_unclipped("Window results");
+    let rows = || {
+        let mut rows = crate::gui::kit::probe::texts();
+        let scale = rows.iter().find(|(words, _)| words.starts_with("Scale "));
+        let edge = scale.expect("a row").1.left();
+        rows.retain(|(_, at)| at.left() == edge);
+        rows.into_iter().max_by_key(|(_, at)| at.top())
+    };
+    // The list learns the height of its rows as they come into view, so one step is not the end.
+    let end = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1e6)));
+    let mut last = None;
+    while last != rows() {
+        last = rows();
+        shell.scroll(gpui::point(px(450.), px(400.)), end, Default::default());
+    }
+    let near = bar.top() - last.as_ref().expect("the rows").1.bottom();
+    assert!(near >= px(0.) && near < px(60.), "{bar:?} over {last:?}");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "its time is over");
+    assert_eq!(rows(), last);
     // Down and Up walk the rows from the search, and the active row stays in view.
     let height = shell.size().height;
     let active = |shell: &mut Shell| {
@@ -2828,6 +2850,31 @@ fn group_finder_with_eligibility_and_members() {
             && views.full_4k.height >= views.tall.height,
         "{views:?}"
     );
+}
+
+/// The list cuts the row a little, and the bar of the result makes the list shorter. No press moves
+/// the row.
+#[test]
+fn a_low_row_of_the_finder_stays_under_the_pointer() {
+    let mut shell = Shell::small("encounter-low-row", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Find a creature or party member", "dragon");
+    shell.settle();
+    let found = shell.update_app(|app| {
+        app.encounters
+            .results(Roster::Encounter, &Default::default())
+    });
+    let whole = shell.whole_rows("add:");
+    assert!(whole > 2 && found.rows.len() > whole, "{whole}");
+    let name = found.rows[whole - 1].name.clone();
+    let at = shell.expect_unclipped(&format!("Add {name}")).center();
+    for count in 1..=3 {
+        shell.click_at(at);
+        let added = shell.roster_lines().pop().unwrap();
+        assert_eq!((added.name, added.count), (name.clone(), count));
+        shell.expect_unclipped("Window results");
+    }
 }
 
 /// Lookup adds to the group that the DM chose, also when the finder is hidden.

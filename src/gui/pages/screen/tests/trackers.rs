@@ -714,6 +714,9 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     assert_eq!(clock(&mut shell), before + 20, "{bar:?} over {button:?}");
     let bar = shell.expect_unclipped("Window results");
     assert!(bar.bottom() <= button.top(), "{bar:?} over {button:?}");
+    let undo = shell.target_starting("Undo: ");
+    let off = shell.expect_unclipped(&undo).center().y - bar.center().y;
+    assert!(off.abs() <= px(1.), "{undo} is {off:?} from the middle");
     shell.capture("screen-result-clear__960x640");
     // The bar keeps its place when the pointer is on it and another result comes.
     shell.pointer_batch(vec![pointer::hover(bar.center())]);

@@ -25,6 +25,17 @@ fn the_lookup_tile_is_the_windows_lookup() {
     shell.type_text("minion");
     assert_eq!(shell.lookup_query(), "minion", "Ctrl+K selects the search");
     let minion = shell.lookup_entry_name().unwrap();
+    // Escape goes back to the place of the last Ctrl+K, and not of an older one.
+    for tile in ["alt-1", "alt-2"] {
+        shell.press(tile);
+        let from = crate::gui::kit::probe::focused();
+        assert!(from.is_some(), "{tile}");
+        shell.press("ctrl-k");
+        shell.expect_tile_focus("lookup", "Ctrl+K");
+        // The first one closes the list of results.
+        shell.press("escape escape");
+        assert_eq!(crate::gui::kit::probe::focused(), from, "{tile}");
+    }
 
     // Back and Forward: the tile's own buttons, Alt+Left, and the mouse over the tile.
     let other = shell.read_app(|app| {
