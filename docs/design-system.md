@@ -155,6 +155,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 | Connection | `connection.connected offline busy` | Icon and word |
 | Document | `document.clean unsaved saved invalid external read_only` | Icon and word |
 | Result | `result.error warning success info` | `message` adds an icon and a bar |
+| Roll | `roll.best` | The die of a natural 20 and its `Crit`. A natural 1 has the muted colour of `Miss` |
 
 The colour-distance test keeps changed participants and damaged HP distinct from warning and conflict tokens.
 
@@ -272,7 +273,8 @@ has the pressed number or action (`Pane`, `roll_link::answer`): the entry and th
 dice (`Adult Black Dragon · Rend  19 to hit  d20 8 + 11`). A sheet, the Library, Lookup, the World and a
 pinned tile use the same line. It stays until the next roll, `Hide roll`, or another page or campaign. A
 pane shows no line before its first roll, and an action that rolls nothing has no control. An action, a
-tile and the rail repeat no answer. Only the participant’s Run controls write to the fight’s Log.
+tile and the rail repeat no answer. An attack with a natural 20 or a natural 1 has its die before the total.
+Only the participant’s Run controls write to the fight’s Log.
 
 **A roll does not look like a link.** Words that roll have the colour of the text on a small fill, in rules
 text, in a stat block and on a sheet. Words that open something are blue and underlined. Say `Roll`.
@@ -336,6 +338,7 @@ Read the part's doc comment and its callers. See
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination, and `show_match` keeps the mark of a passage that a search found. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note, `.kept()` after a search | Supply the byte range in the current document and keep each visit with its pane |
+| Say that a roll is a natural 20 or a natural 1 | [`d20`](../src/gui/kit/d20.rs) draws the die with its number and turns it for a new roll | Ask `turn` in each frame, and put the die before the words of the roll |
 | Show where a change happened | [`motion`](../src/gui/kit/motion.rs) moves, opens or tints for a short time and then costs nothing | Name what changed (`who`), and draw the state as it is now |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
@@ -403,7 +406,7 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
   documents. The jump waits for pictures that have no size yet. A scroll by the DM ends that wait.
 - A press never makes the column jump under the pointer: the keyboard's own ask acts only after a key.
 - [`motion`](../src/gui/kit/motion.rs) shows where a change happened, or softens a panel or a
-  message that comes. Nothing else moves. It has five uses, and another one needs one of these reasons:
+  message that comes. Nothing else moves. It has six uses, and another one needs one of these reasons:
 
   | Use | Motion | Time |
   | --- | --- | --- |
@@ -412,6 +415,7 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
   | A creature joins a fight | Its row opens, and then its words come | `Move`, 180 ms |
   | HP changes | The bar grows, or the part that was lost stays a moment and draws in. A hit that temporary HP takes whole has no motion | `Move`, 180 ms, or `Loss`, 250 ms |
   | A message comes at the foot of the window | It comes 8 px up and goes from 25% to its full strength. A newer one in its place stands at once, and it closes at once | `Panel`, 130 ms |
+  | Splat rolls a natural 20 or a natural 1, where it matters | The outline of the die turns a sixth of a circle to its place. Its number does not turn. Only a new roll turns it, not a ruling or an Undo | `Loss`, 250 ms |
 
   A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It starts to go at
   once. The turn and the selection keep their own colour.
@@ -507,6 +511,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
+| Die (`d20`) | `d20::turn(id, Option<Natural>, window, cx)`, `d20::die(face, turn)`, `d20::color(face)` | A line icon of 24 px with the number in it: gold for a natural 20, muted for a natural 1. Its outline starts at the text edge. The accessible name of the line says `Natural 20` |
 | Motion (`motion`) | `motion::follow(id, &who, place, Length, begin, window, cx)`, `motion::tint(id, &what, sign, window, cx)`, `motion::entries(id, owner, keys, window, cx)`, `motion::less(bool, cx)` | Where to draw a thing on its way to its place, how strong the tint of a change still is, and how far each new row of a small list is open. See [Motion and scrolling](#motion-and-scrolling) |
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
@@ -3414,10 +3419,11 @@ cross. Click a target to attack it, with Shift for advantage and Ctrl for disadv
 another action ends it. So do a conflict review and an Undo that removes one of its rows, and the notice says so.
 A party member's own attack asks for the damage, with `Roll for them`.
 
-**An attack.** The verdict is the largest text of the panel, so that the DM can read it from a metre away, and
-the total and the damage stand beside it: `Hit · 17 vs AC 13 · 10 damage`. It takes the place of the action's
-help and moves nothing. A natural 20 always hits and a natural 1 always misses, and it says so in place of the
-total. With no known AC, the total is the largest text and there is no verdict. A hit, and a total with no
+**An attack.** The verdict, the total and the damage are one line in `Title`, so that the DM can read it from a
+metre away: `Hit  17 vs AC 13  10 damage`. It takes the place of the action's help and moves nothing. A natural
+20 always hits and a natural 1 always misses. Their die (`kit::d20`) stands in place of the total, before a gold
+`Crit` or a muted `Miss`. The words `Natural 20` stay in the help, the accessible name and the log. With no
+known AC, the total stands alone and there is no verdict. A hit, and a total with no
 verdict, put the damage in Amount. `Make it a miss` (`M`) and `Make it a hit` (`I`) are the DM's ruling: one
 press changes the verdict and takes the damage away or gives it back.
 

@@ -64,10 +64,11 @@ pub(super) fn render(
     // In the fight the head has them, while it is about this creature alone.
     let saves = p.shows_death_saves() && !(live && super::dock::head_has_saves(run));
 
+    let turn = super::dock::die_turn(run, window, cx);
     let mut top = kit::v_flex().flex_none();
     if live {
         if panel != Panel::Groups {
-            top = top.child(super::dock::render(run, panel, inner, cx));
+            top = top.child(super::dock::render(run, panel, inner, turn, cx));
         }
         if panel == Panel::Reference {
             let chips = || !run.chips(index).is_empty();
@@ -93,7 +94,7 @@ pub(super) fn render(
             }
             // The rule parts the act and its target from the creature that acts.
             top = top
-                .child(action_status(run, actions, cx))
+                .child(action_status(run, actions, turn, cx))
                 .child(kit::rule())
                 .child(super::stat_block::facts(run, index))
                 .children(links);
@@ -523,7 +524,12 @@ fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
     }
 }
 
-fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn action_status(
+    run: &Run,
+    actions: bool,
+    turn: f32,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let c = colors();
     let feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
     let armed = run.armed_view();
@@ -536,7 +542,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
         let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
         // It takes the two lines that are there, so the card stays in its place.
         let asks = super::dock::many_open_saves(run).then(|| super::dock::refusal(run));
-        let hint = super::dock::verdict(run)
+        let hint = super::dock::verdict(run, turn)
             .or(asks.flatten())
             .unwrap_or_else(hint);
         return slot
@@ -552,7 +558,13 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     }
     if let Some(roll) = run.card_roll() {
         let total = roll.total;
-        let words = kit::text(Type::Strong, c.text, roll.headline())
+        let die = roll.natural_face();
+        let die = die.map(|face| super::dock::die(run, face, false, turn));
+        let words = kit::text(Type::Strong, c.text, roll.words_beside_die()).min_w_0();
+        let words = kit::h_flex()
+            .gap(theme::S)
+            .children(die)
+            .child(words)
             .id("run-card-roll")
             .flex_1()
             .min_w_0()
@@ -601,6 +613,7 @@ fn armed_controls(run: &Run, view: &rolls::ArmedView, cx: &mut Context<SplatRoot
 pub(super) fn compact_actions(
     run: &Run,
     mut room: Pixels,
+    turn: f32,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -623,7 +636,7 @@ pub(super) fn compact_actions(
         return kit::v_flex()
             .flex_none()
             .child(line)
-            .child(match super::dock::verdict(run) {
+            .child(match super::dock::verdict(run, turn) {
                 Some(verdict) => kit::h_flex()
                     .gap(theme::S)
                     .child(div().flex_1().min_w_0().child(verdict))

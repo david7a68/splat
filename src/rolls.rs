@@ -309,6 +309,22 @@ pub struct Rolled {
     pub expression: String,
 }
 
+/// One roll whose d20 shows a 20 or a 1 where that matters. Another roll with the same die is not
+/// equal to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Natural {
+    order: design::ResultOrder,
+    pub face: i64,
+}
+
+impl Natural {
+    pub fn of(rolled: Option<&Rolled>) -> Option<Self> {
+        let face = rolled?.natural_face()?;
+        let order = design::ResultOrder::issue();
+        Some(Self { order, face })
+    }
+}
+
 impl Rolled {
     fn what(&self) -> String {
         match &self.link {
@@ -332,6 +348,25 @@ impl Rolled {
                 let each: Vec<String> = each.iter().map(of).collect();
                 format!("{all}: {}", each.join(", "))
             }
+        }
+    }
+
+    /// The face of its die, when it is a natural 20 or a natural 1.
+    pub fn natural_face(&self) -> Option<i64> {
+        self.natural.filter(|face| matches!(face, 1 | 20))
+    }
+
+    /// The words beside that die. A death save has no bonus, so its number stands once, on the die.
+    pub fn words_beside_die(&self) -> String {
+        match (&self.link, self.natural_face()) {
+            (
+                RollLink::D20 {
+                    what: D20::DeathSave,
+                    ..
+                },
+                Some(face),
+            ) if face == self.total => "Death save".to_owned(),
+            _ => self.headline(),
         }
     }
 
@@ -369,9 +404,7 @@ impl Rolled {
             } => self.headline(),
             _ => self.total.to_string(),
         };
-        let words = [Some(&*total), self.natural_words()];
-        let words: Vec<_> = words.into_iter().flatten().collect();
-        (words.join(" · "), self.parts_words())
+        (total, self.parts_words())
     }
 
     pub fn changed_words(&self) -> Option<String> {
@@ -843,6 +876,8 @@ pub struct NumberPreview {
     pub name: String,
     /// Each total with its dice.
     pub totals: Vec<(String, String)>,
+    /// Its die stands before the first total.
+    pub natural: Option<Natural>,
     pub detail: String,
 }
 
@@ -878,6 +913,12 @@ fn preview_dice() -> Random {
     Random::seeded(seed)
 }
 
+/// The next rolls outside a fight show these faces.
+#[cfg(any(test, feature = "test-support"))]
+pub fn preview_faces(ctx: &StateContext, faces: &[u32]) {
+    ctx.set(PREVIEW, Random::controlled(faces.to_vec()));
+}
+
 /// None when there is nothing to roll, as in a save without damage.
 pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
@@ -891,6 +932,7 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
         entry: entry.name.to_string(),
         name: answer_name(ask),
         totals,
+        natural: Natural::of(outcome.first.as_ref()),
         detail: outcome.lines(None).join("\n"),
     })
 }

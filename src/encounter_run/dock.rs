@@ -693,6 +693,11 @@ impl Run {
         card.is_none().then_some(roll)
     }
 
+    /// The last roll, when its d20 shows a 20 or a 1, and if the verdict of an attack says it.
+    pub fn natural(&self) -> Option<(crate::rolls::Natural, bool)> {
+        self.natural
+    }
+
     pub fn card_roll(&self) -> Option<&crate::rolls::Rolled> {
         let (card, roll) = self.standalone.as_ref()?;
         (self.rows().get(self.panel_row())?.key == *card.as_ref()?).then_some(roll)

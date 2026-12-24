@@ -14,7 +14,8 @@ pub enum Length {
     Panel,
     /// A thing that opens or grows.
     Move,
-    /// What a hit took from a bar. It stays a moment, and then draws in.
+    /// What a hit took from a bar, or the die of a natural 20 or 1. It stays a moment, and then
+    /// draws in or turns to its place.
     Loss,
     /// A tint that shows a change, and then goes.
     Tint,
@@ -31,7 +32,7 @@ impl Length {
         })
     }
 
-    /// It starts at once and ends softly. Only a loss waits before it goes.
+    /// It starts at once and ends softly. Only `Loss` waits before it goes.
     fn left(self, share: f32) -> f32 {
         let left = 1.0 - share;
         match self {
