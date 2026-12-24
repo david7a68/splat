@@ -34,6 +34,8 @@ pub(super) struct WrittenNotes {
 #[derive(Clone)]
 struct WrittenWords {
     shelf: Shelf,
+    /// The titles of the sessions, in lower case.
+    titles: HashSet<String>,
     texts: matching::SearchIndex,
     events: RoaringBitmap,
     sessions: RoaringBitmap,
@@ -71,7 +73,12 @@ impl WrittenNotes {
         if changed {
             if let Some(words) = self.words.get_mut() {
                 let lines = &mut words.shelf.lines;
-                lines.replace(at, |add| add(&note.title.to_lowercase()));
+                let title = note.title.to_lowercase();
+                lines.replace(at, |add| add(&title));
+                if matches!(note.place, WrittenIn::Session(_)) {
+                    words.titles.remove(&self.notes[at].title.to_lowercase());
+                    words.titles.insert(title);
+                }
                 let text = note.visible_words().to_lowercase();
                 words.texts.replace(at, |add| add(&text));
             }
@@ -95,8 +102,11 @@ impl WrittenNotes {
                 let place = &self.notes[*at as usize].place;
                 matches!(place, WrittenIn::Event(_))
             };
-            let (events, sessions) = (0..number(self.notes.len())).partition(is_event);
+            let (events, sessions): (_, RoaringBitmap) =
+                (0..number(self.notes.len())).partition(is_event);
+            let title = |at| self.notes[at as usize].title.to_lowercase();
             WrittenWords {
+                titles: sessions.iter().map(title).collect(),
                 events,
                 sessions,
                 shelf: Shelf {
@@ -187,7 +197,12 @@ impl Snapshot {
             }
             let headings = of.is_none().then(|| item.headings());
             for (n, (heading, _)) in headings.into_iter().flatten().enumerate() {
-                let rank = entries.name_rank(number(at), &heading.to_lowercase(), false);
+                let heading = heading.to_lowercase();
+                let rank = entries.name_rank(number(at), &heading, false);
+                // The note has a row of its own with these words.
+                let own =
+                    item.note_role() == Some(Role::Session) && words.titles.contains(&heading);
+                let rank = rank.filter(|_| !own);
                 let hit = Hit::Heading(at, n);
                 found.extend(rank.map(|rank| ((rank, true, 0, place, n), hit)));
             }

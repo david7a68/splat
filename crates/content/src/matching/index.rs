@@ -67,7 +67,7 @@ impl<const RANKED: bool> Index<RANKED> {
         Self { rows, sets, vocab }
     }
 
-    pub(super) fn text(&self, at: usize) -> &str {
+    pub fn text(&self, at: usize) -> &str {
         &self.rows[at]
     }
 
@@ -165,11 +165,13 @@ impl<const RANKED: bool> Index<RANKED> {
         if phrase.is_empty() {
             return (0..self.len()).collect();
         }
-        self.containing([phrase], usize::MAX)
-            .unwrap()
-            .into_iter()
-            .map(|i| i as usize)
-            .collect()
+        self.holding_all([phrase])
+    }
+
+    /// The rows with each of these parts.
+    pub fn holding_all<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
+        let found = self.containing(parts, usize::MAX).unwrap_or_default();
+        found.into_iter().map(|at| at as usize).collect()
     }
 
     #[cfg(any(test, feature = "test-support"))]

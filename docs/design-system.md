@@ -1343,11 +1343,14 @@ on return, that history ends.
 function (`matching::shelf::Shelf`). `test_support/searches.rs` says what a DM types and what comes first; each
 page checks its own rows. An entry must have every word, each in its name, its facts or its text. `Shelf::rank`
 gives the order: the name as typed (exact, then its start, then a part of it), the words of the name in any
-order, a whole word of a fact, then the text. Fewer words from the text come first. A spelling correction counts
+order, a whole word of a fact, then the text. Another form of a word (`wolves` for `wolf`) fits as the word does, just
+after the name as typed and before a part of a longer word (`ogres` in `Progression`). Fewer words from the text come first. A spelling correction counts
 only when nothing fits as typed, and there too a name comes before a text. Equal matches stand in this order:
 campaign entries, book and package entries, then character sheet copies. A search for creatures puts a name
 that holds the search anywhere (`wolf`: Werewolf) with the names that have it as a word. In Lookup, equal
 matches put an entry before a session or an event, the newest session first, and the text of a book last. A
+session has one row: the heading with its title has none. A result says its kind whole, and a long name gives way.
+The words of a row are words that the DM reads: no id of a link, no comment, no code. A
 short list ranks every match before it takes its first ones.
 
 While a text search runs, Library and Lookup say `Searching…` and keep the name matches available. Wait for

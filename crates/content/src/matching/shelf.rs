@@ -57,7 +57,7 @@ pub(super) fn ends_in_number(words: &str) -> bool {
 }
 
 /// The text has these words, and no longer number goes on at their ends.
-pub(super) fn has_words(text: &str, words: &str) -> bool {
+pub fn has_words(text: &str, words: &str) -> bool {
     if !ends_in_number(words) {
         return text.contains(words);
     }
@@ -141,12 +141,33 @@ const FURTHEST: usize = u8::MAX as usize - 11;
 pub struct Answer {
     /// The words as typed, and without the small words.
     phrases: Vec<String>,
+    /// The same with another form of one word, with its place in `phrases`: `dire wolf` for
+    /// `dire wolves`.
+    other_forms: Vec<(usize, String)>,
     parts: Vec<Had>,
     /// Their text has the words as typed.
     phrase: RoaringBitmap,
     pub typed: RoaringBitmap,
     /// Only a word close to a typed one brings them in.
     pub close: RoaringBitmap,
+}
+
+fn other_forms(phrases: &[String], parts: &[Had]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (at, phrase) in phrases.iter().enumerate() {
+        let typed: Vec<_> = phrase.split(' ').collect();
+        for part in parts {
+            let Some(place) = typed.iter().position(|word| *word == part.words[0]) else {
+                continue;
+            };
+            for form in &part.words[1..] {
+                let mut words = typed.clone();
+                words[place] = form;
+                out.push((at, words.join(" ")));
+            }
+        }
+    }
+    out
 }
 
 fn all(sets: impl Iterator<Item = RoaringBitmap>) -> RoaringBitmap {
@@ -174,8 +195,10 @@ impl Shelf {
         if asked.phrases.is_empty() {
             typed = of.cloned().unwrap_or_default();
         }
+        let other_forms = other_forms(&asked.phrases, &parts);
         Answer {
             phrases: asked.phrases,
+            other_forms,
             parts,
             phrase,
             typed,
@@ -334,7 +357,14 @@ impl Answer {
             let tier = name_rank(name, phrase)?;
             Some(from + if flat { tier.min(2) } else { tier })
         });
-        let tier = tier.min();
+        // A whole word in another form comes before a piece of a longer word: `ogres` is the
+        // Ogre, and not a `Progression`. The name as typed stays the best one.
+        let forms = self.other_forms.iter().filter_map(|(at, phrase)| {
+            let tier = name_rank(name, phrase)?;
+            let whole = has_word(name, phrase, true);
+            whole.then_some(4 * *at as u8 + (tier + 1).min(2))
+        });
+        let tier = tier.chain(forms).min();
         // `Potion of Healing` comes before `Brewing Potions of Healing` for `healing potion`.
         let same = || self.in_name(name, same).map(|_| 8);
         let fits = || self.in_name(name, Had::fits).map(|_| 9);
@@ -488,5 +518,17 @@ mod tests {
         // Two names of one note do not make one name.
         assert!(rank("dire\twolf", "wolf dire") > one);
         assert_eq!(rank("the keep\tiron door", "iron door"), Rank::typed(0));
+        // A plural finds its name before a longer name, and before a piece of another word.
+        for (typed, name, longer) in [
+            ("ogres", "ogre", "ogre zombie"),
+            ("wolves", "wolf", "winter wolf"),
+            ("dire wolves", "dire wolf", "young dire wolf"),
+            ("knives", "knife", "bone knife"),
+            ("the dwarves", "dwarf", "old dwarf"),
+        ] {
+            assert!(rank(name, typed) < rank(longer, typed), "{typed}");
+            assert!(rank(name, typed) > rank(typed, typed), "{typed}");
+        }
+        assert!(rank("half ogre", "ogres") < rank("bard progression", "ogres"));
     }
 }

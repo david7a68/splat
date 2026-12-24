@@ -359,7 +359,14 @@ pub fn first_words(item: &Item) -> String {
         return summary.lines().next().unwrap_or_default().to_owned();
     }
     let body = crate::body_search::visible_body(&item.entry);
-    let lines = body.lines();
+    // The tables of a book keep their data in comments and code.
+    let body = splat::content::uses::without_comments(&body);
+    let mut code = false;
+    let lines = body.lines().filter(|line| {
+        let fence = line.trim_start().starts_with("```");
+        code ^= fence;
+        !fence && !code
+    });
     let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
     let words = lines.find(|line| {
         !line.is_empty()
