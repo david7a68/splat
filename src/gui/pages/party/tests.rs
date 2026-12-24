@@ -90,8 +90,11 @@ fn expect_form_closed(shell: &mut Shell) {
             .is_none_or(|f| f.id().is_some())
     }));
     let add = shell.expect_unclipped("New character…");
-    let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
-    assert_eq!(focused, Some(add), "New character… has the keyboard");
+    assert_eq!(keyboard(), Some(add), "New character… has the keyboard");
+}
+
+fn keyboard() -> Option<gpui::Bounds<gpui::Pixels>> {
+    crate::gui::kit::probe::focused().map(|(at, _)| at)
 }
 
 fn party(name: &str) -> Shell {
@@ -1752,11 +1755,31 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.expect_words("Connected · Last read 3 h ago");
     focus_ribbon(&mut shell);
     shell.press("end enter");
-    shell.click_through(&["New character…", "Cancel"]);
-    expect_form_closed(&mut shell);
-    shell.click("New character…");
-    shell.press("escape");
-    expect_form_closed(&mut shell);
+    let field = keyboard();
+    assert_ne!(
+        field,
+        shell.bounds("New character…"),
+        "Bex's form has the keyboard"
+    );
+    for leave in ["Cancel", "Escape"] {
+        shell.click("New character…");
+        match leave {
+            "Cancel" => shell.click(leave),
+            _ => shell.press("escape"),
+        }
+        assert!(shell.read_app(|app| {
+            app.party
+                .by_hand
+                .form
+                .as_ref()
+                .is_some_and(|f| f.id() == Some(id))
+        }));
+        assert_eq!(
+            keyboard(),
+            field,
+            "{leave} gives the keyboard back to the field the DM was in"
+        );
+    }
     shell.expect_words("Bex Hand");
     assert!(!shell.has_text(|s| s.contains("Last read")));
     shell.expect_bounds("Refresh party", "refresh stays on the manual form");
