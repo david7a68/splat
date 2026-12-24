@@ -23,6 +23,8 @@ pub(super) const CARD_HEIGHT: i32 = 280;
 /// A new card takes the height of its words, up to this.
 pub(super) const CARD_MOST: i32 = 400;
 const GAP: i32 = 36;
+/// The space at the left of a new card, when it is free: the words of an arrow have room in it.
+const ARROW_GAP: i32 = 120;
 // GPUI's div starts a drag above this distance. Its DRAG_THRESHOLD is private.
 const DRAG_THRESHOLD: f64 = 2.;
 
@@ -192,7 +194,7 @@ impl State {
             let x = board
                 .cards()
                 .iter()
-                .map(|card| card.x.saturating_add(card.width).saturating_add(GAP))
+                .map(|card| card.x.saturating_add(card.width).saturating_add(ARROW_GAP))
                 .max()
                 .unwrap_or(0);
             return Site {
@@ -581,7 +583,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. T adds text. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. On the board, typed words start a text card. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
     )
 }
 
@@ -599,6 +601,13 @@ pub(crate) fn takes_zoom_keys(root: &SplatRoot, window: &Window, cx: &gpui::App)
         && !root.modal_open(window, cx)
 }
 
+/// Shift+1, also where a layout calls it `!`.
+fn fits(key: &gpui::Keystroke, cx: &gpui::App) -> bool {
+    let held = key.modifiers;
+    let one = key.key == "!" || key.key == "1" && held.shift;
+    one && !(held.control || held.secondary(cx) || held.alt)
+}
+
 pub(crate) fn zoom_key(
     root: &mut SplatRoot,
     event: &gpui::KeyDownEvent,
@@ -614,8 +623,7 @@ pub(crate) fn zoom_key(
     }
     let ctrl = held.control || held.secondary(cx);
     let act = match key.key.as_str() {
-        "!" if !ctrl && !held.alt => Zoom::Fit,
-        "1" if held.shift && !ctrl && !held.alt => Zoom::Fit,
+        _ if fits(key, cx) => Zoom::Fit,
         _ if !ctrl || held.alt => return,
         "0" => Zoom::Actual,
         "=" | "+" => Zoom::By(1.25),
@@ -1074,6 +1082,8 @@ fn press_card(root: &mut SplatRoot, id: &str, window: &mut Window, cx: &mut gpui
     if super::connect_mode(root) && super::selected(root) == Some(id) {
         kit::picker::open("canvas-cards", window, cx);
     } else {
+        // The board takes the press before the window can close the list of targets.
+        kit::menu::close_open_popup(window, cx);
         super::choose_card(root, id);
     }
 }
@@ -1357,8 +1367,22 @@ fn imported(
                 frame.p(S).child(link.wrap())
             }
         }
-        Content::Text(text) if !choosing && !short => {
-            let words = kit::body_text(text.clone());
+        Content::Text(text) if !short => {
+            let page = kit::Markdown::new(named("words", id), text.clone());
+            let page = page.read_note().compact().full_width();
+            let page = page.dragged_by_host().ends_flush();
+            // While an arrow waits for its target, a press on a link chooses this card.
+            let to = id.clone();
+            let press = cx.listener(
+                move |root, _: &crate::markdown_view::LinkTarget, window, cx| {
+                    press_card(root, &to, window, cx);
+                    cx.notify();
+                },
+            );
+            let words = div().w_full().child(match choosing {
+                true => page.on_target(press),
+                false => page,
+            });
             #[cfg(test)]
             let words = kit::target(words, format!("Canvas text {id}"));
             frame
@@ -1388,8 +1412,11 @@ fn imported(
     }
     let frame = if choosing {
         let to = id.clone();
-        let jump = kit::clicked(cx, move |root| super::jump(root, None, &to));
-        let frame = frame.cursor_pointer().on_click(jump);
+        let press = cx.listener(move |root, _, window, cx| {
+            press_card(root, &to, window, cx);
+            cx.notify();
+        });
+        let frame = frame.cursor_pointer().on_click(press);
         kit::named_target(
             frame,
             gpui::Role::Button,
@@ -1640,7 +1667,7 @@ fn background(
                 cx.notify();
             }));
         kit::LayerMenu::new(ADD_MENU.into())
-            .item(text.key("T"))
+            .item(text)
             .item(note)
             .item(paste)
             .item(fit)
@@ -1897,6 +1924,8 @@ pub(super) fn render(
         window,
     );
     let pulling = pulling.filter(|(drag, _)| drag.revision == layout.revision);
+    // The keyboard chooses the target from the list, not with the pointer.
+    let listed = super::controls::lists_cards(window, cx);
     let source = pulling
         .as_ref()
         .map(|(drag, side)| (drag.id.as_str(), Some(*side)))
@@ -2029,7 +2058,7 @@ pub(super) fn render(
         .children(handles)
         .children(labels)
         .children(marked)
-        .children(source.map(arrows::preview))
+        .children(source.filter(|_| !listed).map(arrows::preview))
         .children(corner)
         .children(selection);
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
@@ -2137,24 +2166,35 @@ pub(super) fn render(
                         && (key.modifiers.control || key.modifiers.secondary(cx))
                         && !key.modifiers.shift
                         && !key.modifiers.alt;
-                    if menu || paste || key.key == "t" && !key.modifiers.modified() {
+                    // With no card selected, typed words start a card.
+                    let typed = key.key_char.clone().filter(|typed| {
+                        let held = key.modifiers;
+                        let first = typed.chars().next();
+                        first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
+                            && board_focus.is_focused(window)
+                            && !(held.control || held.alt || held.platform || held.function)
+                            && !fits(key, cx)
+                    });
+                    if menu || paste || typed.is_some() {
                         if menu {
                             let state = root.pages.canvas.viewport();
                             state.menu_at = state.point(state.scroll.bounds().center());
                             kit::menu::open_popup(ADD_MENU, window, cx);
                         } else {
-                            let words = if paste {
-                                cx.read_from_clipboard()
-                                    .and_then(|i| i.text())
-                                    .filter(|s| !s.is_empty())
-                            } else {
-                                Some(String::new())
+                            let pasted = || {
+                                let words = cx.read_from_clipboard()?.text()?;
+                                Some(words).filter(|words| !words.is_empty())
                             };
+                            let words = typed.clone().or_else(pasted);
                             if let Some(words) = words
                                 && let Some(tab) = root.pages.canvas.tab_mut()
                             {
                                 let site = tab.suggest(Default::default());
-                                root.pages.canvas.add_text(site, words, window);
+                                let state = &mut root.pages.canvas;
+                                match typed.is_some() {
+                                    true => state.type_text(site, words, window),
+                                    false => state.add_text(site, words, window),
+                                }
                             }
                         }
                         cx.stop_propagation();

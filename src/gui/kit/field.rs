@@ -98,7 +98,11 @@ impl<M: InputModeKind> FieldState<M> {
         self.last = words.clone();
         self.edited = own;
         self.input.update(cx, |input, cx| match own {
-            true => input.replace_all(words.clone(), window, cx),
+            true => {
+                input.replace_all(words.clone(), window, cx);
+                // A field with several lines goes back to its start.
+                input.set_selected_range(words.len()..words.len(), cx);
+            }
             false => input.set_value(words.clone(), window, cx),
         });
     }
@@ -612,6 +616,7 @@ struct EditorSettings {
     surface: Surface,
     on_change: Option<OnChange>,
     focus: bool,
+    typed: bool,
     handle: Option<EditorHandle>,
     text_type: Option<Type>,
     read_only: bool,
@@ -746,6 +751,12 @@ impl TextEditor {
         on_change(fn(&str)),
     }
 
+    /// As `TextField::focus_typed`: the caret stands after the letter, and Undo takes it back.
+    pub fn focus_typed(mut self) -> Self {
+        (self.set.focus, self.set.typed) = (true, true);
+        self
+    }
+
     pub fn fill(mut self) -> Self {
         self.set.surface = Surface::Document;
         self
@@ -793,7 +804,7 @@ impl RenderOnce for TextEditor {
         };
         state.update(cx, |state, cx| {
             state.on_change = set.on_change;
-            state.show(&self.value, false, window, cx);
+            state.show(&self.value, set.typed, window, cx);
         });
         let input = state.read(cx).input.clone();
         if set.focus {

@@ -60,13 +60,19 @@ pub(super) struct Visit {
     pub size: (i32, i32),
     fit: bool,
     focus: bool,
+    typed: bool,
 }
 
 fn height(window: &Window, width: i32, words: &str) -> i32 {
     let inset = (theme::S + theme::FOCUS_WIDTH) * 2.;
     let room = px(width as f32) - inset - theme::SCROLL_BAR_WIDTH;
-    let lines = kit::measure::plain_lines(window, Type::Body, words, room);
-    let measured = Type::Body.line_px() * lines.max(3) as f32 + inset;
+    let lines = kit::measure::plain_lines(window, Type::ProseCompact, words, room);
+    // A line with a link is as high as a target.
+    let line = match words.contains('[') {
+        true => theme::MIN_TARGET,
+        false => Type::ProseCompact.line_px(),
+    };
+    let measured = line * lines.max(3) as f32 + inset;
     (f32::from(measured.ceil()) as i32).min(viewport::CARD_MOST)
 }
 
@@ -79,6 +85,7 @@ impl Visit {
             size: (viewport::CARD_WIDTH, viewport::CARD_HEIGHT),
             fit: true,
             focus: true,
+            typed: false,
         }
     }
 
@@ -172,6 +179,14 @@ impl State {
             .open_view(crate::world::page::View::Canvases);
         super::visit(root);
         root.pages.canvas.resume_text(board, id);
+    }
+
+    /// The DM typed the first letter on the board.
+    pub(super) fn type_text(&mut self, site: super::Site, letter: String, window: &Window) {
+        self.add_text(site, letter, window);
+        if let Mode::Text(visit) = &mut self.mode {
+            visit.typed = true;
+        }
     }
 
     pub(super) fn add_text(&mut self, site: super::Site, words: String, window: &Window) {
@@ -417,6 +432,7 @@ pub(super) fn editor(
     let id = format!("canvas-text-{}-{}", v.card.board, v.card.id);
     let field = kit::TextEditor::new(gpui::SharedString::from(id), v.card.words.clone())
         .inset()
+        .text_type(Type::ProseCompact)
         .name("Text card editor")
         .focus(focus)
         .on_change(cx.listener(|root, words: &str, window, cx| {
@@ -425,6 +441,10 @@ pub(super) fn editor(
                 cx.notify();
             }
         }));
+    let field = match focus && v.typed {
+        true => field.focus_typed(),
+        false => field,
+    };
     Some((at, field.into_any_element()))
 }
 

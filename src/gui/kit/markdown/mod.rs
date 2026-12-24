@@ -139,6 +139,8 @@ pub struct Options {
     wide_tables: bool,
     fill_tables: bool,
     in_row: bool,
+    dragged_by_host: bool,
+    ends_flush: bool,
     keeps_ctrl: bool,
     still: bool,
     file: Option<NoteFile>,
@@ -407,6 +409,10 @@ impl Markdown {
         wide_tables,
         /// The list reveals the row. Its links take Tab and their own presses.
         in_row,
+        /// A drag on the words moves what holds them, so it selects no words.
+        dragged_by_host,
+        /// The last words end at the foot, with no space below them.
+        ends_flush,
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),
@@ -772,7 +778,7 @@ impl Markdown {
                 entry: self.entry.as_deref().unwrap_or_default(),
             },
         );
-        let selectable = self.view.is_reader() && self.mode != Mode::Card;
+        let selectable = self.view.is_reader() && self.mode != Mode::Card && !self.dragged_by_host;
         kept.update(cx, |kept, _| {
             let heights = height_keys(&prepared.rows, &prepared.blocks, &prepared.source);
             kept.heights.borrow_mut().carry(heights);

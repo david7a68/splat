@@ -1482,7 +1482,9 @@ pub(super) fn render(
                     {
                         return;
                     }
+                    // The next letter starts a text card, so the board has the keyboard.
                     root.pages.canvas.select(None);
+                    root.pages.canvas.viewport().focus_board();
                 } else {
                     cancel(root);
                 }
