@@ -39,7 +39,8 @@ pub(super) struct OpenPopup {
     scroll: ScrollHandle,
     reveal: bool,
     outside: Vec<(gpui::Bounds<Pixels>, Dismiss)>,
-    triggers: Vec<gpui::HitboxId>,
+    /// The menu triggers and the list rows. A press on one closes the layer and does its work.
+    passes: Vec<gpui::HitboxId>,
     drawn: bool,
     first_stop: bool,
     stand_in: Option<super::layer::Anchor>,
@@ -66,7 +67,7 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     popup.drawn = false;
     popup.outside.clear();
-    popup.triggers.clear();
+    popup.passes.clear();
     popup.writing = None;
     if std::mem::take(&mut popup.first_stop)
         && let Some(frame) = popup.frame_focus.clone()
@@ -97,12 +98,17 @@ pub(super) fn trigger(button: gpui::Stateful<Div>, open: bool) -> gpui::Stateful
         button
             .relative()
             .child(super::on_prepaint(|bounds, window, cx| {
-                if any_open(window, cx) {
-                    let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
-                    state(window, cx).triggers.push(hit.id);
-                }
+                passes(bounds, window, cx);
             }))
     })
+}
+
+/// A press here closes the layer that is open and does its own work too.
+pub(super) fn passes(bounds: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    if any_open(window, cx) {
+        let hit = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+        state(window, cx).passes.push(hit.id);
+    }
 }
 
 pub fn press_outside(
@@ -119,7 +125,7 @@ pub fn press_outside(
     }
     let switch = button == gpui::MouseButton::Left
         && popup.open.is_some()
-        && popup.triggers.iter().any(|hit| hit.is_hovered(window));
+        && popup.passes.iter().any(|hit| hit.is_hovered(window));
     let writing = state(window, cx).writing.take();
     let writing = writing.filter(|(field, _)| field.is_focused(window));
     for (_, dismiss) in std::mem::take(&mut state(window, cx).outside) {

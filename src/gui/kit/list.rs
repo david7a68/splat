@@ -160,6 +160,9 @@ impl RenderOnce for Row {
             .when(!self.selected, |row| row.hover(move |s| s.bg(hover)))
             .aria_selected(self.selected)
             .children(self.children)
+            .when(super::menu::any_open(window, cx), |row| {
+                row.child(super::on_prepaint(super::menu::passes))
+            })
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });

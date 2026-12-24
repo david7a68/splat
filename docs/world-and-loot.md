@@ -199,11 +199,11 @@ You can continue on the same canvas and insert links from its cards.
 
 Start the summary in the first paragraph. Splat shows it in search results and
 on related pages. Each built-in type offers **Tags**, **Aliases**, **Visibility**,
-**Relationships** and an image. Enter the image path within the campaign,
-such as `Art/Watch.png`. Use a semicolon between tags, aliases or named
-relationships. Write `\;` for a semicolon inside a name. For a relationship, type
-the role and select **Link a note**. Choose by path when two names match.
-Enter the next role to add another relationship, then save the field.
+**Relationships** and an image. For the image of a person, select **Add field** →
+**Choose portrait…** or **Paste portrait**, or drop a picture file on the title.
+Use a semicolon between tags or aliases. Write `\;` for a semicolon inside a name.
+The first picture in the text of a person or a place also stands at its title
+and in the list.
 
 | Type | Fields for this type | Starter headings |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ Change or remove the link on the City Watch page. For a new guild, choose
 **Organization**. On a guild or an existing faction, choose **Add member**
 and select an NPC. Splat adds the guild to that person’s **Member of** list.
 You can undo the change from the guild. For a relationship with your own words,
-select **Add field** → **Relationships** and enter `Mentor of [[Mara]]`.
+select **Add field** → **Relationship…**, type `Mentor of` and choose Mara.
 You can follow the link from either page.
 
 New notes use the headings above unless you supply a template. A template or

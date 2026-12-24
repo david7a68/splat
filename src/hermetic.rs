@@ -30,6 +30,16 @@ mod open {
         .pick_folder()
     }
 
+    /// One image. The dialog starts in the campaign, whose images need no copy.
+    pub fn pick_image(folder: Option<&Path>) -> Option<PathBuf> {
+        let dialog = rfd::FileDialog::new().add_filter("Images", splat::content::art::FORMATS);
+        match folder {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        }
+        .pick_file()
+    }
+
     pub fn pick_images() -> Option<Vec<PathBuf>> {
         rfd::FileDialog::new()
             .add_filter("Images", splat::content::art::FORMATS)
@@ -178,6 +188,10 @@ pub mod closed {
 
     pub fn pick_folder(_: Option<&Path>) -> Option<PathBuf> {
         NEXT_FOLDER.with(|folder| folder.borrow_mut().take())
+    }
+
+    pub fn pick_image(_: Option<&Path>) -> Option<PathBuf> {
+        NEXT_IMAGES.take()?.into_iter().next()
     }
 
     pub fn pick_images() -> Option<Vec<PathBuf>> {

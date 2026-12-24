@@ -948,6 +948,20 @@ fn note_kind(item: &crate::lookup::Item) -> String {
     }
 }
 
+/// The picture of a note at the start of its row, else the icon of its type.
+fn face(index: &ContentIndex, item: &crate::lookup::Item) -> gpui::AnyElement {
+    if let Some((_, path)) = index.picture(item) {
+        return kit::portrait(Some(path), &item.entry.name, theme::ICON_SLOT).into_any_element();
+    }
+    let icon = crate::world::type_icon(&crate::world::world_type(&item.entry));
+    let icon = kit::icon(icon, theme::Type::Body, theme::colors().muted);
+    let slot = kit::h_flex()
+        .flex_none()
+        .w(theme::ICON_SLOT)
+        .justify_center();
+    slot.child(icon).into_any_element()
+}
+
 fn note_row(
     root: &SplatRoot,
     index: &ContentIndex,
@@ -963,7 +977,12 @@ fn note_row(
     let found = rows.excerpt(at, index, &words).map(|(line, _)| line);
     let second = found.unwrap_or(words.detail);
     let selected = root.app.world_page.row_selected(id);
-    let name = format!("{} · {second}", words.name);
+    let said = match (&*second, &*words.status) {
+        ("", status) => status.to_owned(),
+        (second, "") => second.to_owned(),
+        (second, status) => format!("{second} · {status}"),
+    };
+    let name = format!("{} · {said}", words.name);
     // The fill marks the open note. Bold words would be wider, and cut the name.
     let title = kit::list::title(words.name.clone(), false, terms)
         .when(words.away, |title| title.text_color(theme::colors().muted));
@@ -972,41 +991,75 @@ fn note_row(
             kit::marked(theme::Type::Small, color, words.to_owned(), terms)
         })
     };
+    let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
+    let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
+    // The name comes first. It gets the room of the face when it needs it, and a status that has no
+    // room beside it goes to the second line. `clear` ends at the button of the row, and `whole`
+    // goes under it. Unsaved words change neither, so no row moves while the DM writes.
+    let whole = room + theme::S * 2. + theme::MIN_TARGET;
+    let clear = whole - kit::IconButton::SIZE;
+    let slot = theme::ICON_SLOT + theme::S;
+    let face = (title_width + slot <= whole).then(|| face(index, item));
+    let slot = face.as_ref().map_or(gpui::Pixels::ZERO, |_| slot);
+    let (room, clear) = (room - slot, clear - slot);
+    let status = Some(words.status).filter(|status| !status.is_empty());
+    let beside = |status: &String| title_width + theme::S + wide(status) <= clear;
+    let (status, under) = match status {
+        Some(status) if !beside(&status) => (None, Some(status)),
+        status => (status, None),
+    };
+    // It stands first there, so that `…` cuts the other words.
+    let with_status = |line: String| match &under {
+        Some(status) if line.is_empty() => status.clone(),
+        Some(status) => format!("{status} · {line}"),
+        None => line,
+    };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
-        .only_words(true)
+        // The button of the row covers words that `…` can cut, and never the status at the end.
+        .only_words(status.is_none())
         .selected(selected)
         .unsaved(root.app.world_note_unsaved(id))
         .drags(index.entry_file(at).map(|file| {
             let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
             (file, ghost)
-        }));
+        }))
+        .children(face);
+    let room = room
+        - status
+            .as_deref()
+            .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
+    let status = status.map(|words| kit::secondary_text(words).flex_none());
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);
         let place = place.map_or_else(|| "No place".into(), |at| index.shown_name(at));
-        let facts = format!("{place} · {}", note_kind(item));
+        let facts = with_status(format!("{place} · {}", note_kind(item)));
         let detail = if plain || second.is_empty() {
             item.summary().to_owned()
         } else {
             second
         };
         let facts = kit::secondary_text(facts).truncate();
-        return row.grows().child(
-            kit::list::two_lines(title, facts)
-                .py(theme::XS)
-                .children((!detail.is_empty()).then(|| line(&detail))),
-        );
+        return row
+            .grows()
+            .child(
+                kit::list::two_lines(title, facts)
+                    .py(theme::XS)
+                    .children((!detail.is_empty()).then(|| line(&detail))),
+            )
+            .children(status);
     }
-    let short = kit::measure::width(window, theme::Type::Body, &words.name)
-        + kit::measure::width(window, theme::Type::Small, &second)
-        <= room;
+    let second = with_status(second);
+    let short = title_width + wide(&second) <= room;
     if second.is_empty() || plain && short {
         let detail = (!second.is_empty()).then(|| line(&second));
         row.height(theme::Density::Read.row())
             .child(title)
             .children(detail)
+            .children(status.map(|status| status.ml_auto()))
     } else {
         row.height(px(40.0))
             .child(kit::list::two_lines(title, line(&second)))
+            .children(status)
     }
 }

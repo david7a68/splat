@@ -12,7 +12,7 @@ use splat_content_ui::note_editor::web_link;
 
 /// Take an image with no words, or a whole list of local image files. Leave
 /// ordinary text available for the editor's link, Markdown and plain paste.
-pub(super) fn images(
+pub(crate) fn images(
     item: &mut Option<ClipboardItem>,
     text: Option<&str>,
 ) -> Option<Vec<NewImage>> {

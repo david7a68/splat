@@ -325,7 +325,7 @@ Read the part's doc comment and its callers. See
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
-| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
+| Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. Give `NoteHandle` a hint for a specific task. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
@@ -464,7 +464,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
-| Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
+| Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc. It keeps a small copy in memory, so a list can show many |
 | Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. Each part of a roll stands on the fill of a roll. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It stands on a small fill. It keeps the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
@@ -493,7 +493,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit: it reveals the passage and marks it briefly. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words)`, `::show(markdown)`, `::editor(id, snapshot, links)`, `::preview(words, width, height)`, `::heading(title, first)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
-| Picture | `markdown::image_preview(id, path, name, size)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A standalone thumbnail, a picture fitted to its frame or a background without a control |
+| Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
 | Empty search (`empty`) | `NoMatches::new(field_id, things, words)`, then `.line(words)`, `.act(Option<Button>)` and `.link(Option<Link>)` | A search of a page that found nothing: the line with the DM’s words, then `Clear search`, which empties the field with that id and gives it the keyboard. `act` and `link` come after it: **Create “words”**, or a link to a wider search. `line` is for a line that names the place too |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Omit the invitation to create while the creation form is open. `steps` separates first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`), and the no-campaign state uses the same line |
@@ -511,8 +511,9 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 **Opening and closing**
 
-- One press on another menu trigger closes the first menu and opens the second. Another outside press
-  only dismisses the layer. It changes no data and moves no splitter.
+- One press on another menu trigger closes the first menu and opens the second. A press on a list row closes
+  the menu or picker and opens the row. Another outside press only dismisses the layer. It changes no data and
+  moves no splitter.
 - A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back to the control that
   opened the layer. A close by the pointer leaves it where the pointer put it.
 - A menu acts on the row that it showed when it opened. It keeps that object's commands when rows move.
@@ -2274,9 +2275,13 @@ with `Filter widened to show <name>.` When a search leaves out the open note, sa
 list has no room for the row. An empty list says why: `No notes match “<words>”.` or
 `No notes match. Clear the filters to see all notes.`
 
-**Rows.** The selected note has the selected fill only while its reader is open. Its words stay regular, so the
-name keeps its width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
-status. A short detail follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
+**Rows.** A row starts with the picture of the note, else with the icon of its type (`world::type_icon`). The
+selected note has the selected fill only while its reader is open. Its words stay regular, so the name keeps its
+width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
+status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
+name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
+changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
+fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
 `File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
@@ -2490,8 +2495,19 @@ A plain note's front matter waits in a closed `Properties` section, because Spla
 status, its place and its links. A category, an occupation, a species, pronouns, a status and a place say what
 they are, so they have no label. The other values have a muted one. Show the values that the note has. **Add
 field**, at the end, starts with **Edit text fields** and has the unset values that the type offers. Values that
-the DM wrote on another type stay. A picture that Splat found stands at the right of the title, and **Add
-field** opens its path.
+the DM wrote on another type stay.
+
+**The picture.** `ContentIndex::picture` gives it: the one that the field names, else the first in the text of a
+person or a place. A person has a round portrait of 72 px at the right of the title. A place has a banner over the
+title, as wide as the text and 160 px high. Another note shows the picture of its field at the right of the title.
+A press opens it full size. The list and the link card show it too. **Add field** has **Choose portrait…** (map,
+emblem or image for another type), **Paste portrait** and **Portrait path**. A picture file that the DM drops on the
+title does the same. When the note cannot take it, Splat says why, and makes or keeps no copy. A file from outside the campaign is copied to the place where the text of the note puts its
+images, and Undo leaves that copy.
+
+**Relationships.** Each one shows its word and a link to its note. **Add field** → **Relationship…**, or **Add
+relationship…** in the menu of the value, opens a field for the word and a picker of the notes. The choice of a note
+saves it. The menu also has `Remove <word> <name>` and **Relationships as text**, which opens the words of the file.
 
 A press on a value changes it in its place. The line keeps its height, so the text below moves only when a
 narrow pane has to wrap the open field:
@@ -2660,7 +2676,9 @@ with a draft changed or went, show the answer above the list with **Move to anot
 The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
 It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
 is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
-Suggest the Directory's place first, then the place of the note that is open. A note without a type has no place.
+Suggest the Directory's place first, then the place of the note that is open. A storyline and an organization
+start with no place. A new place for the value Place stands in the place that holds the old one. The result says
+where a note was made: `Made “<name>” in <place>.` A note without a type has no place.
 For a path that is taken, offer **Open existing note**. The button names the type (`Create NPC`). Escape hides the
 form, and a row above the pane, `Unsaved note <name> · Show`, brings it back. One form exists at a time: `Create or
 discard this note to start another.` The new note opens with the caret in its text.
