@@ -1575,15 +1575,18 @@ fn world_fields_are_written_in_place() {
         std::fs::write(&file, saved.replace("Boatman", "Sailor")).unwrap();
         shell.replace_in("Species", "Halflng");
         shell.press("left left");
-        shell.update_and_notify(|root| {
-            let reader = if lookup {
-                &mut root.app.lookup.reader
-            } else {
-                &mut root.app.world_page.reader
-            };
-            reader.save_fields_due(reader.next_field_save().unwrap());
-        });
-        shell.settle();
+        let timer = |shell: &mut Shell| {
+            shell.update_and_notify(|root| {
+                let reader = if lookup {
+                    &mut root.app.lookup.reader
+                } else {
+                    &mut root.app.world_page.reader
+                };
+                reader.save_fields_due(reader.next_field_save().unwrap());
+            });
+            shell.settle();
+        };
+        timer(shell);
         shell.insert_text("i");
         assert!(read_note(&file).contains("splat_occupation: Sailor"));
         shell.click("Overwrite with my draft");
@@ -1598,6 +1601,47 @@ fn world_fields_are_written_in_place() {
             );
         }
         edit(shell);
+
+        // An Undo of letters that goes back over a timed save changes its act, and adds none.
+        shell.reload_index(None);
+        let pilot = read_note(&file);
+        let acts = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                let readers = [&app.world_page.reader, &app.lookup.reader];
+                readers[usize::from(lookup)].acts.newest_first().count()
+            })
+        };
+        shell.click("Change Occupation");
+        shell.press("end");
+        shell.type_text("s");
+        shell.press("left right");
+        let typed = [
+            (&[" cra"][..], "ft", "Pilots"),
+            (&[" to", "o"], "ls", "Pilot"),
+        ];
+        for (saves, more, back) in typed {
+            for typed in saves {
+                shell.type_text(typed);
+                timer(shell);
+            }
+            shell.type_text(more);
+            shell.press("ctrl-z");
+            timer(shell);
+            let saved = read_note(&file);
+            let line = format!("splat_occupation: {back}\n");
+            assert!(saved.contains(&line), "{saved}");
+            if back == "Pilots" {
+                shell.press("ctrl-z");
+                expect_disk(
+                    &file,
+                    &pilot,
+                    "one act has the save and the Undo of letters",
+                );
+            }
+        }
+        expect_disk(&file, &pilot, "the letters went back to the first value");
+        assert_eq!(acts(shell), 0, "so there is no act");
+        shell.press("enter");
 
         // A press beside a field saves it and lands, and the keyboard comes back to the value.
         shell.reload_index(None);
@@ -2383,6 +2427,35 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     let saved = read("Places/Quay.md");
     assert!(saved.contains("Ask [[Nerava]] about the key."), "{saved}");
     assert_eq!(read("NPCs/Nerava.md"), npc_text);
+
+    // Ctrl+Z on the page knows a note that a link made, and gives the typed words back.
+    shell.type_text(" Try [[Hidden Door");
+    shell.press("enter");
+    shell.expect_index();
+    let door = note_id(&mut shell, "Hidden Door");
+    let file = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        index.items[index.position(door).unwrap()]
+            .entry
+            .path
+            .clone()
+    });
+    shell.press("ctrl-enter");
+    shell.expect_world_note(door, "the link opens the new note");
+    shell.click_starting("Hidden Door");
+    shell.press("ctrl-z");
+    assert!(
+        !folder.join(file).exists(),
+        "Ctrl+Z takes the new note back"
+    );
+    assert!(
+        shell.selected_world_note().is_some_and(|id| id != door),
+        "the next note opens"
+    );
+    let back = saved.replace("about the key.", "about the key. Try [[Hidden Door");
+    assert_eq!(read("Places/Quay.md"), back);
+    shell.show_note(quay);
+    shell.expect_no_target("Undo add “Hidden Door”", "the step is taken");
 }
 
 #[test]
@@ -4195,6 +4268,9 @@ fn a_linked_note_is_made_only_by_create() {
     kept(&mut shell);
     shell.capture("world-link-drafts__two-sources__1200x800");
     shell.click("Close Lookup");
+    shell.expect_words("Hest · Captain");
+    shell.click("Discard draft");
+    shell.click("Undo discard of Hest");
     shell.expect_words("Hest · Captain");
     shell.click("Discard draft");
     shell.expect_no_target("Create and link", "only Tower Watch lost its form");

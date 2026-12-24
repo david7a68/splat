@@ -823,7 +823,7 @@ impl DmScreen {
                 && (last.verb, &last.object) == (made.verb, &told.object)
                 && last.step == ResultOrder::latest()
         });
-        if let Some(last) = last.filter(|last| self.acts.retract(last.step)) {
+        if let Some(last) = last.filter(|last| self.acts.retract(&[last.step])) {
             // What a key of this run made free waits for the end of the run.
             for undo in &mut self.refused {
                 undo.freed = undo.freed.filter(|step| *step != last.step);

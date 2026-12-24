@@ -30,6 +30,12 @@ impl Added {
         self.said = Some(why);
     }
 
+    /// Ctrl+Z took the file away from another place.
+    fn taken(&self) -> bool {
+        let step = self.file.step.as_ref();
+        step.is_some_and(|step| step.taken.get())
+    }
+
     fn words_changed(&self, kept: bool) -> String {
         self.file.kind.words_changed(&self.file.name, kept)
     }
@@ -71,6 +77,7 @@ impl Written {
 
 impl Links {
     pub(super) fn follow(&mut self, now: &Snapshot) {
+        self.added.retain(|added| !added.taken());
         for added in &mut self.added {
             if added.written.as_mut().is_some_and(|link| !link.follow(now)) {
                 added.end(added.words_changed(true));
@@ -270,7 +277,7 @@ pub(super) fn made_lines(
         let button = undo(format!("made-undo-{id:?}"), label);
         message.action(kit::undo_button(button, act))
     };
-    for added in picker.added.iter().rev() {
+    for added in picker.added.iter().rev().filter(|added| !added.taken()) {
         if added.said.is_some() {
             lines.push(addition(added).into_any_element());
         } else {

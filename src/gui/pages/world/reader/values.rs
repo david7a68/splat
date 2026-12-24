@@ -689,6 +689,14 @@ fn inline_field(
         host.reader(root).finish_field(key);
         host.settle(root, index);
     });
+    let mut change = |replayed| {
+        on_words(cx, move |root, words| {
+            let reader = host.reader(root);
+            if reader.showing() == Some(id) && reader.field(key).is_some() {
+                reader.change_field_text(key, words, replayed);
+            }
+        })
+    };
     let field = kit::TextField::new(
         host.id((key.input_id(), id.as_u128() as u64)),
         words.clone(),
@@ -698,12 +706,8 @@ fn inline_field(
     .tight()
     .focus(select && unsaved)
     .focus_selected(select && !unsaved)
-    .on_change(on_words(cx, move |root, words| {
-        let reader = host.reader(root);
-        if reader.showing() == Some(id) && reader.field(key).is_some() {
-            reader.set_field_text(key, words);
-        }
-    }))
+    .on_change(change(false))
+    .on_replay(change(true))
     .on_enter(finish);
     let mut context = gpui::KeyContext::default();
     context.set(host.field_context(), key.key());

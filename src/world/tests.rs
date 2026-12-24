@@ -609,6 +609,30 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
     desk.load();
     assert_eq!(desk.reader.field_words(status), Some("alive"));
 
+    // The open field goes back with its save, before Splat reads the file again.
+    let mut desk = Desk::hob(&[]);
+    desk.field(status, "missing");
+    let due = desk.reader.next_field_save().unwrap();
+    desk.reader.save_fields_due(due);
+    desk.undo().unwrap();
+    assert_eq!(desk.reader.field_words(status), Some("alive"));
+    desk.reader.set_field_text(status, "wounded");
+    desk.reader.save_field(status);
+    let open = desk.reader.field(status).is_some();
+    assert!(!open, "Splat's own Undo is no other version");
+    // Letters from after the save stay, and go over the value that came back.
+    desk.load();
+    desk.field(status, "hiding");
+    let due = desk.reader.next_field_save().unwrap();
+    desk.reader.save_fields_due(due);
+    let hidden = "hiding in the mill";
+    desk.reader.set_field_text(status, hidden);
+    desk.undo().unwrap();
+    assert_eq!(desk.reader.field_words(status), Some(hidden));
+    desk.reader.save_field(status);
+    assert!(desk.reader.field(status).is_none(), "the letters are saved");
+    assert_eq!(desk.read(HOB), with("hiding in the mill # Checked."));
+
     // A value that Splat cannot read stays in the file, and the DM's words stay in the field.
     let mut desk = Desk::hob(&[]);
     let unread = with("[alive, asleep] # Mine.");

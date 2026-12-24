@@ -86,6 +86,7 @@ impl SplatRoot {
             app.library.acts.campaign(id);
             app.world_page.acts.campaign(id);
             self.pages.world.threads.acts.campaign(id);
+            self.pages.world.made.campaign(id);
             app.party.reader.inventory.acts.campaign(id);
             app.processing.acts.campaign(id);
             app.encounters.acts.campaign(id);

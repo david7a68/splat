@@ -35,6 +35,8 @@ pub struct State {
     pub(crate) scene: stories::Scene,
     list: list::ListCache,
     pub(crate) threads: threads::Fields,
+    /// The notes that a link picker made, by their ids. The note with the link shows the results.
+    pub(crate) made: crate::design::Acts<SplatRoot>,
     marker: Option<kit::Copied<uuid::Uuid>>,
     repair_editor: Option<(String, kit::EditorHandle)>,
     link_request: Option<LinkRequest>,

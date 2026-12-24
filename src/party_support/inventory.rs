@@ -346,6 +346,13 @@ impl Inventory {
     }
 
     pub fn set_count(&mut self, item: &Item, left: u32) {
+        // The count that D&D Beyond has sends nothing, so it is no step.
+        if left == item.quantity && !self.sends(item.id) {
+            if let Some(count) = self.counts.remove(&item.id) {
+                self.replaced(count.ticket);
+            }
+            return;
+        }
         let undo = Change::Leave(item.clone(), left).has_undo();
         self.queue(item, left, ResultOrder::step(undo));
     }
@@ -363,11 +370,21 @@ impl Inventory {
         if let Some(previous) = previous
             && !matches!(self.pending, Some((Request::Send(_, _, id), _)) if id == previous.ticket)
         {
-            self.acts.answered(
-                previous.ticket,
-                Some("You set another count before this one was sent.".into()),
-            );
+            self.replaced(previous.ticket);
         }
+    }
+
+    fn replaced(&mut self, ticket: ResultOrder) {
+        let why = "You set another count before this one was sent.";
+        self.acts.answered(ticket, Some(why.into()));
+    }
+
+    /// A count of the stack is on its way.
+    fn sends(&self, id: u64) -> bool {
+        let Some((Request::Send(_, change, _), _)) = &self.pending else {
+            return false;
+        };
+        matches!(&**change, Change::Leave(item, _) if item.id == id)
     }
 
     pub fn review_quantity(&mut self, amount: &Result<i64, String>) {
@@ -1022,6 +1039,11 @@ mod tests {
     fn a_count_set_while_another_is_on_its_way_still_goes() {
         let (mut reader, tick) = open(&["Oil", "Rope"]);
         let [oil, rope] = [0, 1].map(|at| reader.inventory.stack(at).unwrap().clone());
+        reader.inventory.set_count(&oil, 4);
+        let step = ResultOrder::latest();
+        reader.inventory.set_count(&oil, oil.quantity);
+        assert_eq!(ResultOrder::latest(), step, "nothing to send is no step");
+        assert!(!reader.inventory.writing());
         reader.inventory.set_count(&oil, 4);
         tick(&mut reader);
         reader.inventory.set_count(&oil, 6);
