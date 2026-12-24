@@ -424,10 +424,7 @@ impl Place {
                 let Some(index) = app.lookup.index() else {
                     return name("");
                 };
-                if let Some(id) = at.note {
-                    index.position(id)?;
-                }
-                Some(at.title(&index).unwrap_or_default())
+                at.title(&index)
             }
             Item::Session(id) => {
                 let note = app.sessions.gv_note_of(*id)?;
@@ -597,7 +594,7 @@ impl Splat {
             },
             Item::World(at) => {
                 if let Some(campaign) = self.campaigns.active_campaign() {
-                    self.world_page.open_place(campaign.id, at);
+                    self.world_page.open_place(&campaign, at);
                 }
                 true
             }

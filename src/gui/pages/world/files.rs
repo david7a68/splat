@@ -96,11 +96,12 @@ pub(super) fn commands(
     if let Some(commands) = choices(root, id) {
         let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
         let choose = add.can_choose().then(|| add.clone());
-        let label = format!("Add to canvas · {}", add.destination());
-        rows.push(kit::RowCommand::menu(label, move |root, window, cx| {
+        let destination = add.destination().to_owned();
+        let add = kit::RowCommand::menu("Add to canvas", move |root, window, cx| {
             add.press(root, window);
             cx.notify();
-        }));
+        });
+        rows.push(add.detail(destination));
         rows.extend(choose.map(|add| {
             kit::RowCommand::menu("Choose canvas…", move |root, _, cx| {
                 add.choose(root);

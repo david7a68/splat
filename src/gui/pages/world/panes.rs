@@ -373,6 +373,8 @@ fn repair(
         .gap(theme::S)
         .child(kit::text(title, theme::colors().text, file.to_owned()))
         .child(links);
+    let leave = kit::on_act(cx, |root| root.app.world_page.close_repair());
+    let form = kit::pane_step::page_form(Default::default(), leave);
     let text = SharedString::from(repair.draft.as_str().to_owned());
     let key = format!("world-repair-{}-{}", campaign.id, repair.path);
     if let Some(disk) = repair.disk.clone() {
@@ -395,7 +397,7 @@ fn repair(
         let compare = kit::DraftComparison::new(compare, text, disk).source();
         let height = window.viewport_size().height * 0.52;
         let column = head.child(message).child(div().h(height).child(compare));
-        return pane("world-repair", footer, column);
+        return pane("world-repair", footer, form.child(column));
     }
     let (problem, line) = crate::world::repair::refusal(campaign, &repair.path, &repair.draft);
     let (dirty, failed) = (repair.dirty(), repair.failed.clone());
@@ -461,8 +463,7 @@ fn repair(
     kit::Pane::form("world-repair")
         .fixed()
         .child(
-            kit::v_flex()
-                .size_full()
+            form.size_full()
                 .gap(theme::S)
                 .child(kit::scroll::scroll_column("world-repair-heading", head.pl(theme::S)).fit())
                 .child(editor)

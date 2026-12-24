@@ -206,8 +206,7 @@ on related pages. Each built-in type offers **Tags**, **Aliases**, **Visibility*
 **Relationships** and an image. For the image of a person, select **Add field** →
 **Choose portrait…** or **Paste portrait**, or drop a picture file on the title.
 Use a semicolon between tags or aliases. Write `\;` for a semicolon inside a name.
-The first picture in the text of a person or a place also stands at its title
-and in the list.
+The first picture in the text also stands at the title and in the list.
 
 | Type | Fields for this type | Starter headings |
 | --- | --- | --- |

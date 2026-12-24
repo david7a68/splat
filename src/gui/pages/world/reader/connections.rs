@@ -152,17 +152,23 @@ pub(super) fn any(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bo
         || has_threads(root, item, index)
 }
 
-fn heading(first: bool, open: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn heading(
+    root: &mut SplatRoot,
+    first: bool,
+    open: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let words = kit::heading(theme::Type::Heading, "Connections", true).pb(px(0.0));
     let fold = kit::FoldHeading::new("world-fold-connections", "Connections", open)
         .on_toggle(cx.listener(|root: &mut SplatRoot, open: &bool, _, cx| {
             root.pages.world.hide_connections = !open;
+            root.pages.world.reveal_connections = *open;
             cx.notify();
         }))
         .child(words);
-    kit::v_flex()
-        .when(!first, |row| row.pt(theme::L))
-        .child(fold)
+    let row = kit::v_flex().when(!first, |row| row.pt(theme::L));
+    let reveal = std::mem::take(&mut root.pages.world.reveal_connections);
+    kit::reveal::revealed(row.child(fold), reveal.then_some(kit::reveal::Align::Top))
 }
 
 pub(crate) fn connections(
@@ -174,7 +180,7 @@ pub(crate) fn connections(
     kit::v_flex()
         .w_full()
         .max_w(theme::READER_MEASURE)
-        .child(heading(true, true, cx))
+        .child(heading(root, true, true, cx))
         .child(kit::rule())
         .child(related(root, Host::World, item, index, cx))
         .into_any_element()
@@ -255,7 +261,7 @@ pub(super) fn related(
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
     if host == Host::World && !root.pages.world.separate_connections && any(root, item, index) {
         let open = !root.pages.world.hide_connections;
-        column = column.child(heading(false, open, cx));
+        column = column.child(heading(root, false, open, cx));
         if !open {
             return column.into_any_element();
         }

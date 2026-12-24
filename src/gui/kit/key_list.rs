@@ -491,6 +491,7 @@ pub struct RowCommand<V> {
     pub(crate) place: Place,
     words: SharedString,
     blocked: Option<SharedString>,
+    detail: Option<SharedString>,
     destructive: bool,
     act: Act<V>,
 }
@@ -513,6 +514,7 @@ impl<V: 'static> RowCommand<V> {
             place,
             words,
             blocked: None,
+            detail: None,
             destructive: false,
             act: Rc::new(act),
         }
@@ -560,6 +562,9 @@ impl<V: 'static> RowCommand<V> {
         if self.key == Some(Delete) {
             item = item.removal();
         }
+        if let Some(detail) = self.detail {
+            item = item.detail(detail);
+        }
         if self.destructive {
             item = item.destructive();
         }
@@ -573,6 +578,8 @@ impl<V: 'static> RowCommand<V> {
 
     properties! {
         blocked(reason),
+        /// The small second line.
+        detail(text),
         destructive,
     }
 }

@@ -196,6 +196,8 @@ pub struct Related {
     /// The name of the note. A relationship without a link has none.
     pub name: String,
     pub to: Option<usize>,
+    /// The choice, when several notes have the name.
+    pub several: Option<crate::lookup::card::Destination>,
     /// The words in the file, which tell this relationship from the others.
     pub held: String,
 }
@@ -221,6 +223,7 @@ pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<
             word: word.to_owned(),
             name: shown.unwrap_or_else(|| super::link_name(&link.into(), "")),
             to,
+            several: index.name_choice(&link.into()),
             held: held.to_owned(),
         }
     };

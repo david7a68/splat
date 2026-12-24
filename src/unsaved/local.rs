@@ -94,7 +94,9 @@ impl SplatRoot {
             let name = "Unfinished answers".to_owned();
             rows.push(local(key::WORLD_ANSWER, "", name, "World", open));
         }
-        if let Some(form) = app.world_page.held_form() {
+        let open = app.world_page.new_form();
+        let open = open.filter(|form| app.page != Page::World && form.touched());
+        if let Some(form) = app.world_page.held_form().or(open) {
             let name = form.title().to_owned();
             rows.push(local(key::WORLD_FORM, "", name, "World", |root| {
                 root.app.world_page.open_held_form();

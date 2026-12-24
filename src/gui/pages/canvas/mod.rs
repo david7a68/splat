@@ -529,6 +529,10 @@ impl State {
         move |owner| here.as_deref() == Some(owner) || !open.contains(owner)
     }
 
+    pub(super) fn has_tab(&self) -> bool {
+        self.tab().is_some()
+    }
+
     fn tab(&self) -> Option<&Tab> {
         self.active.open.get(self.active.current.as_ref()?)
     }

@@ -1,10 +1,11 @@
 //! The relationships of a note, the form that makes the note that a value names, and the picker of
 //! a new member.
 use super::choices::ValueChoices;
-use super::{Host, SplatRoot, go, kit, new_place_choices, on_note, theme};
+use super::values::{NOT_FOUND, SEVERAL, link_key};
+use super::{Host, SplatRoot, kit, link_press, new_place_choices, on_note, theme};
 use crate::gui::icons;
 use crate::gui::pages::world::{Handler, on_words};
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, card::Destination};
 use crate::world::{self, Creation, FieldCreation, Part};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use uuid::Uuid;
@@ -142,32 +143,34 @@ pub(super) fn links(
     ids: &dyn Fn(gpui::ElementId) -> gpui::ElementId,
     all: Vec<world::Related>,
     index: &ContentIndex,
-    open: &mut dyn FnMut(Uuid) -> Handler<gpui::ClickEvent>,
+    open: &mut dyn FnMut(Destination) -> Handler<gpui::ClickEvent>,
 ) -> gpui::Div {
     use theme::Type::Body;
     let c = theme::colors();
     let words = |color, words: String| kit::text(Body, color, words).min_w_0();
     let last = all.len().saturating_sub(1);
+    let mut seen = Default::default();
     let links = all.into_iter().enumerate().map(|(n, one)| {
         // A comma keeps two relationships apart.
         let end = if n == last { "" } else { "," };
         let row = kit::wrapping_row().min_w_0().gap_x(theme::XS);
         let row = row.children((!one.word.is_empty()).then(|| words(c.text, one.word)));
-        let Some(at) = one.to else {
+        let found = one.to.map(|at| index.object_at(at, None));
+        let several = found.is_none() && one.several.is_some();
+        let Some(to) = found.or(one.several) else {
             let lost = (!one.name.is_empty()).then(|| {
-                let name = format!("{} {} · Not found{end}", icons::WARN, one.name);
+                let name = format!("{} {}{}{end}", icons::WARN, one.name, NOT_FOUND);
                 words(c.result.warning, name)
             });
             return row.children(lost);
         };
-        let to = index.items[at].entry.id;
-        let link = kit::Link::object(
-            ids(("world-related", n).into()),
-            one.name,
-            index.destination_of(to),
-        );
+        let id = one.to.map(|at| index.items[at].entry.id.to_string());
+        let id = id.unwrap_or_else(|| one.name.clone());
+        let id = ids(link_key(&mut seen, format!("world-related-{id}")));
+        let link = kit::Link::object(id, one.name, Some(to.clone()));
         let link = link.wrap().on_click(open(to));
         let link = kit::h_flex().min_w_0().child(link);
+        let link = link.children(several.then(|| words(c.result.warning, SEVERAL.into())));
         row.child(link.children((!end.is_empty()).then(|| words(c.text, end.into()))))
     });
     let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
@@ -201,7 +204,7 @@ pub(super) fn shown(
         let item = if n == 0 { item.rule_before() } else { item };
         menu = menu.item(item.removal().on_click(remove));
     }
-    let open = &mut |to| on_note(cx, host, id, go(to));
+    let open = &mut link_press(host, cx);
     let links = links(&|part| host.id(part), all, index, open);
     let value = kit::h_flex().min_w_0().child(links);
     value.child(menu).into_any_element()

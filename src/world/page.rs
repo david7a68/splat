@@ -117,6 +117,8 @@ pub struct Place {
     pub filter: Filter,
     pub resolved: bool,
     pub question_search: String,
+    /// The path of the unreadable file that covers the note.
+    repair: Option<String>,
     list_visit: u64,
     passage: PassageVisit,
 }
@@ -132,11 +134,18 @@ impl Place {
         }
     }
 
+    /// `None`: the note is gone, or Splat can read the file of the repair now.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
-        match self.note.filter(|_| self.view == View::Reader) {
-            Some(note) => Some(index.shown_name(index.position(note)?)),
-            None => Some(self.tab().to_owned()),
+        if let Some(path) = &self.repair {
+            let broken = index.broken_world.iter().any(|(broken, _)| broken == path);
+            return broken.then(|| path.clone());
         }
+        let note = match self.note {
+            Some(note) => Some(index.position(note)?),
+            None => None,
+        };
+        let shown = note.filter(|_| self.view == View::Reader);
+        Some(shown.map_or_else(|| self.tab().to_owned(), |at| index.shown_name(at)))
     }
 
     pub fn passage_detail(&self, index: &ContentIndex) -> Option<String> {
@@ -162,12 +171,14 @@ impl Place {
 
     /// One visit. The first note that opens in a tab replaces the visit of the empty tab.
     pub fn is(&self, other: &Self) -> bool {
-        let empty = |place: &Self| place.view == View::Reader && place.note.is_none();
+        let blank = |place: &Self| place.note.is_none() && place.repair.is_none();
+        let empty = |place: &Self| place.view == View::Reader && blank(place);
         self.tab() == other.tab()
             && self.list_visit == other.list_visit
             && (empty(self)
                 || empty(other)
-                || self.note == other.note && self.passage == other.passage)
+                || (self.note, &self.repair, &self.passage)
+                    == (other.note, &other.repair, &other.passage))
     }
 }
 
@@ -756,15 +767,19 @@ impl WorldPage {
     }
 
     pub fn place(&self) -> Place {
-        self.at.clone()
+        let repair = self.open_repair().map(|repair| repair.path.clone());
+        Place {
+            repair,
+            ..self.at.clone()
+        }
     }
 
     pub fn shows(&self, place: &Place) -> bool {
-        self.at == *place
+        self.place() == *place
     }
 
-    pub fn open_place(&mut self, campaign: Uuid, place: &Place) {
-        self.follow_campaign(campaign);
+    pub fn open_place(&mut self, campaign: &Campaign, place: &Place) {
+        self.follow_campaign(campaign.id);
         self.leave_pane();
         self.at = place.clone();
         self.reveal = place.note;
@@ -774,6 +789,9 @@ impl WorldPage {
                 .restore(self.campaign, id, place.passage.clone());
         }
         self.reader.show_passage(None, None);
+        if let Some(path) = self.at.repair.take() {
+            self.press_repair(campaign, &path);
+        }
     }
 
     /// The notes that a file act moved: the id and the file before, and those now.
