@@ -199,11 +199,15 @@ fn each_page_says_what_it_is_for() {
         for page in PAGES {
             says(&mut shell, page, "id:no-campaign-library");
         }
-        shell.expect_unclipped("Add campaign");
+        let field = shell.expect_unclipped("Folder");
+        let create = shell.expect_unclipped("Create campaign");
+        let title = shell.expect_unclipped("Campaign name");
+        assert!(title.bottom() < field.top() && field.bottom() < create.top());
+        assert!(shell.has_text(|text| text == "Welcome to Splat"));
         shell.capture(&format!("gpui-empty__01-campaign-no-campaign__{w}x{h}"));
         shell.show_page(Page::Encounters);
         shell.type_in("Campaign name", "East Hill");
-        shell.click("Open the Library");
+        shell.click("Look at the Library first");
         shell.wait_until("the Library is read", |root| root.app.library.settled());
         for (key, page) in [
             ("alt-left", Page::Encounters),
@@ -218,14 +222,14 @@ fn each_page_says_what_it_is_for() {
         let mut shell = Shell::sized("gpui-none-open", Seed::Campaign, w, h);
         shell.update_app(|app| app.campaigns.choose(None));
         for page in PAGES {
-            says(&mut shell, page, "id:no-campaign-action");
+            says(&mut shell, page, "id:no-campaign-library");
         }
         says(&mut shell, Page::Library, "id:library-no-campaign");
         shell.show_page(Page::World);
-        shell.click("Open a campaign");
+        shell.capture(&format!("gpui-none-open__01-campaigns__{w}x{h}"));
         let name = shell.read_app(|app| app.campaigns.labeled_campaigns().next().unwrap().1);
-        shell.click(&name);
-        assert_eq!(shell.page(), Page::World, "the switcher keeps the page");
+        shell.click(&format!("Open {name}"));
+        assert_eq!(shell.page(), Page::World, "a press opens it on this page");
         assert!(shell.read_app(|app| app.campaigns.active_id().is_some()));
 
         let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
@@ -971,7 +975,6 @@ fn the_pages_share_one_header() {
         shell.click_through(&[SWITCHER, "Close campaign"]);
         shell.show_page(Page::World);
         header(shell, "no campaign", "No campaign open");
-        shell.expect_unclipped("Open a campaign");
         shown
     });
     let all = [(true, true); 2];
@@ -1105,7 +1108,8 @@ const DRAFTS: &str = "id:rail-saved-drafts-trigger";
 const SWITCHER: &str = "id:active-campaign";
 
 fn switch(shell: &mut Shell, name: &str) -> uuid::Uuid {
-    shell.click_through(&[SWITCHER, name]);
+    shell.click(SWITCHER);
+    shell.click(Query::menu(name));
     shell.campaign().id
 }
 
@@ -1137,8 +1141,8 @@ fn the_switcher_lists_and_changes_the_campaign() {
     // Campaigns with one name are told apart by their folders.
     add_campaigns(&mut shell, [("winter/spare".into(), "Campaign 08".into())]);
     shell.click(SWITCHER);
-    shell.expect_unclipped("spare · Campaign 08");
-    shell.click("more-8 · Campaign 08");
+    shell.expect_unclipped("Campaign 08 · spare");
+    shell.click("Campaign 08 · more-8");
     assert!(shell.campaign().path.ends_with("more-8"));
     let harbor = switch(&mut shell, HARBOR);
 

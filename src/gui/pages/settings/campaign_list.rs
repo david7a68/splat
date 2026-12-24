@@ -4,12 +4,12 @@ use crate::campaigns::AddAction;
 use crate::gui::kit::{
     self, Button, MenuButton, MenuItem, Message, Section, Status, TextField, Tone, WithTooltip as _,
 };
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
+use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::persistence::Campaign;
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div,
+    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, SharedString, Styled, Window, div,
 };
 use uuid::Uuid;
 
@@ -86,6 +86,30 @@ pub(super) fn list(
     column.into_any_element()
 }
 
+/// Each campaign, to open it from a page that needs one.
+pub(crate) fn choices(root: &SplatRoot, cx: &Context<SplatRoot>) -> gpui::Div {
+    let campaigns = &root.app.campaigns;
+    let lock = list_lock(root);
+    let one = campaigns.all().len() == 1;
+    let choices = campaigns.labeled_campaigns().map(|(campaign, label)| {
+        let owner = campaign.id;
+        let path = campaign.path.display().to_string();
+        let open = Button::primary_when(one, id("no-campaign-open", owner), label.clone())
+            .name(format!("Open {label}"))
+            .icon(icons::CAMPAIGN)
+            .blocked(lock)
+            .on_click(kit::clicked(cx, move |root| _ = open_campaign(root, owner)));
+        let path = kit::text::path_line(Type::Small, colors().muted, path);
+        kit::v_flex()
+            .gap(XS)
+            .child(kit::button::line([open]))
+            .child(path)
+    });
+    let error = campaigns.switch_error.clone();
+    let error = error.map(|error| Message::new(Tone::Error, error));
+    kit::v_flex().gap(L).children(choices).children(error)
+}
+
 /// One campaign: its name and actions, then its link and spare copies.
 fn row(
     root: &SplatRoot,
@@ -102,17 +126,17 @@ fn row(
         .gap(S)
         .child(kit::text(Type::Name, c.text, label.to_owned()).max_w_full())
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
-    let missing = (!campaign.path.is_dir()).then(|| {
-        div()
-            .id(id("campaign-folder", campaign_id))
-            .child(kit::status(&folder_status(&campaign.path)))
-            .with_tooltip(campaign.path.display().to_string())
-    });
+    let missing = (!campaign.path.is_dir()).then(|| kit::status(&folder_status(&campaign.path)));
     let error = campaigns.manifest_error(campaign_id);
     let block = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(name)
+        .child(
+            kit::text::path_line(Type::Small, c.muted, campaign.path.display().to_string())
+                .id(id("campaign-path", campaign_id))
+                .with_tooltip(campaign.path.display().to_string()),
+        )
         .children(missing)
         .children(error.map(|error| kit::text(Type::Small, c.result.error, error.to_owned())));
     let button = |key: &str, text: &'static str| {
@@ -157,18 +181,17 @@ fn row(
         .h(Density::Read.control())
         .gap(S)
         .child(linked);
-    let more = kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(lock);
+    let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
     let popup = id("campaign-menu", campaign_id);
     let mut menu = MenuButton::icon(popup.clone(), more);
     if campaigns.editing() != Some(campaign_id) {
         let edited = campaign.clone();
-        menu = menu.item(
-            MenuItem::new("Rename…").on_click(kit::clicked(cx, move |r| {
-                if list_lock(r).is_none() {
-                    r.app.campaigns.start_edit(&edited, true);
-                }
-            })),
-        );
+        let rename = MenuItem::new("Rename…").blocked(lock);
+        menu = menu.item(rename.on_click(kit::clicked(cx, move |r| {
+            if list_lock(r).is_none() {
+                r.app.campaigns.start_edit(&edited, true);
+            }
+        })));
     }
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
@@ -180,9 +203,15 @@ fn row(
             .on_click(clean);
         status = status.child(kit::status(&count)).child(button);
     } else {
-        menu = menu.item(MenuItem::new("Clean up archives…").on_click(clean));
+        let item = MenuItem::new("Clean up archives…").blocked(lock);
+        menu = menu.item(item.on_click(clean));
     }
-    let remove = MenuItem::new("Remove from Splat").removal();
+    menu = menu.item(kit::OpenFile::Folder(campaign.path.clone()).menu_item());
+    let path = campaign.path.display().to_string();
+    menu = menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+    }));
+    let remove = MenuItem::new("Remove from Splat").removal().blocked(lock);
     let menu = menu.item(remove.on_click(kit::clicked(cx, move |r| {
         if r.leave_for_list().is_ok() {
             r.app.campaigns.remove_from_splat(campaign_id);
@@ -197,9 +226,6 @@ fn row(
     let row = kit::v_flex()
         .child(kit::h_flex().gap(L).pt(XS).child(block).child(actions))
         .child(status);
-    if lock.is_some() {
-        return row.into_any_element();
-    }
     kit::menu::row_shortcuts(row, popup).into_any_element()
 }
 
@@ -291,52 +317,55 @@ pub(crate) fn campaign_form(
     } else {
         let action = c.add_action();
         let remote = c.import_id().map(str::to_owned);
-        let add = move |r: &mut SplatRoot| submit(r, action, remote.as_deref());
+        let add = move |r: &mut SplatRoot, action| submit(r, action, remote.as_deref());
+        // The press moves the keyboard out of Folder, so Splat can read the folder and change the
+        // button before the release. The click does what the button said at the press.
+        let (enter, click) = (add.clone(), add);
+        let enter = move |r: &mut SplatRoot| enter(r, action);
+        let click = move |r: &mut SplatRoot, event: &ClickEvent| {
+            let pressed = r.pages.settings.pressed.take();
+            let mouse = matches!(event, ClickEvent::Mouse(_));
+            click(r, pressed.filter(|_| mouse).unwrap_or(action));
+        };
         title = match c.existing_name() {
             Some(saved) => TextField::new("campaign_saved_name-add", saved.to_owned())
                 .name("Saved campaign name")
                 .disabled(true),
-            None => title.on_enter(kit::on_act(cx, add.clone())),
+            None => title.on_enter(kit::on_act(cx, enter.clone())),
         };
-        field = field.on_enter(kit::on_act(cx, add.clone()));
+        field = field
+            .on_enter(kit::on_act(cx, enter))
+            .on_blur(kit::on_act(cx, |r| r.app.campaigns.inspect_folder(&r.ctx)));
         let primary = reason.is_none()
             && !(root.app.page == crate::Page::Settings && root.app.settings.connect_ready());
         let create = Button::primary_when(primary, "campaign-add", action.label())
             .blocked(reason)
-            .on_click(kit::clicked(cx, add));
+            .on_click(kit::on_edit(cx, click));
+        // The form of the first campaign has no other state to go back to.
         let first = c.all().is_empty() && !c.import_open();
-        let cancel = !first || !name.is_empty() || !path.is_empty();
-        let exit = cancel.then(|| {
-            Button::quiet(
-                "campaign-add-cancel",
-                if first { "Clear" } else { "Cancel" },
-            )
-            .on_click(kit::clicked(cx, |root| {
+        let exit = (!first).then(|| {
+            Button::quiet("campaign-add-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
                 root.app.campaigns.cancel_form();
                 root.app.campaigns.form_open = false;
             }))
         });
-        let hint = if let Some(reason) = reason {
-            Some(kit::secondary_text(reason).into_any_element())
-        } else {
-            c.form_preview().map(|path| {
-                let preview =
-                    kit::text::path_line(Type::Small, colors().muted, path.to_owned()).min_w_0();
-                kit::h_flex()
-                    .id("campaign-add-preview")
-                    .min_w_0()
-                    .gap(XS)
-                    .child(kit::secondary_text("Will create").flex_none())
-                    .child(preview)
-                    .with_tooltip(format!("Will create {path}"))
-                    .into_any_element()
-            })
+        let words = c.folder_words();
+        let words = reason.map(str::to_owned).or(words);
+        let row = match exit {
+            Some(exit) => kit::button::form_actions(exit, create),
+            None => kit::button::line([create]),
         };
-        actions = Some(
-            kit::button::form_with_hint(exit, hint, create)
-                .pt(S)
-                .w_full(),
-        );
+        let words = words.map(|words| {
+            let line = kit::secondary_text(words.clone()).id("campaign-add-folder");
+            kit::named_target(line, gpui::Role::Status, words)
+        });
+        // The line keeps its room without words, so no button moves under a press.
+        let words = kit::v_flex().min_h(Type::Small.line_px()).children(words);
+        let press = cx.listener(move |r, _: &MouseDownEvent, _, _| {
+            r.pages.settings.pressed = Some(action);
+        });
+        let column = kit::v_flex().gap(S).pt(S).capture_any_mouse_down(press);
+        actions = Some(column.child(words).child(row));
     }
     let browse = kit::clicked(cx, |r| {
         if r.app.campaigns.browse_folder() {
@@ -347,35 +376,20 @@ pub(crate) fn campaign_form(
         b.density(Density::Read).on_click(browse)
     });
     form = form
-        .child(kit::field("Campaign name", None, None, title).pb(S))
+        .child(
+            title
+                .field("Campaign name", c.name_in_use().map(Into::into), None)
+                .pb(S),
+        )
         .child(kit::field("Folder", None, None, folder).pb(XS));
     if editing.is_some() {
         return form.child(kit::help("If you moved this campaign, choose the folder that now contains its Campaign.md file.")).children(focus.then(||kit::reveal::reveal(kit::reveal::Align::Least))).into_any_element();
     }
-    let saved = c.existing_name().map(|name| {
-        kit::help(match c.open_link() {
-            Some(remote) => {
-                format!("Open “{name}” and link it to “{remote}” on D&D Beyond.")
-            }
-            None => format!(
-                "Campaign.md names this campaign {name}. Rename it later with Edit details."
-            ),
-        })
-    });
     form = form
         .child(kit::help(crate::campaigns::FOLDER_HELP))
-        .children(saved)
         .children(actions);
     if !c.import_open() {
-        let scope = kit::PaneStop::new("local-campaign-add");
-        let clear = kit::acts(
-            "local-add",
-            c.forms.shown(|owner| owner == "local"),
-            cx,
-            |r| &mut r.app.campaigns,
-            |c| &mut c.forms,
-        );
-        form = scope.surface(form).children(clear);
+        form = kit::PaneStop::new("local-campaign-add").surface(form);
     }
     form.into_any_element()
 }
@@ -443,10 +457,18 @@ fn submit(root: &mut SplatRoot, action: AddAction, remote: Option<&str>) {
     {
         return;
     }
-    match action {
-        AddAction::Check => app.campaigns.inspect_folder(&root.ctx),
-        AddAction::Checking => {}
-        AddAction::Open | AddAction::Link | AddAction::Add => commit(root),
+    if !app.campaigns.ask_when_read(action, &root.ctx) {
+        commit(root);
+    }
+}
+
+/// Choose a folder. A campaign in it opens at once.
+pub(crate) fn open_folder(root: &mut SplatRoot) {
+    if list_lock(root).is_none() && root.app.campaigns.browse_folder() {
+        let waits = root.app.campaigns.ask_when_read(AddAction::Open, &root.ctx);
+        if !waits && root.app.campaigns.add_action() == AddAction::Open {
+            commit(root);
+        }
     }
 }
 
@@ -483,7 +505,7 @@ pub(crate) fn form_error_inline(
     Some(message.into_any_element())
 }
 
-fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
+pub(crate) fn open_campaign(root: &mut SplatRoot, id: Uuid) -> bool {
     if root.app.campaigns.active_id() != Some(id) && root.leave_for_list().is_ok() {
         root.app.campaigns.choose(Some(id));
     }

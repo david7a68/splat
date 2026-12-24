@@ -1027,7 +1027,7 @@ fn library_author_small() {
     assert_eq!(destination(&mut shell).as_ref(), Some(&second));
     shell.click("id:library-new-place");
     shell.click(&format!(
-        "Package · {} · Ashen Marches",
+        "Package · Ashen Marches · {}",
         first.file_name().unwrap().to_string_lossy()
     ));
     assert_eq!(destination(&mut shell), Some(first.clone()));
@@ -1332,11 +1332,11 @@ fn library_scope() {
     let (second, _) = same_name_package(&mut shell);
     shell.click("id:library-scope");
     let empty = second.file_name().unwrap().to_string_lossy();
-    shell.expect_unclipped(Query::menu(&format!("{empty} · Ashen Marches (0)")));
+    shell.expect_unclipped(Query::menu(&format!("Ashen Marches · {empty} (0)")));
     shell.press("escape");
     for package in [second, first] {
         let folder = package.file_name().unwrap().to_string_lossy();
-        let label = format!("{folder} · Ashen Marches");
+        let label = format!("Ashen Marches · {folder}");
         scope(&mut shell, &label);
         let menu = shell.expect_unclipped("What the Library shows value");
         assert_eq!(shell.expect_unclipped(&label), menu);
@@ -1646,7 +1646,7 @@ fn remove_package_in_use() {
             .starts_with("Removed “Ashen Marches” from Splat. Its files stay in ")
             && text.contains("The Emberfall Marches chose it")
             && text.contains(
-                "4 encounters lose creatures: Deep Ford, Encounters · Bridge Ambush, Encounters · Shrine of Cinders and 1 more."
+                "4 encounters lose creatures: Bridge Ambush · Encounters, Bridge Ambush · Night, Deep Ford and 1 more."
             )
             && text.contains("1 group loses creatures: Wisps.")),
         "the result names the package, its folder and who used it: {:?}",
@@ -4239,8 +4239,8 @@ fn library_navigation() {
     open_row(&mut shell, "Routes · ");
     let ask = |shell: &mut Shell| shell.click(Query::link("Choose route"));
     ask(&mut shell);
-    let north = "north/Guide.md · Guide · Package · Book";
-    let south = "south/Guide.md · Guide · Package · Book";
+    let north = "Guide · Package · Book · north/Guide.md";
+    let south = "Guide · Package · Book · south/Guide.md";
     assert!(shell.has_target(north), "the north file is distinct");
     shell.press("escape");
     assert!(!shell.has_target(north), "Escape closes the choices");

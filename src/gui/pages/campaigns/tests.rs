@@ -46,6 +46,11 @@ fn link_and_folder() {
     shell.click("Campaign");
     assert!(!shell.has_target("Save details"));
     shell.press("ctrl-s");
+    shell.click_through(&["id:link-open-folder", "id:link-copy-path"]);
+    let opened = shell.read(|root| root.opened_files.last().cloned());
+    assert_eq!(opened, crate::gui::kit::file::file_url(&active.path));
+    let path = active.path.display().to_string();
+    assert_eq!(shell.clipboard_text(), Some(path));
     shell.click("id:link-edit-details");
     shell.capture("campaign-link__02-edit-details__1200x800");
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
@@ -1147,12 +1152,12 @@ fn list_formats_campaign() {
     for (folder, user) in guides {
         shell.click("Find a needed entry");
         shell.press("down shift-f10");
-        let action = format!("Open {folder} · Book · Guide · Guide.md");
+        let action = format!("Open Book · {folder} · Guide · Guide.md");
         shell.expect_unclipped(Query::menu(&action));
         shell.click(Query::menu(&action));
         shell.expect_index();
         assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(user));
-        assert!(shell.shows_text(&format!("Rule · {folder} · Book")));
+        assert!(shell.shows_text(&format!("Rule · Book · {folder}")));
     }
     shell.click("Clear package search");
     shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
@@ -1170,7 +1175,7 @@ fn list_formats_campaign() {
     let labels: Vec<_> = repairs.map(|(label, _)| label).collect();
     for folder in ["north", "south"] {
         assert!(labels.iter().any(|label| label.starts_with(&format!(
-            "Repair {folder} · Book · Guide · Guide.md in Library"
+            "Repair Book · {folder} · Guide · Guide.md in Library"
         ))));
     }
 }
