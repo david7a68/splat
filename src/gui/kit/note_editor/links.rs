@@ -275,8 +275,10 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
         if let Some(open) = &self.s.picker.open {
-            let links = links.clone();
-            open.view.update(self.cx, |view, _| view.links = links);
+            let (links, from) = (links.clone(), self.host.links.from.clone());
+            open.view.update(self.cx, |view, _| {
+                (view.links, view.from) = (links, from);
+            });
         }
         self.picker.source = Some(links);
         self.links_check();
@@ -465,6 +467,7 @@ impl Ed<'_, '_> {
         let selection = matches!(stage, Stage::Selection { .. });
         let view = LinkView {
             links: links.clone(),
+            from: self.host.links.from.clone(),
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
@@ -477,9 +480,9 @@ impl Ed<'_, '_> {
             let (words, view) = (self.model.source().to_owned(), view.clone());
             let (links, around) = (links.clone(), range.clone());
             self.cx.defer(move |cx| {
-                let near = links.near((&words[..around.start], &words[around.end..]), cx);
+                let around = (&words[..around.start], &words[around.end..]);
                 view.update(cx, |view, cx| {
-                    view.near = near;
+                    view.near = links.near(view.from.as_ref(), around, cx);
                     cx.notify();
                 });
             });

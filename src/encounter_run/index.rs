@@ -151,27 +151,30 @@ impl Files {
         Ok(rows.map(|row| row.copy).max().unwrap_or(0) + 1)
     }
 
+    #[cfg(test)]
     pub(crate) fn list(
         &mut self,
         directory: &Path,
         campaign: Uuid,
     ) -> Result<RunFolder, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        Ok(self.folder())
+        Ok(self.folder(directory))
     }
 
     pub(crate) fn changes(
         &mut self,
         directory: &Path,
         campaign: Uuid,
+        root: &Path,
         recover: bool,
     ) -> Result<Option<RunFolder>, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        Ok((recover || self.changed).then(|| self.folder()))
+        Ok((recover || self.changed).then(|| self.folder(root)))
     }
 
-    fn folder(&mut self) -> RunFolder {
+    fn folder(&mut self, root: &Path) -> RunFolder {
         if std::mem::take(&mut self.changed) {
+            self.listing.runs.set_root(root);
             self.mark();
         }
         self.listing.clone()
@@ -179,26 +182,20 @@ impl Files {
 
     /// Name the files with one identity, and the runs whose file changed under them.
     fn mark(&mut self) {
-        let mut twins: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-        for (path, row) in &self.rows {
-            let files = twins.entry(row.id).or_default();
-            files.push(path.display().to_string());
-        }
         let copied: BTreeSet<Uuid> = self.rows.values().filter_map(|row| row.original).collect();
         for (path, row) in &mut self.rows {
-            let twins = &twins[&row.id];
-            let (twin, copied) = (twins.len() > 1, copied.contains(&row.id));
-            if !row.marked && !twin && !copied {
+            let twin = self.listing.runs.duplicate_prefix(row.id, path);
+            let copied = copied.contains(&row.id);
+            if !row.marked && twin.is_none() && !copied {
                 continue;
             }
-            row.marked = twin || copied;
+            row.marked = twin.is_some() || copied;
             self.listing.runs.relabel(path, |label| {
                 if copied {
                     label.insert_str(0, "Changed on disk · ");
                 }
-                if twin {
-                    let files = twins.join(", ");
-                    label.insert_str(0, &format!("Duplicate identity: {files} · "));
+                if let Some(file) = twin {
+                    label.insert_str(0, &file);
                 }
             });
         }
@@ -264,9 +261,12 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
     assert!(listed.runs.recheck(directory, campaign, saved.id).is_err());
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();
-    files.folder();
+    files.folder(directory);
     assert!(
-        files.changes(directory, campaign, false).unwrap().is_none(),
+        files
+            .changes(directory, campaign, directory, false)
+            .unwrap()
+            .is_none(),
         "nothing changed"
     );
 }

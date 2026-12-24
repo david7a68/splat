@@ -3,7 +3,9 @@
 use super::history::Edit;
 use super::projection::Marks as Inline;
 use super::reader::{EMPHASIS, STRONG};
-use super::{Selection, common, floor_boundary, is_block, line_end, line_start, parse};
+use super::{
+    Selection, callout::callout, common, floor_boundary, is_block, line_end, line_start, parse,
+};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::iter::successors;
 use std::ops::Range;
@@ -15,9 +17,10 @@ pub enum MarkdownKey {
     Emphasis,
     Nest,
     Unnest,
-    /// Backspace at the first letter of an item. The caret chooses only the line.
+    /// Backspace at the first letter of a heading, a quote or an item. The caret chooses only the
+    /// line.
     Unmark,
-    /// The same where `Unmark` changes nothing.
+    /// The same at an item where `Unmark` changes nothing.
     Unlist,
 }
 
@@ -31,6 +34,13 @@ pub enum Declared {
         restarts: bool,
     },
     TaskGone,
+    /// The heading is a paragraph, or the item that its words look like.
+    HeadingGone,
+    /// The quote in the bytes `inside` goes, with the `mark` of a callout. What it holds stays.
+    QuoteGone {
+        inside: Range<usize>,
+        mark: Range<usize>,
+    },
     /// Enter on an empty nested item: it follows its parent item.
     ItemOut,
     /// Enter in a quote: a new line, or the end of the quote.
@@ -99,7 +109,11 @@ pub(super) fn propose(
         MarkdownKey::Emphasis => toggle(&reading, selection, EMPHASIS, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, selection, false)?,
         MarkdownKey::Unnest => nest(&reading, selection, true)?,
-        MarkdownKey::Unmark => unmark(&reading, selection.start)?,
+        MarkdownKey::Unmark => match reading.marked(selection.start)? {
+            i if reading.nodes[i].kind.quote() => unquote(&reading, i)?,
+            i if reading.nodes[i].kind == ITEM => unmark(&reading, selection.start)?,
+            i => unhead(&reading, i)?,
+        },
         MarkdownKey::Unlist => unlist(&reading, selection.start)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
@@ -194,6 +208,10 @@ const PARAGRAPH: Kind = Kind::Tag(TagEnd::Paragraph);
 impl Kind {
     const fn quote(self) -> bool {
         matches!(self, Self::Tag(TagEnd::BlockQuote(_)))
+    }
+
+    const fn heading(self) -> bool {
+        matches!(self, Self::Tag(TagEnd::Heading(_)))
     }
 
     const fn list(self) -> bool {
@@ -301,6 +319,14 @@ impl<'a> Reading<'a> {
         self.nodes
             .iter()
             .rposition(|b| wanted(b.kind) && b.start <= line.end && b.end > line.start)
+    }
+
+    /// The innermost heading, quote or item that starts on the line of `at`.
+    fn marked(&self, at: usize) -> Option<usize> {
+        let line = self.line(at);
+        self.nodes.iter().rposition(|n| {
+            (n.kind.container() || n.kind.heading()) && (line.start..=line.end).contains(&n.start)
+        })
     }
 
     fn item_at(&self, at: usize) -> Option<usize> {
@@ -412,10 +438,10 @@ impl<'a> Reading<'a> {
         let line = self.line(at);
         let marks = self.line_marks(line.clone());
         let start = marks.map_or(line.start, |(_, marks)| marks.end);
-        let heading = self.nodes.iter().any(|b| {
-            matches!(b.kind, Kind::Tag(TagEnd::Heading(_)))
-                && (line.start..=line.end).contains(&b.start)
-        });
+        let heading = self
+            .nodes
+            .iter()
+            .any(|b| b.kind.heading() && (line.start..=line.end).contains(&b.start));
         let rest = self.words[start..line.end].trim_start_matches([' ', '\t']);
         let title = rest.trim_start_matches('#');
         if heading
@@ -526,11 +552,14 @@ pub(super) fn bare_line(words: &str, at: usize) -> bool {
 }
 
 /// Puts `text` after `lead` in place of whole `lines`, with the caret before it. A blank line parts
-/// it from the words above and below, which would take it in.
+/// it from the words above and below, which would take it in. The mark of an item in `lead` parts it
+/// from the words above.
 pub(super) fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
-    let blank = lead.trim_end();
+    let blank = as_blanks(lead);
+    let blank = blank.trim_end();
+    let marked = !after_indent(lead).is_empty();
     let (mut lead, mut trail) = (lead.to_owned(), String::new());
-    if lines.start > 0 && !bare_line(words, lines.start - 1) {
+    if lines.start > 0 && !marked && !bare_line(words, lines.start - 1) {
         lead.insert_str(0, &format!("{blank}\n"));
     }
     if lines.end < words.len() && !bare_line(words, lines.end + 1) {
@@ -538,6 +567,82 @@ pub(super) fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &s
     }
     let caret = lines.start + lead.len();
     (lines, format!("{lead}{text}{trail}"), caret..caret)
+}
+
+/// The ends of the innermost mark on the line of `at`: the first letter after it is there. The title
+/// of a callout starts after the `[!kind]`.
+pub(super) fn mark_ends(words: &str, at: usize) -> Vec<usize> {
+    let reading = Reading::of(words);
+    let Some(i) = reading.marked(at) else {
+        return Vec::new();
+    };
+    let (node, line) = (&reading.nodes[i], reading.line(at));
+    if node.kind.heading() {
+        let raw = &words[node.start..line.end];
+        return vec![line.end - raw.trim_start_matches('#').len()];
+    }
+    let mark = reading.marks(i, &line).map(|marks| marks.end);
+    let title = node.kind.quote().then(|| callout_mark(&reading, i).end);
+    let title = title.filter(|&title| title < line.end);
+    mark.into_iter().chain(title).collect()
+}
+
+/// The `[!kind]` of the callout `i` with the blanks after it, or nothing.
+fn callout_mark(reading: &Reading, i: usize) -> Range<usize> {
+    let node = &reading.nodes[i];
+    let mark = callout(&reading.words[node.start..node.end]).map_or(0..0, |callout| {
+        let title = callout.title.map_or(callout.line_end, |title| title.start);
+        callout.marker.start..title
+    });
+    node.start + mark.start..node.start + mark.end
+}
+
+/// Takes the marks of a heading, or the line under it.
+fn unhead(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
+    let (words, node) = (reading.words, &reading.nodes[i]);
+    let raw = &words[node.start..node.end];
+    let text = match raw.rfind('\n') {
+        Some(under) => &raw[..under],
+        None => {
+            let title = raw.trim_start_matches('#');
+            let bare = title.trim_end_matches('#');
+            let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
+            if closed { bare } else { title }.trim_matches([' ', '\t'])
+        }
+    };
+    let start = line_start(words, node.start);
+    let lines = start..line_end(words, node.end);
+    let made = plain_lines(words, lines, &words[start..node.start], text);
+    Some((made, Declared::HeadingGone))
+}
+
+/// Takes the mark of quote `i` from each of its lines. The quotes around it and in it stay.
+fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
+    let (words, node) = (reading.words, &reading.nodes[i]);
+    let mark = callout_mark(reading, i);
+    let start = line_start(words, node.start);
+    let lines = start..line_end(words, node.end);
+    let first = reading.marks(i, &reading.line(node.start))?.end;
+    let mut at = line_end(words, node.start);
+    let mut text = words[first.max(mark.end)..at].to_owned();
+    for line in words[at..lines.end].split('\n').skip(1) {
+        let own = at + 1..at + 1 + line.len();
+        at = own.end;
+        text.push('\n');
+        // A line without a mark goes on with the paragraph above it.
+        let rest = match reading.marks(i, &own) {
+            Some(marks) => {
+                let before = own.start..own.start + words[own.start..marks.end].rfind('>')?;
+                text.push_str(&words[before]);
+                marks.end
+            }
+            None => own.start,
+        };
+        text.push_str(&words[rest..own.end]);
+    }
+    let made = plain_lines(words, lines, &words[start..node.start], &text);
+    let inside = node.start..node.end;
+    Some((made, Declared::QuoteGone { inside, mark }))
 }
 
 /// Takes the task box from the item of the line. Without one, a nested item goes one level out.

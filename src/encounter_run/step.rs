@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Step {
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
+    /// Its act and its creature ([`command::StepWords`]).
+    pub short: [String; 2],
     pub cast: Option<rolling::Cast>,
     /// The attacks and saves whose spell is cast while this step stands.
     pub spells: Vec<u64>,
