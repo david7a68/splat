@@ -137,9 +137,7 @@ impl Shell {
             }
             // The test clock holds autosaves. A capture shows the saved state.
             // Failed writes still wait for the DM's retry.
-            root.app.sessions.save_pending();
-            root.app.timeline.save_pending();
-            root.app.world_notes.texts().save_pending();
+            super::exact::autosave(root);
             cx.notify();
         });
         let image = render.then(|| self.render_pixels(name));

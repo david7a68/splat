@@ -474,3 +474,39 @@ pub(crate) fn holds(root: &mut SplatRoot, id: ResultOrder) -> Option<bool> {
         }
     })
 }
+
+/// The named button of this act: its Undo while it applies, else its Redo.
+#[cfg(test)]
+pub(crate) fn press(root: &mut SplatRoot, id: ResultOrder) {
+    for (_, visit) in STORES {
+        let mut command = Command::Holds(id, None);
+        visit(root, &mut command);
+        if matches!(command, Command::Holds(_, Some(_))) {
+            return visit(root, &mut Command::Take(id, None));
+        }
+    }
+}
+
+#[cfg(test)]
+impl SplatRoot {
+    /// The step that the key takes next on a page without a running fight.
+    pub(crate) fn next_step(&mut self, redo: bool) -> Option<(ResultOrder, String)> {
+        let steps = STORES.iter().filter_map(|(_, visit)| {
+            let mut command = Command::Find(redo, None);
+            visit(self, &mut command);
+            match command {
+                Command::Find(_, step) => step,
+                _ => None,
+            }
+        });
+        let step = steps.max_by_key(|step| step.order)?;
+        Some((step.id, step.label))
+    }
+
+    /// Takes that step, as the second press does. Gives the words that the DM then sees.
+    pub(crate) fn take_step(&mut self, redo: bool, cx: &mut Context<Self>) -> Option<String> {
+        let (id, _) = self.next_step(redo)?;
+        cx.notify();
+        self.step(redo, Taker::Latest { asks: false }, Some((id, redo)), cx)
+    }
+}

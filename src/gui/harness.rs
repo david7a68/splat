@@ -24,7 +24,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) mod capture;
+mod exact;
 mod fixture;
+mod pairs;
 mod profile;
 mod renderer;
 mod undo;
