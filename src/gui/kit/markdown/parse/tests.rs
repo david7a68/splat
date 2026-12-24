@@ -495,6 +495,19 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     let fireball = || Lookup("Fireball".into());
     let ball = || Note("Fireball".into());
     let web = |url: &str| Url(url.into());
+    for note in [
+        "Cast [[Fireball|]] ^cast",
+        "Cast [ ](https://a.example) ^cast",
+    ] {
+        for blocks in [indexed(note), read(note, of(Source::Note)).blocks] {
+            let [Block::Anchor(id), Block::Paragraph(line)] = &blocks[..] else {
+                panic!("{note}: {blocks:?}");
+            };
+            assert_eq!(id, "cast");
+            assert_eq!(line.words.text, "Cast", "{note}");
+            assert!(line.links.is_empty(), "{note}: {:?}", line.links);
+        }
+    }
     for (note, expected, targets) in [
         ("Cast **Fireball**.", "Cast <Fireball>.", vec![fireball()]),
         ("Cast ***Fireball***.", "Cast <Fireball>.", vec![fireball()]),
@@ -585,6 +598,9 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     assert_eq!(shown(&blocks), ["Roll <+6> or <Gone>."]);
     let gone = look(&blocks, "Gone");
     assert!(gone.missing && !gone.underline && !look(&blocks, "+6").missing);
+    let number = look(&blocks, "+6");
+    assert_eq!((number.color, number.underline), (colors().text, false));
+    assert!(number.fill.is_some(), "a roll has its own look");
     assert_eq!(
         links(&blocks),
         [LinkTarget::Roll(roll), Missing("Gone".into())]
@@ -621,6 +637,15 @@ fn words_keep_their_marks_and_figures_their_captions() {
     }
     assert_eq!(look(&blocks, "==").color, c.faint);
     assert!(look(&blocks, "Take ").fill.is_none() && look(&blocks, "==a==").color != c.faint);
+    // A name in a table is plain: its line shows on hover and focus.
+    let blocks = reader("| Post |\n| --- |\n| [Gate](https://a.example) |");
+    let [Block::Table(table)] = &blocks[..] else {
+        panic!("one table: {blocks:?}")
+    };
+    let cell = &table.rows[1][0];
+    let link = cell.words.looks[0].1;
+    assert_eq!((link.color, link.underline), (c.text, false));
+    assert_eq!(cell.links.len(), 1);
     for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
         let look = look(&reader(note), "dusk");
         assert_eq!((look.role, look.slant), (Type::ProseStrong, true), "{note}");

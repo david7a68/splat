@@ -10,9 +10,9 @@ use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
-use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{BlockKind, NO_STYLE, Selection};
+use splat_note_editor::markdown_keys::{Declared, MarkdownKey};
+use splat_note_editor::table::Cell;
+use splat_note_editor::{BlockKind, NO_STYLE, Selection};
 use std::ops::Range;
 
 /// An open menu. Its items act only while the note still holds `target`.
@@ -340,16 +340,11 @@ impl Menu<'_> {
         let links = &self.editor.host.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
-            if let LinkTarget::Note(note) = &to {
-                use crate::lookup::card::Destination;
-                let index = kit::markdown::link_index_of(cx);
-                let note = Destination::from_note(index.as_deref(), note, links.from.as_ref());
-                if note.object().is_some() {
-                    let beside = MenuItem::new("Open beside");
-                    layer = layer.item(self.item(beside, move |ed| {
-                        kit::link::open_beside(&note, ed.window, ed.cx);
-                    }));
-                }
+            if let Some(note) = field::note_of(&to, links, cx) {
+                let beside = MenuItem::new("Open beside").key("Ctrl+click");
+                layer = layer.item(self.item(beside, move |ed| {
+                    kit::link::open_beside(&note, ed.window, ed.cx);
+                }));
             }
             let follow = MenuItem::new("Follow link").key("Ctrl+Enter");
             layer = layer.item(self.item(follow, move |ed| {
@@ -375,10 +370,16 @@ impl Menu<'_> {
         let italic = style("Italic", "Ctrl+I", format.italic);
         let link = MenuItem::new("Link").key("Ctrl+K").checked(linked);
         let link = link.blocked((!format.link).then_some(LINK_SELECTION));
-        layer
+        let layer = layer
             .item(self.command(bold, ToggleStrong))
             .item(self.command(italic, ToggleEmphasis))
-            .item(self.command(link, crate::gui::ToggleLookup))
+            .item(self.command(link, crate::gui::ToggleLookup));
+        let Some(words) = super::keys::search_words(&self.editor.model) else {
+            return layer;
+        };
+        let words = crate::matching::cut_around(&words, 0, LOOK_UP_WIDTH);
+        let look = MenuItem::keyed("look-up", format!("Look up “{words}”")).key("Ctrl+Shift+K");
+        layer.item(self.command(look, crate::gui::LookUpSelection))
     }
 
     fn spelling(&self, mut layer: LayerMenu, mark: &Mark, window: &Window, cx: &App) -> LayerMenu {
@@ -446,6 +447,9 @@ impl Menu<'_> {
             .item(self.command(all, library::SelectAll))
     }
 }
+
+/// The letters of the selected words in the menu.
+const LOOK_UP_WIDTH: usize = 28;
 
 fn ruled(item: MenuItem, rule: bool) -> MenuItem {
     if rule { item.rule_before() } else { item }

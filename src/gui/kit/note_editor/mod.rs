@@ -15,7 +15,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::Textarea;
 use pointer::{Dropped, Press};
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{Managed, NoteModel};
+use splat_note_editor::{Managed, NoteModel};
 use state::{Ed, Frame, NoteState, edit, event};
 use std::ops::Range;
 use std::rc::Rc;

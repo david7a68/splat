@@ -181,7 +181,7 @@ fn editor(
                 (line, read_fault(why, cx).into_any_element())
             }
         };
-        let help = if crate::sessions::world_template(&name) {
+        let help = if of_world(root, &name) {
             "Each new World note of this type starts from this template."
         } else {
             "A new session starts from one of these. Name a template NPC or Location to use it for new notes of that type."
@@ -192,6 +192,58 @@ fn editor(
         kit::Pane::form("template")
     };
     pane.into_any_element()
+}
+
+/// The template is for a type of World note: one of Splat's, or one that the notes here use.
+fn of_world(root: &SplatRoot, name: &str) -> bool {
+    let index = root.app.lookup.index();
+    let own = index.is_some_and(|index| crate::world::is_own_template(&index, name));
+    own || crate::sessions::world_template(name)
+}
+
+/// The fields that Splat fills in a new note, put in at the caret.
+fn insert_field(
+    world: bool,
+    path: &Rc<std::path::Path>,
+    handle: &kit::NoteHandle,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let fields: &[(&'static str, &'static str)] = match world {
+        true => &[
+            ("Title", "{{title}}"),
+            ("Date", "{{date}}"),
+            ("Time", "{{time}}"),
+        ],
+        false => &[
+            ("Title", "{{title}}"),
+            ("Number", "{{number}}"),
+            ("Date", "{{date}}"),
+            ("Time", "{{time}}"),
+            ("Campaign", "{{campaign}}"),
+        ],
+    };
+    let button = kit::Button::quiet("template-field", "Insert field").icon(icons::ADD);
+    let menu = kit::MenuButton::new("template-field-menu", button);
+    fields.iter().fold(menu, |menu, (label, words)| {
+        let (path, handle) = (path.clone(), handle.clone());
+        let item = kit::MenuItem::new(*label);
+        menu.item(item.on_click(cx.listener(move |root, _, window, cx| {
+            let draft = root.app.sessions.editor_draft(true);
+            let Some(now) = draft.filter(|draft| *draft.path == *path) else {
+                return;
+            };
+            let now = now.body.snapshot();
+            handle.focus(window, cx);
+            handle.follow(&now, window, cx);
+            if let Some(edit) = handle.at_caret(now.revision, words, window, cx) {
+                let sessions = &mut root.app.sessions;
+                if let Some(now) = sessions.gv_template_insert(&path, now.revision, edit) {
+                    handle.follow(&now, window, cx);
+                }
+            }
+            cx.notify();
+        })))
+    })
 }
 
 fn template_editor(
@@ -231,6 +283,7 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
+    let fields = insert_field(of_world(root, &name), &path, &handle, cx);
     let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
         cx,
         move |root| {
@@ -238,7 +291,8 @@ fn template_editor(
             root.app.sessions.gv_delete_template(&name, seen)
         },
     ));
-    let line = line.flex_wrap().child(status).child(source).child(delete);
+    let line = line.flex_wrap().child(status).child(fields);
+    let line = line.child(source).child(delete);
     let (edited, stepped) = (path.clone(), path.clone());
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let host = crate::gui::links::Host::Template(path.clone());

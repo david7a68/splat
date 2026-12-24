@@ -14,7 +14,7 @@ use gpui::{
     FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
     Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point, prelude::*, px,
 };
-use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
+use splat_note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -27,7 +27,7 @@ pub(crate) enum Action {
 }
 
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
-type Owner = (EntityId, splat_content_ui::note_editor::Revision);
+type Owner = (EntityId, splat_note_editor::Revision);
 
 pub(crate) struct Editor {
     pub owner: Owner,
@@ -147,7 +147,7 @@ fn plus(
                 button.right_0().top_0().bottom(MIN_TARGET + bar).h_auto()
             }
         })
-        .hover(move |style| style.bg(c.selected).text_color(c.accent))
+        .hover(move |style| style.bg(c.selected).text_color(c.text))
         .tooltip(kit::tooltip::tip(name.clone()))
         .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx))
         .child(mark);
@@ -387,9 +387,10 @@ pub(super) fn draw(
         let index = row * table.columns + position;
         let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
         label.missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
+        label.fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
-                let label = draw.linked_words(&cell.links, &words, label, window, cx);
+                let label = draw.linked_words(&cell.links, &words, label, true, window, cx);
                 div().relative().child(label)
             }
             None => div().child(label),

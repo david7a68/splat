@@ -5,6 +5,13 @@ thread_local! {
     pub static POSTINGS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Tests count the entries that a search takes from an index.
+pub(super) fn took(count: usize) {
+    #[cfg(any(test, feature = "test-support"))]
+    POSTINGS_READ.with(|read| read.set(read.get() + count));
+    let _ = count;
+}
+
 #[derive(Clone, Default)]
 pub struct Postings<'a> {
     lists: Vec<&'a [u32]>,
@@ -46,8 +53,7 @@ impl<'a> Postings<'a> {
     }
 
     pub fn read(&self) -> Cow<'a, [u32]> {
-        #[cfg(any(test, feature = "test-support"))]
-        POSTINGS_READ.with(|read| read.set(read.get() + self.bound()));
+        took(self.bound());
         match self.lists.as_slice() {
             [] => Cow::Borrowed(&[]),
             [list] if !self.unordered => Cow::Borrowed(list),

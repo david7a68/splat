@@ -5,8 +5,8 @@ use splat::content::loot::Loot;
 pub use splat_session_records::rewards::{Holder, Rewards, place, plain_roll};
 use splat_session_records::rewards::{and_list, holders, note_lines, reward_holders};
 
-use splat_campaign::encounter_run::Found;
 use splat_campaign::loot::Sources;
+use splat_combat::encounter_run::Found;
 use std::sync::Arc;
 
 pub struct LootPick {

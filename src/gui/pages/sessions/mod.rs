@@ -25,7 +25,7 @@ pub(crate) mod tests;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
-use crate::sessions::page::{Plan, Sessions};
+use crate::sessions::page::{OpenFight, Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
@@ -268,9 +268,15 @@ pub(crate) fn with_plan<R>(
         draft_fight: &|id| encounters.draft_fight(id),
         fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
-        open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source;
-            kept.names.run_fight(source).map(|at| fights[at].id)
+        open_fight: app.timeline.open_id().and_then(|id| {
+            let run = encounters.run()?;
+            let has_event = app.timeline.of_run(id).next().is_some();
+            let planned = kept.names.run_fight(run.source);
+            Some(OpenFight {
+                planned: planned.filter(|_| !has_event),
+                words: run.state_words(false),
+                back: super::run::back_label(run),
+            })
         }),
     };
     let (sessions, settings) = (&mut app.sessions, &app.processing);
@@ -458,8 +464,8 @@ fn notes_view(
         return (content, Columns::single(width));
     }
     if matches!(content(sessions), Content::New) {
-        let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
-        let previous = sessions.gv_selected_note().filter(|_| !show_list);
+        let beside = comparison::available(root) && width >= TWO_COLUMNS_FROM;
+        let previous = sessions.gv_selected_note().filter(|_| !beside);
         let previous = previous.map(|note| {
             let words = format!("Previously selected · {} · {}", note.label(), note.date);
             kit::secondary_text(words).pb(theme::S)
@@ -471,19 +477,20 @@ fn notes_view(
                 .children(previous)
                 .child(form::fields(root, cx)),
         ));
-        if !show_list {
+        if !beside {
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, false, cx);
-        let list = div().size_full().pr(theme::S).child(list);
+        let last = comparison::render(root, cx);
+        let last = div().size_full().pr(theme::S).child(last);
         let body = kit::flex_row()
             .size_full()
             .gap(theme::L)
-            .child(left.render(width, list, window, cx))
+            .child(left.render(width, last, window, cx))
             .child(div().flex_1().min_w_0().h_full().child(form));
         return (body.into_any_element(), Columns::single(width));
     }
+    comparison::form_closed(root);
     session::render(root, width, window, cx)
 }
 

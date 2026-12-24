@@ -16,7 +16,7 @@ use gpui::{
     px,
 };
 use splat_content_ui::note_draft::NoteBody;
-use splat_content_ui::note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
+use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -1841,7 +1841,7 @@ fn no_act_takes_the_words_of_a_closed_callout_unseen() {
 /// A view of one section, and a block that Splat writes, leave the words around them.
 #[test]
 fn a_part_of_a_note_keeps_the_rest() {
-    use splat_content_ui::note_editor::PartRule;
+    use splat_note_editor::PartRule;
     let section = |words: &str| {
         let start = words
             .find("## Open\n")
@@ -2437,13 +2437,23 @@ fn the_link_picker() {
     bench.expect_contains("Ash Tower");
     assert!(made.is_file());
     bench.click("Dismiss");
-    // Create by type asks for the place, and makes the note there.
+    // The row after Create makes an NPC, with one more press of an arrow.
+    bench.set("Met ‸");
+    bench.type_text("[[Edda Voss");
+    let place = bench.target_starting("Create location “Edda Voss” · Locations/Edda Voss.md");
+    bench.expect_unclipped(&place);
+    bench.capture("note-editor__08-new-name__1200x800");
+    bench.press("down enter");
+    bench.expect("Met [[Edda Voss]]‸");
+    let npc = bench.campaign().path.join("NPCs/Edda Voss.md");
+    let words = std::fs::read_to_string(&npc).unwrap();
+    assert!(words.contains("splat_type: npc"), "{words}");
+    // Create by type asks for the place, and makes the note there. Its first type is active.
     bench.set("Met ‸");
     bench.type_text("[[Reed Fort");
     bench.click("Create by type…");
     bench.capture("note-editor__07-types__1200x800");
-    bench.type_text("location");
-    bench.press("enter");
+    bench.press("down enter");
     bench.expect("Met [[Reed Fort]]‸");
     assert!(
         bench

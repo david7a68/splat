@@ -58,7 +58,7 @@ use splat_content_ui::note_draft::headings::LinkHeading;
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -137,6 +137,7 @@ pub struct Options {
     measure: Option<Pixels>,
     wide_tables: bool,
     in_row: bool,
+    keeps_ctrl: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -398,6 +399,8 @@ impl Markdown {
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),
+        /// The host's own handlers read Ctrl, as a pin does to make a new tab.
+        keeps_ctrl,
         /// The empty line that the next words go on.
         writing(usize),
         managed(Managed),
@@ -881,6 +884,7 @@ impl Markdown {
         words.chain = self.chain.clone();
         words.on_note = self.on_note.clone();
         words.on_named = self.on_named.clone();
+        words.keeps_ctrl = self.keeps_ctrl;
         words.destinations = self.destinations.clone();
         words.column = self.column.clone();
         words.find = self.find.clone();
