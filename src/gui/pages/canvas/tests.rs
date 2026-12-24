@@ -1,5 +1,5 @@
 //! The canvas in World and beside a session note, one workflow for each feature.
-use crate::canvas::Board;
+use crate::canvas::{Board, Card};
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
 use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
@@ -1806,6 +1806,75 @@ fn a_double_click_places_a_card() {
     );
     shell.press("ctrl-z");
     assert_eq!(board(&mut shell).card(id).unwrap().x, card.x);
+    // Card after card: each stands in free space beside the last one.
+    shell.press("escape");
+    let before = board(&mut shell).cards().len();
+    shell.type_text("First idea");
+    shell.press("escape");
+    shell.type_text("Second idea");
+    // A press on the board, an emptied card and a paste all go on with the row.
+    shell.click_at(area.center() + point(px(0.), px(200.)));
+    shell.type_text("Mistake");
+    shell.press("ctrl-a backspace escape");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Third idea".into()))
+    });
+    shell.press("ctrl-v escape");
+    shell.type_text("Fourth idea");
+    shell.click("Done");
+    let saved = board(&mut shell);
+    let ideas = &saved.cards()[before..];
+    let captions: Vec<_> = ideas.iter().map(Card::caption).collect();
+    assert_eq!(
+        captions,
+        ["First idea", "Second idea", "Third idea", "Fourth idea"]
+    );
+    let rect = |card: &Card| {
+        let at = |x, y| point(px(x as f32), px(y as f32));
+        gpui::Bounds::new(at(card.x, card.y), at(card.width, card.height).into())
+    };
+    let second = rect(&ideas[0]).top_right() + point(px(120.), px(0.));
+    assert_eq!(rect(&ideas[1]).origin, second, "beside the first");
+    for pair in ideas.windows(2) {
+        let (last, next) = (rect(&pair[0]), rect(&pair[1]));
+        let right = last.top_right() + point(px(120.), px(0.));
+        let below = last.bottom_left() + point(px(0.), px(36.));
+        assert!([right, below].contains(&next.origin), "{last:?} {next:?}");
+        let mut others = saved.cards().iter().filter(|card| card.id != pair[1].id);
+        assert!(!others.any(|card| rect(card).intersects(&next)), "{next:?}");
+    }
+    shell.capture_step("world-canvas-text__card-after-card");
+    // Enter puts the caret after the words, and this card stays selected.
+    shell.click("Canvas item Second idea");
+    shell.press("enter");
+    shell.type_text("s");
+    shell.press("escape");
+    let selected = shell.read(|root| {
+        root.pages
+            .canvas
+            .tab()
+            .unwrap()
+            .selected()
+            .map(str::to_owned)
+    });
+    let saved = board(&mut shell);
+    let card = saved.card(&ideas[1].id).unwrap();
+    assert_eq!(
+        (card.caption(), selected),
+        ("Second ideas", Some(card.id.clone()))
+    );
+    // A press on Undo gives the keyboard back to the board.
+    shell.press("escape");
+    shell.type_text("Fifth idea");
+    shell.press("escape");
+    shell.click("Undo");
+    assert_eq!(board(&mut shell).cards().len(), saved.cards().len());
+    shell.type_text("Sixth idea");
+    shell.press("escape");
+    assert_eq!(
+        board(&mut shell).cards().last().unwrap().caption(),
+        "Sixth idea"
+    );
 }
 
 #[test]

@@ -117,6 +117,8 @@ struct Tab {
     acted: Option<Revision>,
     compact: Option<(ResultOrder, Compact)>,
     selection: Option<Selection>,
+    /// The card that typing or a paste on the board made last. With no selection, the next card stands beside it.
+    typed: Option<String>,
     unreadable: bool,
     view: viewport::State,
     search: actions::State,
@@ -131,6 +133,7 @@ impl Tab {
             acted: None,
             compact: None,
             selection: None,
+            typed: None,
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
@@ -158,7 +161,10 @@ impl Tab {
     fn suggest(&mut self, size: (i32, i32), shifted: gpui::Point<Pixels>) -> Site {
         self.view.suggest(
             &self.board,
-            Self::cards(self.selection.as_ref()).map(|s| s.id.as_str()),
+            Self::cards(self.selection.as_ref())
+                .map(|s| &s.id)
+                .or(self.typed.as_ref())
+                .map(String::as_str),
             size,
             shifted,
         )
@@ -787,6 +793,10 @@ impl State {
     fn select(&mut self, next: Option<String>) {
         self.finish_text();
         if let Some(tab) = self.tab_mut() {
+            // A press on empty space, with nothing selected, keeps the row of typed cards.
+            if next.is_some() || tab.selection.is_some() {
+                tab.typed = None;
+            }
             tab.selection = next.map(Selection::new);
         }
         self.resume();
@@ -1029,7 +1039,19 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    if state.renaming() {
+    let typed = match &state.mode {
+        Mode::Text(v) if v.typed => Some(v.card.id.clone()),
+        _ => None,
+    };
+    if let Some(id) = typed {
+        // The board has the keyboard, so the next letter starts the next card.
+        state.select(None);
+        state.viewport().added(&id);
+        // A card that the DM emptied is not on the board. The row goes on from the one before it.
+        if let Some(tab) = state.tab_mut().filter(|tab| tab.board.card(&id).is_some()) {
+            tab.typed = Some(id);
+        }
+    } else if state.renaming() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
         state.reset();
     } else {

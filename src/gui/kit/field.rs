@@ -814,7 +814,10 @@ impl RenderOnce for TextEditor {
         });
         let input = state.read(cx).input.clone();
         if set.focus {
-            input.update(cx, |input, cx| input.focus(window, cx));
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.set_selected_range(self.value.len()..self.value.len(), cx);
+            });
         }
         let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);

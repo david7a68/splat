@@ -60,7 +60,8 @@ pub(super) struct Visit {
     pub size: (i32, i32),
     fit: bool,
     focus: bool,
-    typed: bool,
+    /// Typing or a paste on the board began this visit.
+    pub typed: bool,
 }
 
 pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -181,9 +182,9 @@ impl State {
         root.pages.canvas.resume_text(board, id);
     }
 
-    /// The DM typed the first letter on the board.
-    pub(super) fn type_text(&mut self, site: super::Site, letter: String, window: &Window) {
-        self.add_text(site, letter, window);
+    /// The DM typed the first letter on the board, or pasted the words there.
+    pub(super) fn type_text(&mut self, site: super::Site, words: String, window: &Window) {
+        self.add_text(site, words, window);
         if let Mode::Text(visit) = &mut self.mode {
             visit.typed = true;
         }

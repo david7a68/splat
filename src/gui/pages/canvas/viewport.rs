@@ -2201,10 +2201,7 @@ pub(super) fn render(
                                 let size = (CARD_WIDTH, words_height.max(CARD_HEIGHT));
                                 let site = tab.suggest(size, Default::default());
                                 let state = &mut root.pages.canvas;
-                                match typed.is_some() {
-                                    true => state.type_text(site, words, window),
-                                    false => state.add_text(site, words, window),
-                                }
+                                state.type_text(site, words, window);
                             }
                         }
                         cx.stop_propagation();
