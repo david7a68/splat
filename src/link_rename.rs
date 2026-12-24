@@ -3,7 +3,9 @@
 use crate::design::Acts;
 use crate::file_act::{self, WriteUndo};
 use splat::content::{
-    links::{Edit, Inside, LinkText, NOTE_LINK, RelativePath, same_name, with_edits},
+    links::{
+        Edit, Inside, LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name, with_edits,
+    },
     uses::{link_spans, map_link_words},
 };
 use std::{
@@ -815,10 +817,15 @@ pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     if words.contains('%') && (words.contains("](") || words.contains("]:")) {
         for (at, _) in Marks::of(words).destinations.into_values() {
             let destination = &words[at];
-            if destination.contains('%')
-                && let Some(link) = RelativePath::of(destination)
-            {
-                add(&link.path.to_lowercase());
+            if !destination.contains('%') {
+                continue;
+            }
+            let path = match RelativePath::of(destination) {
+                Some(link) => Some(link.path),
+                None => percent_decoded(destination),
+            };
+            if let Some(path) = path {
+                add(&path.to_lowercase());
             }
         }
     }
@@ -972,7 +979,7 @@ impl LinkEdits {
 
     /// The words that a rename to the old name must leave, when `back` is that rename and would
     /// change words that this one did not write.
-    pub(crate) fn own_words(&self, back: &PlannedEdits) -> OwnWords {
+    fn own_words(&self, back: &PlannedEdits) -> OwnWords {
         let files = self.written.iter().filter_map(|file| {
             let own = file.links.own_words(back.seen.get(&file.path)?);
             own.contains(&false).then(|| (file.path.clone(), own))
@@ -980,15 +987,20 @@ impl LinkEdits {
         files.collect()
     }
 
-    /// The edits of the Undo. `back` holds the edits of a rename to the old name. `stays` is the
-    /// reason of each file with a link that keeps the new name: this act did not write the file, or
-    /// the link does not lead to the note now.
+    /// The edits of the Undo. `plan` gives the edits of a rename to the old name, and leaves the
+    /// words that it gets. `stays` is the reason of each file with a link that keeps the new name:
+    /// this act did not write the file, or the link does not lead to the note now.
     pub(crate) fn back(
         &self,
-        back: PlannedEdits,
         links: &impl Returns,
         stays: &str,
-    ) -> PlannedEdits {
+        plan: impl Fn(&OwnWords) -> Result<PlannedEdits, String>,
+    ) -> Result<PlannedEdits, String> {
+        let mut back = plan(&OwnWords::new())?;
+        let own = self.own_words(&back);
+        if !own.is_empty() {
+            back = plan(&own)?;
+        }
         let edits = back.changes.into_iter();
         let mut edits: BTreeMap<_, _> = edits.map(|edit| (edit.0.path.clone(), edit)).collect();
         let seen = back.seen;
@@ -1026,7 +1038,7 @@ impl LinkEdits {
         for path in edits.keys() {
             back.keep(path, stays.to_owned());
         }
-        back
+        Ok(back)
     }
 
     pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {

@@ -2062,8 +2062,7 @@ fn pasted_text_survives_sync_and_restart() {
             .exists()
     );
     shell.click("Cancel");
-    let mut outside = board(&mut shell);
-    outside.rename("Away").unwrap();
+    move_board(&mut shell, "Low water", "Away");
     shell.choose_menu("More actions for Low water", "Reload canvases");
     pick_card(&mut shell, "From the river");
     shell.press("enter ctrl-a");
@@ -2083,6 +2082,13 @@ fn pasted_text_survives_sync_and_restart() {
         shell.expect_clipboard(words, "both versions survive a board rename");
         shell.click("Keep draft");
     }
+}
+
+/// Another program gives a canvas another name.
+fn move_board(shell: &mut Shell, from: &str, to: &str) {
+    let folder = shell.campaign().path.join("Canvases");
+    let [from, to] = [from, to].map(|name| folder.join(format!("{name}.canvas")));
+    splat_campaign::file_batch::move_new(&from, &to).unwrap();
 }
 
 fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
@@ -3584,8 +3590,31 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
 
     let mut shell = world("world-canvas-return-to-tab", 1920., 1080.);
     let original = read(&mut shell, BOARD);
-    let second = "Canvases/Tide.canvas";
-    write(&mut shell, second, &original);
+    let (second, plan, late) = ("Canvases/Tide.canvas", "Notes/Plan.md", "Notes/Late.md");
+    let coded = "Notes/Coded.md";
+    // Obsidian opens the canvas from each link that is not code and names the file.
+    let links = |name: &str| {
+        let coded = name.replace(' ', "%20");
+        format!(
+            "---\nmap: '[[{name}.canvas]]'\n---\n![[Canvases/{name}.canvas#Pier|{name}]], \
+             [[../canvases/{name}.canvas|the map]], \
+             `[[Low water.canvas]]`, [[Low water]] and [[Neap.canvas]].\n\
+             Meet at [[{name}.canvas|Quay]], [here](../Canvases/{coded}.canvas).\n"
+        )
+    };
+    let tide = |name: &str| {
+        let text = format!("By [[{name}.canvas]]");
+        json!({"nodes": [
+            {"id": "a", "type": "text", "text": text, "x": 0, "y": 0, "width": 240, "height": 180},
+            {"id": "b", "type": "file", "file": format!("Canvases/{name}.canvas"),
+             "x": 300, "y": 0, "width": 240, "height": 180}
+        ], "edges": []})
+        .to_string()
+    };
+    write(&mut shell, plan, &links("Low water"));
+    write(&mut shell, second, &tide("Low water"));
+    write(&mut shell, coded, "[x](../Canvases/Low%20w%61ter.canvas)\n");
+    shell.reload_index(None);
     shell.choose_menu("More actions for Low water", "Reload canvases");
     shell.click_through(&["Card Mara Venn", "Low water"]);
     shell.press("f2 escape right");
@@ -3595,12 +3624,65 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         "Right changes tabs, not the card"
     );
     shell.expect_unclipped("More actions for Tide");
-    shell.right_click("Low water");
-    shell.replace_in("Canvas name", "Quay");
-    shell.press("enter");
+    let rename = |shell: &mut Shell, from: &str, to: &str| {
+        shell.choose_menu(&format!("More actions for {from}"), "Rename canvas…");
+        shell.replace_in("Canvas name", to);
+        shell.press("enter");
+    };
+    shell.click("Low water");
+    rename(&mut shell, "Low water", "Quay");
     assert_eq!(read(&mut shell, "Canvases/Quay.canvas"), original);
-    assert_eq!(read(&mut shell, second), original);
     assert!(!shell.campaign().path.join(BOARD).exists());
+    assert_eq!(read(&mut shell, plan), links("Quay"));
+    assert_eq!(read(&mut shell, second), tide("Quay"));
+    assert_eq!(read(&mut shell, coded), "[x](../Canvases/Quay.canvas)\n");
+    shell.expect_contains("Renamed “Quay”. Links in 2 files now name it. Updated 1 canvas.");
+    // Undo takes back only the links, and names a file with a link that it did not write.
+    write(&mut shell, plan, &(links("Quay") + "Wind.\n"));
+    write(&mut shell, late, "[[Quay.canvas]]\n");
+    for (key, name, kept) in [
+        ("ctrl-z", "Low water", true),
+        ("ctrl-shift-z", "Quay", false),
+    ] {
+        shell.press(key);
+        assert_eq!(read(&mut shell, plan), links(name) + "Wind.\n", "{key}");
+        assert_eq!(read(&mut shell, second), tide(name), "{key}");
+        assert_eq!(read(&mut shell, late), "[[Quay.canvas]]\n", "{key}");
+        let said = "Kept Notes/Late.md: It still links to Quay.canvas.";
+        assert_eq!(shell.has_text(|words| words.contains(said)), kept, "{key}");
+        shell.capture(&format!("world-canvas__links-{key}__1920x1080"));
+    }
+    // With a second canvas of this name, a link needs the folder, or stands in the same folder.
+    write(&mut shell, "Handouts/Quay.canvas", &original);
+    rename(&mut shell, "Quay", "Ebb");
+    let bare = |words: String| words.replace("[[Ebb.canvas", "[[Quay.canvas");
+    let now = bare(links("Ebb")) + "Wind.\n";
+    assert_eq!(read(&mut shell, plan), now);
+    assert_eq!(read(&mut shell, second), tide("Ebb"));
+    for file in [late, plan] {
+        let why = "Another folder has a Quay.canvas too, so a link without a folder stays.";
+        shell.expect_contains(&format!("Kept {file}: {why}"));
+    }
+    shell.capture("world-canvas__links-same-name__1920x1080");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, plan), links("Quay") + "Wind.\n");
+    assert_eq!(read(&mut shell, second), tide("Quay"));
+    // Unsaved words on another canvas with a link stop the rename.
+    shell.click("Tide");
+    pick_card(&mut shell, "By");
+    shell.press("t");
+    shell.insert_text("Rain");
+    let outside = tide("Quay") + "\n";
+    write(&mut shell, second, &outside);
+    shell.focus_window_again();
+    shell.click("Keep draft");
+    shell.click("Quay");
+    rename(&mut shell, "Quay", "Low water");
+    shell.expect_contains(&format!(
+        "{second} has unsaved words. Save or discard them first."
+    ));
+    assert_eq!(read(&mut shell, "Canvases/Quay.canvas"), original);
+    assert_eq!(read(&mut shell, second), outside);
 }
 
 #[test]
@@ -3633,11 +3715,10 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
                 }
                 _ => {
                     shell.press("escape");
-                    let mut outside = board(&mut shell);
-                    outside.rename("Away").unwrap();
+                    move_board(&mut shell, "Low water", "Away");
                     shell.choose_menu("More actions for Low water", "Reload canvases");
                     shell.expect_no_target("Resume label", "another file");
-                    outside.rename("Low water").unwrap();
+                    move_board(&mut shell, "Away", "Low water");
                     shell.choose_menu("More actions for Away", "Reload canvases");
                 }
             }
@@ -3697,15 +3778,14 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             continue;
         }
         if reuse == "outside" {
-            let mut outside = board(&mut shell);
-            outside.rename("High water").unwrap();
+            move_board(&mut shell, "Low water", "High water");
             shell.choose_menu("More actions for Low water", "Reload canvases");
             shell.expect_no_target("Resume label", "a different file took the name");
             shell.click_through(&[edit, "Edit label"]);
             shell.press("ctrl-a ctrl-c");
             shell.expect_clipboard("Goes home?", "the copy has its own label");
             shell.press("escape");
-            outside.rename("Low water").unwrap();
+            move_board(&mut shell, "High water", "Low water");
             shell.choose_menu("More actions for High water", "Reload canvases");
             continue;
         }
