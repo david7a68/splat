@@ -3388,6 +3388,36 @@ fn world_note_renamed_takes_the_file_name() {
         assert_eq!(undone, None);
     });
     assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"));
+    // An entry with a link to the note has a draft in Library: the rename would change its file.
+    let lantern = root_path.join("Items/Lantern.md");
+    let saved = crate::library::note_text("Lantern", "item", None) + "\nOf [[Rook Vale]].\n";
+    std::fs::create_dir_all(lantern.parent().unwrap()).unwrap();
+    std::fs::write(&lantern, &saved).unwrap();
+    shell.reload_index(None);
+    shell.click("Library");
+    shell.wait_until("the Library is read", |root| root.app.library.settled());
+    shell.click("id:library-search");
+    shell.insert_text("Lantern");
+    let row = shell.target_starting("Lantern · ");
+    shell.click(&row);
+    shell.click("Markdown");
+    shell.press("ctrl-end");
+    shell.type_text("Mine.");
+    assert!(shell.library_dirty());
+    shell.click("World");
+    shell.open_note(rook);
+    shell.click_through(&["id:world-file-more", "Rename…"]);
+    shell.replace_in("New name", "Rook Ash");
+    shell.press("enter");
+    shell.expect_words("Items/Lantern.md has unsaved words. Save or discard them first.");
+    assert_eq!(read_note(lantern), saved);
+    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    let draft = |app: &crate::Splat| {
+        let mut words = app.library.draft_words();
+        words.any(|(_, words)| words.contains("Mine."))
+    };
+    assert!(shell.library_dirty() && shell.read_app(draft));
 }
 
 #[test]
