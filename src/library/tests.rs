@@ -1050,6 +1050,19 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let refusal = bench.library.acts.newest_first().next().unwrap().id;
     bench.library.acts.dismiss(refusal);
 
+    // A sync brought another entry with the old name.
+    bench.write("Den/Watch.md", rule("Watch"));
+    bench.watch();
+    let files = bench.files();
+    bench.press_offer();
+    let why = bench.refusal().unwrap_or_default();
+    assert!(why.contains("Watch.md or Den/Watch.md"), "{why}");
+    assert_eq!(bench.files(), files);
+    fs::remove_file(bench.file("Den/Watch.md")).unwrap();
+    bench.watch();
+    let refusal = bench.library.acts.newest_first().next().unwrap().id;
+    bench.library.acts.dismiss(refusal);
+
     bench.write("Road.md", "Outside words.");
     bench.press_offer();
     assert_eq!(bench.read("Pier.md"), pier.replace("[[Watch#", "[[Ward#"));
@@ -1102,14 +1115,18 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     // A second entry or file with the old or the new name: no one can say what a link means.
     let loaded = bench.library.loaded.as_ref().unwrap();
     let at = bench.at("Watch.md");
-    assert!(loaded.can_rename_links(at, "Watch", "Ward"));
-    assert!(!loaded.can_rename_links(at, "Watch", "Ash"));
+    let other = |loaded: &Loaded, at, new| {
+        let other = loaded.also_named(at, "Watch", new);
+        other.map(|note| note.path.clone())
+    };
+    assert_eq!(other(loaded, at, "Ward"), None);
+    assert_eq!(other(loaded, at, "Ash").as_deref(), Some("Ash.md"));
     for path in ["Den/WATCH.md", "Den/Ward.md"] {
         bench.write(path, rule("Other"));
         bench.watch();
         let loaded = bench.library.loaded.as_ref().unwrap();
         let at = bench.at("Watch.md");
-        assert!(!loaded.can_rename_links(at, "Watch", "Ward"), "{path}");
+        assert_eq!(other(loaded, at, "Ward").as_deref(), Some(path));
         fs::remove_file(bench.file(path)).unwrap();
     }
     // YAML writes an apostrophe two times in such a property.

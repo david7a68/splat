@@ -12,7 +12,7 @@ pub struct Written<'w> {
     comments: Vec<Range<usize>>,
     drawn: Vec<usize>,
     paths: Vec<Path>,
-    pub tables: Vec<Range<usize>>,
+    tables: Vec<Range<usize>>,
     /// By its start: a destination, and whether it stands in `<>`. Links with one definition share it.
     pub destinations: BTreeMap<usize, (Range<usize>, bool)>,
     pub markdown: Vec<MarkdownLink>,
@@ -40,7 +40,7 @@ pub struct Path {
 pub struct MarkdownLink {
     pub at: Range<usize>,
     pub label: Range<usize>,
-    /// Another name in the label would lose the definition.
+    /// Another name in the label would lose the definition: `[label]` or `[label][]`.
     pub label_is_key: bool,
     /// The key of its destination.
     pub to: usize,
@@ -129,6 +129,14 @@ impl<'w> Written<'w> {
             let label = link.drawn || !words[link.at.clone()].contains('\n');
             (slashes.is_multiple_of(2) && target && label).then_some(link)
         })
+    }
+
+    /// The bar of a new label at this place: a bar alone ends the cell of a table.
+    pub fn bar(&self, at: usize) -> &'static str {
+        match holds(&self.tables, at) {
+            true => "\\|",
+            false => "|",
+        }
     }
 
     /// The links that a reader does not hide.
@@ -227,7 +235,8 @@ impl<'w> Written<'w> {
             && words[at.end..].starts_with("[]");
         let at = at.start..at.end + if brackets { 2 } else { 0 };
         let borrowed = crate::markdown_events::borrowed_range(destination, &words[part.clone()]);
-        let Some(to) = borrowed.map(|to| part.start + to.start..part.start + to.end) else {
+        let borrowed = borrowed.map(|to| part.start + to.start..part.start + to.end);
+        let Some(to) = borrowed.or_else(|| escaped(words, at.clone(), destination)) else {
             return;
         };
         let written = match link_type {
@@ -251,6 +260,19 @@ impl<'w> Written<'w> {
         let angled = words[..to.start].ends_with('<');
         self.destinations.insert(to.start, (to, angled));
     }
+}
+
+/// Where the destination of an inline link stands when a `\` in it hides it from the parser's range.
+fn escaped(words: &str, at: Range<usize>, destination: &str) -> Option<Range<usize>> {
+    let link = &words[at.clone()];
+    let rest = link.strip_suffix(')')?[link.rfind("](")? + 2..].trim_start();
+    let (own, ends): (_, &[char]) = match rest.strip_prefix('<') {
+        Some(own) => (own, &['>']),
+        None => (rest, &[' ', '\t', '\n']),
+    };
+    let start = at.end - 1 - own.len();
+    let own = own.split(ends).next()?;
+    (own.replace('\\', "") == destination).then(|| start..start + own.len())
 }
 
 /// The fenced code of some Markdown, with its fences.

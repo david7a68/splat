@@ -854,12 +854,8 @@ impl Encounters {
             let words = std::iter::once(doc.notes.to_string())
                 .chain(doc.loot.iter().cloned())
                 .chain(rows.map(|id| id.to_string()));
-            crate::world::texts::DraftUse {
-                field: None,
-                note: None,
-                path: doc.path.clone(),
-                words: words.collect::<Vec<_>>().join("\n"),
-            }
+            let words = words.collect::<Vec<_>>().join("\n");
+            crate::world::texts::DraftUse::in_file(doc.path.clone(), words)
         }
         let own = self
             .editors()
@@ -871,11 +867,9 @@ impl Encounters {
             .filter(|group| group.dirty());
         let creatures = self.editors().filter_map(|open| open.creature.as_ref());
         let creatures = creatures.filter(|form| form.dirty());
-        let creatures = creatures.map(|form| crate::world::texts::DraftUse {
-            field: None,
-            note: None,
-            path: form.path.clone(),
-            words: format!("{}\n{}", form.fields.name, form.fields.body),
+        let creatures = creatures.map(|form| {
+            let words = format!("{}\n{}", form.fields.name, form.fields.body);
+            crate::world::texts::DraftUse::in_file(form.path.clone(), words)
         });
         own.map(|draft| words(&draft.doc))
             .chain(groups.map(words))

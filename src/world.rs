@@ -565,7 +565,8 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
         let (name, heading) = name_and_heading(target);
         let id = target_id(name).filter(|_| !link.embed)?;
         let words = link.inside.label.map_or(target, str::trim);
-        let bar = link.inside.bar();
+        let own = link.inside.label.map(|_| link.inside.bar());
+        let bar = own.unwrap_or_else(|| read.bar(link.at.start));
         Some((link.at, format!("[[{id}{heading}{bar}{words}]]")))
     });
     splat::content::links::with_edits(text, &edits.collect::<Vec<_>>())
@@ -1672,15 +1673,8 @@ pub fn create_placed(
         Ok::<_, String>(("in", link.ok_or_else(why)?))
     });
     let id = crate::hermetic::new_uuid();
-    create_at(
-        campaign,
-        id,
-        relative,
-        field.transpose()?,
-        name,
-        kind,
-        details,
-    )
+    let text = new_text(campaign, id, field.transpose()?, name, kind, details)?;
+    create_at(campaign, id, relative, name, kind, text)
 }
 
 /// A typed note whose maker finds it again by this id, whatever its name is then.
@@ -1693,20 +1687,20 @@ pub fn create_known(
     details: &str,
 ) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    create_at(campaign, id, relative, None, name, kind, details)
+    let text = new_text(campaign, id, None, name, kind, details)?;
+    create_at(campaign, id, relative, name, kind, text)
 }
 
-fn create_at(
+/// The words of a new note, with those of the template of its type.
+fn new_text(
     campaign: &Campaign,
     id: Uuid,
-    relative: String,
     field: Option<(&str, Value)>,
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<MadeNote, String> {
+) -> Result<String, String> {
     let name = entry_title(name);
-    let path = note_path(&campaign.path, &relative)?;
     let mut text = if kind.is_none() {
         plain_body(name, details)
     } else {
@@ -1727,6 +1721,18 @@ fn create_at(
         };
         text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
     }
+    Ok(text)
+}
+
+fn create_at(
+    campaign: &Campaign,
+    id: Uuid,
+    relative: String,
+    name: &str,
+    kind: &WorldType,
+    text: String,
+) -> Result<MadeNote, String> {
+    let path = note_path(&campaign.path, &relative)?;
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
     #[allow(
@@ -1752,7 +1758,7 @@ fn create_at(
     };
     Ok(MadeNote {
         id,
-        name: name.to_owned(),
+        name: entry_title(name).to_owned(),
         relative,
         act,
     })
@@ -1987,15 +1993,8 @@ pub fn make_npc_note(
     let relative = planned_entry(campaign, index, name, kind)?;
     let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
     let id = crate::hermetic::new_uuid();
-    create_at(
-        campaign,
-        id,
-        relative,
-        Some(("creature", link)),
-        name,
-        kind,
-        "",
-    )
+    let text = new_text(campaign, id, Some(("creature", link)), name, kind, "")?;
+    create_at(campaign, id, relative, name, kind, text)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

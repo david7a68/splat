@@ -863,8 +863,12 @@ pub fn map_words(
 ) -> Option<(Option<String>, bool)> {
     // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
     // but here it is one link.
+    let without_comment = |value: &str| {
+        let comment = comments(value).first().map_or(0, |comment| comment.len());
+        value[..value.len() - comment].trim_end().len()
+    };
     let reads_alike = |value: &str, new: &str| {
-        let one_link = Inside::whole(value).is_some();
+        let one_link = Inside::whole(&value[..without_comment(value)]).is_some();
         let before = unknown_value(value);
         one_link || before.is_string() || same_shape(&before, &unknown_value(new))
     };
@@ -912,8 +916,7 @@ pub fn map_words(
                     if scalar(&new) == after {
                         edits.extend(own);
                     } else if after != words {
-                        let comment = comments(value).first().map_or(0, |comment| comment.len());
-                        let end = value[..value.len() - comment].trim_end().len();
+                        let end = without_comment(value);
                         let new = serde_json::to_string(&after).unwrap_or_default();
                         edits.push((start..start + end, new));
                     }

@@ -99,6 +99,8 @@ pub struct DraftUse {
     pub field: Option<super::InlineField>,
     pub path: String,
     pub words: String,
+    /// The label of an arrow. It is no link, also when it is the name of a note.
+    pub label: Option<String>,
 }
 
 /// What an act takes away or renames, asked of each unsaved text.
@@ -112,9 +114,17 @@ impl DraftUse {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
         Self {
             note,
+            ..Self::in_file(path.cloned().unwrap_or_default(), words.to_owned())
+        }
+    }
+
+    pub fn in_file(path: String, words: String) -> Self {
+        Self {
+            note: None,
             field: None,
-            path: path.cloned().unwrap_or_default(),
-            words: words.to_owned(),
+            path,
+            words,
+            label: None,
         }
     }
 }
@@ -803,6 +813,7 @@ impl Texts {
             let at = note.and_then(|note| index.position(note));
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
             let written = !draft.words.is_empty() && writes.contains(path);
+            let target = target.filter(|_| draft.label.is_none());
             (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
         });
         let texts = store.unsaved(campaign).filter(|text| {
@@ -813,6 +824,15 @@ impl Texts {
         });
         let mut paths = drafts.chain(texts.map(|text| &*text.relative));
         paths.next().map(str::to_owned)
+    }
+
+    /// The canvases with an unsaved label that is this name.
+    pub(super) fn labels(&self, name: &str) -> Vec<String> {
+        let store = self.store.borrow();
+        let is_name = |label: &String| splat::content::links::same_name(label.trim(), name);
+        let drafts = store.drafts.iter();
+        let labels = drafts.filter(|draft| draft.label.as_ref().is_some_and(is_name));
+        labels.map(|draft| draft.path.clone()).collect()
     }
 
     pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {

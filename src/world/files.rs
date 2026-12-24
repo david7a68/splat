@@ -922,9 +922,15 @@ impl Files {
         writable(&campaign.path, &note.path)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
-        let (before, after, edits) = plan_move(campaign, index, at, to, retitle)?;
+        let (before, after, mut edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
         target.settled(&self.texts, index, campaign.id, &writes)?;
+        if retitle.is_some() {
+            for board in self.texts.labels(&note.name) {
+                let why = format!("An unsaved arrow label still says {}.", note.name);
+                edits.keep(&board, why);
+            }
+        }
         move_retitled(&campaign.path, &note.path, to, &before, &after)?;
         self.texts.moved(campaign, Some(note.id), to);
         Ok(Moved {
@@ -1183,8 +1189,14 @@ fn plan_links(
         },
     };
     // Only the links by the name of the file change when it moves.
-    let needles = match moves {
-        Some(_) => vec![old_stem.to_lowercase()],
+    let needles: Vec<_> = match moves {
+        Some(moves) => {
+            // A link to another note with the new name can lead to this one then.
+            let new_stem = path_and_stem(moves.to).1;
+            let new = Some(new_stem).filter(|name| index.has_file_named(name));
+            let stems = [old_stem].into_iter().chain(new);
+            stems.map(str::to_lowercase).collect()
+        }
         None => target.needles().collect(),
     };
     let candidates = needles
@@ -1814,15 +1826,7 @@ impl<'a> NoteLinks<'a> {
     }
 
     fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
-        if let Some(name) = destination.strip_prefix(NOTE_LINK) {
-            return self.leads(index, path, name, false);
-        }
-        let from = NoteFile::new(Uuid::nil(), path);
-        match index.relative_link(destination, Some(&from)) {
-            Some(RelativeLink::Note(at, _)) => at == self.at,
-            Some(RelativeLink::Name(name, _)) => self.leads(index, path, &name, false),
-            _ => false,
-        }
+        note_by_path(index, path, destination) == Some(self.at)
     }
 
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
@@ -1848,6 +1852,15 @@ impl<'a> NoteLinks<'a> {
             let link = RelativePath::of(destination).filter(|_| leads(self.now, destination));
             return Ok(link.map(|link| self.shown(&link.path)));
         };
+        let led = note_by_path(self.now, path, destination);
+        if let Some(other) = led.filter(|at| *at != self.at)
+            && leads(then, destination)
+        {
+            let other = &self.now.items[other].entry.path;
+            return Err(format!(
+                "“{destination}” led to {other}, and now it leads to {to}."
+            ));
+        }
         let old_stem = path_and_stem(self.from).1;
         let (new_path, new_stem) = path_and_stem(to);
         let named = RelativePath::of(destination)
@@ -1877,6 +1890,23 @@ impl<'a> NoteLinks<'a> {
             Value::Tagged(tagged) => self.names_in_properties(&tagged.value),
             _ => false,
         }
+    }
+}
+
+/// The note that the destination of a Markdown link leads to.
+fn note_by_path(index: &ContentIndex, path: &str, destination: &str) -> Option<usize> {
+    let from = NoteFile::new(Uuid::nil(), path);
+    let name = match destination.strip_prefix(NOTE_LINK) {
+        Some(name) => name.to_owned(),
+        None => match index.relative_link(destination, Some(&from))? {
+            RelativeLink::Note(at, _) => return Some(at),
+            RelativeLink::Name(name, _) => name,
+            RelativeLink::Missing(..) => return None,
+        },
+    };
+    match index.resolve_link(&name, Some(&from)) {
+        Go::Item(at, _) => Some(at),
+        _ => None,
     }
 }
 

@@ -966,12 +966,11 @@ impl Loaded {
         notes.map(|&at| &self.notes[at]).collect()
     }
 
-    /// Whether a rename of the note can change the links to it: no other note has either name.
-    pub fn can_rename_links(&self, at: usize, old: &str, new: &str) -> bool {
+    /// Another note with the old or the new name of this one. With one, no link says which it means.
+    pub fn also_named(&self, at: usize, old: &str, new: &str) -> Option<&Note> {
         let names = [old, new].map(str::to_lowercase);
-        names
-            .iter()
-            .all(|name| self.at(What::Name, name).iter().all(|&other| other == at))
+        let mut notes = names.iter().flat_map(|name| self.at(What::Name, name));
+        Some(&self.notes[*notes.find(|&&other| other != at)?])
     }
 
     /// The ways to end the note's double, or nothing when it has none.
