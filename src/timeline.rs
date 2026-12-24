@@ -1440,8 +1440,8 @@ impl Book {
             false => event.hp_order,
         };
         let words = match restores {
-            true => "This long rest counts for starting HP in its session.",
-            false => "This long rest no longer counts for starting HP.",
+            true => "The party starts at full HP after this long rest.",
+            false => "The party’s HP stays as it is after this long rest.",
         };
         self.change(at, words, "change to starting HP", |event| {
             event.restores = restores;
@@ -1543,6 +1543,20 @@ impl Book {
         saved_runs: &SavedRuns,
     ) -> Option<ResultOrder> {
         self.record_addition(id, to, saved_runs, Addition::Event)
+    }
+
+    /// A long rest that the DM only writes down heals nobody. Its result says so, with the way to
+    /// change that. `to_come`: `Sessions::is_to_come` of its session.
+    pub fn offer_full_hp(&mut self, id: &str, to_come: bool) {
+        let event = self.position(id).map(|at| &self.events[at]);
+        if event.is_some_and(|e| e.kind == Kind::LongRest && e.session.is_some() && !e.restores)
+            && self.acts.add_words(id, "The party’s HP stays as it is.")
+        {
+            let rest = id.to_owned();
+            self.acts.offer_on(id, "Start at full HP", move |book| {
+                book.set_restores(&rest, true, to_come);
+            });
+        }
     }
 
     pub fn record_party_rest(

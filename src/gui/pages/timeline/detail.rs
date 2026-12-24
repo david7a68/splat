@@ -375,13 +375,8 @@ pub(crate) fn rest_ruling(
     assigned: bool,
     on_press: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
-    let name = match restores {
-        true => "Ignore for starting HP",
-        false => "Count for starting HP",
-    };
-    let choice = kit::Checkbox::new(id, "Count for starting HP", restores)
-        .name(name)
-        .hint("Start everyone at full HP in this session. Sheets stay as they are.")
+    let choice = kit::Checkbox::new(id, "Party starts at full HP", restores)
+        .hint("In the next fight of this session. Sheets stay as they are.")
         .on_click(on_press);
     let unassigned = "This rest has no session, so it does not change starting HP.";
     kit::v_flex()

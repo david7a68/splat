@@ -432,6 +432,30 @@ fn plays(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> bool {
     plays
 }
 
+/// A row that plays the session to come, for a menu that needs a session in play. There is none
+/// when play has a question first.
+pub(crate) fn play_item(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::MenuItem> {
+    let sessions = &mut root.app.sessions;
+    let OnScreen::Next(id) = sessions.on_screen() else {
+        return None;
+    };
+    if sessions.resume_blocked(id).is_some()
+        || sessions.play_question(id, &root.app.timeline).is_some()
+    {
+        return None;
+    }
+    let name = sessions.gv_name_of(id)?;
+    let words = format!("Play {}", crate::timeline::page::short_session(&name));
+    let item = kit::MenuItem::new(words).icon(icons::RUN);
+    Some(item.on_click(cx.listener(move |root, _, _, cx| {
+        if root.app.page == crate::Page::Screen {
+            go(root, id, false, cx);
+        } else if plays(root, id, cx) {
+            enter_screen(root, id, cx);
+        }
+    })))
+}
+
 /// Play goes from another session to the open one.
 pub(super) fn switch_play(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
     if plays(root, id, cx) {

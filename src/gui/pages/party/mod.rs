@@ -471,7 +471,7 @@ pub(crate) fn render(
         .switch(sync.flatten())
         .news(kit::Status::new(icon, words, c.muted));
     if has_members {
-        header = header.quiet(rest::button(&mut root.app, window, cx));
+        header = header.quiet(rest::button(root, window, cx));
     }
     if reviewing || !empty {
         header = header.quiet(read_sheets(root, connected, linked, cx));

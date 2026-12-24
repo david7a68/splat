@@ -12,26 +12,31 @@ const DICE_NEED_SYNC: &str = "Turn on Combat sync in Party to choose Hit Dice.";
 /// sheet, so a closed menu has no items.
 pub(crate) fn menu<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     menu: kit::MenuButton,
-    app: &mut crate::Splat,
-    (window, cx): (&Window, &App),
+    root: &mut SplatRoot,
+    (window, cx): (&Window, &Context<SplatRoot>),
     take: impl Fn(Rest) -> F,
 ) -> kit::MenuButton {
     if !menu.is_open(window, cx) {
         return menu;
     }
+    let app = &mut root.app;
     let blocked = app.rest_blocker(&Who::Party);
     let sends = app.rest_on_sheets(&Who::Party);
-    Rest::BOTH.into_iter().fold(menu, |menu, rest| {
+    let menu = Rest::BOTH.into_iter().fold(menu, |menu, rest| {
         let item = kit::MenuItem::new(rest.party_label(sends))
             .icon(rest.icon())
             .detail(app.party_rest_goes())
             .blocked(blocked.clone());
         menu.item(item.on_click(take(rest)))
-    })
+    });
+    match crate::gui::pages::sessions::planner::play_item(root, cx).filter(|_| blocked.is_some()) {
+        Some(play) => menu.item(play),
+        None => menu,
+    }
 }
 
 pub(super) fn button(
-    app: &mut crate::Splat,
+    root: &mut SplatRoot,
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
@@ -40,7 +45,7 @@ pub(super) fn button(
         .hint("Rest party")
         .icon(icons::LONG_REST);
     let button = kit::MenuButton::new("party-rest", button);
-    menu(button, app, (window, cx), |rest| {
+    menu(button, root, (window, cx), |rest| {
         kit::clicked(cx, move |root: &mut SplatRoot| {
             root.app.ask_rest(rest, Who::Party, AskedIn::Party);
         })

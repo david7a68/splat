@@ -981,6 +981,7 @@ impl Sessions {
         };
         let to = self.added_to_name(self.selected);
         book.record_added(&id, to.as_deref(), runs);
+        book.offer_full_hp(&id, self.is_to_come(self.selected, book));
         self.scenes.open = None;
         self.scenes.reveal = Some(Reveal::Focus(id));
     }

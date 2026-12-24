@@ -364,7 +364,7 @@ impl crate::Splat {
         } else if party && self.timeline.unreadable().is_some() {
             Some("The Timeline cannot be read, so the rest cannot go on it.")
         } else if party && self.sessions.gv_played().is_none() {
-            Some("No session is being played.")
+            Some("Press Play session first, or add the rest on Timeline.")
         } else if self.rest_on_sheets(who) && !self.party.connected() {
             Some("Connect to D&D Beyond in Settings to send rests to the sheets.")
         } else {
@@ -741,7 +741,7 @@ mod tests {
         );
 
         assert!(app.sessions.gv_end_play());
-        let no_play = Some("No session is being played.");
+        let no_play = Some("Press Play session first, or add the rest on Timeline.");
         expect(&mut app, "not playing", no_play, None, wrong_plan);
 
         app.sessions.open(live);

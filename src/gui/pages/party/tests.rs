@@ -3833,7 +3833,18 @@ fn party_rest_from_the_header() {
         shell.press("escape");
     };
     shell.update_app(|app| _ = app.sessions.gv_end_play());
-    stopped(&mut shell, LONG, "No session is being played.");
+    let why = "Press Play session first, or add the rest on Timeline.";
+    stopped(&mut shell, LONG, why);
+    // With a session to come, the menu has the way out.
+    shell.update_app(|app| {
+        play_new_session(app);
+        assert!(app.sessions.gv_end_play());
+    });
+    shell.click_through(&["Party", "Rest party"]);
+    shell.capture("party-rest__00-no-play__960x640");
+    shell.click("Play Session 1");
+    shell.expect_bounds("End play", "the session is in play on the DM screen");
+    assert!(shell.update_app(|app| app.sessions.gv_played()).is_some());
 
     // With no connection the rest goes on the Timeline at once. A form keeps its words.
     shell.update_app(play_new_session);
