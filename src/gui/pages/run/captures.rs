@@ -926,7 +926,12 @@ fn fight_layouts() {
         on_run(shell, Run::enter);
         if shell.shows_text("Ember Cultist:") {
             let actor = shell.expect_text(Query::from("Ember Cultist:"));
-            let action = shell.target_starting("Scorching Sickle");
+            // The narrowest head has the actions in their menu.
+            let action = probe::names().into_iter().find(|name| {
+                let menu = name.starts_with('+') && name.ends_with(" actions");
+                menu || name.starts_with("Scorching Sickle")
+            });
+            let action = action.expect("an action, or the menu of the actions");
             assert!(actor.right() <= shell.expect_unclipped(&*action).left());
         } else {
             // A wide window keeps the panel, with the name over the card.

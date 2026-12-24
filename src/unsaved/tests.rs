@@ -432,7 +432,7 @@ fn each_row_opens_its_own_work() {
     shell.type_in("id:session_folder", " more");
     open_saved(shell, RUN);
     shell.click_through(&["Ember Cultist", "Edit"]);
-    shell.type_in("DM note", "Watch the door");
+    shell.type_in("Note", "Watch the door");
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Encounters);
     for (button, name) in [
@@ -619,7 +619,7 @@ fn each_row_opens_its_own_work() {
     shell.open_draft(&fight);
     shell.click(&*resume);
     shell.click_through(&["Ember Cultist", "Edit"]);
-    shell.click("DM note");
+    shell.click("Note");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Watch the door", "the words of the fight");
 }
