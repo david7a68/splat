@@ -16,7 +16,7 @@ use std::borrow::Cow;
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub path: String,
-    pub(super) id: Uuid,
+    pub id: Uuid,
     group: bool,
     pub name: String,
     print: Option<Print>,

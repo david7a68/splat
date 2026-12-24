@@ -24,6 +24,7 @@ pub(crate) mod tests;
 pub(crate) mod tests_open;
 
 use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounters::Reveal;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, design};
 use gpui::{
@@ -419,7 +420,12 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
         return;
     }
     if let Some(campaign) = root.app.campaigns.active_campaign() {
+        let ended = root.app.encounters.run().is_some_and(Run::ended);
         root.app.close_shown_run(&campaign);
+        if ended {
+            // Enter in the list resumes the fight that closed. After its end, it resumes no other.
+            root.app.encounters.reveal = Some(Reveal::NoRow);
+        }
     }
     root.pages.run.copied = None;
     root.app.run_page_end(true);

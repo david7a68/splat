@@ -161,6 +161,8 @@ pub(super) fn link_name(link: &str) -> Option<String> {
     let name = crate::sessions::plain_links(list_formats::package_label(link).unwrap_or(link))
         .trim()
         .to_owned();
+    // Splat writes a mark at the start of a label with a backslash.
+    let name = name.strip_prefix('\\').map_or(name.clone(), str::to_owned);
     (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
         .then_some(name)
 }
