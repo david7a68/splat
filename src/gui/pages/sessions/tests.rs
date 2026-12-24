@@ -515,8 +515,12 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     // Play goes on, with the new notes of its first part. A link by any words is in the note.
     let rain = "Rain.\n\n".repeat(40);
     shell.click("Resume play");
-    let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
-    shell.reload_index(Some(hobb));
+    shell.world_entry("NPCs/Hobb.md", "npc", "");
+    // Enter on `[[Weir` makes a note without a type.
+    let folder = shell.campaign().path.join("Notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Weir.md"), "# Weir\n").unwrap();
+    shell.reload_index(Some(crate::world::note_id("Notes/Weir.md")));
     let fight = shell.read_app(|app| {
         let mut events = app.timeline.events().iter();
         events.find(|event| event.run.is_some()).unwrap().id.clone()
@@ -532,15 +536,15 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         ),
     );
     shell.click_through(&["DM screen", "End play"]);
-    shell.click("Add 1 new note");
+    shell.click("Add 2 new notes");
     let note = note_handle(&mut shell);
     let caret = shell.inspect(|cx| note.caret_bounds(cx)).unwrap();
-    let result = shell.expect_bounds("Undo add 1 new note", "what the act did");
+    let result = shell.expect_bounds("Undo add 2 new notes", "what the act did");
     assert!(
         caret.bottom() <= result.top(),
         "the new words show above the result: {caret:?} {result:?}"
     );
-    let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
+    let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]\n- [[Weir]]";
     assert_eq!(section(&mut shell, "People and places"), people);
     // Play again settles that result too, so the next End play leaves one message.
     shell.click_through(&["Play session", "End play"]);
