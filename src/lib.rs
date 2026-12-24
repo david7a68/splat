@@ -537,16 +537,20 @@ impl Splat {
         let switched = last.is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         let waiting = self.timeline.waiting_rests();
-        let mut played: Vec<_> = waiting.clone().filter_map(|event| event.session).collect();
-        self.rest_waits = !played.is_empty();
-        played.dedup();
-        played.retain(|id| !self.sessions.is_to_come(Some(*id), &self.timeline));
+        let waits_in: Vec<_> = waiting.clone().filter_map(|event| event.session).collect();
+        self.rest_waits = !waits_in.is_empty();
+        let ordered = |plays| {
+            let (sessions, book) = (&self.sessions, &self.timeline);
+            sessions.ordered_with(&waits_in, plays, book)
+        };
+        let (played, with_page) = (ordered(None), ordered(session));
         let waiting: Vec<_> = waiting.map(|event| stable_id(&event.id)).collect();
         let remembered = active
             .as_ref()
             .map(|campaign| self.party.remembered_order(campaign.id, &waiting));
         self.timeline.remembered_order = remembered.unwrap_or(0);
         self.timeline.play(&played);
+        self.timeline.plays_next = (session, with_page);
         let read = |state: timeline::PartyState| {
             let any = active.is_some() && (state.rest.is_some() || !state.fights.is_empty());
             any.then(|| {

@@ -1159,6 +1159,14 @@ mod tests {
         let waits = [linked, tonight, broken, today, skipped, newest];
         let waits = waits.map(|id| sessions.is_to_come(Some(id), &book));
         assert_eq!(waits, [false, false, true, true, true, true]);
+        // The play of a newer session ends the wait of an older one that has no date to come.
+        let ordered = |plays| {
+            let all = [newest, later, skipped, today, linked, newest];
+            sessions.ordered_with(&all, plays, &book)
+        };
+        assert_eq!(ordered(None), [linked]);
+        assert_eq!(ordered(Some(newest)), [linked, skipped, newest]);
+        assert_eq!(ordered(Some(later)), [linked, later]);
         let next = |sessions: &mut Sessions, book: &Book| -> Vec<Uuid> {
             let near = sessions.next_sessions(book);
             near.iter().map(|next| next.id).collect()

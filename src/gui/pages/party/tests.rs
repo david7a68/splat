@@ -2437,18 +2437,8 @@ impl Hero {
         session
     }
 
-    /// The DM records a long rest in `session` and counts it for starting HP.
     fn rests(&mut self, session: uuid::Uuid) -> String {
-        let rest = self.shell.update_app(|app| {
-            let kind = crate::timeline::Kind::LongRest;
-            let rest = app.timeline.add(kind, Some(session));
-            let to_come = app.sessions.is_to_come(Some(session), &app.timeline);
-            app.timeline.set_restores(&rest, true, to_come);
-            app.timeline.save();
-            rest
-        });
-        self.shell.settle();
-        rest
+        rests(&mut self.shell, session)
     }
 
     /// A fight of `session` leaves the hero at `hp`.
@@ -2488,6 +2478,20 @@ impl Hero {
         self.shell.settle();
         assert_eq!(self.hp(), hp, "the last fight's HP");
     }
+}
+
+/// The DM records a long rest in `session` and counts it for starting HP.
+fn rests(shell: &mut Shell, session: uuid::Uuid) -> String {
+    let rest = shell.update_app(|app| {
+        let kind = crate::timeline::Kind::LongRest;
+        let rest = app.timeline.add(kind, Some(session));
+        let to_come = app.sessions.is_to_come(Some(session), &app.timeline);
+        app.timeline.set_restores(&rest, true, to_come);
+        app.timeline.save();
+        rest
+    });
+    shell.settle();
+    rest
 }
 
 /// The HP that the DM set counts until a later fight. A new fight is later than the deleted ones,
@@ -2560,6 +2564,75 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
         .update_app(crate::gui::pages::sessions::tests::play_new_session);
     hero.shell.settle();
     assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
+}
+
+/// Party, the setup of a fight that starts without Play, and Play have one number for one session.
+#[test]
+fn party_setup_and_play_give_one_number() {
+    use crate::sessions::page::FormField;
+    for (at, (rest_in, hp)) in [
+        ("the same session", 41),
+        ("an older one", 41),
+        ("an older one that was played", 41),
+        ("a newer one", 12),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut shell = party(&format!("party-one-number-{at}"));
+        shell.new_member("Nim Tansy", "14", "41");
+        shell.press("ctrl-s");
+        let nim = shell.read_app(|app| app.party.by_hand.members()[0].id);
+        let [older, page, newer] = ["2025-12-30", "2026-01-01", "2026-02-01"].map(|date| {
+            let session = shell.update_app(|app| {
+                app.sessions.gv_start_new_session();
+                app.sessions.gv_form_set(FormField::Date, date);
+                app.sessions.gv_form_create(&app.timeline);
+                app.sessions.gv_selected().unwrap()
+            });
+            shell.settle();
+            session
+        });
+        shell.update_app(|app| {
+            if rest_in == "an older one that was played" {
+                assert!(app.sessions.play_shown(older).is_ok());
+                assert!(app.sessions.gv_end_play());
+            }
+            let value = splat_party::party::Health::Hp;
+            app.party.set_own(nim, value, 12);
+            app.party.end_edit();
+        });
+        shell.settle();
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(page));
+        let on_page = |shell: &mut Shell| {
+            let party = shell.read_app(|app| app.party.glances(&Default::default()));
+            let nim = party.iter().find(|one| one.id == nim.to_string());
+            nim.unwrap().hp
+        };
+        assert_eq!(on_page(&mut shell), Some(12), "the DM's number");
+        rests(&mut shell, [page, older, older, newer][at]);
+        let before = on_page(&mut shell);
+        let setup = shell.update_app(|app| {
+            app.start_fight_with(&crate::world::StartFight {
+                name: "Nim".into(),
+                creature: None,
+                npc: false,
+                count: 1,
+            });
+            let run = app.encounters.run().expect("the setup");
+            let phase = &run.state().phase;
+            assert!(matches!(phase, crate::encounter_run::Phase::Setup));
+            let mut all = run.state().participants.iter();
+            let hp = all.find(|p| p.name == "Nim Tansy").unwrap().hp();
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters.close_shown_run(&campaign, false);
+            hp
+        });
+        shell.update_app(|app| assert!(app.sessions.play_shown(page).is_ok()));
+        shell.settle();
+        let played = on_page(&mut shell);
+        assert_eq!([before, setup, played], [Some(hp); 3], "{rest_in}");
+    }
 }
 
 /// A rule of a common action opens under its name and the page stands still. The DM's own words

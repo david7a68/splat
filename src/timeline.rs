@@ -199,6 +199,9 @@ pub struct Book {
     pub open_fight: Option<RunFact>,
     /// The highest order that a number of the DM remembers. Its event can be gone.
     pub remembered_order: u64,
+    /// The session on the page, and the sessions whose rests take their order when the DM plays it.
+    /// The oldest is first.
+    pub plays_next: (Option<Uuid>, Vec<Uuid>),
     pub duplicate: Option<PathBuf>,
     last_check: Option<f64>,
     checked: Option<Stamp>,
@@ -972,7 +975,7 @@ impl Book {
         self.party_state_of(own.iter().copied(), session)
     }
 
-    /// The same for all the sessions together. A rest that waits counts in `session` only.
+    /// The same for all the sessions together, as it is when the DM plays `session`.
     pub fn party_history(&self, session: Option<Uuid>) -> PartyState {
         self.party_state_of(0..self.events.len(), session)
     }
@@ -983,7 +986,8 @@ impl Book {
         session: Option<Uuid>,
     ) -> PartyState {
         let days = &self.made_shape().days;
-        let next: HashMap<_, _> = self.next_rests(session).into_iter().collect();
+        let next = self.next_rests(&self.ordered_with(session));
+        let next: HashMap<_, _> = next.into_iter().collect();
         party_state(events.filter_map(|at| {
             let event = &self.events[at];
             let order = match next.get(&at) {
@@ -1008,12 +1012,20 @@ impl Book {
         self.events.iter().filter(|event| self.waits(event))
     }
 
-    /// The rests of `session` that wait, each with the order that it takes when the DM plays the
-    /// session now.
-    fn next_rests(&self, session: Option<Uuid>) -> Vec<(usize, u64)> {
-        let own = session.map_or(&[][..], |_| self.made_shape().of_session(session));
-        let own = own.iter().copied();
-        let waits: Vec<_> = own.filter(|&at| self.waits(&self.events[at])).collect();
+    /// The sessions whose rests take their order when the DM plays `session`.
+    fn ordered_with(&self, session: Option<Uuid>) -> Vec<Uuid> {
+        match &self.plays_next {
+            (next, sessions) if *next == session => sessions.clone(),
+            _ => session.into_iter().collect(),
+        }
+    }
+
+    /// The rests of `sessions` that wait, each with the order that it takes now.
+    fn next_rests(&self, sessions: &[Uuid]) -> Vec<(usize, u64)> {
+        let shape = self.made_shape();
+        let own = sessions.iter().flat_map(|id| shape.of_session(Some(*id)));
+        let waits = own.copied().filter(|&at| self.waits(&self.events[at]));
+        let waits: Vec<_> = waits.collect();
         match waits.is_empty() {
             true => Vec::new(),
             false => waits.into_iter().zip(self.next_order()..).collect(),
@@ -1686,15 +1698,13 @@ impl Book {
     /// These sessions are no longer to come: their rests that wait take their order.
     pub fn play(&mut self, sessions: &[Uuid]) {
         if !sessions.is_empty() && self.read_if_changed() && self.unreadable().is_none() {
-            for session in sessions {
-                self.order_rests(Some(*session));
-            }
+            self.order_rests(sessions);
             self.save();
         }
     }
 
-    fn order_rests(&mut self, session: Option<Uuid>) {
-        let rests = self.next_rests(session);
+    fn order_rests(&mut self, sessions: &[Uuid]) {
+        let rests = self.next_rests(sessions);
         for &(at, order) in &rests {
             self.events[at].hp_order = order;
         }
@@ -1779,7 +1789,7 @@ impl Book {
         let setup = fact.state == RunState::Setup;
         let starts = index.is_none_or(|index| self.events[index].played_order == 0);
         if !setup && (update.played || starts) {
-            self.order_rests(session);
+            self.order_rests(&self.ordered_with(session));
         }
         let next = self.next_order();
         if let Some(index) = index {
@@ -2511,6 +2521,21 @@ mod tests {
         // The DM's HP came after a fight that is gone.
         book.remembered_order = 9;
         assert_eq!(fight(&mut book, 10, later), 10);
+
+        // A rest of an older session counts in the next one, and comes before its first fight.
+        let [talk, page] = [4, 5].map(|at| Some(Uuid::from_u128(at)));
+        for session in [page, talk] {
+            let rest = book.add(Kind::LongRest, session);
+            book.set_restores(&rest, true, true);
+        }
+        assert_eq!(history(&book, page), (11, 0), "only its own");
+        book.plays_next = (page, [talk, page].into_iter().flatten().collect());
+        assert_eq!(history(&book, page), (12, 0));
+        assert_eq!(history(&book, later), (5, 1), "another session has neither");
+        assert_eq!(fight(&mut book, 11, page), 13);
+        assert_eq!(history(&book, later), (12, 1));
+        let last = book.party_history(page).rest;
+        assert_eq!(get(&book, &last.unwrap()).session, page);
     }
 
     #[test]
