@@ -240,6 +240,10 @@ struct Field {
 pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
     home: Option<Home>,
+    /// The page's list in this frame. Escape goes back to it.
+    list: Option<FocusHandle>,
+    /// The list opened a reader for the keyboard, and this frame draws it.
+    entering: bool,
     next: Option<ElementId>,
     preview: Option<ElementId>,
     // A return can outlive the element, for example a value button replaced by its field.
@@ -273,7 +277,9 @@ pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
 /// All controls, including measured rows, have been built by paint. A deferred
 /// callback from a previous frame can run after the next input.
 pub(crate) fn end_frame() -> impl IntoElement {
-    super::on_paint(|_, window, cx| drawn(window, cx, |d| d.next = None))
+    super::on_paint(|_, window, cx| {
+        drawn(window, cx, |d| (d.next, d.entering) = (None, false));
+    })
 }
 
 pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
@@ -281,6 +287,7 @@ pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
         d.back.clear();
         d.regions.clear();
         d.home = None;
+        d.list = None;
         d.controls.retain(|_, handle| handle.upgrade().is_some());
         d.fields.retain(|_, field| field.focus.upgrade().is_some());
     });
@@ -346,6 +353,28 @@ pub(crate) fn home(handle: FocusHandle, window: &Window, cx: &mut App) {
     });
 }
 
+/// The page's list is its [`home`], and Escape from the rest of the page comes back to it.
+pub(crate) fn list_home(list: FocusHandle, window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.list = Some(list.clone()));
+    home(list, window, cx);
+}
+
+/// The last meaning of Escape: nothing else on the page took it.
+pub(crate) fn to_list(page: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+    let list = drawn(window, cx, |d| d.list.clone());
+    let list = list.filter(|list| page.contains(list, window) && !list.is_focused(window));
+    let Some(list) = list.filter(|_| page.contains_focused(window, cx)) else {
+        return false;
+    };
+    window.focus(&list, cx);
+    true
+}
+
+/// A text that fits needs no stop to scroll it, but Enter in the list must find it.
+pub(super) fn entering(window: &Window, cx: &mut App) -> bool {
+    drawn(window, cx, |d| d.entering)
+}
+
 /// For a page that chooses which of its editors receives the keyboard.
 pub(crate) fn home_action(
     act: impl Fn(&mut Window, &mut App) + 'static,
@@ -379,6 +408,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let page = page.clone();
     let before = window.focused(cx);
     let enter = requested(&READER.into(), window, cx);
+    drawn(window, cx, |d| d.entering = enter);
     window.defer(cx, move |window, cx| {
         // An input or another control may already have taken the keyboard since this draw.
         let now = window.focused(cx);

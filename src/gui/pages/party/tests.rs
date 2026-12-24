@@ -677,7 +677,15 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_member("9100005", "End opens the last member");
     shell.expect_focus("Stat block");
     shell.capture("party-ribbon__last-member__960x640");
-    focus_ribbon(&mut shell);
+    // Escape goes back to the member, from the sheet and from its empty search.
+    shell.press("escape");
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&last.center()));
+    shell.type_in("Filter this page", "missile");
+    shell.press("escape");
+    shell.expect_focus("Filter this page");
+    shell.press("escape");
+    assert_eq!(shell.expect_unclipped("Keyboard row"), ring);
     shell.press("home right enter");
     shell.expect_member("9100002", "Home, Right opens the second member");
     assert_eq!(card(&mut shell, "9100001"), first);

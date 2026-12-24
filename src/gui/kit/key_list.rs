@@ -36,6 +36,8 @@ pub struct KeyList {
     field: Option<FocusHandle>,
     id: Option<ElementId>,
     copied: Option<super::Copied<SharedString>>,
+    /// The row whose command could not act on the last key, and why.
+    refused: Option<(SharedString, SharedString)>,
     measured: Option<gpui::ListState>,
     columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
     /// The place of a strip, and the card that it shows next.
@@ -218,6 +220,7 @@ impl KeyList {
 
     fn track_row(&mut self, row: usize, id: Option<SharedString>) {
         self.reading = None;
+        self.refused = None;
         self.active = Some(row);
         self.active_id = id;
         self.choice = Choice::Follow;
@@ -990,11 +993,14 @@ impl<V: 'static> Keys<V> {
             if from_key {
                 (self.owner)(view).reveal(row);
             }
-            let command = commands.find(|command| command.key == Some(key));
-            if let Some(command) = command.as_ref().filter(|command| command.blocked.is_none()) {
-                (command.act)(view, window, cx);
+            let Some(command) = commands.find(|command| command.key == Some(key)) else {
+                return false;
+            };
+            match command.blocked {
+                Some(why) => (self.owner)(view).refused = Some((id, why)),
+                None => (command.act)(view, window, cx),
             }
-            return command.is_some();
+            return true;
         }
         let items: Vec<_> = commands.map(|command| command.into_item(&id, cx)).collect();
         if items.is_empty() {
@@ -1029,8 +1035,12 @@ impl<V: 'static> Keys<V> {
             if event.is_held && event.keystroke.key == "enter" {
                 return cx.stop_propagation();
             }
-            if keys.on_key(view, &event.keystroke, from_field, window, cx) {
+            let told = list.refused.take().is_some();
+            let taken = keys.on_key(view, &event.keystroke, from_field, window, cx);
+            if taken {
                 cx.stop_propagation();
+            }
+            if taken || told {
                 cx.notify();
             }
         })
@@ -1227,6 +1237,7 @@ impl<V: 'static> Keys<V> {
             .clone()
             .filter(|_| !matches!(keys.follow, Follow::Each(..)));
         let copied = list.copied_row().map(str::to_owned);
+        let refused = list.refused.clone();
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |at, row, stop, window, cx| {
@@ -1308,6 +1319,13 @@ impl<V: 'static> Keys<V> {
                     mark.child(super::list::selected_mark().bg(c.focus))
                 };
                 frame = frame.child(super::target(mark, "Keyboard row"));
+                let refused = refused
+                    .as_ref()
+                    .filter(|(id, _)| object.as_ref() == Some(id));
+                frame = frame.children(refused.map(|(_, why)| {
+                    let id = (list_id.clone(), "refused");
+                    super::tooltip::anchored(id, why.clone())
+                }));
             }
             let Some(object) = object else {
                 return frame.into_any_element();
