@@ -15,6 +15,8 @@ pub(super) struct GridState {
     pub(super) reveal: Option<String>,
     pub(super) active: Option<String>,
     width: Option<Pixels>,
+    /// Where the page drew the active tile last, inside the grid.
+    pub(super) drawn: Option<Rect>,
     panel: Option<(Pixels, Option<Bookmark>)>,
     pub(super) visit: Option<Visit>,
 }
@@ -28,7 +30,12 @@ pub(super) struct Visit {
     active: Option<String>,
 }
 
-type Bookmark = (Point<Pixels>, Rc<Cell<Point<Pixels>>>);
+/// The place of the grid before a panel opened, and where the panel moved it.
+struct Bookmark {
+    width: Option<Pixels>,
+    before: Point<Pixels>,
+    placed: Rc<Cell<Point<Pixels>>>,
+}
 
 impl GridState {
     pub(super) fn arrange(&mut self, rows: u32) {
@@ -55,6 +62,19 @@ impl GridState {
         }
     }
 
+    /// The DM can see half of the active tile, or half a view of it.
+    fn shows_active(&self) -> bool {
+        self.drawn.is_some_and(|rect| {
+            let at = point(px(rect.x) + XS, px(rect.y) + XS) + self.scroll.offset();
+            let tile = Bounds::new(at, size(px(rect.width), px(rect.height)));
+            let view = Bounds::new(Point::default(), self.scroll.bounds().size);
+            let (shown, most) = (tile.intersect(&view).size, tile.size.min(&view.size));
+            shown.width >= most.width * 0.5 && shown.height >= most.height * 0.5
+        })
+    }
+
+    /// A new width gives the tiles new places. The active tile stays in view when it was in view:
+    /// the DM can have moved the grid to read another one.
     pub(super) fn follow_panel(
         &mut self,
         open: bool,
@@ -62,23 +82,30 @@ impl GridState {
         focused: Option<String>,
     ) -> Option<AnyElement> {
         let now = self.scroll.offset();
-        let moved = matches!(&self.panel, Some((_, Some((_, placed)))) if placed.get() != now);
-        if moved || self.reveal.is_some() || focused.is_some() && self.active != focused {
+        let moved = matches!(&self.panel, Some((_, Some(back))) if back.placed.get() != now);
+        let another = focused.is_some() && self.active != focused;
+        if moved || self.reveal.is_some() || another {
             self.navigated();
         }
+        let shown = another || self.shows_active();
         self.active = focused.or(self.active.take());
-        let resized = self.width.replace(width).is_some_and(|old| old != width);
+        let last = self.width.replace(width);
         let panel = self.panel.take();
-        // The tiles have new places, and there is no way back: show the one that the DM uses.
-        if resized && !matches!(panel, Some((_, Some(_)))) && self.reveal.is_none() {
+        // At the width from before the panel, the place from before the panel is right.
+        let returns = !open && matches!(&panel, Some((_, Some(back))) if back.width == Some(width));
+        if shown && !returns && last.is_some_and(|old| old != width) && self.reveal.is_none() {
             self.reveal.clone_from(&self.active);
         }
         let back = match panel {
             None if !open => return None,
-            None => (now, Rc::new(Cell::new(now))),
+            None => Bookmark {
+                width: last,
+                before: now,
+                placed: Rc::new(Cell::new(now)),
+            },
             Some((_, back)) if !open => {
-                if let Some((before, _)) = back {
-                    self.scroll.set_offset(before);
+                if let Some(back) = back {
+                    self.scroll.set_offset(back.before);
                 }
                 return None;
             }
@@ -88,8 +115,7 @@ impl GridState {
                 return None;
             }
         };
-        self.reveal = self.reveal.take().or_else(|| self.active.clone());
-        let (handle, placed) = (self.scroll.clone(), back.1.clone());
+        let (handle, placed) = (self.scroll.clone(), back.placed.clone());
         self.panel = Some((width, Some(back)));
         Some(kit::on_prepaint(move |_, _, _| placed.set(handle.offset())).into_any_element())
     }

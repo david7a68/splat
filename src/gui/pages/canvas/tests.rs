@@ -1054,6 +1054,14 @@ fn obsidian_canvas_layout() {
             }
             let narrow = shell.size() == gpui::size(px(960.), px(640.));
             let ruins = "The Ruins of the Sunken Temple";
+            let keeper = "The keeper of the old lighthouse";
+            let typed = |file: &str, name: &str, kind: &str| {
+                let id = stable_id(file);
+                format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n\
+                     splat_type: {kind}\n---\n\nBy the river.\n"
+                )
+            };
             if narrow {
                 for (id, side) in [("west", "West"), ("first", "East"), ("second", "East")] {
                     let file = format!("{ruins} - {side}/Inn.md");
@@ -1063,6 +1071,11 @@ fn obsidian_canvas_layout() {
                     }));
                 }
                 for side in ["East", "West"] {
+                    let file = format!("{ruins} - {side}/{keeper}.md");
+                    write(shell, &file, &typed(&file, keeper, "lore"));
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("keeper {side}"),"type":"file","file":file,"x":0,"y":900,"width":180,"height":100
+                    }));
                     let file = format!("{side}/Locations/Places of Interest/Barn.md");
                     write(shell, &file, "A barn.");
                     doc["nodes"].as_array_mut().unwrap().push(json!({
@@ -1070,7 +1083,12 @@ fn obsidian_canvas_layout() {
                     }));
                     for kind in ["Shops", "Taverns"] {
                         let file = format!("{side}/{kind}/By the river/Old/Mill.md");
-                        write(shell, &file, "A mill.");
+                        // One of them has a type, which takes room in its row.
+                        let words = match file.starts_with("West/Taverns") {
+                            true => typed(&file, "Mill", "location"),
+                            false => "A mill.".to_owned(),
+                        };
+                        write(shell, &file, &words);
                         doc["nodes"].as_array_mut().unwrap().push(json!({
                             "id":file,"type":"file","file":file,"x":0,"y":900,"width":180,"height":100
                         }));
@@ -1145,10 +1163,32 @@ fn obsidian_canvas_layout() {
                         shell.expect_unclipped(name);
                     }
                     shell.press("ctrl-a");
+                    shell.insert_text("keeper");
+                    for side in ["East", "West"] {
+                        let suffix = format!("({ruins} - {side})");
+                        let row = shell.expect_unclipped(&format!("{keeper} {suffix} · Lore"));
+                        let [name, end, kind] = [keeper, &suffix, "Lore"].map(|words| {
+                            let row = format!("row:{:?}", format!("keeper {side}"));
+                            shell.expect_text(Query::child("canvas-cards", row, words))
+                        });
+                        // The long name gives way first, and the folder gets the room.
+                        assert!(
+                            name.size.width > px(24.)
+                                && name.size.width < px(50.)
+                                && end.size.width > name.size.width * 2.
+                                && name.right() <= end.left()
+                                && end.right() <= kind.left()
+                                && kind.right() <= row.right(),
+                            "{name:?} {end:?} {kind:?} in {row:?}"
+                        );
+                    }
+                    shell.capture("long-name-and-folder__960x640");
+                    shell.press("ctrl-a");
                     shell.insert_text("Mill");
-                    for folder in ["East/Shops", "East/Taverns", "West/Shops", "West/Taverns"] {
+                    for folder in ["East/Shops", "East/Taverns", "West/Shops"] {
                         shell.expect_unclipped(&format!("Mill ({folder}/…)"));
                     }
+                    shell.expect_unclipped("Mill (West/Taverns/…) · Location");
                     let picture = shell.capture_pixels("same-names__960x640");
                     for folder in ["East/Shops", "East/Taverns", "West/Shops", "West/Taverns"] {
                         let file = format!("{folder}/By the river/Old/Mill.md");

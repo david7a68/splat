@@ -22,6 +22,8 @@ pub const PAGE: usize = 8;
 const MIN_WIDTH: Pixels = px(240.0);
 const GROUP_WIDTH: Pixels = px(64.0);
 const COMMAND_WIDTH: Pixels = px(128.0);
+/// What stays of a long title beside its suffix.
+const SUFFIXED_TITLE: Pixels = px(48.0);
 
 /// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
 /// can put another object there before Enter.
@@ -766,7 +768,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             hosted.set_words(&self.initial_search, cx);
         }
         let field = hosted.field(&self.search_name, first, cx);
-        let list = hosted.list(cx);
+        let list = hosted.list(window, cx);
         let state = hosted.state.read(cx);
         // The fixed choice is a match too.
         let shown = state.layout.matches + state.layout.lead;
@@ -893,7 +895,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         }
     }
 
-    fn rows(&self, range: Range<usize>, cx: &mut App) -> Vec<AnyElement> {
+    fn rows(&self, range: Range<usize>, window: &Window, cx: &mut App) -> Vec<AnyElement> {
         let choices = &*self.choices;
         let (state, view) = (self.state.read(cx), choices.view.read(cx));
         let layout = state.layout;
@@ -952,7 +954,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
-                Some(self.row(drawn, sides, icon, active == Some(row)))
+                Some(self.row(drawn, sides, icon, active == Some(row), window))
             })
             .collect()
     }
@@ -963,6 +965,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         sides: Sides,
         icon: Option<&'static str>,
         active: bool,
+        window: &Window,
     ) -> AnyElement {
         let c = colors();
         let mut name = row.title();
@@ -975,17 +978,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let two_lines = self.choices.form == RowForm::TwoLines;
         let title = super::text::one_line(Type::Body, c.text, words.clone());
         let suffix = row.detail.as_ref().and_then(|detail| {
-            let Detail::Suffix(end, facts) = detail else {
+            let Detail::Suffix(end, _) = detail else {
                 return None;
             };
-            // A share of the whole row. A share of the title would cut a suffix that has room.
-            let most = if facts.is_some() && !two_lines {
-                0.5
-            } else {
-                0.75
-            };
-            let end = super::text::path_line(Type::Body, c.text, end.clone());
-            Some(end.flex_none().max_w(gpui::relative(most)))
+            Some(super::text::path_line(Type::Body, c.text, end.clone()).min_w_0())
         });
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
@@ -1004,9 +1000,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         .child(facts.min_w_0())
                 }
             };
-            // Beside a suffix only the title gives way.
             let line = match suffix.is_some() && !two_lines {
-                true => line.flex_none().max_w(gpui::relative(0.25)),
+                true => line.flex_none().max_w(gpui::relative(0.3)),
                 false => line.min_w_0(),
             };
             Some((shown, line))
@@ -1018,7 +1013,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let line = flex_row().items_baseline().gap(XS);
         let layout = if let Some(suffix) = suffix {
-            let line = line.child(title.min_w_0()).child(suffix);
+            // The title starts at its least width and grows into the room that is left. So a long
+            // title gives way first, and the suffix is cut only when the row has no more room.
+            let whole = super::measure::width(window, Type::Body, &words);
+            let title = title.flex_basis(whole.min(SUFFIXED_TITLE)).flex_shrink_0();
+            let line = line.child(title.flex_grow(1.).max_w(whole)).child(suffix);
             if two_lines {
                 v_flex().child(line)
             } else {
@@ -1151,7 +1150,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             return field;
         };
         let content = picker
-            .list(cx)
+            .list(window, cx)
             .unwrap_or_else(|| super::secondary_text("No matching values.").into_any_element());
         let keys = kept.clone();
         let field = field
@@ -1265,7 +1264,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         })
     }
 
-    pub fn list(&self, cx: &mut App) -> Option<AnyElement> {
+    pub fn list(&self, window: &Window, cx: &mut App) -> Option<AnyElement> {
         let count = self.count(cx);
         let refused = self.state.read(cx).refused.clone();
         let refused = refused.map(super::menu::blocked_reason);
@@ -1275,7 +1274,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let layout = self.state.read(cx).layout;
         let (listed, row_height) = (layout.listed(), self.choices.row_height());
         let removal = layout.removal.then(|| {
-            let row = self.rows(listed..count, cx);
+            let row = self.rows(listed..count, window, cx);
             let row = div().px(FOCUS_WIDTH).h(row_height).children(row);
             v_flex()
                 .flex_none()
@@ -1301,7 +1300,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     (child(&self.choices.id, "list"), name),
                     row_height,
                     (listed, page - usize::from(layout.removal)),
-                    move |range, _, cx| rows.rows(range, cx),
+                    move |range, window, cx| rows.rows(range, window, cx),
                     (handler, enter),
                     cx,
                 )

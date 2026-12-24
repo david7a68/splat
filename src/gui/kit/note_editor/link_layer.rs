@@ -52,7 +52,7 @@ pub(super) fn layer(
         .children(fields(&open, id, cx));
     if let Some(list) = open.list.clone() {
         column = column
-            .children(list.list(cx))
+            .children(list.list(window, cx))
             .children(hints(&open, id, cx));
     }
     let selection = matches!(open.stage, Stage::Selection { .. });
