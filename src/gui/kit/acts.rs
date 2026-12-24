@@ -128,7 +128,10 @@ fn lines<'a, W: ?Sized + 'static>(
             if !dialog {
                 super::results::in_pane(cx, order);
             }
-            shown.push(build().into_any_element());
+            // The bar goes above a refusal and a question.
+            let line = super::v_flex().relative().child(build());
+            let line = line.child(super::results::keep_clear());
+            shown.push(line.into_any_element());
         } else {
             super::results::report(cx, order, build, act.dismissed);
         }

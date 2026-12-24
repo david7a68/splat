@@ -712,6 +712,21 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     shell.pointer_batch(vec![pointer::hover(grid.origin)]);
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "the result goes when the pointer leaves");
+    // Just under a control the bar opens its list over it, and not away from the pointer.
+    let button = shell.expect_unclipped(ENTER);
+    shell.update_and_notify(|root| {
+        let scroll = &root.pages.screen.grid("table").scroll;
+        let down = usual.top() - px(30.) - button.center().y;
+        scroll.set_offset(scroll.offset() + gpui::point(px(0.), down));
+    });
+    let at = shell.expect_unclipped(ENTER).center();
+    shell.click_at(at);
+    let bar = shell.expect_unclipped("Window results");
+    assert!(bar.top() > at.y, "{bar:?} over {at:?}");
+    shell.click("id:older-results");
+    let open = shell.expect_unclipped("Window results");
+    assert_eq!(open.bottom(), bar.bottom());
+    assert!(open.contains(&at), "{open:?} has no room for {at:?}");
 }
 
 #[test]

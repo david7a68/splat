@@ -1,14 +1,18 @@
 //! Completed actions share the foot of the window. A page still owns its refusals and questions.
 use super::{Button, Message, NavItem, layer, motion};
+use crate::Page;
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
 use crate::gui::theme::{Density, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS};
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, IntoElement, Pixels, Point, RenderOnce, Task, Window,
-    div, point, prelude::*, px,
+    AnyElement, App, AvailableSpace::MaxContent, Bounds, Context, Div, ElementId, FocusHandle,
+    IntoElement, Pixels, Point, RenderOnce, ScrollHandle, Size, Stateful, Task, Window, div, point,
+    prelude::*, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 struct Line {
@@ -26,11 +30,18 @@ pub(super) struct Results {
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
-    // The page and its side panel, as the last frame drew them.
-    area: Bounds<Pixels>,
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
+    /// The DM pressed an Undo while the bar was there: the next older result comes in its place.
+    undone: bool,
+    /// An Undo gave its reason in a pane in this frame.
+    refused: bool,
+    /// What the bar stays off in this frame.
+    clear: Vec<Bounds<Pixels>>,
+    /// Where a pane shows its messages in this frame.
+    messages: Vec<Bounds<Pixels>>,
+    place: Option<Place>,
     /// Where the pointer pressed a menu row. The row went with its menu.
     menu_press: Option<Point<Pixels>>,
 }
@@ -39,16 +50,25 @@ struct Shown {
     focus: FocusHandle,
     _timer: Task<()>,
     hovered: bool,
-    /// Where the pointer was when the bar had its place. Nobody aims at a bar before that.
-    pointer: Option<Point<Pixels>>,
     expanded: bool,
-    // How far the bar stands above its usual place. Set when it first shows.
-    lift: Option<Pixels>,
-    place: Bounds<Pixels>,
-    // How far below its place the bar is drawn while it comes.
-    below: Pixels,
-    /// The caret that the line covers.
-    caret: Option<Bounds<Pixels>>,
+    /// The older results are open to read.
+    open: bool,
+    caret: Option<Range<usize>>,
+}
+
+/// Where the bar stands. The next one starts there, on the same page in a window of this height.
+struct Place {
+    page: Page,
+    foot: Pixels,
+    bar: Bounds<Pixels>,
+    came: Option<Came>,
+}
+
+/// Where the pointer was when the bar came, and whether the DM pressed a control there.
+#[derive(Clone, Copy)]
+struct Came {
+    at: Point<Pixels>,
+    pressed: bool,
 }
 
 pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
@@ -58,6 +78,8 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.lines.get_mut().clear();
     layers.results.local.take();
     layers.results.beside = None;
+    layers.results.clear.clear();
+    layers.results.messages.clear();
 }
 
 /// The spare column to the left of an editor, measured from the page's text edge.
@@ -86,55 +108,133 @@ pub(super) fn menu_pressed(window: &Window, cx: &mut App) {
     layer::of(window, cx).results.menu_press = Some(window.mouse_position());
 }
 
-/// How much of the end of `column` the line stands over, once the frame is laid out.
+/// How much of the end of `column` the bar stands over, once the frame is laid out.
 pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
-    let shown = layer::get(window, cx).and_then(|layers| layers.results.shown.as_ref());
-    let line = shown.filter(|line| line.place.intersects(&column));
-    line.map_or(px(0.), |line| column.bottom() - line.place.top())
+    let place = layer::get(window, cx).and_then(|layers| layers.results.place.as_ref());
+    let place = place.filter(|place| place.bar.intersects(&column));
+    place.map_or(px(0.), |place| column.bottom() - place.bar.top())
 }
 
-/// Put this on the thing that a result is about, such as a new tile, and on the messages at the foot
-/// of a page. The bar goes above it, if the page has the room there.
+/// A column, how far it is scrolled and the most that it scrolls.
+type Scrolled = (Bounds<Pixels>, Pixels, Pixels);
+
+pub(super) fn scrolled(handle: &ScrollHandle) -> Scrolled {
+    let (from, most) = (-handle.offset().y, handle.max_offset().y);
+    (handle.bounds(), from, most)
+}
+
+/// A list that draws only its rows in view, with [`room`] after them.
+#[derive(IntoElement)]
+pub(super) struct Roomy<S, L>
+where
+    S: Fn() -> Scrolled + 'static,
+    L: FnOnce(Pixels) -> AnyElement + 'static,
+{
+    pub(super) id: ElementId,
+    pub(super) scrolled: S,
+    pub(super) list: L,
+}
+
+impl<S, L> RenderOnce for Roomy<S, L>
+where
+    S: Fn() -> Scrolled + 'static,
+    L: FnOnce(Pixels) -> AnyElement + 'static,
+{
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        (self.list)(room(&self.id, (self.scrolled)(), window, cx))
+    }
+}
+
+/// The room to add under the last row of a column, so that the row can go clear of the bar. After
+/// the bar it stays as far as the DM scrolled into it: then nothing moves. A column that has only
+/// this room in view draws no rows, so one row's height is left.
+pub(super) fn room(
+    id: &ElementId,
+    (column, from, most): Scrolled,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let key = (id.clone(), "result-room");
+    let kept = window.use_keyed_state(key, cx, |_, _| Rc::new(Cell::new(px(0.))));
+    let kept = kept.read(cx).clone();
+    let bar = over(column, window, cx);
+    let into = match from > px(0.) {
+        true => (from + kept.get() - most).min(kept.get()),
+        false => px(0.),
+    };
+    let room = into.max(if bar > px(0.) { bar + S } else { px(0.) });
+    let most = column.size.height - Density::Read.row();
+    kept.set(room.min(most).max(px(0.)));
+    kept.get()
+}
+
+/// Put this on the thing that a result is about, such as a new tile, and on the row of controls at
+/// the foot of a page. The bar goes above it, if the page has the room there.
 pub(crate) fn keep_clear() -> impl IntoElement {
     super::on_prepaint(|thing, window, cx| {
-        let by_key = window.last_input_was_keyboard();
+        let seen = thing.intersect(&window.content_mask().bounds);
+        layer::of(window, cx).results.clear.push(seen);
+    })
+}
+
+/// Put this on the messages at the foot of a pane. A bar that comes goes above them. When a new
+/// message comes under a bar that stands, the bar closes, or goes above the reason of its Undo.
+pub(crate) fn keep_messages_clear() -> impl IntoElement {
+    super::on_prepaint(|messages, window, cx| {
+        let seen = messages.intersect(&window.content_mask().bounds);
         let results = &mut layer::of(window, cx).results;
-        let (area, shown) = (results.area, results.shown.as_mut());
-        // The pointer can be on the bar or on its way to it, so the bar moves only while the
-        // pointer rests where it was when the bar had its place.
-        let at = window.mouse_position();
-        let held =
-            |bar: &Shown| !by_key && (bar.hovered || bar.pointer.is_some_and(|from| from != at));
-        let Some(shown) = shown.filter(|bar| !held(bar) && bar.place.intersects(&thing)) else {
-            return;
-        };
-        let up = shown.place.bottom() - thing.top() + S;
-        if shown.place.top() - up >= area.top() {
-            shown.lift = Some(shown.lift.unwrap_or_default() + up);
-            shown.place.origin.y -= up;
+        results.clear.push(seen);
+        results.messages.push(seen);
+    })
+}
+
+/// The bar stays off the control that a key reached. A tile or a page is no such control.
+pub(super) fn keep_clear_of_keyboard(due: bool) -> impl IntoElement {
+    super::on_prepaint(move |control, window, cx| {
+        let results = &mut layer::of(window, cx).results;
+        let small = control.size.height <= Density::Read.row() * 2.;
+        let covers = |place: &Place| place.bar.intersects(&control);
+        if small && !due {
+            results.clear.push(control);
+        } else if small && results.place.as_ref().is_some_and(covers) {
+            // Its column scrolls it clear first, if it can.
             super::refresh_next_frame(window);
         }
     })
 }
 
-/// The DM sees the words that they write: a move of a caret under the line closes the line. A
-/// scroll moves the caret only up or down.
-pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
-    let shown = &mut layer::of(window, cx).results.shown;
-    let Some(line) = shown.as_mut().filter(|line| line.place.intersects(&at)) else {
+/// The DM sees the words that they write: a move of the caret under the bar closes the bar.
+pub(super) fn caret_at(at: Bounds<Pixels>, selected: Range<usize>, window: &Window, cx: &mut App) {
+    let results = &mut layer::of(window, cx).results;
+    let place = results.place.as_ref().map(|place| place.bar);
+    let Some((line, bar)) = results.shown.as_mut().zip(place) else {
         return;
     };
-    if (line.caret.replace(at)).is_some_and(|last| last.left() != at.left()) {
-        *shown = None;
+    let last = line.caret.replace(selected);
+    if last.is_some_and(|last| Some(last) != line.caret) && bar.intersects(&at) {
+        results.shown = None;
         super::refresh_next_frame(window);
+    }
+}
+
+/// An Undo in the bar takes one result away, and the next older one can have an Undo too. Or it
+/// gives its reason in the pane, and the bar goes above that.
+pub(super) fn undone(window: &Window, cx: &mut App) {
+    let at = window.mouse_position();
+    let results = &mut layer::of(window, cx).results;
+    results.undone = results.shown.is_some();
+    if let Some(place) = &mut results.place {
+        place.came = Some(Came { at, pressed: false });
     }
 }
 
 /// The bar, unless the keyboard is in it.
 #[cfg(test)]
 pub(crate) fn beside_keyboard(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-    let shown = layer::get(window, cx)?.results.shown.as_ref()?;
-    (!shown.focus.contains_focused(window, cx)).then_some(shown.place)
+    let results = &layer::get(window, cx)?.results;
+    let inside = |shown: &Shown| shown.focus.contains_focused(window, cx);
+    let place = results.place.as_ref()?;
+    (!results.shown.as_ref().is_some_and(inside)).then_some(place.bar)
 }
 
 /// A press of the pointer leaves the keyboard where the DM writes: the control can go away with
@@ -206,7 +306,8 @@ impl Results {
         addition: bool,
     ) {
         // The owners report ids even when the bar is hidden. Keep no old editor or callback alive.
-        let show = order > self.newest
+        let show = self.undone
+            || order > self.newest
             || self
                 .shown
                 .as_ref()
@@ -228,7 +329,8 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
             cx.background_executor().timer(Duration::from_secs(8)).await;
             let held = cx.update(|window, cx| {
                 let shown = layer::get(window, cx).and_then(|l| l.results.shown.as_ref());
-                if shown.is_some_and(|s| s.hovered || s.focus.contains_focused(window, cx)) {
+                let used = |s: &Shown| s.hovered || s.open || s.focus.contains_focused(window, cx);
+                if shown.is_some_and(used) {
                     return true;
                 }
                 hide(window, cx);
@@ -243,52 +345,57 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
         focus: cx.focus_handle(),
         _timer: timer,
         hovered: false,
-        pointer: None,
         expanded,
-        lift: None,
-        place: Bounds::default(),
-        below: px(0.),
+        open: false,
         caret: None,
     }
 }
 
-/// The bar with four rows open. More rows scroll.
-fn tallest() -> Pixels {
-    (Density::Read.row() + S) * 4. + S * 2.
-}
-
-/// The room to add below the bar, so that it never comes over the control that the DM just pressed.
-fn lift(
+/// The place of the bar. It stays where the last one stood, else it goes to its usual place at
+/// the foot, and above each thing in `clear` with room for it there.
+fn place(
+    bar: Size<Pixels>,
     area: Bounds<Pixels>,
-    foot: Pixels,
-    width: Pixels,
-    pointer: Option<Point<Pixels>>,
-) -> Pixels {
-    let (left, bottom) = (area.left() + M, area.bottom() - foot);
-    let bar = Bounds::from_corners(
-        point(left, bottom - tallest()),
-        point(left + width.min(NOTE_MEASURE), bottom),
-    );
-    pointer
-        .filter(|pointer| bar.dilate(MIN_TARGET).contains(pointer))
-        .map_or(px(0.), |pointer| {
-            (bottom - pointer.y + MIN_TARGET).max(px(0.))
-        })
+    clear: &[Bounds<Pixels>],
+    last: Option<Pixels>,
+) -> Bounds<Pixels> {
+    let at = |bottom| Bounds::new(point(area.left() + M, bottom - bar.height), bar);
+    let fits = |bar: &Bounds<Pixels>| bar.top() >= area.top();
+    let usual = area.bottom() - Density::Read.row() - S * 3. - SCROLL_BAR_WIDTH;
+    let stays = |bar: &Bounds<Pixels>| {
+        bar.bottom() <= usual && fits(bar) && !clear.iter().any(|thing| thing.intersects(bar))
+    };
+    if let Some(bar) = last.map(at).filter(stays) {
+        return bar;
+    }
+    let mut bar = at(usual);
+    loop {
+        let under = clear.iter().filter(|thing| thing.intersects(&bar));
+        match under.map(|thing| at(thing.top() - S)).find(fits) {
+            Some(above) => bar = above,
+            None => return bar,
+        }
+    }
 }
 
 /// Render after the editors have contributed their lines, before a dialog covers the page.
 #[derive(IntoElement)]
 pub(crate) struct Overlay {
     pub(crate) width: Pixels,
-    pub(crate) screen: bool,
+    pub(crate) page: Page,
+    /// What Ctrl+Z said. It stands above a result.
+    pub(crate) notice: Option<String>,
 }
 
 impl RenderOnce for Overlay {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let area = super::on_prepaint(|bounds, window, cx| {
-            layer::of(window, cx).results.area = bounds;
-        });
-        let bar = self.bar(window, cx);
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let page = self.page;
+        let beside = layer::of(window, cx).results.beside;
+        let most = beside.map_or(self.width, |room| room.min(self.width));
+        let most = most.min(NOTE_MEASURE);
+        let notice = self.notice.take();
+        let notice = notice.map(|words| Message::new(super::Tone::Info, words).small());
+        let bar = bar(notice, window, cx);
         // A message in the place of another one stands at once, and each one goes at once.
         let away = motion::follow(
             "window-results-motion",
@@ -299,154 +406,217 @@ impl RenderOnce for Overlay {
             window,
             cx,
         );
-        if let Some(shown) = &mut layer::of(window, cx).results.shown {
-            shown.below = S * away;
+        if bar.is_none() {
+            layer::of(window, cx).results.place = None;
         }
         let bar = bar.map(|bar| {
-            bar.when(away > 0.0, |bar| {
-                bar.mb(-S * away).opacity(1.0 - 0.75 * away)
-            })
+            let bar = bar
+                .w_full()
+                .when(away > 0.0, |bar| bar.opacity(1.0 - 0.75 * away));
+            super::named_target(bar, gpui::Role::Group, "Window results").into_any_element()
         });
-        div().absolute().inset_0().child(area).children(bar)
+        // The page is laid out before this, so the bar has its place in its first frame.
+        let settle = move |area, window: &mut Window, cx: &mut App| {
+            let mut bar = bar?;
+            let place = settle(&mut bar, page, most, area, window, cx)?;
+            bar.prepaint_at(place + point(px(0.), S * away), window, cx);
+            Some(bar)
+        };
+        super::covering_canvas(gpui::canvas(settle, |_, bar, window, cx| {
+            if let Some(mut bar) = bar {
+                bar.paint(window, cx);
+            }
+        }))
     }
 }
 
-impl Overlay {
-    fn bar(self, window: &mut Window, cx: &mut App) -> Option<Div> {
-        let results = &mut layer::of(window, cx).results;
-        let mut lines = results.lines.take();
-        let asks = results.local.get() > results.told;
-        results.told = results.told.max(results.local.get());
-        let available = lines.keys().copied().max();
-        let width = results
-            .beside
-            .map_or(self.width, |room| room.min(self.width));
-        if results.available.is_some() != available.is_some() {
+fn settle(
+    bar: &mut AnyElement,
+    page: Page,
+    most: Pixels,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Point<Pixels>> {
+    let natural = bar.layout_as_root(size(MaxContent, MaxContent), window, cx);
+    let by_key = window.last_input_was_keyboard();
+    let pointer = window.mouse_position();
+    let results = &mut layer::of(window, cx).results;
+    let mut last = results
+        .place
+        .take()
+        .filter(|last| last.page == page && last.foot == area.bottom());
+    if let Some(stands) = last.as_mut().filter(|last| last.came.is_some()) {
+        let mut messages = results.messages.iter();
+        let covers = messages.any(|messages| messages.intersects(&stands.bar));
+        if results.refused || covers && results.undone {
+            results.undone = false;
+            stands.came = Some(Came {
+                at: pointer,
+                pressed: false,
+            });
+        } else if covers && results.shown.is_some() {
+            results.shown = None;
             super::refresh_next_frame(window);
+            return None;
         }
-        // Under the pointer the bar keeps its place for the next result.
-        let held = results.shown.as_ref().filter(|shown| shown.hovered);
-        let held = held.map(|shown| shown.lift);
-        if results.available != available {
-            results.shown = None;
-            results.available = available;
-        }
-        let id = available?;
-        let latest = !lines[&id].dismissed;
-        if id > results.newest {
-            results.newest = id;
-            let mut shown = start(window, cx, false);
-            shown.hovered = held.is_some();
-            shown.lift = held.flatten();
-            layer::of(window, cx).results.shown = Some(shown);
-        } else if asks {
-            results.shown = None;
-        }
-        let results = &mut layer::of(window, cx).results;
-        if !latest && results.shown.as_ref().is_some_and(|s| !s.expanded) {
-            results.shown = None;
-        }
-        let area = results.area;
-        let menu_press = &mut results.menu_press;
-        let shown = results.shown.as_mut()?;
-        // The screen can have a second row for pan keys or Arrange. Keep the
-        // bottom controls and the scroll lane free even when the older rows unfold.
-        let rows = if self.screen { 2.0 } else { 1.0 };
-        let foot = Density::Read.row() * rows + S * 3.0 + SCROLL_BAR_WIDTH;
-        // An action by key leaves the bar in its usual place, wherever the pointer rests.
-        let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
-        let lift = *shown.lift.get_or_insert_with(|| {
-            let pressed = menu_press.take();
-            let pointer = pointer.filter(|at| pressed != Some(*at));
-            lift(area, foot, width, pointer)
-        });
-        let message = latest.then(|| lines.remove(&id).unwrap().message.unwrap());
-        let count = lines.len();
-        let additions = lines.values().all(|line| line.addition);
-        let open = count > 0 && shown.expanded;
-        let earlier = (count > 0).then(|| {
-            let words = match count {
-                _ if additions => format!("Earlier additions ({count})"),
-                1 => "1 older result".to_owned(),
-                _ => format!("{count} older results"),
-            };
-            Button::quiet("older-results", format!("{count} older"))
-                .name(words.clone())
-                .hint(words)
-                .expanded(open)
-                .density(Density::Read)
-                .on_click(move |_, window, cx| {
-                    let results = &mut layer::of(window, cx).results;
-                    if open && !latest {
-                        results.shown = None;
-                    } else if let Some(shown) = &mut results.shown {
-                        shown.expanded = !open;
-                    }
-                    window.refresh();
-                })
-        });
-        let row = div().id("current-result").w_full().min_w_0();
-        let row = match message {
-            Some(line) => row.child(line.current(earlier)),
-            None => row.children(earlier),
-        };
-        let mut body = super::v_flex().gap(S).py(S).pl(XS).child(row);
-        if open {
-            let mut older: Vec<_> = lines.into_iter().collect();
-            older.sort_unstable_by_key(|(order, _)| std::cmp::Reverse(*order));
-            body = body.children(
-                older
-                    .into_iter()
-                    .map(|(_, line)| line.message.unwrap().earlier().small()),
-            );
-        }
-        let bar = keeps_keyboard(super::menu::floating_bar())
-            .relative()
-            .occlude()
-            .w_full()
-            .max_w(NOTE_MEASURE)
-            .flex()
-            .flex_col()
-            .max_h(tallest())
-            .px(M)
-            .id("window-results")
-            .track_focus(&shown.focus)
-            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
-            .on_hover(|hovered, window, cx| {
-                if let Some(shown) = layer::of(window, cx).results.shown.as_mut() {
-                    shown.hovered = *hovered;
-                }
-            })
-            .child(
-                super::scroll_column("window-results-scroll", body)
-                    .fit()
-                    .results(),
-            )
-            .child(super::on_prepaint(move |place, window, cx| {
-                let pointer = window.mouse_position();
-                if let Some(shown) = &mut layer::of(window, cx).results.shown {
-                    // What the bar can cover was laid out before it. The next frame moves the bar.
-                    if shown.place.is_empty() {
-                        super::refresh_next_frame(window);
-                    } else {
-                        shown.pointer.get_or_insert(pointer);
-                    }
-                    // Where the next frame draws it: this one can have moved it.
-                    let up = shown.lift.unwrap_or(lift) - lift;
-                    shown.place = place - point(px(0.), shown.below + up);
-                }
-            }));
-        let bar = super::v_flex()
-            .absolute()
-            .bottom(foot + lift)
-            .left(M)
-            .w(width)
-            .items_start()
-            .child(super::named_target(
-                bar,
-                gpui::Role::Group,
-                "Window results",
-            ));
-        Some(bar)
     }
+    let mut clear = std::mem::take(&mut results.clear);
+    let open = results.shown.as_ref().is_some_and(|shown| shown.open);
+    let from_menu = results.menu_press.take() == Some(pointer);
+    let came = last.as_ref().and_then(|last| last.came);
+    let moved = came.is_some_and(|came| !by_key && came.at != pointer);
+    let came = came.unwrap_or(Came {
+        at: pointer,
+        pressed: !by_key && !from_menu,
+    });
+    if moved {
+        // The pointer can be on the bar or on its way to it.
+        clear = std::mem::take(&mut results.messages);
+    } else if came.pressed {
+        clear.push(Bounds::centered_at(came.at, size(px(0.), px(0.))).dilate(MIN_TARGET));
+    }
+    let last = last.map(|last| last.bar);
+    // The bar does not get smaller under the pointer.
+    let wide = last.map_or(natural.width, |last| last.size.width.max(natural.width));
+    let wide = if open { most } else { wide.ceil().min(most) };
+    let bar = bar.layout_as_root(size(wide.into(), MaxContent), window, cx);
+    let place = place(bar, area, &clear, last.map(|last| last.bottom()));
+    if last != Some(place) {
+        // What the bar covers was laid out before it.
+        super::refresh_next_frame(window);
+    }
+    layer::of(window, cx).results.place = Some(Place {
+        page,
+        foot: area.bottom(),
+        bar: place,
+        came: Some(came),
+    });
+    Some(place.origin)
+}
+
+/// What Ctrl+Z said, over the results.
+fn bar(notice: Option<Message>, window: &mut Window, cx: &mut App) -> Option<Stateful<Div>> {
+    let Some((lines, open, focus)) = lines(window, cx) else {
+        let bar = super::menu::floating_bar().occlude().id("window-notice");
+        return notice.map(|notice| bar.p(S).child(notice));
+    };
+    let body = super::v_flex().gap(S).py(S).pl(XS);
+    let body = body.children(notice).child(lines);
+    let bar = keeps_keyboard(super::menu::floating_bar())
+        // A press beside its controls closes it, and reaches nothing that it hides.
+        .on_any_mouse_down(|_, window, cx| {
+            if !window.default_prevented() {
+                hide(window, cx);
+            }
+        })
+        .occlude()
+        .flex()
+        .flex_col()
+        // Four rows. More rows scroll.
+        .when(open, |bar| {
+            bar.max_h((Density::Read.row() + S) * 4. + S * 2.)
+        })
+        .px(M)
+        .id("window-results")
+        .track_focus(&focus)
+        .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+        .on_hover(|hovered, window, cx| {
+            if let Some(shown) = layer::of(window, cx).results.shown.as_mut() {
+                shown.hovered = *hovered;
+            }
+        })
+        .child(
+            super::scroll_column("window-results-scroll", body)
+                .fit()
+                .results(),
+        );
+    Some(bar)
+}
+
+/// The newest result and the older ones, while they show, and whether the older ones are open.
+fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> {
+    let results = &mut layer::of(window, cx).results;
+    let mut lines = results.lines.take();
+    let asks = results.local.get() > results.told;
+    results.told = results.told.max(results.local.get());
+    let available = lines.keys().copied().max();
+    // The answer of an Undo can come later. A refused one leaves the results as they are.
+    let changed = results.available != available;
+    let refused = asks && results.undone && !changed;
+    results.refused = refused;
+    let undone = !asks && results.undone && changed;
+    results.undone &= !asks && !undone && results.shown.is_some();
+    if results.available.is_some() != available.is_some() {
+        super::refresh_next_frame(window);
+    }
+    let last = results.shown.as_ref();
+    let (hovered, open) = last.map_or((false, false), |last| (last.hovered, last.open));
+    let stood = last.is_some();
+    if changed {
+        results.shown = None;
+        results.available = available;
+    }
+    let id = available?;
+    let latest = !lines[&id].dismissed;
+    let next = undone && stood && results.shown.is_none();
+    if id > results.newest || next {
+        results.newest = results.newest.max(id);
+        // Under the pointer the bar keeps its place for the next result.
+        if let Some(place) = results.place.as_mut().filter(|_| !hovered) {
+            place.came = None;
+        }
+        let mut shown = start(window, cx, next && open);
+        shown.hovered = hovered;
+        layer::of(window, cx).results.shown = Some(shown);
+    } else if asks && !refused {
+        results.shown = None;
+    }
+    let results = &mut layer::of(window, cx).results;
+    if !latest && results.shown.as_ref().is_some_and(|s| !s.expanded) {
+        results.shown = None;
+    }
+    let shown = results.shown.as_mut()?;
+    let message = latest.then(|| lines.remove(&id).unwrap().message.unwrap());
+    let count = lines.len();
+    let additions = lines.values().all(|line| line.addition);
+    let open = count > 0 && shown.expanded;
+    shown.open = open;
+    let earlier = (count > 0).then(|| {
+        let words = match count {
+            _ if additions => format!("Earlier additions ({count})"),
+            1 => "1 older result".to_owned(),
+            _ => format!("{count} older results"),
+        };
+        Button::quiet("older-results", format!("{count} older"))
+            .name(words.clone())
+            .hint(words)
+            .expanded(open)
+            .density(Density::Read)
+            .on_click(move |_, window, cx| {
+                let results = &mut layer::of(window, cx).results;
+                if open && !latest {
+                    results.shown = None;
+                } else if let Some(shown) = &mut results.shown {
+                    shown.expanded = !open;
+                }
+                window.refresh();
+            })
+    });
+    let row = div().id("current-result").w_full().min_w_0();
+    let row = match message {
+        Some(line) => row.child(line.current(earlier)),
+        None => row.children(earlier),
+    };
+    let mut body = super::v_flex().gap(S).child(row);
+    if open {
+        let mut older: Vec<_> = lines.into_iter().collect();
+        older.sort_unstable_by_key(|(order, _)| std::cmp::Reverse(*order));
+        body = body.children(
+            older
+                .into_iter()
+                .map(|(_, line)| line.message.unwrap().earlier().small()),
+        );
+    }
+    Some((body, open, shown.focus.clone()))
 }

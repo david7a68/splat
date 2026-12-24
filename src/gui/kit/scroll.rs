@@ -62,12 +62,17 @@ impl RenderOnce for ScrollColumn {
         let handle = self.handle;
         let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
         let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
+        let room = match self.fit {
+            true => px(0.),
+            false => super::results::room(&self.id, super::results::scrolled(&handle), window, cx),
+        };
         // The hover of a heading reaches a little out of the text edge.
         let content = div().flex_none().w_full().pl(XS).pr(SCROLL_BAR_WIDTH);
         let content = content.child(self.content);
         let column = div()
             .id(self.id.clone())
             .ml(-XS)
+            .pb(room)
             .overflow_y_scroll()
             .track_scroll(&handle)
             .child(content)

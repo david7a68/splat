@@ -4608,6 +4608,14 @@ fn world_note_deleted() {
     std::fs::remove_file(&bell_path).unwrap();
     let gate_place = note_id(&mut shell, "Gate");
     shell.show_note(gate_place);
+    // The messages stand after a short note, so a low window has them where the bar is.
+    shell.resize(960., 640.);
+    shell.update_app(|app| {
+        let act = "The river rose in the night, and the road at the lower ford is under water.";
+        app.world_page.acts.say(format!("{campaign}/tide"), act);
+    });
+    let bar = shell.expect_unclipped("Window results");
+    shell.pointer_batch(vec![crate::gui::harness::pointer::hover(bar.center())]);
     shell.reload_index(None);
     assert_eq!(unsaved(&mut shell), 2, "9: the words wait");
     let gone = "The note for your unsaved text of Gatekeeper is gone from its folder. It was deleted or moved out of the campaign.";
@@ -4616,6 +4624,14 @@ fn world_note_deleted() {
         "9: the footer says so: {:?}",
         probe::names()
     );
+    // The words that wait come where the result is, so it closes and does not go away from the
+    // pointer.
+    let copies = probe::find_all("Copy my draft");
+    let meets = copies.iter().any(|copy| copy.intersects(&bar));
+    assert!(meets, "{bar:?} is not over {copies:?}");
+    shell.expect_no_target("Window results", "a message came under it");
+    shell.update_app(|app| app.world_page.acts.clear());
+    shell.resize(1200., 800.);
     let copy_of = |note: Uuid| format!("id:world-waiting-copy-{note}-text");
     let discard_of = |note: Uuid| format!("id:world-waiting-discard-{note}-text");
     assert_eq!(probe::find_all("Copy my draft").len(), 2);
@@ -5580,6 +5596,19 @@ fn world_answers_stay_with_their_questions() {
     shell.click("Discard answer to Has Esen arrived?");
     shell.expect_unclipped("Resolve: Has Esen arrived?");
     shell.expect_focus("Answer Has Esen arrived?");
+    // A result as high as a short list leaves it a row.
+    let head = shell.expect_unclipped("Filter tasks and questions");
+    let bar = shell.expect_unclipped("Window results");
+    let mut rows = shell.texts();
+    rows.retain(|(words, at)| {
+        words.ends_with('?') && at.top() > head.bottom() && !bar.intersects(at)
+    });
+    assert!(!rows.is_empty());
+    shell.resize(960., f32::from(head.bottom()) + 100.);
+    let bar = shell.expect_unclipped("Window results");
+    let row = rows.iter().any(|(words, _)| shell.shows_text(words));
+    assert!(row, "{bar:?} takes the whole list of {rows:?}");
+    shell.resize(960., 640.);
     shell.click("Undo discard of Has Esen arrived?");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     shell.show_note(esen);

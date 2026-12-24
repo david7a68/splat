@@ -212,12 +212,12 @@ where
     E: InteractiveElement + Styled + ParentElement,
 {
     let shown = focus.is_focused(window) && window.last_input_was_keyboard();
-    let element = tab_stop_due(
-        element,
-        focus,
-        if shown { ring } else { Ring::None },
-        due(focus, window, cx),
-    );
+    let due = due(focus, window, cx);
+    let element = tab_stop_due(element, focus, if shown { ring } else { Ring::None }, due);
+    let element = match shown {
+        true => element.child(super::results::keep_clear_of_keyboard(due)),
+        false => element,
+    };
     let restore = super::layer::get(window, cx)
         .and_then(|layer| layer.focus.in_view.as_ref())
         .is_some_and(|wanted| wanted == focus);

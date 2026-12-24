@@ -837,7 +837,12 @@ impl RenderOnce for NoteEditor {
             column = super::v_flex()
                 .size_full()
                 .child(div().flex_1().min_h_0().child(column))
-                .child(below.child(lines))
+                .child(
+                    below
+                        .relative()
+                        .child(lines)
+                        .child(super::results::keep_messages_clear()),
+                )
                 .into_any_element();
         }
         let editor = state.read(cx);

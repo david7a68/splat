@@ -1597,9 +1597,13 @@ pub(super) fn render(
     } else if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
     }
-    let panel = panel
-        .children(controls::footer(root, cx))
-        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
+    let messages = controls::footer(root, cx);
+    let messages = (!messages.is_empty()).then(|| {
+        let messages = kit::v_flex().relative().gap(theme::XS).children(messages);
+        messages.child(kit::results::keep_messages_clear())
+    });
+    let panel = panel.children(messages).on_key_down(cx.listener(
+        |root, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape"
                 && !cx.has_active_drag()
                 && !matches!(root.pages.canvas.mode, Mode::Form(_))
@@ -1627,7 +1631,8 @@ pub(super) fn render(
                 cx.stop_propagation();
                 cx.notify();
             }
-        }));
+        },
+    ));
     let surface = scope.surface(kit::layer::scroll_room(panel, theme::FOCUS_WIDTH));
     kit::tabs::scope(kit::v_flex().size_full().child(surface), controls::TABS).into_any_element()
 }

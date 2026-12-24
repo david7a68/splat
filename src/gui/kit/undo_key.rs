@@ -12,7 +12,10 @@ use gpui::{App, Context, KeyDownEvent, Window};
 pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
     let mut button = button
         .icon(crate::gui::icons::UNDO)
-        .on_click(move |_, window, cx| press(window, cx));
+        .on_click(move |_, window, cx| {
+            press(window, cx);
+            super::results::undone(window, cx);
+        });
     button.undo = true;
     button
 }

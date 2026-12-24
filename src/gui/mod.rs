@@ -1291,7 +1291,8 @@ impl Render for SplatRoot {
         pages::run::end_draw(self);
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
-            screen: self.app.page == crate::Page::Screen,
+            page: self.app.page,
+            notice: self.undo.notice.clone(),
         };
         let row = flex_row().relative().flex_1().min_h_0().max_w(room);
         let main = v_flex()
@@ -1324,18 +1325,6 @@ impl Render for SplatRoot {
             .children(keys::layer(self, window, cx))
             .children(live_rolls::layer(self, window, cx))
             .children(dialogs)
-            .children(self.undo.notice.clone().map(|words| {
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(self.rail_width(window, cx))
-                    .right_0()
-                    .bg(c.raised)
-                    .px(theme::M)
-                    .py(theme::S)
-                    .occlude()
-                    .child(kit::Message::new(kit::Tone::Info, words))
-            }))
             .child(kit::markdown::select::end_frame(self.focus.clone()))
     }
 }

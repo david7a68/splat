@@ -19,6 +19,8 @@ pub(super) fn render(
 ) -> AnyElement {
     let row = Density::Read.row();
     let band = kit::h_flex()
+        .relative()
+        .child(kit::results::keep_clear())
         .gap(S)
         .flex_none()
         .h(row)

@@ -288,18 +288,18 @@ fn undo_acts_while_its_message_comes() {
     shell.display_frame(Duration::from_millis(16));
     let low = shell.expect_unclipped("Window results");
     assert!(shell.end_motion() > 1, "a message comes");
-    let place = shell.expect_unclipped("Window results");
-    assert!(place.top() < low.top(), "it comes from below");
+    let place = shell.expect_unclipped("Window results").origin;
+    assert!(place.y < low.top(), "it comes from below");
     shell.press("delete");
     assert!(shell.end_motion() <= 1, "a newer one takes its place");
-    assert_eq!(shell.expect_unclipped("Window results"), place);
+    assert_eq!(shell.expect_unclipped("Window results").origin, place);
     shell.wait(MESSAGE_STAYS);
     shell.expect_no_target("Window results", "the message has gone");
     assert!(shell.end_motion() <= 1, "it goes at once");
     let before = events(&mut shell);
     shell.press("delete");
     shell.display_frame(Duration::from_millis(16));
-    assert_eq!(shell.expect_unclipped("Window results"), low);
+    assert_eq!(shell.expect_unclipped("Window results").origin, low.origin);
     shell.click("Undo delete The quarry");
     assert_eq!(events(&mut shell), before);
 }

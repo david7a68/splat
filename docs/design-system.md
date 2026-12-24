@@ -1143,17 +1143,24 @@ When an action changes only some files, keep the warning about the others beside
 Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
-It takes no space from a note, list or grid. When the DM presses a control where the message comes,
-the message stands above the pointer, so the DM can press that control again. A row of a menu goes with its
-menu, so its message comes at the usual place. A thing that the message is about, such as a new tile, has
-`kit::results::keep_clear`: the message goes above it, if the page has the room. The messages at the foot of a
-page have it too, so their buttons stay free. The message moves only until the pointer moves. When an act adds
+It takes no space from a note, list or grid, and a page never moves when it comes or goes. It is as wide as
+its words. One function gives its place, `place` in `kit::results`: a message starts where the last one stood on
+the page, and goes above each thing that it would cover, if the page has the room. Such a thing is the control
+that the DM pressed or reached with a key, and each part with `kit::results::keep_clear`: a new tile that the
+message is about and a row of controls at the foot of a page. The messages there have
+`kit::results::keep_messages_clear`, and `kit::panes::message_footer` puts it on them. A row of a menu goes with its
+menu, so its message comes at the usual place. The message moves only until the pointer moves. A page or
+a list that scrolls has room below its last row while the message is there, so each row can go clear
+of it. A press beside the buttons of the message closes it and reaches nothing under it. What Ctrl+Z says, such
+as `Nothing more to undo.`, comes at the same place. When an act adds
 words to a note, they come into view above the message, if the note has the room. Put Undo after the words, then
 **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
-still apply here, with each Undo at one right edge and the other actions on a line below the words. A success
+still apply here until the DM closes them, with each Undo at one right edge and the other actions on a line below the words. A success
 has its icon and no bar: the bar is for what needs the DM. The message closes after about eight seconds unless the pointer or keyboard is on it.
-It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
+It closes when a new refusal or question in a pane would lie under it, and when the DM moves the caret under it.
+Only the reason of a refused Undo leaves it open: then it goes above the reason. After its Undo the next older one
+comes in its place.
 A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was,
 and the button shows the press.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.

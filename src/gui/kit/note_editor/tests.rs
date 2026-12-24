@@ -2790,6 +2790,30 @@ fn an_addition_has_its_own_undo() {
     let line = shell.bounds("Window results");
     let clear = line.is_none_or(|line| !line.intersects(&caret));
     assert!(clear, "{line:?} over {caret:?}");
+    // A note with no room to scroll ends where the result of something else comes. At the start of
+    // a line a step moves the caret up or down, and not to the side.
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(&"The road.\n\n".repeat(12)));
+    let note = shell.focus_note_at(0);
+    shell.press("ctrl-end");
+    let caret = |shell: &mut Shell| {
+        let caret = shell.read_window(|_, cx| note.drawn_caret(cx));
+        caret.expect("the caret is drawn")
+    };
+    let foot = f32::from(caret(&mut shell).center().y);
+    shell.resize(1200., foot + 67.);
+    shell.update_app(|app| {
+        app.sessions.acts.say("moon", "The moon is up.");
+        app.sessions.acts.owned_by(uuid::Uuid::nil());
+    });
+    let bar = shell.expect_unclipped("Window results");
+    let at = caret(&mut shell);
+    assert!(bar.intersects(&at), "{bar:?} is not over {at:?}");
+    // The note scrolls the line clear, or the bar closes.
+    shell.press("up down");
+    let at = caret(&mut shell);
+    let bar = shell.bounds("Window results");
+    let clear = bar.is_none_or(|bar| !bar.intersects(&at));
+    assert!(clear, "{bar:?} over {at:?} after a step");
     shell.expect_unclipped("Recent actions");
 }
 

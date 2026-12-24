@@ -1,3 +1,4 @@
+use crate::gui::kit::results::{self, Roomy};
 use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
 use gpui::{
@@ -27,6 +28,13 @@ pub fn uniform_column<R: IntoElement + 'static>(
 ) -> impl IntoElement {
     let id = id.into();
     let base = handle.0.borrow().base_handle.clone();
+    let (scrolled, list) = (base.clone(), uniform_list(id.clone(), count, rows));
+    let list = list.track_scroll(handle).size_full().pr(SCROLL_BAR_WIDTH);
+    let list = Roomy {
+        id: id.clone(),
+        scrolled: move || results::scrolled(&scrolled),
+        list: move |room| list.pb(room).into_any_element(),
+    };
     div()
         .id(column_id(&id))
         .size_full()
@@ -34,12 +42,7 @@ pub fn uniform_column<R: IntoElement + 'static>(
         .child(super::on_prepaint(move |_, window, cx| {
             super::scroll::grid_column(&base, window, cx);
         }))
-        .child(
-            uniform_list(id, count, rows)
-                .track_scroll(handle)
-                .size_full()
-                .pr(SCROLL_BAR_WIDTH),
-        )
+        .child(list)
         .vertical_scrollbar(handle)
 }
 
@@ -66,23 +69,33 @@ pub fn measured_column(
             .into_any_element()
     });
     let measured = state.clone();
+    let (id, scrolled) = (id.into(), state.clone());
+    let rows = rows.with_sizing_behavior(gpui::ListSizingBehavior::Auto);
+    let rows = rows.size_full().pr(SCROLL_BAR_WIDTH);
+    let list = Roomy {
+        id: id.clone(),
+        scrolled: move || {
+            let from = -scrolled.scroll_px_offset_for_scrollbar().y;
+            let most = scrolled.max_offset_for_scrollbar().y;
+            (scrolled.viewport_bounds(), from, most)
+        },
+        list: move |room| rows.pb(room).into_any_element(),
+    };
     div()
-        .id(column_id(&id.into()))
+        .id(column_id(&id))
         .size_full()
         .min_h_0()
-        .child(
-            rows.with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-                .size_full()
-                .pr(SCROLL_BAR_WIDTH),
-        )
-        .child(super::on_prepaint(move |_, window, _| {
+        .child(list)
+        .child(super::on_prepaint(move |_, window, cx| {
             let Some((target, align)) = requested.take() else {
                 return;
             };
             let from = measured.scroll_px_offset_for_scrollbar().y;
+            let mut view = measured.viewport_bounds();
+            view.size.height = (view.size.height - results::over(view, window, cx)).max(px(0.));
             let to = super::reveal::offset_for(
                 target,
-                measured.viewport_bounds(),
+                view,
                 from,
                 measured.max_offset_for_scrollbar().y,
                 align,

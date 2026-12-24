@@ -1132,6 +1132,9 @@ fn the_results_do_not_cover_the_grid() {
         shell.capture(&format!("screen-results__00-latest__{size}"));
         shell.click("3 older results");
         check(&mut shell);
+        shell.pointer_batch(vec![pointer::hover(grid.origin)]);
+        shell.wait(std::time::Duration::from_secs(9));
+        shell.expect_target("3 older results", "an open list waits for the DM");
         let results = shell.expect_unclipped("Window results");
         // The hand finds each older Undo below the last one, and no row has a bar of success.
         let mut undos = crate::gui::kit::probe::find_all("label:Undo");
@@ -1228,5 +1231,35 @@ fn the_results_do_not_cover_the_grid() {
             "Window results",
             "the stationary pointer holds the next result too",
         );
+        // The next older result comes with its own Undo.
+        let grids = |app: &crate::Splat| app.screen.screen().unwrap().grids.len();
+        let count = shell.read_app(grids);
+        for left in [count - 1, count - 2] {
+            let undo = undo_named(&mut shell, "Undo add");
+            shell.click(&undo);
+            assert_eq!(shell.read_app(grids), left, "{undo}");
+        }
+        // A press on the words closes the bar, and reaches nothing under it.
+        let file = shell.screen_file().read().unwrap();
+        let bar = shell.expect_unclipped("Window results");
+        shell.click_at(bar.origin + gpui::point(px(3.), px(3.)));
+        shell.expect_no_target("Window results", "a press beside its buttons closes it");
+        shell.screen_file().expect_bytes(&file, "and does no more");
+        // The bar goes above a refusal, also when the pointer came to the bar.
+        shell.update_app(|app| {
+            for (which, undo) in [("one", "Undo one"), ("two", "Undo two")] {
+                let locked = move |_: &mut _| Err(format!("Locked {which}."));
+                app.screen.acts.checked(which, "Made it.", undo, locked);
+            }
+        });
+        for which in ["two", "one"] {
+            shell.update_app(|app| app.screen.add_grid("Grid 6").unwrap());
+            shell.click("id:older-results");
+            shell.click(&format!("Undo {which}"));
+            let reason = shell.text_bounds(|words| words.contains(&format!("Locked {which}.")));
+            let reason = reason.expect("the reason");
+            let bar = shell.expect_unclipped("Window results");
+            assert!(bar.bottom() <= reason.top(), "{bar:?} over {reason:?}");
+        }
     }
 }
