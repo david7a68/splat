@@ -2085,6 +2085,7 @@ its own Undo. An Undo that is refused keeps the result and says why.
 ## Campaign
 
 The header counts the entries that the campaign can use, as the Library counts them: `2,148 entries`.
+World notes and encounters of the campaign have a page of their own, so neither count has them.
 
 On Packages, one line says what the page is for. The notices, the review and the content issues share one scroll
 area above the lists. The package list and its entries take the height below them, and each scrolls in its own
