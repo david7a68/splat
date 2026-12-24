@@ -1087,8 +1087,11 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     let owner = (desk.campaign().id, item.entry.id);
     (desk.reader).open_log(owner, "Fire", "Met the mayor.", Some(scene(3)));
     desk.crash();
-    // The session of the scene got another name.
-    let named = |id| (id == scene(3).id).then(|| "[[The Mayor]]".to_owned());
+    // The session of the scene got another name. The folder does not show the others now.
+    let named = |id, old: &str| {
+        let scene = id == scene(3).id;
+        Some(if scene { "[[The Mayor]]" } else { old }.to_owned())
+    };
     (desk.reader).relink_log_sessions(desk.campaign().id, 1, named);
     desk.show(story);
     let view = desk.reader.log_view(item, &index).unwrap();

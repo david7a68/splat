@@ -1478,6 +1478,7 @@ impl WorldPage {
             && self.form.is_none()
             && self.card.is_none()
             && self.answers.is_empty()
+            && !self.dirty()
             && self.acts.is_empty()
             && self.files.acts.is_empty()
             && self.groups(index).is_empty()

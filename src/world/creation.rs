@@ -23,8 +23,11 @@ impl Creation {
     pub fn of(index: &ContentIndex, note: Uuid, key: &str, new: &FieldCreation) -> Self {
         // The typed words can be a path. The new note has the last part as its name.
         let title = entry_title(&new.name);
-        match index.notes_named(title).first() {
-            Some(&at) => Self::Taken(at),
+        // A link also finds the name of the file, which has no `#`, `?` or `:`.
+        let file = sessions::file_safe(title);
+        let named = |name: &str| index.notes_named(name).first().copied();
+        match named(title).or_else(|| named(&file)) {
+            Some(at) => Self::Taken(at),
             None => Self::free(index, (note, key), title, new).unwrap_or_else(Self::Refused),
         }
     }

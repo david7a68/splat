@@ -2538,6 +2538,24 @@ fn world_broken_note_repair() {
         assert!(row.contains(&ring.center()), "{open}: {row:?} {ring:?}");
     }
     shell.expect_world_note(id, "the note stays open");
+
+    // A sync removes the only note of a campaign under its repair.
+    let mut shell = world_over("world-only-repair", Seed::Campaign, default_size());
+    let campaign = shell.campaign();
+    let only = campaign.path.join("Road.md");
+    std::fs::write(&only, "---\nsplat_kind: [\n---\n").unwrap();
+    shell.reload_index(None);
+    shell.update_app(|app| {
+        app.world_page.press_repair(&campaign, "Road.md");
+        app.world_page.edit_repair(&draft("Road.md"));
+    });
+    std::fs::remove_file(&only).unwrap();
+    shell.reload_index(None);
+    shell.expect_bounds("Repair text", "the unsaved words stay in view");
+    shell.click("Close note");
+    shell.expect_words("Repair drafts");
+    shell.expect_unclipped("Road.md · Unsaved repair");
+    shell.capture_layout("world-only-repair");
 }
 
 /// What a picker answers to a typed name.
@@ -2634,6 +2652,8 @@ fn a_typed_name_has_one_answer_in_each_picker() {
             "Harbor #2",
             Makes("Create location “Harbor #2” · Locations/Harbor 2.md"),
         ),
+        // The file of the new note is `Palm 2.md`, and links to `Palm 2` lead to the organization.
+        ("Palm #2", TAKEN),
         (
             "Quay",
             Blocks("Locations/Quay.md already exists. Change the name, then try again."),
@@ -2677,7 +2697,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     shell.world_entry("Regions/Long Marsh.md", "region", "");
     let hand = shell.flat_note(
         "Organizations/Gilded Hand.md",
-        "splat_type: organization\naliases: [Palm]",
+        "splat_type: organization\naliases: [Palm, Palm 2]",
         "",
     );
     let base = shell.campaign().path;
@@ -6240,6 +6260,32 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         assert!(shell.has_text(stamped), "{last}");
         shell.press("escape");
     }
+
+    // A sync puts a session that is only planned at the path of the session of an unsaved line.
+    shell.click("Add to Log");
+    shell.type_text("Left at dawn.");
+    shell.update_app(|app| {
+        let notes = app.sessions.gv_notes().iter();
+        let mut notes: Vec<_> = notes.map(|note| note.path.clone()).collect();
+        notes.sort();
+        let text = read_note(&notes[1]);
+        let [second, planned] = [2, 4].map(|id| Uuid::from_u128(id).to_string());
+        let planned = text.replace(&second, &planned);
+        std::fs::write(&notes[0], planned.replace("number: 2", "number: 4")).unwrap();
+        let happened = text.replace("## What happened\n", "## What happened\n\nThey left.\n");
+        std::fs::write(&notes[1], happened).unwrap();
+        app.sessions.refresh();
+    });
+    shell.settle();
+    let stamped = |words: &str| words.starts_with("Session 2") && words.ends_with(':');
+    assert!(shell.has_text(stamped), "the line has the last session");
+    shell.click("id:world-log-add");
+    let saved = read_note(copy.path.join("NPCs/Fern.md"));
+    let line = saved.lines().last().unwrap();
+    assert!(
+        line.starts_with("- [[Session 2") && line.ends_with(": Left at dawn."),
+        "{line}"
+    );
 }
 
 /// A person and a place show the picture of their text: at the title, in the list and on the card.

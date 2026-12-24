@@ -133,7 +133,14 @@ impl Sessions {
             return;
         };
         for reader in readers {
-            reader.relink_log_sessions(campaign, self.notes_revision, |id| self.link_to(id));
+            reader.relink_log_sessions(campaign, self.notes_revision, |id, old| {
+                let now = self.link_to(id);
+                now.or_else(|| {
+                    let mut notes = self.notes.iter();
+                    let taken = notes.any(|note| format!("[[{}]]", note.link()) == old);
+                    (!taken).then(|| old.to_owned())
+                })
+            });
         }
     }
 
