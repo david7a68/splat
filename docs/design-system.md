@@ -3167,7 +3167,8 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
 The first roll of an action with a recharge or with uses per day spends one (`Run::use_of`). One Undo step
-has the use and the concentration that the roll starts. The attack and the save of one spell spend one use.
+has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
+so do those of a spell that its caster still holds.
 The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
