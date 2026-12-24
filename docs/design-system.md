@@ -2044,8 +2044,9 @@ When the value falls back and no roll, `Done` or `Dismiss` names the notice, it 
 with the tracker, line and mark it reached, then the notice’s words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
 with its results below. Bring the new result into view for a roll or a typed die.
 Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
-table with names rolls for the next one and says how many are done; after the last, the button is blocked
-with `Each name has its roll.` Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
+table with names rolls for the next one and says how many are done; after the last, the button
+and the field go, and the keyboard goes to what comes next in the notice. An Undo or Redo of a notice out of view shows the
+notice. Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
 is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.
@@ -2059,7 +2060,8 @@ opens its field with the number selected, at the same width and height. A tracke
 each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
 Reserve a sign and four digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
-A tracker with one value keeps its actions below it. An action that asks for an amount ends with
+A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
+An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Show a fixed change beside the label when the label has no number and the action changes only this line. Enter applies the number and Escape cancels.
 Leaving a changed value, including closing Trackers, applies it once. On a click, apply it when the

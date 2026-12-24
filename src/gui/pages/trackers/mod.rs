@@ -236,6 +236,27 @@ pub(crate) fn keep_place(root: &mut SplatRoot) -> &mut Trackers {
     &mut root.app.trackers
 }
 
+/// An Undo or a Redo changed something of a notice that has scrolled out of view: show the notice,
+/// so that the DM sees what the key did.
+pub(crate) fn show_changed(root: &mut SplatRoot, owner: &str) {
+    let hold = root.pages.trackers.hold.clone();
+    let due = &root.app.trackers.due_rows;
+    let mut hidden = due.iter().filter(|row| {
+        let id = notice_id(&row.notice.id);
+        let of_it = owner
+            .strip_prefix(&*id)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        of_it && !hold.visible.borrow().contains(&row.notice.id)
+    });
+    if let Some(row) = hidden.next() {
+        let state = &mut root.pages.trackers;
+        state.jump = Some(Jump::Notice(row.notice.id.clone()));
+        state.find.clear();
+        // The place that the press kept is that of other rows.
+        state.hold = Rc::default();
+    }
+}
+
 pub(crate) fn results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let app = &root.app;
     let mut lines = kit::acts(
@@ -759,32 +780,38 @@ fn due_row(
                 let trackers = &mut root.app.trackers;
                 trackers.roll(&notice, &roll, automatic, now);
                 root.pages.trackers.rolled = Some(roll.key.clone());
+                // With the last name the button goes, and the keyboard goes on in the notice.
+                let row = trackers.due_rows.iter().find(|r| r.notice.id == notice.id);
+                let mut rolls = row.into_iter().flat_map(|row| &row.rolls);
+                if rolls.any(|now| now.key.1 == roll.key.1 && now.blocked.is_some()) {
+                    root.pages.trackers.jump = Some(Jump::Notice(notice.id.clone()));
+                }
             }
         };
+        let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
         let button = kit::Button::quiet(roll_id, kit::field::roll_label(&typed, &roll.label))
             .focus_handle(&focus)
             .fit()
             .icon(icons::DICE)
             .density(Density::Read)
-            .blocked(roll.blocked)
             .on_click(kit::clicked(cx, submit(true)));
-        let mut controls = kit::button::flush_toolbar(button).flex_wrap();
         let warned = roll.warning(&typed).map(warning);
-        if let Some(reason) = roll.blocked {
-            controls = controls.child(kit::secondary_text(reason));
+        // Each name has its result under the table: there is nothing more to roll.
+        let controls = if roll.blocked.is_some() {
+            kit::secondary_text(label.to_owned())
         } else {
             let (edited, cleared) = (roll.key.clone(), roll.key.clone());
             let filled = !typed.is_empty();
             let clear = kit::on_act(cx, move |root| root.app.trackers.type_roll(&cleared, ""));
-            let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
             let field = kit::field::roll(id(&format!("enter-{}", roll.key.1)), typed, label)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     root.app.trackers.type_roll(&edited, words);
                 }))
                 .when(filled, |field| field.on_escape(clear))
                 .on_enter(kit::on_act(cx, submit(false)));
-            controls = controls.child(field);
-        }
+            let controls = kit::button::flush_toolbar(button).flex_wrap();
+            controls.child(field)
+        };
         // A submitted die belongs to one notice, table and result number.
         let reveal = view
             .rolled
@@ -962,29 +989,25 @@ impl View<'_> {
             let problem = self.asking.filter(|ask| {
                 matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
             }).and_then(Asking::warning).map(|why| warning(why.to_owned()));
+            // The number stands beside its buttons. Long buttons go under the name with it.
+            let controls = kit::flex_row()
+                .items_start()
+                .max_w_full()
+                .gap(XS)
+                .child(actions.min_w_0())
+                .child(value);
+            let words = kit::wrapping_row()
+                .gap(XS)
+                .child(name.flex_grow(1.0))
+                .child(controls)
+                .children(problem);
             let line_row = if grouped {
-                let controls = kit::flex_row()
-                    .items_start()
-                    .max_w_full()
-                    .gap(XS)
-                    .child(actions.min_w_0())
-                    .child(value);
-                kit::wrapping_row()
-                    .pl(XS)
-                    .gap(XS)
-                    .pb(XS)
-                    .child(name.flex_grow(1.0))
-                    .child(controls)
-                    .children(problem)
+                words.pl(XS).pb(XS)
             } else {
-                let heading = row()
-                    .child(name.flex_1())
-                    .child(value)
-                    .children(history.take());
-                kit::v_flex()
-                    .child(heading)
-                    .children(problem)
-                    .children((!def.quick.is_empty()).then(|| actions.items_start().pb(XS)))
+                row()
+                    .items_start()
+                    .child(words.flex_1().min_w_0())
+                    .children(history.take())
             };
             block = block.child(line_row);
         }
@@ -1010,8 +1033,8 @@ impl View<'_> {
         };
         let number = self.trackers.state.value(&self.trackers.rules, key, line);
         let goal = def.goal.map(|goal| format!("/ {goal}"));
-        let width = if line.is_some() {
-            // A second press must still hit the same action when the value gains a digit.
+        // A second press must still hit the same action when the value gains a digit.
+        let width = {
             let largest = def
                 .goal
                 .unwrap_or_default()
@@ -1027,8 +1050,6 @@ impl View<'_> {
                 + kit::measure::icon_width(window, Type::Body, icons::EDIT)
                 + XS
                 + FOCUS_WIDTH * 2.
-        } else {
-            measure::amount_width(window)
         };
         let asking = self.asking;
         if let Some(ask) =
@@ -1051,7 +1072,6 @@ impl View<'_> {
             .h(CONTROL_HEIGHT)
             .min_w(width)
             .justify_end()
-            .when(line.is_none(), |button| button.px(XS - FOCUS_WIDTH))
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
             .rounded(RADIUS_CONTROL)
