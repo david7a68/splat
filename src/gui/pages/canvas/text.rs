@@ -61,7 +61,9 @@ pub(super) struct Visit {
     fit: bool,
     focus: bool,
     /// Typing or a paste on the board began this visit.
-    pub typed: bool,
+    typed: bool,
+    /// This visit makes the card.
+    pub new: bool,
 }
 
 pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -87,6 +89,7 @@ impl Visit {
             fit: true,
             focus: true,
             typed: false,
+            new: false,
         }
     }
 
@@ -195,6 +198,7 @@ impl State {
         let Some(tab) = self.tab() else { return };
         let card = TextCard::new(&tab.board, site.at, words);
         let mut visit = Visit::new(card, Save::Clean);
+        visit.new = true;
         visit.pan = site.pan;
         if !visit.card.words.is_empty() {
             visit.measure(None, window);
