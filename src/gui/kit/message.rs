@@ -224,6 +224,25 @@ impl Message {
         self.dismiss = Some(control.into_any_element());
         self
     }
+
+    /// The newest result can be put away even when it has no store of its own.
+    pub(super) fn current(mut self, earlier: Option<Button>) -> Self {
+        if let Some(earlier) = earlier {
+            self = self.action(earlier);
+        }
+        if self.dismiss.is_none() {
+            let close =
+                super::IconButton::new("hide-result", crate::gui::icons::CLOSE, "Hide result");
+            self = self.dismiss(close.on_click(|_, window, cx| super::results::hide(window, cx)));
+        }
+        self.small()
+    }
+
+    /// Earlier actions are already folded away. Only the newest needs a close button.
+    pub(super) fn earlier(mut self) -> Self {
+        self.dismiss = None;
+        self
+    }
 }
 
 impl RenderOnce for Message {

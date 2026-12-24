@@ -185,7 +185,7 @@ impl Encounter {
         worst(groups.chain(own))
     }
 
-    fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
+    pub(super) fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
         if let Some(fault) = self.unfinished(snapshot, self.more.combat_sync) {
             return Err(fault);
         }
@@ -194,9 +194,6 @@ impl Encounter {
         }
         if self.title().is_empty() {
             return Err(Fault::missing("Enter an encounter name.", At::Note));
-        }
-        if self.loot_owned() && self.notes_have_loot() {
-            return Err("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.".to_owned().into());
         }
         let sides = &self.more.sides;
         for (side, data) in sides {
@@ -429,8 +426,11 @@ pub(super) fn starting_fault(initial: &Mapping, changed_max: Option<i64>) -> Opt
 }
 
 impl<M: Kind> Doc<M> {
-    /// Typed text that is not a value yet. A save would leave it behind.
+    /// Words that would be left out of the note, also when checking a recovered draft.
     pub(super) fn unfinished(&self, snapshot: &Snapshot, sync: bool) -> Option<Fault> {
+        if self.loot_owned && self.notes_have_loot() {
+            return Some("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.".to_owned().into());
+        }
         let (key, field) = self.half_typed(sync.then_some(snapshot))?;
         let what: Cow<str> = match field {
             line if line.starts_with("loot line ") => {

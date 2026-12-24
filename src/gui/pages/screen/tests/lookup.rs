@@ -36,7 +36,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
     shell.expect_entry(&minion, "the tile's Back");
     shell.click("id:lookup-tile-forward");
     shell.expect_entry("Ashfall", "the tile's Forward");
-    shell.press("alt-3 alt-left");
+    shell.press("alt-4 alt-left");
     shell.expect_entry(&minion, "Alt+Left is Lookup's Back in the tile");
     let title = gpui::point(look.left() + px(40.), look.top() + px(12.));
     let forward = gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward);

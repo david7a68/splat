@@ -175,11 +175,22 @@ pub(super) fn row(
         key: key.clone(),
         at,
     };
+    let name = match line.creature {
+        Some(creature) => {
+            let link = if root.app.encounters.creature_form().is_some() {
+                finder::creature_link(id("read"), title.clone(), creature, cx)
+            } else {
+                finder::row_link(id("read"), title.clone(), creature, key, window, cx)
+            };
+            kit::flex_row().child(link.cut()).into_any_element()
+        }
+        None => kit::text::one_line(Type::Strong, c.text, title.clone()).into_any_element(),
+    };
     let text = kit::v_flex()
         .id(id("drag"))
         .flex_1()
         .min_w_0()
-        .child(kit::text::one_line(Type::Strong, c.text, title.clone()))
+        .child(name)
         .child(detail);
     let ghost = kit::drag::Ghost::new(icons::DRAG, title);
     let text = kit::drag::source(text, Some((drag.clone(), ghost)));
@@ -284,7 +295,7 @@ pub(super) fn row(
         kit::h_flex()
             .gap(S)
             .min_h(Density::Scan.row())
-            .py(XS)
+            .pb(XS)
             .child(kit::target(facts, format!("Facts of row {}", at + 1)))
             .child(div().flex_none().child(action))
             .child(row_menu(id("menu"), &line.name, items)),
@@ -891,6 +902,7 @@ fn replacement(
         }
     };
     let owner = key.clone();
+    let none = (total == 0).then(|| kit::NoMatches::new(id("search"), "creatures", &query));
     let field = kit::TextField::new(id("search"), query)
         .search()
         .name("Replacement creature")
@@ -910,10 +922,7 @@ fn replacement(
         }
     };
     let field = picker_keys(field, picker, names, true, pick, cx);
-    let mut block = kit::v_flex().gap(XS).pb(S).child(field);
-    if total == 0 {
-        block = block.child(kit::help(crate::design::no_matches("creatures")));
-    }
+    let mut block = kit::v_flex().gap(XS).pb(S).child(field).children(none);
     if packages {
         block = block.child(packages_link(id("packages"), cx));
     }

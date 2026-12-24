@@ -14,7 +14,7 @@ use crate::gui::kit;
 use crate::gui::kit::{event_handler, markdown::FOCUSED};
 use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
-use crate::library::spells::Resolved;
+use crate::library::spells::{Resolved, SpellTile};
 use crate::library::view::{Links, RunValues};
 use crate::library::{class, presentation};
 use crate::lookup::{ContentIndex, Folder, Item, NoteFile, card::Destination};
@@ -84,6 +84,8 @@ pub struct EntryView {
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
     find: Option<kit::FindHandle>,
+    /// Where the columns of a stat block stand in the page.
+    columns: kit::ColumnsTop,
     layout: Layout,
     text: Option<AnyElement>,
 }
@@ -128,7 +130,7 @@ pub(crate) fn pinned(
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
     follow: OnNote,
     bold: OnNamed,
-    member: Option<Member>,
+    (member, roster): (Option<Member>, Option<(Arc<str>, Revision)>),
 ) -> AnyElement {
     let item = &index.items[at];
     if item.is_note() {
@@ -138,7 +140,9 @@ pub(crate) fn pinned(
         );
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
-    let mut view = EntryView::of_item(id, index, at).jump_in(scroll).find(find);
+    let mut view = EntryView::of_item(id, index, at, roster)
+        .jump_in(scroll)
+        .find(find);
     view = view.member(member);
     view.layout = Layout::Tile;
     view.on_note = Some(follow);
@@ -171,21 +175,30 @@ impl EntryView {
             jump: None,
             landing: None,
             find: None,
+            columns: kit::ColumnsTop::default(),
             layout: Layout::Reader,
             text: None,
         }
     }
 
-    pub fn of_item(id: impl Into<ElementId>, index: Arc<ContentIndex>, at: usize) -> Self {
+    /// `roster` has the words of an encounter or a group, from `Encounters::roster_words`.
+    pub fn of_item(
+        id: impl Into<ElementId>,
+        index: Arc<ContentIndex>,
+        at: usize,
+        roster: Option<(Arc<str>, Revision)>,
+    ) -> Self {
         let links = index.clone();
         let revision = index.items[at].revision();
+        let creatures = roster.as_ref().map_or(revision, |(_, revision)| *revision);
         let make = move || {
             let entry = &index.items[at].entry;
             let reading = index.items[at].reading().cloned();
             let source = Source::of_item(&index, at);
-            EntryText::read(&entry.name, Some(entry), reading, &entry.body, source)
+            let body = roster.as_ref().map_or(&*entry.body, |(words, _)| words);
+            EntryText::read(&entry.name, Some(entry), reading, body, source)
         };
-        Self::new(id, (revision, revision), make, links)
+        Self::new(id, (revision, creatures), make, links)
     }
 
     #[cfg(test)]
@@ -206,8 +219,9 @@ impl EntryView {
     event_handler!(on_note(&Destination));
     event_handler!(on_own_note(&str));
 
-    pub fn library(mut self) -> Self {
+    pub fn library(mut self, columns: &kit::ColumnsTop) -> Self {
         self.layout = Layout::Library;
+        self.columns = columns.clone();
         self
     }
 
@@ -271,18 +285,20 @@ impl EntryView {
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, LibraryWidth) {
-        self.build(links, room >= LibraryWidth::triple(), window, cx)
+        let columns = [LibraryWidth::pair(), LibraryWidth::triple()];
+        let columns = columns.iter().filter(|width| room >= **width).count();
+        self.build(links, 1 + columns, window, cx)
     }
 
     fn build(
         mut self,
         links: &dyn Links,
-        three: bool,
+        columns: usize,
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, LibraryWidth) {
         let make = self.make.take();
-        let library = self.layout == Layout::Library;
+        let (library, three) = (self.layout == Layout::Library, columns == 3);
         let (text, width) = window
             .use_keyed_state(
                 parts::child(&self.id, if three { "wide" } else { "text" }),
@@ -336,6 +352,8 @@ impl EntryView {
             links,
             ctx,
             items: Vec::new(),
+            breaks: Vec::new(),
+            headed: false,
             count: 0,
             actions,
         };
@@ -347,11 +365,13 @@ impl EntryView {
         }
         match caller {
             Some(caller) => out.items.push(caller),
-            None => out.content(resolved),
+            None => out.content(resolved, columns > 1),
         }
         out.items
             .extend(related.map(|related| out.measured(related)));
-        if text.entry.is_some() {
+        // A tile shows who a person is. The file of a note is in Lookup.
+        let world = text.entry.as_ref().is_some_and(|e| e.kind == "world");
+        if text.entry.is_some() && !(world && out.view.layout == Layout::Tile) {
             out.push(kit::gap(L));
             out.push_wide(parts::rule());
             out.end_sections();
@@ -375,7 +395,7 @@ impl EntryView {
 impl RenderOnce for EntryView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let links = self.links.clone();
-        self.build(&*links, false, window, cx).0
+        self.build(&*links, 1, window, cx).0
     }
 }
 
@@ -397,6 +417,9 @@ struct Out<'w> {
     links: &'w dyn Links,
     ctx: Option<StateContext>,
     items: Vec<AnyElement>,
+    /// Where a column can end: the item, and whether a section starts there.
+    breaks: Vec<(usize, bool)>,
+    headed: bool,
     count: usize,
     keys: Keys,
     actions: Actions,
@@ -500,6 +523,36 @@ impl Out<'_> {
         self.items.push(row.into_any_element());
     }
 
+    /// A column can end here. A heading keeps the words after it.
+    fn break_here(&mut self, section: bool) {
+        if section || !self.headed {
+            self.breaks.push((self.items.len(), section));
+        }
+        self.headed = section;
+    }
+
+    /// The numbers of a stat block and its words, in two columns.
+    fn stat_columns(&mut self, start: usize, words: usize) {
+        let ends = std::mem::take(&mut self.breaks).into_iter();
+        let ends = ends.filter(|(at, _)| (words + 1..self.items.len()).contains(at));
+        let ends: Vec<_> = [(words, true)].into_iter().chain(ends).collect();
+        let mut items = self.items.split_off(start).into_iter();
+        let mut pieces = Vec::new();
+        let (mut from, mut section) = (start, false);
+        for (to, next) in ends.into_iter().chain([(usize::MAX, false)]) {
+            let piece = kit::v_flex()
+                .w_full()
+                .children(items.by_ref().take(to - from));
+            let element = piece.into_any_element();
+            pieces.push(kit::columns::Piece { section, element });
+            (from, section) = (to, next);
+        }
+        let size = (READER_MEASURE, XL);
+        let scroll = self.view.jump.clone().unwrap_or_default();
+        let columns = kit::columns(pieces, size, &self.view.columns, &scroll);
+        self.items.push(columns);
+    }
+
     fn heading(&mut self, title: impl Into<SharedString>) {
         self.section_heading(title.into(), self.items.is_empty());
     }
@@ -544,7 +597,13 @@ impl Out<'_> {
 
     fn entry_markdown(&self, markdown: kit::Markdown) -> kit::Markdown {
         let roller = self.ctx.as_ref().and_then(crate::rolls::roller);
+        let rules = self.text.entry.as_ref().is_some_and(|e| e.kind != "world");
+        let rules = rules.then_some(match self.text.source.folder {
+            Some(Folder::Campaign) | None => kit::markdown::Rules::Own,
+            Some(_) => kit::markdown::Rules::Printed,
+        });
         markdown
+            .rules(rules)
             .document(self.text.document.clone())
             .entry(self.text.name.clone())
             .roll_source(self.text.rolls.clone(), roller)
@@ -581,6 +640,22 @@ impl Out<'_> {
             })
     }
 
+    /// The rules of a spell that is open in this entry. Its dice are the buttons above them: those
+    /// of this cast.
+    fn spell_rules(&self, markdown: kit::Markdown, spell: &SpellTile) -> kit::Markdown {
+        let file = self.links.entry(spell.open).map(NoteFile::of);
+        let index = self.ctx.as_ref();
+        let index = index.and_then(|ctx| ctx.get(crate::requests::LINK_INDEX));
+        let printed = file.as_ref().zip(index).is_some_and(|(file, index)| {
+            let at = index.at_file(file.id(), file.path());
+            at.is_some_and(|at| !index.items[at].is_private())
+        });
+        self.linked(markdown)
+            .rules(printed.then_some(kit::markdown::Rules::Names))
+            .document(file)
+            .entry(spell.name.clone())
+    }
+
     /// Opens an entry by the host's own way, else as a link in the text.
     fn opener(&self, place: usize) -> impl Fn(&mut Window, &mut App) + use<> {
         let link = self.links.entry(place).map(|entry| EntryLink {
@@ -612,6 +687,7 @@ impl Out<'_> {
         let open = self.opener(target);
         kit::Link::object(self.child(name), words, to)
             .keyboard(keys.focus, keys.reveal, ring)
+            .keeps_ctrl(self.view.layout == Layout::Tile)
             .on_click(move |_, window, cx| open(window, cx))
     }
 
@@ -641,7 +717,7 @@ impl Out<'_> {
         self.push(parts::item(kit::Message::new(kit::Tone::Warning, words)));
     }
 
-    fn content(&mut self, resolved: Arc<Resolved>) {
+    fn content(&mut self, resolved: Arc<Resolved>, columns: bool) {
         let text = self.text;
         let sheet = text.entry.as_ref().map(|entry| &entry.fields);
         if sheet.is_some_and(|fields| fields.contains_key("splat_external"))
@@ -664,9 +740,10 @@ impl Out<'_> {
             stat_block::stat_head(self, entry);
             let after = self.items.len();
             self.push(kit::gap(S));
+            self.breaks.clear();
             details::draw(self, &text.parts, resolved);
-            if self.view.layout == Layout::Library {
-                self.columns(start, &[after]);
+            if columns {
+                self.stat_columns(start, after);
             }
         } else {
             details::draw(self, &text.parts, resolved);
@@ -785,13 +862,15 @@ pub(super) fn prose_text(text: &str) -> SharedString {
     presentation::printed_prose(text).into()
 }
 
+/// The name of an entry in Lookup, with what it is beside it.
+pub(crate) fn name_line(name: &str, kind: Option<String>) -> gpui::Div {
+    let name = kit::text(Type::Display, colors().text, name.to_owned()).min_w_0();
+    let line = kit::wrapping_row().items_baseline().gap_x(S);
+    line.child(name).children(kind.map(kit::secondary_text))
+}
+
 /// `member` is the line of a party member. Another sheet says when Splat read it.
-pub(crate) fn lookup_head(
-    item: &Item,
-    title: &str,
-    member: Option<String>,
-    cx: &App,
-) -> AnyElement {
+pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement {
     let external = item.entry.fields.get("splat_external");
     let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
     let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
@@ -806,10 +885,9 @@ pub(crate) fn lookup_head(
         subtitle.push_str(&format!(" · {}", item.owner));
     }
     let subtitle = member.or(read).unwrap_or(subtitle);
-    div()
-        .max_w(READER_MEASURE)
-        .child(title_with_art(title, &subtitle, Some(&item.entry), cx))
-        .into_any_element()
+    let words = subtitle_words(&subtitle, Some(&item.entry));
+    let words = (!subtitle.is_empty()).then(|| parts::help(words));
+    div().children(words).into_any_element()
 }
 
 /// The picture of an entry, and the size that it has beside the title.
@@ -823,7 +901,15 @@ pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App)
     kit::measure::width(window, Type::Display, title) + picture.unwrap_or_default()
 }
 
-pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
+/// The picture of an entry, for the end of its first lines.
+pub(crate) fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
+    let (path, size) = art(entry, cx)?;
+    let art = img(path).size(size).object_fit(ObjectFit::Contain);
+    let art = div().size(size).mr(S).flex_none().child(art);
+    Some(kit::target(art, entry.name.clone()).into_any_element())
+}
+
+fn subtitle_words(subtitle: &str, entry: Option<&Entry>) -> String {
     let mut words: Vec<&str> = subtitle.split(" · ").collect();
     if let Some(entry) = entry {
         if !entry.flags.is_empty() && subtitle.starts_with(crate::design::icons::WARN) {
@@ -840,7 +926,10 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         }
         words.retain(|part| Some(*part) != rarity.as_deref());
     }
-    let art = entry.and_then(|entry| art(entry, cx));
+    words.join(" · ")
+}
+
+pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let words = kit::v_flex()
         .flex_1()
         .min_w(XXL)
@@ -849,16 +938,12 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
             colors().text,
             title.to_owned(),
         )))
-        .children((!subtitle.is_empty()).then(|| parts::help(words.join(" · "))));
+        .children((!subtitle.is_empty()).then(|| parts::help(subtitle_words(subtitle, entry))));
     kit::flex_row()
         .items_start()
         .gap(M)
         .child(words)
-        .children(art.map(|(path, size)| {
-            let art = img(path).size(size).object_fit(ObjectFit::Contain);
-            let art = div().size(size).mr(S).flex_none().child(art);
-            kit::target(art, title.to_owned())
-        }))
+        .children(entry.and_then(|entry| art_beside(entry, cx)))
         .into_any_element()
 }
 

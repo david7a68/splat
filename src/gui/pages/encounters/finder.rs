@@ -2,16 +2,18 @@
 
 use super::*;
 use crate::design::memo::Revision;
-use crate::gui::theme::{Density, L, TypeExt, TypeFace as _};
+use crate::gui::pages::screen::placement;
+use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
-use splat_content::content::creature_filter::{Filter, Filtered};
+use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
 use std::sync::Arc;
 
 const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
 const PAGE: usize = 8;
+const SEARCH: &str = "encounter-search";
 const HP_NOT_SET: &str = "HP not set";
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -20,6 +22,12 @@ enum Source {
     Creatures,
     Groups,
     Party,
+}
+
+#[derive(Clone)]
+enum Reading {
+    Result(SharedString),
+    Row(String),
 }
 
 type GroupKey = (Option<Revision>, String);
@@ -31,8 +39,21 @@ pub(super) struct State {
     words: String,
     pub(super) keys: kit::KeyList,
     index: kit::KeptIndex,
+    /// Only a deliberate press replaces results in a narrow column.
+    reading: Option<(Reading, gpui::FocusHandle)>,
     groups: Option<(GroupKey, Arc<Vec<Arc<RunGroup>>>)>,
     group_rows: Option<gpui::ListState>,
+}
+
+impl State {
+    pub(super) fn creatures(&self) -> bool {
+        self.source == Source::Creatures
+    }
+
+    fn restart(&mut self) {
+        self.keys.reset();
+        self.reading = None;
+    }
 }
 
 pub(super) fn reset(root: &mut SplatRoot) {
@@ -50,10 +71,25 @@ pub(super) fn render(
     root: &mut SplatRoot,
     roster: Roster,
     narrow: bool,
+    beside: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let focus = std::mem::take(&mut root.app.encounters.focus_search);
+    let state = &mut root.pages.encounters.finder;
+    let widened = beside && matches!(state.reading, Some((Reading::Result(_), _)));
+    let focus = focus
+        || widened
+            && state
+                .reading
+                .as_ref()
+                .is_some_and(|(_, back)| back.is_focused(window) || reader_has_focus(window));
+    if focus || widened {
+        state.reading = None;
+    }
+    if !beside && state.reading.is_some() {
+        return reader(root, roster, window, cx);
+    }
     let group = roster == Roster::Group;
     let title = if group {
         "Add creatures"
@@ -81,6 +117,10 @@ pub(super) fn render(
         let ctx = root.ctx.clone();
         let filter = ctx.get(FILTER).unwrap_or_default();
         let found = root.app.encounters.results(roster, &filter);
+        let keys = result_keys(roster, found.rows.len());
+        if keys.active(root).is_none() && !found.rows.is_empty() && !found.close_names {
+            keys.suggest(root, Some(0), true);
+        }
         let (offers, offered) = offers(root, group, &found, cx);
         let head = search(root, roster, (&found, &filter), focus, window, cx);
         let rows = results(root, roster, (found, filter), offered, cx);
@@ -166,13 +206,10 @@ fn search(
     let hint = "Find a creature by name or detail…";
     let typed = |root: &mut SplatRoot, words: &str| {
         words.clone_into(&mut root.app.encounters.search);
-        root.pages.encounters.finder.keys.reset();
+        root.pages.encounters.finder.restart();
     };
-    let field = kit::TextField::search_for("encounter-search", words, name, hint, cx, typed)
+    let field = kit::TextField::search_for(SEARCH, words, name, hint, cx, typed)
         .focus_selected(focus)
-        .on_enter(kit::on_act(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.add_best_match(roster);
-        }))
         .clearable("encounter-search-clear", "Clear creature search");
     let field = result_keys(roster, found.rows.len()).field(field, cx);
     let sorts = [ResultSort::Name, ResultSort::Cr, ResultSort::Recent];
@@ -181,13 +218,21 @@ fn search(
         .small()
         .on_select(kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
             root.app.encounters.sort = sorts[*at];
-            root.pages.encounters.finder.keys.reset();
+            root.pages.encounters.finder.restart();
         }));
     let choices = || root.app.encounters.filter_choices(roster);
-    let filter = kit::FilterBar::new("creature-filter", filter, choices, window, cx);
+    let filter = kit::FilterBar::with_shortcuts(
+        "creature-filter",
+        filter,
+        choices,
+        &[Facet::Challenge, Facet::Type],
+        window,
+        cx,
+    );
     let filter = filter.facts(Filtered::Creature.facets());
     let filter = filter.on_change(kit::on_edit(cx, |root: &mut SplatRoot, filter: &Filter| {
         root.ctx.set(FILTER, filter.clone());
+        root.pages.encounters.finder.restart();
     }));
     let filter = div().flex_1().min_w_0().child(filter);
     let row = kit::flex_row()
@@ -273,6 +318,9 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
         move |root: &mut SplatRoot| index(root, roster),
         move |root: &mut SplatRoot, id| commands(root, roster, id),
     )
+    .opens_as_it_moves(count, |root, _, _, _| {
+        root.pages.encounters.finder.reading = None
+    })
     .no_menus()
 }
 
@@ -281,9 +329,13 @@ fn found(root: &mut SplatRoot, roster: Roster) -> Arc<Found> {
     root.app.encounters.results(roster, &filter)
 }
 
+fn result_id(row: &ResultRow) -> SharedString {
+    format!("{}:{}", row.id, row.party).into()
+}
+
 fn index(root: &mut SplatRoot, roster: Roster) -> Rc<kit::RowIndex> {
     let found = found(root, roster);
-    let id = |row: &ResultRow| Some(format!("{}:{}", row.id, row.party).into());
+    let id = |row: &ResultRow| Some(result_id(row));
     let index = &mut root.pages.encounters.finder.index;
     index.of(&found, |found| found.rows.iter().map(id).collect())
 }
@@ -318,6 +370,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
             cx.notify();
         },
     ));
+    commands.extend(placement::pin_command(root, id));
     if row.unavailable.is_some() {
         commands.push(kit::RowCommand::menu(
             "Open in World",
@@ -341,21 +394,33 @@ fn results(
         if offered {
             return div().into_any_element();
         }
-        let words = if filter.is_empty() {
-            concat!(crate::design::no_matches!(advice), " Check the spelling.")
-        } else {
-            concat!(crate::design::no_matches!(advice), " Remove a filter.")
-        };
-        let title = crate::design::no_matches!(heading "creatures");
         let link = row::packages_link("encounter-packages".into(), cx);
-        let advice = (words, link, ".");
-        let empty = kit::empty::with_link(icons::SEARCH, title, advice, None::<AnyElement>);
-        return kit::target(empty, title).into_any_element();
+        let words = &root.app.encounters.search;
+        if words.trim().is_empty() {
+            let title = crate::design::no_matches!(heading "creatures");
+            let advice = ("Remove a filter or choose", link, ".");
+            return kit::empty::with_link(icons::SEARCH, title, advice, None::<AnyElement>)
+                .into_any_element();
+        }
+        let none = kit::NoMatches::new(SEARCH, "creatures", words).link(Some(link));
+        let filtered = format!("No creatures match “{}” and the filters.", words.trim());
+        return match filter.is_empty() {
+            true => none.into_any_element(),
+            false => none.line(filtered).into_any_element(),
+        };
     }
     let rows = Arc::clone(&found);
     let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
         let row = rows.rows.get(at)?;
-        Some(result(root, roster, row, rows.unavailable, window, cx))
+        let active = root.pages.encounters.finder.keys.active(rows.rows.len()) == Some(at);
+        Some(result(
+            root,
+            roster,
+            row,
+            (active, rows.unavailable),
+            window,
+            cx,
+        ))
     });
     result_keys(roster, found.rows.len()).fill("encounter-results", "Results", root, draw, cx)
 }
@@ -364,7 +429,7 @@ fn result(
     root: &SplatRoot,
     roster: Roster,
     row: &ResultRow,
-    tall: bool,
+    (active, tall): (bool, bool),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -384,39 +449,72 @@ fn result(
             ),
         None => stats(row),
     };
-    let link = creature_link(
+    let key = result_id(row);
+    let read = key.clone();
+    let locate = move |root: &mut SplatRoot| {
+        use kit::RowIds as _;
+        let at = index(root, roster).row_of(&key)?;
+        Some((result_keys(roster, found(root, roster).rows.len()), at))
+    };
+    let inspect = locate.clone();
+    let link = inspect_link(
         name_id(format!("result-read:{id}")),
         row.name.clone(),
         id,
+        window,
         cx,
+        move |root| {
+            let (keys, at) = inspect(root)?;
+            keys.set_active(root, at);
+            Some(Reading::Result(read.clone()))
+        },
     );
     let source = row.source.clone().map(|source| {
         let words = kit::secondary_text(source.clone()).ml(XS);
         kit::target(words.flex_none().whitespace_nowrap(), source)
     });
-    let facts = kit::v_flex().flex_1().min_w_0().child(
-        kit::flex_row()
-            .items_baseline()
-            .overflow_hidden()
-            .child(div().flex().min_w_0().child(link.cut()))
-            .children(source),
-    );
+    let facts = kit::flex_row()
+        .flex_1()
+        .min_w_0()
+        .items_baseline()
+        .overflow_hidden()
+        .child(div().flex().min_w_0().child(link.cut()))
+        .children(source);
+    let page = &root.app.encounters;
+    let (count, place) = page.copies(roster, row);
+    let detail = kit::h_flex()
+        .gap(S)
+        .justify_between()
+        .child(detail)
+        .children(
+            (count > 0 && !row.in_roster)
+                .then(|| kit::secondary_text(format!("{count} in {place}")).flex_none()),
+        );
+    let mut more = kit::h_flex()
+        .gap(S)
+        .justify_between()
+        .child(kit::secondary_text(row.kind()).truncate());
+    let after = projection(page, roster, row);
+    if active && let Some(after) = &after {
+        more = more.child(kit::secondary_text(format!("After add · {after}")).flex_none());
+    }
     let action = if row.in_roster {
         kit::h_flex().child(in_roster())
     } else {
-        let page = &root.app.encounters;
-        let after = page
-            .fight_after(id)
-            .filter(|_| roster == Roster::Encounter && !row.party);
-        let hint = after.map(|after| format!("After adding {} · {after}", row.name));
+        let hint = after
+            .filter(|_| !active)
+            .map(|after| format!("After adding {} · {after}", row.name));
         let button = name_id(format!("add:{id}"));
         let focus = kit::focus::own_handle(&button, window, cx);
         let add = kit::Button::row_add(button)
             .name(format!("Add {}", row.name))
+            .key_when("Enter", active && row.unavailable.is_none())
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
-            .on_click(page_act(cx, move |page| {
-                page.add_creature(roster, id, false)
+            .on_click(cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+                if let Some((keys, at)) = locate(root) {
+                    keys.act(root, at, window, cx);
+                }
             }));
         let mut add = div().id(name_id(format!("xp:{id}"))).relative().child(add);
         if let Some(hint) = hint.map(SharedString::from) {
@@ -432,16 +530,30 @@ fn result(
         });
         kit::h_flex().gap(S).child(add).children(world)
     };
-    let extra = if tall { Type::Small.line_px() } else { px(0.0) };
-    div()
+    let lines = if tall { 3.0 } else { 2.0 };
+    let line = kit::h_flex().gap(S).child(facts).child(action.flex_none());
+    let row = kit::v_flex()
         .id(name_id(format!("result:{id}")))
-        .flex()
-        .items_center()
-        .gap(L)
-        .h(Density::Scan.row() + S + extra)
-        .child(facts.child(detail))
-        .child(action.flex_none())
-        .into_any_element()
+        .relative()
+        .justify_center()
+        .px(S)
+        .h(Density::Read.control() + Type::Small.line_px() * lines + S)
+        .child(line)
+        .child(detail)
+        .child(more);
+    if active {
+        kit::target(kit::selected_look(row), "Marked creature")
+    } else {
+        row
+    }
+    .into_any_element()
+}
+
+fn projection(page: &Encounters, roster: Roster, row: &ResultRow) -> Option<String> {
+    if roster != Roster::Encounter || row.party || row.in_roster || row.unavailable.is_some() {
+        return None;
+    }
+    page.fight_after(row.id)
 }
 
 fn in_roster() -> AnyElement {
@@ -492,6 +604,173 @@ pub(super) fn stats(row: &ResultRow) -> Div {
         .children(npc.map(|npc| kit::target(div().ml(XS).child(npc.clone()), npc)))
 }
 
+fn inspect_link(
+    id: ElementId,
+    name: String,
+    creature: Uuid,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+    choose: impl Fn(&mut SplatRoot) -> Option<Reading> + 'static,
+) -> kit::Link {
+    let back = kit::focus::own_handle(&(id.clone(), "back").into(), window, cx);
+    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(creature));
+    kit::Link::object(id, name, to).on_click(cx.listener(
+        move |root, _: &gpui::ClickEvent, window, cx| {
+            let Some(reading) = choose(root) else { return };
+            window.focus(&back, cx);
+            root.pages.encounters.finder.reading = Some((reading, back.clone()));
+            root.pages
+                .encounters
+                .loot
+                .values_mut()
+                .for_each(loot::State::close);
+            root.app.encounters.pane = NarrowPane::Add;
+            cx.notify();
+        },
+    ))
+}
+
+pub(super) fn row_link(
+    id: ElementId,
+    name: String,
+    creature: Uuid,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Link {
+    let key = key.to_owned();
+    inspect_link(id, name, creature, window, cx, move |_| {
+        Some(Reading::Row(key.clone()))
+    })
+}
+
+const READER: &str = "CreatureReader";
+
+fn reader_has_focus(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|key| key.contains(READER))
+}
+
+fn back_to_results(root: &mut SplatRoot) {
+    root.pages.encounters.finder.reading = None;
+    root.app.encounters.ask_focus_search();
+}
+
+/// The mark is resolved only when drawing. A run of arrow keys builds one reader.
+pub(super) fn reader(
+    root: &mut SplatRoot,
+    roster: Roster,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    use kit::RowIds as _;
+    let reading = root
+        .pages
+        .encounters
+        .finder
+        .reading
+        .as_ref()
+        .map(|(which, _)| which.clone());
+    let (id, row) = match reading {
+        Some(Reading::Row(key)) => (root.app.encounters.row_stat(&key), None),
+        reading => {
+            let found = found(root, roster);
+            let at = match reading {
+                Some(Reading::Result(key)) => index(root, roster).row_of(&key),
+                _ => result_keys(roster, found.rows.len()).active(root),
+            };
+            let row = at.and_then(|at| found.rows.get(at)).cloned();
+            (row.as_ref().map(|row| row.stat_id()), row)
+        }
+    };
+    let row = row.as_ref();
+    let reading = root.pages.encounters.finder.reading.as_ref();
+    let mut head = kit::h_flex().justify_between().gap(S);
+    if let Some((_, focus)) = reading {
+        head = head.child(
+            kit::Button::quiet("finder-back", "Results")
+                .icon(icons::HISTORY_BACK)
+                .focus_handle(focus)
+                .on_click(press(cx, back_to_results)),
+        );
+        if let Some(row) = row.filter(|row| !row.in_roster) {
+            let id = row.id;
+            head = head.child(
+                kit::Button::row_add("finder-add")
+                    .name(format!("Add {} from stat block", row.name))
+                    .blocked(row.unavailable.clone())
+                    .on_click(page_act(cx, move |page| {
+                        page.add_creature(roster, id, false)
+                    })),
+            );
+        }
+    }
+    let body = if let Some(index) = kit::markdown::link_index_of(cx)
+        && let Some(at) = id.and_then(|id| index.position(id))
+    {
+        use crate::gui::pages::reader::entry;
+        let item = &index.items[at];
+        let id = item.entry.id;
+        let name = row.map_or(&item.entry.name, |row| &row.name);
+        let title = kit::v_flex().flex_1().min_w_0();
+        let title = title.child(entry::name_line(name, None));
+        let title = kit::flex_row()
+            .items_start()
+            .max_w(READER_MEASURE)
+            .child(title.child(entry::lookup_subtitle(item, None)))
+            .children(entry::art_beside(&item.entry, cx));
+        let title = kit::target(div().child(title), format!("Stat block for {name}"));
+        let file = crate::lookup::NoteFile::of(&item.entry);
+        let key = |part| (part, id.as_u128() as u64);
+        let scroll =
+            window.use_keyed_state(key("finder-scroll"), cx, |_, _| gpui::ScrollHandle::new());
+        let follow = kit::on_edit(
+            cx,
+            |root: &mut SplatRoot, to: &crate::lookup::card::Destination| {
+                root.app.lookup.open_destination(to);
+                root.ctx.request_repaint();
+            },
+        );
+        let view = entry::EntryView::of_item(key("finder-entry"), index, at, None)
+            .on_note(follow)
+            .jump_in(scroll.read(cx));
+        let body = kit::v_flex()
+            .relative()
+            .child(kit::markdown::select::entry(key("finder-body"), Some(file)))
+            .child(title)
+            .child(view)
+            .child(kit::markdown::select::end());
+        kit::Pane::new(key("finder-reader"))
+            .flush()
+            .scroll_ruled(scroll.read(cx))
+            .child(body)
+            .into_any_element()
+    } else {
+        let words = match (id, reading) {
+            (None, None) => "Choose a creature to see its stat block.",
+            (None, Some(_)) => "This creature is no longer in the list.",
+            _ => "This stat block is not available.",
+        };
+        kit::secondary_text(words).into_any_element()
+    };
+    let pane = if let Some((_, back)) = reading {
+        kit::pane_step::home(back.clone(), window, cx);
+        let context = gpui::KeyContext::parse(READER).unwrap();
+        let mut pane = kit::pane_step::form(context, kit::on_act(cx, back_to_results)).child(head);
+        if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row)) {
+            pane = pane.child(kit::secondary_text(format!("After add · {after}")).pb(XS));
+        }
+        pane
+    } else {
+        kit::v_flex()
+    };
+    pane.size_full()
+        .child(div().flex_1().min_h_0().child(body))
+        .into_any_element()
+}
+
 pub(super) fn creature_link(
     id: ElementId,
     name: String,
@@ -502,6 +781,10 @@ pub(super) fn creature_link(
     let peek = app_act(cx, move |app| app.peek_creature(creature));
     kit::Link::object(id, name, to).on_click(peek)
 }
+
+/// The name of a search is its id too.
+const FIND_MEMBER: &str = "Find a party member";
+const FIND_GROUP: &str = "Find a group";
 
 fn other_search(
     root: &SplatRoot,
@@ -534,10 +817,10 @@ fn other_keys(count: usize, add: impl Fn(&mut SplatRoot, usize) + 'static) -> ki
     )
 }
 
-fn nothing(words: &str, none: &'static str, things: &str) -> gpui::Div {
+fn nothing(field: &'static str, words: &str, none: &'static str, things: &str) -> AnyElement {
     match words.trim() {
-        "" => kit::secondary_text(none),
-        _ => kit::secondary_text(crate::design::no_matches(things)),
+        "" => kit::secondary_text(none).into_any_element(),
+        _ => kit::NoMatches::new(field, things, words).into_any_element(),
     }
 }
 
@@ -570,12 +853,12 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     let panel = kit::v_flex()
         .size_full()
         .gap(S)
-        .child(other_search(root, "Find a party member", &keys, focus, cx))
+        .child(other_search(root, FIND_MEMBER, &keys, focus, cx))
         .child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE))
         .child(all);
     if rows.is_empty() {
         let none = "No party members yet. Add a character in Party.";
-        return panel.child(nothing(&words, none, "party members"));
+        return panel.child(nothing(FIND_MEMBER, &words, none, "party members"));
     }
     let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
         let row = rows.get(at)?;
@@ -645,11 +928,11 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let panel = kit::v_flex()
         .size_full()
         .gap(S)
-        .child(other_search(root, "Find a group", &keys, focus, cx))
+        .child(other_search(root, FIND_GROUP, &keys, focus, cx))
         .child(kit::help(help));
     if found.is_empty() {
         let none = "No shared groups yet. Make one in Encounters → Groups.";
-        return panel.child(nothing(&words, none, "groups"));
+        return panel.child(nothing(FIND_GROUP, &words, none, "groups"));
     }
     let state = root
         .pages

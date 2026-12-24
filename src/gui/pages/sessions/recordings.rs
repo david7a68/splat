@@ -40,6 +40,7 @@ fn preview_button(key: &str, cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet(id(format!("preview-{key}")), "Preview notes and events")
         .density(Density::Read)
         .fit()
+        .flush()
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             if let Some((_, words)) = app.sessions.processing_context(&app.timeline) {
@@ -615,7 +616,7 @@ fn reading(
     let title = &reading.title;
     let owner = id(format!("reading-{title}-{}-{part}", made as usize));
     let search = find.clone();
-    let head = kit::button::inset_toolbar(back)
+    let head = kit::button::flush_toolbar(back)
         .flex_wrap()
         .max_w(READER_MEASURE)
         .child(kit::secondary_text(title.clone()).min_w_0().flex_grow(1.0))

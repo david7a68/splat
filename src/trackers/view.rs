@@ -303,6 +303,8 @@ pub struct DueRoll {
     pub notes: Vec<String>,
     pub blocked: Option<&'static str>,
     pub results: Vec<String>,
+    /// The names that wait for their roll. A table without names waits for one.
+    pub left: usize,
 }
 
 impl DueRoll {
@@ -387,6 +389,10 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
             notes,
             blocked: all_rolled.then_some("Each name has its roll."),
             results: Vec::new(),
+            left: match names.len() {
+                0 => usize::from(count == 0),
+                names => names.saturating_sub(count),
+            },
         });
     }
     let mut other_results = Vec::new();

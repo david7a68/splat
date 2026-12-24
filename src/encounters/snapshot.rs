@@ -1,5 +1,6 @@
 //! One read of the campaign: its creatures, encounters, groups and saved runs.
 
+use super::list::{NotesRead, Prints};
 use super::*;
 use crate::content_workspace::CampaignDocument;
 use crate::difficulty::{
@@ -34,6 +35,22 @@ pub struct Creature {
 }
 
 impl Creature {
+    pub fn stat_id(&self) -> Uuid {
+        self.stat.unwrap_or(self.id)
+    }
+
+    pub fn kind(&self) -> String {
+        use splat_content::content::creature_filter::Facet;
+        let Some(facts) = &self.facets else {
+            return String::new();
+        };
+        let sizes = facts.values(Facet::Size).collect::<Vec<_>>().join(" or ");
+        let types = facts.values(Facet::Type).collect::<Vec<_>>().join(" or ");
+        format!("{sizes} {}", types.to_lowercase())
+            .trim()
+            .to_owned()
+    }
+
     pub fn can_repeat(&self) -> bool {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
@@ -173,6 +190,8 @@ pub struct Preview {
     pub roster: Vec<(u64, Participant)>,
     pub notes: Arc<str>,
     pub loot: Vec<String>,
+    /// The sides of the encounter, as its file has them.
+    pub(super) sides: Mapping,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +251,7 @@ pub(super) struct Snapshot {
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
+    pub notes_read: Option<NotesRead>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
@@ -247,7 +267,7 @@ pub(super) struct Snapshot {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_for_bench(campaign: &Campaign, modules: &[Module]) -> Result<(), String> {
-    Snapshot::load(campaign, modules, true).map(drop)
+    Snapshot::load(campaign, modules, None).map(drop)
 }
 
 fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
@@ -262,10 +282,17 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
-    pub fn load(campaign: &Campaign, modules: &[Module], runs: bool) -> Result<Self, String> {
+    /// `since` is what the page knows of the notes, or `None` at the first read.
+    pub fn load(
+        campaign: &Campaign,
+        modules: &[Module],
+        since: Option<Arc<Prints>>,
+    ) -> Result<Self, String> {
+        let first = since.is_none();
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
-        if runs {
+        snapshot.notes_read = Some(NotesRead::new(&snapshot, since));
+        if first {
             snapshot.read_runs(campaign, Again::First);
         }
         Ok(snapshot)
@@ -334,6 +361,7 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
+            notes_read: None,
             issues: catalogue
                 .errors
                 .iter()
@@ -394,6 +422,11 @@ impl Snapshot {
             seen: text
                 .or(own.as_deref())
                 .map(|text| Print::of(text.as_bytes())),
+            changed: self
+                .catalogue
+                .file_path_of(entry.id)
+                .and_then(crate::hermetic::file_time)
+                .map_or(0, |time| time / (24 * 60 * 60)),
         }
     }
 
@@ -405,6 +438,7 @@ impl Snapshot {
             roster,
             notes: notes.trim_end().into(),
             loot,
+            sides: plan.sides.clone(),
         };
         (preview, summary)
     }
@@ -481,6 +515,7 @@ impl Snapshot {
                 roster: members.collect(),
                 notes: group.notes.trim_end().into(),
                 loot: Vec::new(),
+                sides: Mapping::new(),
             };
             (group.path.clone(), preview)
         });
@@ -518,7 +553,7 @@ impl Snapshot {
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
-        self.creature(id).and_then(|row| row.stat).unwrap_or(id)
+        self.creature(id).map_or(id, |row| row.stat_id())
     }
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {

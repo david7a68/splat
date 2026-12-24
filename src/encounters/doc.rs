@@ -297,7 +297,7 @@ pub struct Form<M> {
     pub(super) extra: Mapping,
 }
 
-pub trait Kind: Clone + PartialEq + Serialize {
+pub trait Kind: Clone + PartialEq + Serialize + std::fmt::Debug {
     const WHAT: &'static str;
     const FIELD: &'static str;
     #[doc(hidden)]
@@ -409,7 +409,7 @@ pub struct Doc<M> {
     #[serde(serialize_with = "words", deserialize_with = "note")]
     pub notes: NoteBody,
     saved_notes: String,
-    loot_owned: bool,
+    pub(super) loot_owned: bool,
     loot_before: Option<String>,
     /// What the DM typed that is not a value yet, by `row:field`.
     pub typed: BTreeMap<String, String>,
@@ -642,7 +642,7 @@ impl<M: Kind> Doc<M> {
         if self.baseline.as_ref() == Some(&text) {
             return;
         }
-        if self.half_typed(None).is_none() && self.text(snapshot).as_ref() == Ok(&text) {
+        if self.unfinished(snapshot, false).is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
             self.is_saved(text, snapshot);
         } else if self.baseline.is_none() {
@@ -660,43 +660,48 @@ impl<M: Kind> Doc<M> {
         )
     }
 
-    /// Each edited part in words. No rule for a saved note applies to them.
-    fn copy_edits(&self, snapshot: &Snapshot, view: &mut DiskView) {
-        let yaml = |map: &Mapping| serde_yaml_ng::to_string(map).unwrap_or_default();
-        if self.now.name != self.saved.name {
-            view.keep_field(None, "Name", &self.now.name);
-        }
-        if self.row_values_changed() {
-            let rows = self.now.rows.iter().enumerate().map(|(at, row)| {
-                let (name, count) = (row.name(snapshot), row.number());
-                let mut words = format!("{}. {name} × {count} {}\n", at + 1, row.side_now(""));
-                for values in [&row.initial, &row.overrides] {
-                    if !values.is_empty() {
-                        words.push_str(&yaml(values));
-                    }
+    /// A readable copy even when the note cannot be written. Keep the uncommitted
+    /// inputs separate from the last accepted values, just as the form does.
+    fn form_words(&self, snapshot: &Snapshot) -> String {
+        let settings =
+            serde_yaml_ng::to_string(&self.more).unwrap_or_else(|_| format!("{:?}", self.more));
+        let mut copy = format!("Name: {}\nSettings:\n{settings}\n", self.name);
+        for (at, row) in self.rows.iter().enumerate() {
+            copy += &format!(
+                "Row {}: {}\nCount: {}\n",
+                at + 1,
+                row.base_name(snapshot),
+                row.number()
+            );
+            if !row.side.is_empty() {
+                copy += &format!("Side: {}\n", row.side);
+            }
+            for fields in [&row.initial, &row.overrides, &row.extra] {
+                for (key, value) in fields {
+                    let Some(key) = key.as_str() else { continue };
+                    let label = design::reader::human_label(if key == "side" {
+                        "changed_side"
+                    } else {
+                        key
+                    });
+                    let words = match value {
+                        Value::String(words) => words.clone(),
+                        _ => {
+                            serde_yaml_ng::to_string(value).unwrap_or_else(|_| format!("{value:?}"))
+                        }
+                    };
+                    copy += &format!("{label}: {words}\n");
                 }
-                words
-            });
-            let label = if M::WHAT == "group" {
-                "Members"
-            } else {
-                "Roster"
-            };
-            view.keep_field(None, label, &rows.collect::<String>());
+            }
         }
-        if self.now.more != self.saved.more {
-            let settings = serde_yaml_ng::to_string(&self.now.more).unwrap_or_default();
-            view.keep_field(None, "Settings", &settings);
+        for line in &self.loot {
+            copy += &format!("Loot: {line}\n");
         }
-        if self.notes_changed() {
-            view.keep_field(None, "Notes", self.notes.as_str());
-        }
-        if self.loot_changed() {
-            view.keep_field(None, "Loot", &self.now.loot.join("\n"));
-        }
+        copy + &self.unfinished_words() + "\nNotes:\n" + self.notes.as_str()
     }
 
-    fn copy_fields(&self, view: &mut DiskView) {
+    fn unfinished_words(&self) -> String {
+        let mut copy = String::new();
         for (key, field) in self.typed_fields(None) {
             let Some(words) = self.typed(key, field) else {
                 continue;
@@ -722,24 +727,34 @@ impl<M: Kind> Doc<M> {
                 }
                 _ => (unfinished_label(field), words.to_owned()),
             };
-            view.keep_field(edit::index(&self.rows, key), &label, &words);
+            if copy.is_empty() {
+                copy.push_str("\nUnfinished fields\n");
+            }
+            if let Some(at) = edit::index(&self.rows, key) {
+                copy += &format!("Row {} · ", at + 1);
+            }
+            copy += &format!("{label} — {words}\n");
         }
+        copy
     }
 
-    pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
-        self.disk.change.as_ref()?;
-        let what = (M::WHAT, self.now.name.as_str());
-        let mut view = match self.text(snapshot) {
-            Ok(text) => self.disk.view(&text, what)?,
-            // An empty name can prevent the whole note from being written.
-            Err(_) => {
-                let mut view = self.disk.view(&self.source, what)?;
-                self.copy_edits(snapshot, &mut view);
-                view
-            }
-        };
-        self.copy_fields(&mut view);
-        if view.disk.is_some() {
+    pub(super) fn disk_view(
+        &self,
+        snapshot: &Snapshot,
+        fault: impl FnOnce() -> Option<Fault>,
+    ) -> Option<DiskView> {
+        let mut view = self.disk.view(
+            (M::WHAT, &self.now.name),
+            || match fault() {
+                Some(fault) => Err(fault.words),
+                None => self.text(snapshot),
+            },
+            || self.form_words(snapshot),
+        )?;
+        if view.differences.is_ok() {
+            view.unfinished = self.unfinished_words();
+        }
+        if view.disk.is_some() && view.differences.is_ok() {
             let group = M::WHAT == "group";
             let rows = if group { "members" } else { "roster" };
             let changed = [

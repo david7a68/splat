@@ -1,6 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup, hp_words,
+    Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup,
+    hp_words,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -23,6 +24,7 @@ pub enum Fix {
     Packages,
     EditGroup(uuid::Uuid),
     UseSheets,
+    LowerTempHp,
     Read(crate::lookup::EntryFile),
 }
 
@@ -91,6 +93,17 @@ impl Run {
                     .choice("Log", Fix::Log)
                     .dismiss(),
             );
+        }
+        if let Some((rows, amount)) = &self.kept_temp {
+            let name = |row: &usize| {
+                let p = &self.rows()[*row];
+                format!("{} on {}", p.temporary_hp, p.shown_name())
+            };
+            let kept = rows.iter().map(name).collect::<Vec<_>>().join(", ");
+            let words = format!("Kept the higher temporary HP: {kept}.");
+            let note = Note::new(Tone::Info, words);
+            let note = note.choice(format!("Use {amount}"), Fix::LowerTempHp);
+            notes.push(note.dismiss());
         }
         if self.state.phase != Phase::Setup {
             return notes;
@@ -176,7 +189,7 @@ impl Run {
             Fix::Dismiss => {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
-                (self.error, self.notice) = (None, None);
+                (self.error, self.notice, self.kept_temp) = (None, None, None);
                 self.page.return_to_side();
             }
             Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
@@ -200,6 +213,14 @@ impl Run {
                 };
                 let rows = self.back_to_sheets();
                 self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
+            }
+            Fix::LowerTempHp => {
+                if let Some((rows, amount)) = self.kept_temp.take() {
+                    let rows = rows.into_iter();
+                    let lower = rows.map(|row| Command::TempHp(row, amount));
+                    self.run_command(Command::Several(lower.collect()));
+                }
+                self.follow_with_keyboard();
             }
             Fix::Read(file) => self.page.asks.push(Ask::File(file)),
         }

@@ -220,7 +220,7 @@ impl Screen {
             New::Tab { tab, .. } => (Some(tab), quoted(tab.kind.title())),
             New::Tile { tile, .. } => (tile.tabs.first(), quoted(tile.title())),
         };
-        let pin = tab.is_some_and(|tab| matches!(tab.kind, Kind::Entry(_)));
+        let pin = tab.is_some_and(|tab| matches!(tab.kind, Kind::Entry(_) | Kind::Section(_)));
         match new {
             New::Tab { tile, tab } => {
                 let tile = self.tile_mut(&key(tile))?;
@@ -290,6 +290,7 @@ enum Was {
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
     Removed(Arc<Grid>),
     Added,
+    Order(Vec<String>),
 }
 
 pub type Selection = (TileKey, Option<String>);
@@ -309,6 +310,8 @@ pub struct DmScreen {
     /// The screens of the campaigns that were open before, with their results.
     others: HashMap<PathBuf, DmScreen>,
     pub select: Option<(TileKey, Option<String>, bool)>,
+    /// The page goes to this tile. `Show` in the result of a pin asks for it.
+    pub show: Option<TileKey>,
 }
 
 impl Default for DmScreen {
@@ -325,6 +328,7 @@ impl Default for DmScreen {
             acts: Acts::default(),
             others: HashMap::new(),
             select: None,
+            show: None,
         }
     }
 }
@@ -501,18 +505,39 @@ impl DmScreen {
         }
         next.check(false)?;
         let (grid, was, place) = between(before, &next);
+        let place = place.map_or_else(String::new, |(tile, grid)| match verb {
+            "pin" => {
+                let mut tabs = tile.tabs.iter().rev().skip(1).rev();
+                let with = tabs.next().map(|tab| quoted(tab.kind.title()));
+                let with = with
+                    .map(|title| format!(" with {title}"))
+                    .unwrap_or_default();
+                format!(" to the DM screen,{with} in {grid}")
+            }
+            _ => {
+                let Place { col, row, .. } = tile.place;
+                format!(" in {grid}, column {}, row {}", col + 1, row + 1)
+            }
+        });
         let parts = match &was {
             Was::Name(_) => "\nname".to_owned(),
             Was::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
-            Was::Added | Was::Removed(..) => "\n*".to_owned(),
+            Was::Added | Was::Removed(..) | Was::Order(_) => "\n*".to_owned(),
         };
         let label = match verb {
             "change" => format!("Undo change to {object}"),
             verb => format!("Undo {verb} {object}"),
         };
+        let short = format!("{} {object}.", past(verb));
+        let words =
+            if verb == "remove tile" && !self.acts.newest_first().any(|act| act.words == short) {
+                short
+            } else {
+                format!("{} {object}{place}.", past(verb))
+            };
         Ok(Some(Made {
             object: format!("{grid}{parts}"),
-            words: format!("{} {object}{place}.", past(verb)),
+            words,
             next,
             grid,
             was,
@@ -539,6 +564,7 @@ impl DmScreen {
                 self.order.push(grid.id.clone());
             }
         }
+        self.follow_order(&made.next);
         let stale = self.acts.newest_first();
         let stale = stale.filter(|act| overlap(&act.object, &made.object));
         for object in stale.map(|act| act.object.clone()).collect::<Vec<_>>() {
@@ -574,6 +600,11 @@ impl DmScreen {
                 return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
             }
             Was::Added => next.grids.retain(|grid| grid.id != id),
+            Was::Order(order) => {
+                let place = |grid: &Arc<Grid>| order.iter().position(|id| *id == grid.id);
+                next.grids
+                    .sort_by_key(|grid| place(grid).unwrap_or(order.len()));
+            }
             Was::Removed(grid) => {
                 let place = |id: &str| self.order.iter().position(|other| other == id);
                 let before = |other: &Arc<Grid>| place(&other.id) < place(id);
@@ -598,29 +629,71 @@ impl DmScreen {
             Err(why) if why == CHANGED => nothing(self),
             Err(why) => Err(why.replace(NOT_SAVED, "Splat could not put DM screen.json back.")),
             Ok(()) => {
+                self.follow_order(&next);
                 self.select = shows;
                 Ok(())
             }
         }
     }
 
-    pub fn add_grid(&mut self) -> Result<String, String> {
-        let id = new_id();
+    /// The removed grids keep their places among the others, in the order that the DM made. An Undo
+    /// puts them back there.
+    fn follow_order(&mut self, now: &Screen) {
+        let mut next = now.grids.iter().map(|grid| &grid.id);
+        for id in self.order.iter_mut().filter(|id| now.grid(id).is_some()) {
+            if let Some(next) = next.next() {
+                id.clone_from(next);
+            }
+        }
+    }
+
+    /// The name that a new grid has until the DM gives it another.
+    pub fn new_grid_name(&self) -> String {
+        let grids = self.screen().map_or(&[][..], |screen| &screen.grids);
+        free_name(grids, (grids.len() + 1..).map(|n| format!("Grid {n}")))
+    }
+
+    pub fn add_grid(&mut self, name: &str) -> Result<String, String> {
+        let (id, name) = (new_id(), named(name)?);
         self.act(None, |screen| {
-            let taken = |name: &String| screen.grids.iter().any(|grid| grid.name == *name);
-            let mut names = (screen.grids.len() + 1..).map(|n| format!("Grid {n}"));
-            let name = names.find(|name| !taken(name)).expect("a free name");
-            screen.grids.push(Arc::new(Grid::new(&id, &name)));
+            screen.grids.push(Arc::new(Grid::new(&id, name)));
             Ok(("add", quoted(name)))
         })?;
         Ok(id)
     }
 
+    /// A second grid with the same tiles, at the end.
+    pub fn copy_grid(&mut self, of: &str) -> Result<String, String> {
+        let id = new_id();
+        self.act(None, |screen| {
+            let mut copy = Grid::clone(screen.grid(of).ok_or_else(gone)?);
+            let first = format!("{} copy", copy.name);
+            let names = (2..).map(|n| format!("{first} {n}"));
+            copy.name = free_name(&screen.grids, std::iter::once(first.clone()).chain(names));
+            copy.id.clone_from(&id);
+            let name = quoted(&copy.name);
+            screen.grids.push(Arc::new(copy));
+            Ok(("add", name))
+        })?;
+        Ok(id)
+    }
+
+    /// The grid changes places with the one before it, or after it.
+    pub fn move_grid(&mut self, id: &str, later: bool) -> Result<(), String> {
+        self.act(None, |screen| {
+            let name = quoted(screen.label(id)?);
+            let at = screen.grids.iter().position(|grid| grid.id == id);
+            let at = at.ok_or_else(gone)?;
+            let to = if later { at + 1 } else { at.saturating_sub(1) };
+            if to < screen.grids.len() {
+                screen.grids.swap(at, to);
+            }
+            Ok(("move", format!("grid {name}")))
+        })
+    }
+
     pub fn rename_grid(&mut self, id: &str, name: &str) -> Result<(), String> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("Give it a name.".to_owned());
-        }
+        let name = named(name)?;
         self.act(None, |screen| {
             name.clone_into(&mut screen.grid_mut(id)?.name);
             Ok(("rename", quoted(screen.label(id)?)))
@@ -643,22 +716,22 @@ impl DmScreen {
         self.act(shows, |screen| screen.add(grid, new))
     }
 
-    /// The grid that `add` makes, with the number of results then. Nothing is written.
-    pub fn try_add(&self, grid: &str, new: New) -> Option<(Arc<Grid>, usize)> {
+    /// The grid that `add` makes. Nothing is written.
+    pub fn try_add(&self, grid: &str, new: New) -> Option<Arc<Grid>> {
         let made = self.make(|screen| screen.add(grid, new)).ok()??;
-        let stay = self
-            .acts
-            .newest_first()
-            .filter(|act| !Acts::is_refusal(act) && !overlap(&act.object, &made.object));
-        Some((made.next.grid(grid)?.clone(), stay.count() + 1))
+        made.next.grid(grid).cloned()
     }
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
         self.act(None, |screen| {
-            let object = format!("tile {}", quoted(screen.tile_mut(key)?.title()));
+            let tile = screen.tile_mut(key)?;
+            let mut object = quoted(tile.title());
+            if tile.tabs.len() > 1 {
+                object.push_str(&format!(" with {} tabs", tile.tabs.len()));
+            }
             let grid = screen.grid_mut(&key.grid)?;
             grid.tiles.retain(|tile| tile.id != key.tile);
-            Ok(("remove", object))
+            Ok(("remove tile", object))
         })
     }
 
@@ -669,6 +742,22 @@ impl DmScreen {
             tile.place = to;
             let verb = if resized { "resize" } else { "move" };
             Ok((verb, quoted(tile.title())))
+        })
+    }
+
+    /// The new places of the tiles beside a line that moved.
+    pub fn resize_tiles(
+        &mut self,
+        grid: &str,
+        places: Vec<(String, Place)>,
+        titles: String,
+    ) -> Result<(), String> {
+        self.act(None, |screen| {
+            for (tile, place) in places {
+                let grid = grid.to_owned();
+                screen.tile_mut(&TileKey { grid, tile })?.place = place;
+            }
+            Ok(("resize", titles))
         })
     }
 
@@ -744,6 +833,19 @@ fn refuse_same(tile: &Tile, kind: &Kind, except: Option<&str>) -> Result<(), Str
     }
 }
 
+fn named(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    match name.is_empty() {
+        true => Err("Give it a name.".to_owned()),
+        false => Ok(name),
+    }
+}
+
+fn free_name(grids: &[Arc<Grid>], mut names: impl Iterator<Item = String>) -> String {
+    let taken = |name: &String| grids.iter().any(|grid| grid.name == *name);
+    names.find(|name| !taken(name)).expect("a free name")
+}
+
 fn quoted(name: impl std::fmt::Display) -> String {
     format!("“{name}”")
 }
@@ -753,7 +855,7 @@ fn past(verb: &str) -> &'static str {
         "add" => "Added",
         "move" => "Moved",
         "pin" => "Pinned",
-        "remove" => "Removed",
+        "remove" | "remove tile" => "Removed",
         "rename" => "Renamed",
         "replace" => "Replaced",
         "resize" => "Resized",
@@ -770,21 +872,25 @@ fn overlap(a: &str, b: &str) -> bool {
 }
 
 /// What an Undo of the change puts back, and where a tile's change was made.
-fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
+fn between<'a>(before: &'a Screen, after: &'a Screen) -> (String, Was, Option<(&'a Tile, String)>) {
     if after.grids.len() > before.grids.len() {
         let grid = &after.grids[before.grids.len()];
-        return (grid.id.clone(), Was::Added, String::new());
+        return (grid.id.clone(), Was::Added, None);
     }
     let pairs = before.grids.iter().enumerate();
     let mut changed = pairs.filter(|(at, grid)| after.grids.get(*at) != Some(*grid));
     let (at, old) = changed.next().expect("a change");
     if before.grids.len() > after.grids.len() {
-        return (old.id.clone(), Was::Removed(Arc::clone(old)), String::new());
+        return (old.id.clone(), Was::Removed(Arc::clone(old)), None);
     }
     let new = &after.grids[at];
+    if old.id != new.id {
+        let order = before.grids.iter().map(|grid| grid.id.clone()).collect();
+        return ("the order of the grids".to_owned(), Was::Order(order), None);
+    }
     if old.name != new.name {
         let was = Was::Name(old.name.clone());
-        return (old.id.clone(), was, String::new());
+        return (old.id.clone(), was, None);
     }
     let mut tiles: Vec<_> = (old.tiles.iter().enumerate())
         .filter(|(_, tile)| new.tile(&tile.id) != Some(*tile))
@@ -796,8 +902,6 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
     let (shown, _) = added.unwrap_or(&tiles[0]);
     let tile = new.tile(shown).or(old.tile(shown));
     let tile = tile.expect("the changed tile");
-    let (col, row) = (tile.place.col + 1, tile.place.row + 1);
     let grid = after.label(&old.id).unwrap_or_default();
-    let words = format!(" in {grid}, column {col}, row {row}");
-    (old.id.clone(), Was::Tiles(tiles), words)
+    (old.id.clone(), Was::Tiles(tiles), Some((tile, grid)))
 }

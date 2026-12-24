@@ -4,21 +4,21 @@ use super::field;
 use super::pointer::{Hit, Pointer};
 use super::{Host, NoteEditor, NoteRead};
 use crate::gui::kit::markdown::{
-    HeadingFolds, LinkTarget, SourceProbe, found, heading_type, table,
+    HeadingFolds, LinkTarget, SourceProbe, found, heading_type, link_index_of, table,
 };
 use crate::gui::kit::markdown_source;
 use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _,
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
-    div, point, prelude::*, px,
+    div, point, prelude::*, px, size,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
 };
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{
+use splat_note_editor::table::Cell;
+use splat_note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
     Toward, ViewSelection,
 };
@@ -33,7 +33,8 @@ pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
 
-pub(super) const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
+pub(super) const LINK_HINT: &str =
+    "Click to edit. Ctrl+Enter opens the link, and Ctrl+click opens it beside.";
 
 pub(super) const CHOOSE_HINT: &str = "Ctrl+click or Ctrl+Enter to choose a destination.";
 
@@ -50,6 +51,8 @@ pub(super) struct Goal {
 pub(super) enum Reveal {
     /// The byte's line stays this far below the column's top.
     Keep(usize, Pixels),
+    /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
+    Passage(usize),
     Nearest,
 }
 
@@ -70,8 +73,11 @@ pub struct NoteState {
     pub(super) placeholder: SharedString,
     composed: bool,
     seated: Option<(Seat, Revision)>,
-    styled: SharedString,
+    /// The words with their styles, and the notes that their links could lead to.
+    styled: (SharedString, Option<u64>),
     pub(super) skip_spelling: Vec<Range<usize>>,
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
     pub(super) words: SharedString,
@@ -83,7 +89,7 @@ pub struct NoteState {
     pub(super) cache: Option<BodyRevision>,
     pub(super) asked: Option<BodyRevision>,
     flush_waits: bool,
-    passage: Option<(Target, Range<usize>, Instant)>,
+    passage: Option<(Target, Range<usize>, Option<Instant>)>,
     pub(super) search: crate::gui::kit::FindHandle,
     pub(super) hint: Option<Stamped<(Selection, &'static str)>>,
     pub(super) focus: FocusHandle,
@@ -184,7 +190,7 @@ impl NoteState {
         let _subscriptions = [
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => this.event(window, cx, |ed| ed.text_area(true)),
-                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.holding())),
+                InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.dragging())),
                 _ => {}
             }),
             cx.observe_in(&input, window, |this, _, window, cx| {
@@ -214,7 +220,8 @@ impl NoteState {
             placeholder,
             composed: false,
             seated: None,
-            styled: SharedString::default(),
+            styled: Default::default(),
+            missing: Vec::new(),
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
@@ -301,9 +308,14 @@ impl NoteState {
         (ty, ty.line_px())
     }
 
+    /// The block that the page shows as the text area.
+    pub(super) fn open_seat(&self) -> Option<Seat> {
+        self.model.seat().filter(|_| !self.model.covered())
+    }
+
     fn hole(&self) -> Option<Range<usize>> {
         let (model, source) = (&self.model, self.model.source());
-        let seat = model.seat()?.range();
+        let seat = self.open_seat()?.range();
         let Range { start, end } = model.active_table().unwrap_or(seat);
         let fresh = model
             .fresh_line()
@@ -356,21 +368,26 @@ impl NoteState {
 
     pub(super) fn find_input(&self) -> Option<found::Input> {
         Some(found::Input {
-            range: self.model.seat()?.range(),
+            range: self.open_seat()?.range(),
             cell: self.model.active_cell(),
             projection: self.model.projection().cloned(),
             editor: self.input.clone(),
         })
     }
 
-    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Instant) {
+    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Option<Instant>) {
         self.reveal = None;
         self.passage = Some((target(&self.model), bytes, until));
     }
 
+    /// A mark with an end goes with the caret too. The mark of a search has none: it stays while the
+    /// text is the one that was searched.
     pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
         let (kept, bytes, until) = self.passage.as_ref()?;
-        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        let shows = match until {
+            Some(until) => cx.background_executor().now() < *until && *kept == target(&self.model),
+            None => self.model.read(kept).is_some(),
+        };
         shows.then(|| bytes.clone())
     }
 
@@ -384,7 +401,7 @@ impl NoteState {
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        let at = model.shown(self.open_seat()?.seat(model.byte(at))?);
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
@@ -402,6 +419,7 @@ impl NoteState {
         };
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
@@ -439,6 +457,10 @@ impl NoteState {
     }
 
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        if self.model.covered() {
+            let at = self.probe.point(self.model.selection()?.head.get())?;
+            return Some(Bounds::new(at, size(px(0.), Type::Prose.line_px())));
+        }
         let head = self.model.display()?.selection.head.get();
         self.input.read(cx).range_to_bounds(&(head..head))
     }
@@ -471,7 +493,7 @@ impl NoteState {
         let view = self
             .model
             .display()
-            .filter(|_| !self.shown_links.is_empty());
+            .filter(|_| !self.shown_links.is_empty() && !self.model.covered());
         let (input, column) = (self.input.read(cx), self.scroll.bounds());
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
@@ -495,6 +517,11 @@ impl NoteState {
         }
         hints
     }
+}
+
+/// A number for the notes of the campaign. It changes when a link can lead to another note.
+fn note_names(cx: &App) -> Option<u64> {
+    link_index_of(cx).map(|index| index.generation())
 }
 
 impl Ed<'_, '_> {
@@ -552,6 +579,10 @@ impl Ed<'_, '_> {
             self.sync(None);
             return self.type_over(text.get(typed).unwrap_or_default());
         }
+        // Each way to write in the text area ends here: keys, an input method and a page.
+        if replaced.is_some() && self.shows_hidden() {
+            return self.sync(None);
+        }
         let shown = (self.model.revision(), before);
         match self.model.type_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
@@ -580,7 +611,7 @@ impl Ed<'_, '_> {
         }
     }
 
-    /// Words typed in a drag go over all that it selected.
+    /// Words typed over drawn blocks go in place of all that is selected.
     pub(super) fn type_over(&mut self, words: &str) {
         self.settle();
         self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
@@ -614,13 +645,22 @@ impl Ed<'_, '_> {
         }
     }
 
+    /// The same, but a selection at rest stays as the page draws it. For an act that starts from a
+    /// place on the page.
+    pub(super) fn land(&mut self) {
+        if self.model.resting() {
+            self.commit();
+        } else {
+            self.settle();
+        }
+    }
+
     /// Also ends a composition. `true`: a drag went on until now.
     pub(super) fn end_drag(&mut self) -> bool {
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.dm(|_| ());
         if held {
             self.pointer = Pointer::Idle;
-            self.remember_drag_folds();
         }
         held
     }
@@ -647,7 +687,7 @@ impl Ed<'_, '_> {
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
         let before = (self.model.revision(), self.model.selection());
-        let held = self.model.holding();
+        let held = self.model.dragging();
         self.model.settle();
         let result = act(&mut self.model);
         let moved = held || self.model.selection() != before.1;
@@ -692,7 +732,7 @@ impl Ed<'_, '_> {
             self.area(|input, window, cx| input.set_value(words, window, cx));
             self.seated = key;
         }
-        if reseat || text != self.styled {
+        if reseat || text != self.styled.0 {
             self.restyle(shown);
         }
         let line_end = pointer.and_then(|hit| {
@@ -710,6 +750,7 @@ impl Ed<'_, '_> {
 
     fn restyle(&mut self, text: SharedString) {
         let state = &mut *self.s;
+        state.missing.clear();
         let (source, start) = state.model.style_source();
         let mut style = markdown_source::style_from(source, start);
         state.shown_links.clear();
@@ -729,9 +770,24 @@ impl Ed<'_, '_> {
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             state.shown_links.retain_mut(|(range, _)| project(range));
+            // The words of a link look as the reader draws them.
+            let links = &state.host.links;
+            for (range, target) in &state.shown_links {
+                let target = markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx);
+                let missing = target.is_some_and(|to| field::missing_link(&to, links, self.cx));
+                let own = |look: &&mut TextDecoration| {
+                    range.start <= look.range.start && look.range.end <= range.end
+                };
+                for look in style.decorations.iter_mut().filter(own) {
+                    markdown_source::link_words(&mut look.style, missing);
+                }
+                if missing {
+                    state.missing.push(range.clone());
+                }
+            }
         }
         state.skip_spelling = style.skip_spelling;
-        state.styled = text;
+        state.styled = (text, note_names(self.cx));
         state.prose = style.prose;
         self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
@@ -845,13 +901,26 @@ impl Ed<'_, '_> {
         }
         let place = |managed: Option<Managed>| managed.map(|managed| managed as usize);
         if place(before.managed) != place(self.host.managed) {
+            // The words stay, so a passage that shows before the first frame keeps its mark.
+            let kept = self.passage(self.cx).is_some();
             self.program(|model| model.set_managed(given.host.managed));
+            let now = target(&self.model);
+            self.passage = self.passage.take().filter(|_| kept);
+            if let Some((shown, ..)) = &mut self.passage {
+                *shown = now;
+            }
         }
         self.follow(&given.snapshot);
         self.links_given(given.note_links.clone());
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)
         });
+        if !self.composing() && self.model.rest() {
+            self.sync(None);
+        }
+        if self.styled.1 != note_names(self.cx) {
+            self.restyle(self.styled.0.clone());
+        }
         let headings = self.keep_folds(&given.snapshot);
         let menu = super::spelling::menu_id(&self.cx.entity());
         let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
@@ -908,9 +977,7 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn toggle_source(&mut self) {
-        if self.model.holding() {
-            self.settle();
-        }
+        self.land();
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             let at = self.read().caret();

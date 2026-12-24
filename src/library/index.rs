@@ -3,6 +3,7 @@ use super::facts::{Fact, Sort};
 use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
 use crate::lookup::Origin;
+use crate::lookup::filters::Kind;
 use crate::matching::asked::Asked;
 use crate::matching::shelf::{Answer, Shelf};
 use crate::matching::{Postings, Rank, SearchIndex};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 /// A list: its scope and its section.
 pub type Place = (Scope, Section);
 
-pub(super) fn searched_path(path: &str) -> String {
+pub(crate) fn searched_path(path: &str) -> String {
     let lower = path.to_lowercase();
     lower.strip_suffix(".md").unwrap_or(&lower).to_owned()
 }
@@ -33,17 +34,8 @@ fn origin(note: &Note) -> Origin {
 fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
     add(&note.name().to_lowercase());
     add(&searched_path(&note.path));
-    for value in facets.into_iter().flat_map(Facets::texts) {
-        add(&value.to_lowercase());
-    }
-    add(&note.section().label().to_lowercase());
-    add(&note.owner.source().to_lowercase());
-    if let Some(entry) = &note.entry {
-        add(&super::presentation::kind_words(entry).to_lowercase());
-        for (_, value) in crate::lookup::world_details(entry) {
-            add(&value.to_lowercase());
-        }
-    }
+    let label = [note.section().label(), note.owner.source()];
+    crate::lookup::fact_words(note.entry.as_ref(), facets, label, add);
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +59,8 @@ pub struct LibraryIndex {
     /// a list and reads no other row.
     rows: Arc<[u32]>,
     lists: HashMap<Place, Arc<[u32]>>,
+    /// The notes of each scope that have a page of their own. Only a search shows them.
+    paged: HashMap<Scope, Arc<[u32]>>,
     abouts: HashMap<Uuid, usize>,
     packages: HashMap<Uuid, PackageCount>,
     choices: Arc<Mutex<HashMap<Scope, Arc<Choices>>>>,
@@ -89,6 +83,8 @@ pub struct Found {
     typo_from: usize,
     /// How many matches the list leaves out. Other sources count only when its own have no match.
     pub hidden: Option<(HiddenBy, usize)>,
+    /// The matches of a search in each kind of these sources.
+    kinds: Option<HashMap<Section, usize>>,
     revision: Revision,
 }
 
@@ -107,6 +103,25 @@ impl Found {
         self.notes.is_empty()
     }
 
+    /// The matches of a search in one kind.
+    pub fn in_kind(&self, kind: Section) -> Option<usize> {
+        let kinds = self.kinds.as_ref()?;
+        Some(match kind {
+            Section::All => kinds.values().sum(),
+            kind => kinds.get(&kind).copied().unwrap_or(0),
+        })
+    }
+
+    /// How many rows are entries.
+    pub fn entries(&self) -> usize {
+        self.notes.len() - self.headings.len()
+    }
+
+    /// The first row that is an entry.
+    pub fn first(&self) -> Option<usize> {
+        (0..self.len()).find(|&row| self.note(row).is_some())
+    }
+
     pub fn note(&self, row: usize) -> Option<usize> {
         let at = self.notes.get(row).filter(|at| **at != HEADING)?;
         Some(*at as usize)
@@ -123,27 +138,37 @@ impl Found {
         group.map(|(.., place)| *place)
     }
 
-    /// The row after this note's row, or else the one before it.
-    pub fn beside(&self, note: usize) -> Option<usize> {
+    /// The row after this note's row that the Library reads, or else the one before it.
+    pub fn beside(&self, note: usize, reads: impl Fn(usize) -> bool) -> Option<usize> {
         let row = self.row_of(note)?;
-        let mut rows = (row + 1..self.len()).chain((0..row).rev());
-        rows.find_map(|row| self.note(row))
+        let rows = (row + 1..self.len()).chain((0..row).rev());
+        rows.filter_map(|row| self.note(row)).find(|&at| reads(at))
     }
 
-    /// Take the row of a deleted note away. The next read of the files makes the list again.
+    /// Take the row of a deleted note away, with a heading that has no other row. The next read of
+    /// the files makes the list again.
     pub fn remove(&mut self, note: usize) {
         let Some(row) = self.row_of(note) else { return };
+        let heading = |row: usize| self.notes.get(row).is_none_or(|at| *at == HEADING);
+        let alone = row > 0 && heading(row - 1) && heading(row + 1);
+        let first = row - usize::from(alone);
+        let gone = row + 1 - first;
         let mut notes = self.notes.to_vec();
-        notes.remove(row);
+        notes.drain(first..=row);
         self.notes = notes.into();
         self.rows[note] = None;
+        self.headings.retain(|(at, ..)| !alone || *at != first);
         for later in self.rows.iter_mut().flatten() {
-            *later -= u32::from(*later as usize > row);
+            *later -= if *later as usize > row {
+                number(gone)
+            } else {
+                0
+            };
         }
         for (later, ..) in &mut self.headings {
-            *later -= usize::from(*later > row);
+            *later -= if *later > row { gone } else { 0 };
         }
-        self.typo_from -= usize::from(self.typo_from > row);
+        self.typo_from -= if self.typo_from > row { gone } else { 0 };
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {
@@ -176,7 +201,7 @@ impl Found {
 
     /// The fact that the search found, when the name does not hold the words.
     pub fn matched_fact(&self, loaded: &Loaded, at: usize) -> Option<(&'static str, String)> {
-        let terms = self.answer.as_ref()?.words();
+        let terms = self.answer.as_ref()?.words(number(at));
         let found = |text: &str| crate::matching::first_found(text, &terms).is_some();
         if found(loaded.notes[at].name()) {
             return None;
@@ -303,6 +328,7 @@ impl LibraryIndex {
             order: Arc::default(),
             rows: Arc::default(),
             lists: HashMap::new(),
+            paged: HashMap::new(),
             abouts: HashMap::new(),
             packages: HashMap::new(),
             choices: Arc::default(),
@@ -360,6 +386,7 @@ impl LibraryIndex {
         }
         (self.order, self.rows) = (order.into(), rows.into());
         let mut lists = HashMap::<Place, Vec<u32>>::new();
+        let mut paged = HashMap::<Scope, Vec<u32>>::new();
         self.abouts.clear();
         self.packages.clear();
         for &number in self.order.iter() {
@@ -391,6 +418,10 @@ impl LibraryIndex {
                 .into_iter()
                 .chain(used.then_some(Scope::Uses))
             {
+                if note.has_own_page() {
+                    paged.entry(scope).or_default().push(number);
+                    continue;
+                }
                 for section in [Section::All, section] {
                     lists.entry((scope, section)).or_default().push(number);
                 }
@@ -400,6 +431,8 @@ impl LibraryIndex {
             .into_iter()
             .map(|(place, notes)| (place, notes.into()))
             .collect();
+        let paged = paged.into_iter();
+        self.paged = paged.map(|(scope, notes)| (scope, notes.into())).collect();
     }
 
     pub fn revision(&self) -> Revision {
@@ -408,6 +441,10 @@ impl LibraryIndex {
 
     fn place(&self, place: Place) -> Arc<[u32]> {
         self.lists.get(&place).cloned().unwrap_or_default()
+    }
+
+    fn paged(&self, scope: Scope) -> Arc<[u32]> {
+        self.paged.get(&scope).cloned().unwrap_or_default()
     }
 
     pub fn count(&self, scope: Scope, section: Section) -> usize {
@@ -482,10 +519,8 @@ impl LibraryIndex {
             Scope::Uses | Scope::All => self.place((Scope::Campaign, Section::All)),
             _ => Arc::default(),
         };
-        // World and Encounters have a page of their own.
-        let other = [Section::World, Section::Encounters, Section::Unreadable];
         let own = own.iter().copied();
-        let own = own.filter(|&at| !other.contains(&self.sections[at as usize]));
+        let own = own.filter(|&at| self.sections[at as usize] != Section::Unreadable);
         let mut groups = vec![
             (
                 "Recent",
@@ -544,8 +579,10 @@ impl LibraryIndex {
     }
 
     fn find_in(&self, (scope, section): Place, query: &str, filter: &Filter, text: bool) -> Found {
-        let asked = Asked::read(query);
-        let (words, by_name) = (asked.has_words(), asked.facts.names_facts());
+        let (query, kinds) = Kind::taken(query);
+        let asked = Asked::read(&query);
+        let words = asked.has_words();
+        let by_name = asked.facts.names_facts() || !kinds.is_empty();
         let list = self.place((scope, section));
         if !words && !by_name && filter.is_empty() {
             let len = list.len();
@@ -553,58 +590,75 @@ impl LibraryIndex {
         }
         let facts = asked.facts.clone();
         let accepts = |list: &[u32], at: usize| {
-            let row = self.row_in(list, at)?;
-            let passes = self.passes(at, filter) && facts.accepts_facts(self.facets[at].as_ref());
-            passes.then_some(number(row))
+            let kind = Kind::Entry(self.sections[at]);
+            self.row_in(list, at).is_some()
+                && kinds.iter().all(|asked| *asked == kind)
+                && self.passes(at, filter)
+                && facts.accepts_facts(self.facets[at].as_ref())
         };
         let answer = words.then(|| match text {
             true => self.shelf.search(asked, &*self.bodies),
             false => self.shelf.search(asked, &()),
         });
-        let everything = self.place((scope, Section::All));
         // Words find the notes of each source. Facts alone read the shortest list, which can be
-        // the notes of one source.
-        let candidates_in = |list: &[u32]| -> Vec<u32> {
-            if let Some(answer) = &answer {
-                return answer.typed.iter().chain(&answer.close).collect();
-            }
-            let lists = [
-                Some(Postings::one(list)),
-                self.shelf.facts.filter_candidates(filter),
-                self.shelf.facts.term_candidates(&facts),
-            ];
-            let shortest = Postings::narrowest(lists, |_| None);
-            shortest.expect("the list is a source").into_owned()
-        };
-        let candidates = candidates_in(&everything);
-        let mut found: Vec<(Rank, Origin, u32, u32)> = Vec::new();
-        for &candidate in &candidates {
-            let at = candidate as usize;
-            let Some(row) = accepts(&list, at) else {
-                continue;
+        // the notes of one source or of one kind.
+        let matches = |list: &[u32], of_kind: &[u32]| -> Vec<u32> {
+            let mut candidates: Vec<u32> = match &answer {
+                Some(answer) => answer.found().collect(),
+                None => {
+                    let lists = [
+                        Some(Postings::one(of_kind)),
+                        self.shelf.facts.filter_candidates(filter),
+                        self.shelf.facts.term_candidates(&facts),
+                    ];
+                    let shortest = Postings::narrowest(lists, |_| None);
+                    shortest.expect("the list is a source").into_owned()
+                }
             };
-            found.push(match &answer {
+            candidates.retain(|&at| accepts(list, at as usize));
+            candidates
+        };
+        let of_kind = |scope| match kinds.first() {
+            Some(Kind::Entry(kind)) => self.place((scope, *kind)),
+            _ => self.place((scope, Section::All)),
+        };
+        // The notes with a page of their own are in no section, so only the sum has them.
+        let paged = |scope| {
+            let paged = self.paged(scope);
+            matches(&paged, &paged)
+        };
+        let in_kinds = |scope| {
+            let mut counts = HashMap::from([(Section::All, paged(scope).len())]);
+            for at in matches(&self.place((scope, Section::All)), &of_kind(scope)) {
+                *counts.entry(self.sections[at as usize]).or_default() += 1;
+            }
+            counts
+        };
+        let searching = words || by_name;
+        let mut shown = matches(&list, &of_kind(scope));
+        if searching && section == Section::All {
+            shown.extend(paged(scope));
+        }
+        let ranked = shown.into_iter().map(|note| {
+            let at = note as usize;
+            let (rank, origin) = match &answer {
                 Some(answer) => {
                     let flat = self.sections[at] == Section::Creatures;
-                    let rank = self.shelf.rank(answer, candidate, flat);
-                    (rank, self.origins[at], row, candidate)
+                    (self.shelf.rank(answer, note, flat), self.origins[at])
                 }
-                None => (Rank::typed(0), Origin::Own, row, candidate),
-            });
-        }
+                None => (Rank::typed(0), Origin::Own),
+            };
+            (rank, origin, self.rows[at], note)
+        });
+        let mut found: Vec<_> = ranked.collect();
         found.sort_unstable();
-        let count = |list: &[u32], candidates: &[u32]| {
-            let others = candidates.iter().map(|&at| at as usize);
-            let others = others.filter(|&at| accepts(list, at).is_some());
-            others.count() - found.len()
-        };
-        let hidden = (words || by_name).then(|| {
-            let kinds = count(&everything, &candidates);
-            if found.is_empty() && kinds == 0 && scope != Scope::All {
-                let all = self.place((Scope::All, Section::All));
-                (HiddenBy::Sources, count(&all, &candidates_in(&all)))
+        let kinds = searching.then(|| in_kinds(scope));
+        let hidden = kinds.as_ref().map(|kinds| {
+            let others = kinds.values().sum::<usize>() - found.len();
+            if found.is_empty() && others == 0 && scope != Scope::All {
+                (HiddenBy::Sources, in_kinds(Scope::All).values().sum())
             } else {
-                (HiddenBy::Kind, kinds)
+                (HiddenBy::Kind, others)
             }
         });
         let typo_from = found.iter().position(|(rank, ..)| rank.typo);
@@ -616,6 +670,7 @@ impl LibraryIndex {
         Found {
             excerpts: excerpts.collect(),
             hidden: hidden.filter(|(_, count)| *count > 0),
+            kinds,
             typo_from: typo_from.unwrap_or(notes.len()),
             ..self.found(notes, answer, 0)
         }
@@ -630,6 +685,7 @@ impl LibraryIndex {
             excerpts: HashMap::new(),
             typo_from,
             hidden: None,
+            kinds: None,
             revision: self.revision,
         }
     }

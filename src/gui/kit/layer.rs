@@ -13,6 +13,8 @@ thread_local! {
 
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) root: Option<gpui::EntityId>,
+    pub(super) results: super::results::Results,
     pub(super) cards: super::link_card::Cards,
     pub(super) tab_out: Option<gpui::FocusHandle>,
     pub(super) tabs: Vec<super::tabs::Row>,
@@ -34,6 +36,14 @@ pub(super) struct Layers {
 struct Windows(HashMap<gpui::WindowId, Layers>);
 
 impl gpui::Global for Windows {}
+
+pub(super) fn for_root<'a>(cx: &'a gpui::Context<crate::gui::SplatRoot>) -> &'a Layers {
+    cx.global::<Windows>()
+        .0
+        .values()
+        .find(|layer| layer.root == Some(cx.entity_id()))
+        .expect("the window drawing this page")
+}
 
 pub(super) fn of<'a>(window: &Window, cx: &'a mut App) -> &'a mut Layers {
     cx.default_global::<Windows>()
