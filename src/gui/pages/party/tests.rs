@@ -2800,7 +2800,7 @@ fn party_rest_from_the_header() {
     assert_eq!(rests(&mut shell), before, "nothing was taken");
 
     crowded_fight(&mut shell);
-    stopped(&mut shell, ASKED, crate::encounters::REST_BLOCKED_BY_RUN);
+    stopped(&mut shell, ASKED, "Close the open fight before a rest.");
 }
 
 /// The bar and the DM screen's tile leave out the same values, and passive Perception last.

@@ -371,7 +371,15 @@ impl Run {
         let waits = self.still_waits(&state);
         let written = match waits.clone() {
             Some(why) => Err(why),
-            None => self.write_state(&state, step.file.clone()),
+            None => {
+                // Travel keeps the current outcomes, but a cached file can predate an ending.
+                let target = &step.rest[usize::from(forward)];
+                let kept = step
+                    .file
+                    .clone()
+                    .filter(|_| target.past_outcomes == state.past_outcomes);
+                self.write_state(&state, kept)
+            }
         };
         if let Err(why) = written {
             let why = format!("“{}” was not {act}. {why}", step.words);
@@ -431,6 +439,8 @@ impl Run {
 
     /// A typed total goes when its row gets another one.
     pub(super) fn install(&mut self, state: State) -> Phase {
+        // Both commands and Undo start with the current state. Only End adds to the set.
+        debug_assert!(self.state.past_outcomes.is_subset(&state.past_outcomes));
         let old = std::mem::replace(&mut self.state, state);
         for (was, now) in old.participants.iter().zip(&self.state.participants) {
             let total = (now.key.clone(), Field::Total);
