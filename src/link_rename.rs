@@ -176,22 +176,14 @@ pub(crate) struct Seen {
 /// A link of the note whose words are its new name.
 #[derive(Debug)]
 struct Shown {
-    /// The words of its line around it.
+    /// These words.
+    at: Range<usize>,
+    /// The words of its line around it, without the words that this rename can write.
     around: String,
+    /// The same without each `[[link]]`: another rename can have changed one.
+    alike: String,
     /// They were the old name, and the rename changed them.
     own: bool,
-}
-
-impl Shown {
-    fn new(own: bool, words: &str, at: &Range<usize>) -> Self {
-        let start = words[..at.start].rfind('\n').map_or(0, |line| line + 1);
-        let end = words[at.end..].find('\n');
-        let end = end.map_or(words.len(), |line| at.end + line);
-        // Another rename can change the other links of the line.
-        let part = |at: Range<usize>| map_link_words(&words[at], |_| "");
-        let around = format!("{}\n{}", part(start..at.start), part(at.end..end));
-        Self { around, own }
-    }
 }
 
 /// Each link that a rename read in one file, and why some of them stay.
@@ -215,13 +207,13 @@ impl Asked {
         new
     }
 
-    /// The new words of a link that changes. `label`: its own words, at `at` in `words`.
+    /// The new words of a link that changes. `label`: its own words, at `at`.
     fn label<'a>(
         &mut self,
         shows: Shows<'a>,
         path: &str,
         label: &str,
-        (words, at): (&str, &Range<usize>),
+        at: &Range<usize>,
     ) -> Option<&'a str> {
         let Shows::Name { old, new, own } = shows else {
             return None;
@@ -234,8 +226,52 @@ impl Asked {
             let turn = self.shown.iter().filter(|shown| shown.own).count();
             own.get(turn) == Some(&true)
         });
-        self.shown.push(Shown::new(label == old, words, at));
+        self.shown.push(Shown {
+            at: at.clone(),
+            around: String::new(),
+            alike: String::new(),
+            own: label == old,
+        });
         (label == old && own).then_some(new)
+    }
+
+    /// Fills the lines of the links from `first` on, which `edits` changes in `words`.
+    fn lines(&mut self, first: usize, words: &str, edits: &[Edit]) {
+        let shown = &mut self.shown[first..];
+        let labels = shown.iter().map(|shown| (shown.at.clone(), ""));
+        // The section of a target stays. A new target can come with its `<…>`.
+        let targets = edits.iter().map(|(at, _)| {
+            let to = &words[at.clone()];
+            let angled = words[..at.start].ends_with('<') && words[at.end..].starts_with('>');
+            let at = at.start - usize::from(angled)..at.end + usize::from(angled);
+            (at, to.find('#').map_or("", |section| &to[section..]))
+        });
+        let mut written: Vec<_> = labels.chain(targets).collect();
+        written.sort_by_key(|(at, _)| at.start);
+        written.dedup_by_key(|(at, _)| at.start);
+        for shown in shown {
+            let at = &shown.at;
+            let start = words[..at.start].rfind('\n').map_or(0, |line| line + 1);
+            let end = words[at.end..].find('\n');
+            let end = end.map_or(words.len(), |line| at.end + line);
+            let part = |part: Range<usize>| {
+                let first = written.partition_point(|(at, _)| at.start < part.start);
+                let written = written[first..].iter();
+                let (mut kept, mut from) = (String::new(), part.start);
+                for (at, stays) in written.take_while(|(at, _)| at.start < part.end) {
+                    kept.push_str(&words[from..at.start.max(from)]);
+                    kept.push_str(stays);
+                    from = from.max(at.end.min(part.end));
+                }
+                kept + &words[from..part.end]
+            };
+            let parts = [part(start..at.start), part(at.end..end)];
+            shown.alike = parts
+                .each_ref()
+                .map(|part| map_link_words(part, |_| ""))
+                .join("\n");
+            shown.around = parts.join("\n");
+        }
     }
 
     /// For each link in `now` that shows the name that this rename wrote, whether the rename wrote
@@ -245,21 +281,30 @@ impl Asked {
         if self.shown.iter().all(|shown| shown.own) && now.len() <= self.shown.len() {
             return vec![true; now.len()];
         }
-        let mut was = BTreeMap::<&str, Vec<bool>>::new();
-        for shown in &self.shown {
-            was.entry(&shown.around).or_default().push(shown.own);
-        }
-        let mut is = BTreeMap::<&str, usize>::new();
-        for shown in &now {
-            *is.entry(&shown.around).or_default() += 1;
-        }
+        // The lines that the file has as many times as before.
+        let lines = |line: fn(&Shown) -> &str| {
+            let mut lines = BTreeMap::<&str, (Vec<bool>, usize)>::new();
+            for shown in &self.shown {
+                lines.entry(line(shown)).or_default().0.push(shown.own);
+            }
+            for shown in &now {
+                if let Some((_, count)) = lines.get_mut(line(shown)) {
+                    *count += 1;
+                }
+            }
+            lines.retain(|_, (was, count)| was.len() == *count);
+            lines
+        };
+        let (same, alike) = (lines(|shown| &shown.around), lines(|shown| &shown.alike));
         let mut turns = BTreeMap::<&str, usize>::new();
         let own = now.iter().map(|shown| {
-            let around = shown.around.as_str();
-            let turn = turns.entry(around).or_default();
+            let Some((was, _)) = same.get(&*shown.around) else {
+                let was = alike.get(&*shown.alike);
+                return was.is_some_and(|(was, _)| was.iter().all(|own| *own));
+            };
+            let turn = turns.entry(&shown.around).or_default();
             *turn += 1;
-            let was = was.get(around).filter(|was| was.len() == is[around]);
-            was.is_some_and(|was| was[*turn - 1])
+            was[*turn - 1]
         });
         own.collect()
     }
@@ -310,29 +355,30 @@ impl Renames<'_> {
         }
         let read = read(words);
         let place = Place { path, key: None };
+        let first = asked.shown.len();
         let mut edits = link_edits(
             &read,
             matches!(self.shows, Shows::Text),
             &|_| false,
             |name, label, at| {
                 let new = asked.link(To::Name(None, name.to_owned()), (self.link)(place, name))?;
-                let label =
-                    label.and_then(|label| asked.label(self.shows, path, label, (words, at)));
+                let label = label.and_then(|label| asked.label(self.shows, path, label, at));
                 Some((new, label.map(str::to_owned)))
             },
         );
         let Some(markdown) = self.markdown else {
+            asked.lines(first, words, &edits);
             return edits;
         };
         let mut new = BTreeMap::new();
-        for (key, (at, angled)) in read.destinations {
+        for (key, (at, angled)) in &read.destinations {
             let to = &words[at.clone()];
-            let follows = markdown(path, to, angled);
-            if let Some(words) = asked.link(To::Markdown(to.to_owned(), angled), follows) {
-                new.insert(key, (at, words));
+            let follows = markdown(path, to, *angled);
+            if let Some(words) = asked.link(To::Markdown(to.to_owned(), *angled), follows) {
+                new.insert(*key, (at.clone(), words));
             }
         }
-        for link in read.markdown {
+        for link in &read.markdown {
             let Some((_, name)) = new.get(&link.to) else {
                 continue;
             };
@@ -342,9 +388,9 @@ impl Renames<'_> {
                 edits.push((link.at.start..link.label.start, name.to_owned()));
                 edits.push((link.label.end..link.at.end, String::new()));
             } else if !link.label_is_key
-                && let Some(name) = asked.label(self.shows, path, label, (words, &link.at))
+                && let Some(name) = asked.label(self.shows, path, label, &link.label)
             {
-                edits.push((link.label, name.to_owned()));
+                edits.push((link.label.clone(), name.to_owned()));
             }
         }
         if !matches!(self.shows, Shows::Text) {
@@ -353,6 +399,7 @@ impl Renames<'_> {
         edits.sort_by_key(|(at, _)| at.start);
         // A link in the title of a link goes with the title.
         edits.dedup_by(|(at, _), (before, _)| at.start < before.end);
+        asked.lines(first, words, &edits);
         edits
     }
 
@@ -365,6 +412,7 @@ impl Renames<'_> {
             if line.contains("[[") {
                 let key = Some(key.as_deref().unwrap_or_default());
                 let doubled = |at| values.iter().any(|value| value.contains(&(start + at)));
+                let first = asked.shown.len();
                 let found = link_edits(
                     &Read::of_line(line),
                     matches!(self.shows, Shows::Text),
@@ -372,11 +420,12 @@ impl Renames<'_> {
                     |name, label, at| {
                         let to = To::Name(key.map(str::to_owned), name.to_owned());
                         let new = asked.link(to, (self.link)(Place { path, key }, name))?;
-                        let label = label
-                            .and_then(|label| asked.label(self.shows, path, label, (line, at)));
+                        let label =
+                            label.and_then(|label| asked.label(self.shows, path, label, at));
                         Some((new, label.map(str::to_owned)))
                     },
                 );
+                asked.lines(first, line, &found);
                 let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
                 edits.extend(found.into_iter().map(moved));
             }
@@ -393,8 +442,8 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Fo
 /// The edits that give each `[[link]]` another name, or with `as_text` make it the text that it
 /// shows. The rest of a link stays with another name.
 /// `doubled`: whether the words at this place have two apostrophes for one, as in a `'…'` value of
-/// the properties. `new_name` gets the name, the words after `|` and the place of the link, and gives
-/// the new name and the new words.
+/// the properties. `new_name` gets the name, the words after `|` and their place, and gives the new
+/// name and the new words.
 fn link_edits(
     read: &Read<'_>,
     as_text: bool,
@@ -420,7 +469,9 @@ fn link_edits(
             false => words.to_owned(),
         };
         let shown = label.map(plain);
-        let Some((new, new_label)) = new_name(&plain(name), shown.as_deref(), &link.at) else {
+        let end = link.at.end - 2;
+        let label_at = end - label.map_or(0, str::len)..end;
+        let Some((new, new_label)) = new_name(&plain(name), shown.as_deref(), &label_at) else {
             continue;
         };
         if as_text {
@@ -430,11 +481,8 @@ fn link_edits(
             continue;
         }
         edits.push((at..at + name.len(), written(&new)));
-        if let Some(label) = label
-            && let Some(new) = new_label
-        {
-            let end = link.at.end - 2;
-            edits.push((end - label.len()..end, written(&new)));
+        if let Some(new) = new_label {
+            edits.push((label_at, written(&new)));
         }
     }
     edits

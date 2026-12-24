@@ -1832,11 +1832,16 @@ impl<'a> NoteLinks<'a> {
             let (Some(new), Some(Moves { to, .. })) = (&new, &self.moves) else {
                 return Ok(new);
             };
-            // This destination has no coding of its own.
-            return match angled || !new.contains([' ', '(', ')', '<', '>']) {
-                true => Ok(Some(format!("{NOTE_LINK}{new}{section}"))),
-                false => Err(no_way(to, destination)),
-            };
+            // This destination has no coding of its own. A space needs the `<…>`, which cannot
+            // hold these two signs.
+            if new.contains(['<', '>']) {
+                return Err(no_way(to, destination));
+            }
+            let bare = angled || !new.contains([' ', '(', ')']);
+            return Ok(Some(match bare {
+                true => format!("{NOTE_LINK}{new}{section}"),
+                false => format!("<{NOTE_LINK}{new}{section}>"),
+            }));
         }
         let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
         let Some(Moves { then, to, .. }) = &self.moves else {
