@@ -1679,6 +1679,43 @@ fn the_gap_stays_at_the_pointer_while_the_rows_move() {
     assert_eq!(ids(&mut shell), original);
 }
 
+/// The warning of a length has its own line. It comes and goes when the DM leaves the field.
+#[test]
+fn the_rows_stay_in_place_while_the_dm_types_a_length() {
+    let (mut shell, ids) = long_timeline("timeline-typed-length", 4);
+    edit(&mut shell, &ids[1], |event| event.kind = Kind::Travel);
+    shell.click(&row(&ids[1]));
+    let next = |shell: &mut Shell| shell.expect_unclipped(&row(&ids[2])).top();
+    let warns = |shell: &mut Shell| shell.has_text(|text| text.contains("Not counted"));
+    let types = |shell: &mut Shell, words: &str| {
+        let (top, warned) = (next(shell), warns(shell));
+        shell.click("How long");
+        shell.press("ctrl-a");
+        for (at, letter) in words.char_indices() {
+            shell.type_text(&letter.to_string());
+            let typed = &words[..=at];
+            assert_eq!(next(shell), top, "the next row after {typed:?}");
+            assert!(warned || !warns(shell), "a warning after {typed:?}");
+        }
+    };
+    let top = next(&mut shell);
+    types(&mut shell, "3 miles");
+    shell.expect_contains("Try 3h or 2 days.");
+    shell.press("enter");
+    assert!(warns(&mut shell), "the DM left the field");
+    let low = next(&mut shell);
+    assert!(low > top, "the warning has its own line");
+    types(&mut shell, "3 hours");
+    assert!(!warns(&mut shell), "the length counts");
+    shell.press("enter");
+    assert_eq!(next(&mut shell), top);
+    // A press on another row closes the field.
+    types(&mut shell, "soon");
+    shell.click(&row(&ids[3]));
+    assert!(warns(&mut shell), "the field is gone");
+    assert_eq!(next(&mut shell), low);
+}
+
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
@@ -2387,6 +2424,7 @@ fn the_timeline_at_each_window_size() {
         }
         shell.replace_in("How long", "three hours and");
         shell.expect_contains("Try 3h or 2 days.");
+        shell.press("enter");
         let warning = format!(
             "{} Not counted in the day’s time",
             crate::design::icons::WARN
@@ -2394,9 +2432,28 @@ fn the_timeline_at_each_window_size() {
         let long = shell.expect_bounds(&row(&rest), "the row of the rest");
         let mut drawn = shell.drawn_words();
         drawn.retain(|(words, at)| *words == warning && long.contains(&at.center()));
-        assert_eq!(drawn.len(), 1, "a long title leaves the warning its room");
+        assert_eq!(drawn.len(), 1, "the row says what is wrong");
         shell.capture_step("timeline-length__warning");
-        shell.type_text(" 20 min");
+        if shell.size() == size(px(1200.), px(800.)) {
+            // The narrowest list that stays beside an open event.
+            shell.press("ctrl-k");
+            shell.resize(1280., 800.);
+            show_row(shell, events.len());
+            shell.settle();
+            let long = shell.expect_bounds(&row(&rest), "the row beside Lookup");
+            let mut drawn = shell.drawn_words();
+            drawn.retain(|(_, at)| long.contains(&at.center()));
+            assert!(drawn.iter().any(|(words, _)| *words == warning));
+            let title = drawn
+                .iter()
+                .find(|(words, _)| words.starts_with("The long"));
+            let (_, title) = title.unwrap_or_else(|| panic!("a title: {drawn:?}"));
+            assert!(title.size.width > px(150.), "the title has room: {drawn:?}");
+            shell.capture_step("timeline-length__beside-lookup");
+            shell.click("Close Lookup");
+            shell.resize(1200., 800.);
+        }
+        shell.replace_in("How long", "three hours and 20 min");
         shell.expect_words("= 3 hours 20 minutes");
         shell.expect_unclipped("How long");
         shell.capture_step("timeline-length__read");

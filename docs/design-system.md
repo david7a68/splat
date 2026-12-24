@@ -4292,7 +4292,8 @@ that crossed it. Show the next mark at the end. A press opens Trackers at the no
 filter by kind, a search that fills the space and a filter that shows the short session name, always on one line.
 Where the search has less than 160 px, the kinds become one menu button. With no event open the line ends where
 the list ends.
-Beside its title, a row shows each fact whole or not at all.
+Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
+comes and goes when the DM leaves the field, so the rows below stay in place as they type.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
