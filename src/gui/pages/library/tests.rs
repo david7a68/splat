@@ -1378,7 +1378,7 @@ fn library_to_encounter_copy() {
     open_row(&mut shell, "Aboleth · ");
     shell.expect_library_entry("Aboleth");
     shell.capture("library-to-encounter__02-library-entry__1200x800");
-    shell.click("Copy to…");
+    reader_action(&mut shell, "Copy to…");
     assert!(shell.read_app(|app| app.copy_dialog.is_some()));
     wait_for_copy_plan(&mut shell);
     let field = shell.expect_unclipped("Copy name");
@@ -1972,7 +1972,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         &mut shell,
         "an open encounter",
         [
-            "Add to Deep Ford · Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note (copy) · Open in Lookup",
+            &format!("Add to Deep Ford · {built_in}"),
             not_chosen,
             "Edit Markdown · Add to Deep Ford · Start fight · Add to encounter… · Pin… · Copy to… · Make NPC note · \
              Open in Lookup · Delete entry",
@@ -2019,7 +2019,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         &mut shell,
         "two files with the id of the campaign creature",
         [
-            built_in,
+            &format!("Add to Deep Ford · {built_in}"),
             not_chosen,
             "Edit Markdown · Pin… (two files) · Copy to… · Make NPC note (two files) · \
              Open in Lookup (two files) · Delete entry",
@@ -4151,7 +4151,7 @@ fn copy_aboleth(shell: &mut Shell) {
     library(shell);
     search(shell, "Aboleth");
     open_row(shell, "Aboleth · ");
-    shell.click("Copy to…");
+    reader_action(shell, "Copy to…");
     wait_for_copy_plan(shell);
 }
 

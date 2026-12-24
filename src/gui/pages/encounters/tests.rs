@@ -4018,7 +4018,7 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     assert_eq!(counts(&mut shell, SHRINE), [1]);
 
     // The open draft comes first, even after an outside change.
-    shell.replace_in("Encounter name", "Shrine at dusk");
+    shell.replace_in("Encounter name", "Duskfall");
     let outside = [before.as_slice(), b"\nThe lantern falls.\n"].concat();
     splat_campaign::file_batch::outside::write(&file, &outside).unwrap();
     shell.show_page(Page::Library);
@@ -4026,13 +4026,13 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     let row = shell.target_starting("Aboleth · ");
     shell.right_click(&row);
     shell.click(Query::menu(ASK));
-    shell.expect_focus("Add to Shrine at dusk");
+    shell.expect_focus("id:add-to-place-0");
     shell.capture("creature-to-encounter__03-ask-in-library__1200x800");
     shell.press("enter");
-    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1, 1]);
+    assert_eq!(counts(&mut shell, "Duskfall"), [1, 1]);
     shell.capture("creature-to-encounter__04-in-the-draft__1200x800");
     shell.click("Undo add Aboleth");
-    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+    assert_eq!(counts(&mut shell, "Duskfall"), [1]);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
 
     // While it is open, the reader adds with one press: as many as the number beside `Start fight`.
@@ -4040,11 +4040,11 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.press("ctrl-k");
     shell.replace_in(FIELD, "2");
     shell.capture("creature-to-encounter__06-open-encounter__1200x800");
-    shell.click("Add Aboleth to Shrine at dusk");
-    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1, 2]);
-    shell.expect_words("Added 2 × “Aboleth” to the draft of “Shrine at dusk”.");
+    shell.click("Add Aboleth to Duskfall");
+    assert_eq!(counts(&mut shell, "Duskfall"), [1, 2]);
+    shell.expect_words("Added 2 × “Aboleth” to the draft of “Duskfall”.");
     shell.click("Undo add Aboleth");
-    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+    assert_eq!(counts(&mut shell, "Duskfall"), [1]);
     shell.click("Close Lookup");
     shell.show_page(Page::Library);
 
@@ -4063,7 +4063,7 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.capture("creature-to-encounter__05-new__1200x800");
     shell.click("Undo add Aboleth");
     assert!(counts(&mut shell, "New encounter").is_empty());
-    assert_eq!(counts(&mut shell, "Shrine at dusk"), [1]);
+    assert_eq!(counts(&mut shell, "Duskfall"), [1]);
 }
 
 #[test]

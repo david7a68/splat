@@ -323,7 +323,7 @@ pub(crate) fn dialog(
     let dialog = kit::Dialog::new("add-to-encounter", format!("Add “{name}” to an encounter"))
         .initial_focus(form.first.clone())
         .children(count)
-        .children(any.then(|| places))
+        .children(any.then_some(places))
         .children(any.then(|| kit::field("Another encounter", None, None, other)))
         .children(error)
         .action(cancel.on_click(kit::clicked(cx, close)))

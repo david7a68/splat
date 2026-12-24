@@ -62,6 +62,7 @@ src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
 
 # A control's own place of the keyboard: none is around a page's content.
+src/gui/pages/encounters/add_to.rs page-focus 2
 src/gui/pages/lookup/mod.rs page-focus 2
 src/gui/pages/reader/entry/mod.rs page-focus 2
 src/gui/pages/run/live.rs page-focus 3

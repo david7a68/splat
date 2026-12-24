@@ -894,14 +894,14 @@ fn result_commands(
         ));
     }
     let index = root.app.lookup.index();
+    // Beside the editor its roster takes the creature.
     let creature = creature.zip(index).filter(|(id, index)| {
-        let at = index.position(*id);
+        let at = index.position(*id).filter(|_| !dropped);
         at.is_some_and(|at| add_to::offered(root, index, at))
     });
     if let Some((id, _)) = creature {
         let blocked = add_to::blocked(root, id);
-        // Beside the editor the roster above takes it.
-        if let Some(label) = add_to::open_label(root).filter(|_| !dropped) {
+        if let Some(label) = add_to::open_label(root) {
             let add = kit::RowCommand::menu(label, move |root: &mut SplatRoot, _, cx| {
                 add_to::press(root, id, add_to::From::Lookup, cx);
             });
