@@ -864,6 +864,9 @@ pub(super) fn follow_note(
                 root.app.lookup.open_destination(&to);
             }
             Destination::Timeline(_) => library.missing_event(),
+            Destination::Canvas(_) => {
+                root.app.lookup.open_destination(&to);
+            }
             Destination::Nothing { .. } | Destination::Pending(_) => {}
         }
         cx.notify();

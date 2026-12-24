@@ -2474,8 +2474,8 @@ When the column is at least 610 px wide, put **Add note**, the card picker and z
 Double-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
 Right-click a tab or press Shift+F10 there for **Rename…** and **Remove canvas**. The menu acts on that tab.
 After the removal of another canvas, the open one stays.
-A rename changes each link to the canvas file too, by the rules of a [note](#files-and-repairs): Splat opens no
-canvas from a link, but Obsidian does. The result counts the files and names each one that keeps the old name.
+A link such as `[[Harbour.canvas]]` opens the canvas. A rename changes each link to the canvas file too, by the
+rules of a [note](#files-and-repairs). The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
 a missing board, leave the keyboard on the picker. Put a name error just under the name
 field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
@@ -4137,9 +4137,9 @@ never the files, and ranks only the best rows.
     below it: `Rules`, `Other matches`, or `Rules and other matches`. A list with only books has no label. When
     no name has the words, **Create** is active.
 - A row is a file, so two notes with one name are two rows. Each says what it is (`NPC`, `Creature`), and a
-  plain note names its folder. A World note has the icon of its type, and an event the one of the Timeline. A link
-  that Obsidian cannot follow says `Splat only` on its row. An alias shows after the name and stays as the label.
-  A link to an event is `[[Timeline#^<id>|<name>]]`.
+  plain note names its folder. A World note has the icon of its type, an event the one of the Timeline and a canvas the
+  one of World. A link that Obsidian cannot follow says `Splat only` on its row. An alias shows after the name and stays
+  as the label. A link to an event is `[[Timeline#^<id>|<name>]]`, and a link to a canvas `[[<name>.canvas|<name>]]`.
 - After **`#`** the picker lists the headings and block IDs of the note named before it, or of this note. A
   repeated heading is listed once, because a link finds the first.
 - **Create** makes a plain note. **Create NPC** and **Create location** make that type in one step and set no

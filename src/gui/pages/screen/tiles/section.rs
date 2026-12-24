@@ -562,7 +562,8 @@ pub(super) fn reader(
     let scroll = scroll_for(room, reading);
     let origin = room.key.clone();
     let open = room.on(move |root, to: &Destination, window, cx| {
-        if live && matches!(to, Destination::Timeline(_) | Destination::Nothing { .. }) {
+        let elsewhere = matches!(to, Destination::Timeline(_) | Destination::Canvas(_));
+        if live && (elsewhere || matches!(to, Destination::Nothing { .. })) {
             root.app.sessions.gv_open_destination(to);
         } else {
             lookup_for_link(root, &origin, window, cx, |root| {

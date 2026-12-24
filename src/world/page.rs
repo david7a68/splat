@@ -387,6 +387,8 @@ pub struct WorldPage {
     #[cfg(any(test, feature = "test-support"))]
     pub first_looks: usize,
     reveal: Option<Uuid>,
+    /// The canvas of a pressed link, until its page opens it.
+    pub canvas: Option<String>,
     /// The place in the open note that the next start opens.
     scroll: Option<(Uuid, f32)>,
     /// A place that still moves, and since when it is there.
@@ -687,6 +689,11 @@ impl WorldPage {
     pub fn open_view(&mut self, view: View) {
         self.at.view = view;
         self.leave_pane();
+    }
+
+    pub fn open_canvas(&mut self, name: String) {
+        self.canvas = Some(name);
+        self.open_view(View::Canvases);
     }
 
     pub fn press_note(&mut self, id: Uuid) {

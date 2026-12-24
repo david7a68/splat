@@ -353,6 +353,7 @@ pub struct ContentIndex {
     pub stories: world::stories::Stories,
     spell_cache: Arc<crate::library::spells::SpellCache>,
     images: Arc<world::Images>,
+    canvases: Arc<Vec<String>>,
     mentions: imbl::HashMap<Uuid, Vec<Mention>>,
     mention_matcher: Arc<MentionMatcher>,
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
@@ -783,6 +784,11 @@ impl Changed {
         Self::file(crate::library::OwnerKey::Campaign(campaign), path)
     }
 
+    /// A canvas came, went or has another name.
+    pub fn canvases(campaign: Uuid) -> Self {
+        Self::note(campaign, world::canvas::FOLDER)
+    }
+
     pub fn file(owner: crate::library::OwnerKey, path: &str) -> Self {
         Self::Notes(BTreeSet::from([(owner, path.to_owned())]))
     }
@@ -1126,18 +1132,15 @@ impl ContentIndex {
 
     /// The path that a link in this file counts to, as the index has it: in the campaign, or from the
     /// root of the disk. The folder of the sessions can be outside the campaign.
-    fn placed(
+    pub(crate) fn placed(
         &self,
         link: &splat::content::links::RelativePath,
         from: Option<&NoteFile>,
     ) -> Option<String> {
+        let root = self.campaign.as_ref().map(|campaign| &*campaign.path);
         let folder = from_folder(from);
-        let Some(outside) = folder.strip_prefix('/') else {
-            return link.placed(folder);
-        };
-        let placed = std::path::Path::new("/").join(link.placed(outside)?);
-        let inside = placed.strip_prefix(&self.campaign.as_ref()?.path);
-        Some(inside.unwrap_or(&placed).to_str()?.to_owned())
+        let inside = link.placed_in(root.unwrap_or("".as_ref()), folder);
+        inside.or_else(|| link.placed(folder))
     }
 
     pub fn relative_link(
@@ -1463,9 +1466,9 @@ impl ContentIndex {
         }
         if let Some(relative) = RelativePath::wiki(link.name) {
             let placed = self.placed(&relative, from);
-            return match placed.and_then(|path| self.at_path(&path)) {
+            return match placed.as_deref().and_then(|path| self.at_path(path)) {
                 Some(at) => Go::Item(at, link.heading.map(last)),
-                None => Go::Missing(link.name.to_owned()),
+                None => self.canvas_or_missing(placed.as_deref(), link.name),
             };
         }
         let (leads, link) = leads_to(self, target);
@@ -1475,8 +1478,18 @@ impl ContentIndex {
             Leads::Own => Go::Missing(target.into()),
             Leads::One(at) => Go::Item(at, heading),
             Leads::Many(found) => Go::Many(found, heading),
-            Leads::Missing => Go::Missing(link.name.into()),
+            Leads::Missing => self.canvas_or_missing(Some(link.name), link.name),
         }
+    }
+
+    fn canvas_or_missing(&self, path: Option<&str>, name: &str) -> Go {
+        let canvas = path.and_then(|path| world::canvas::linked(&self.canvases, path));
+        canvas.map_or_else(|| Go::Missing(name.into()), |name| Go::Canvas(name.clone()))
+    }
+
+    /// The names of the canvases, in order.
+    pub fn canvases(&self) -> &[String] {
+        &self.canvases
     }
 
     pub fn link_to(&self, position: usize) -> String {

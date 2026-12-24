@@ -2545,6 +2545,7 @@ fn linked(name: &str, width: f32, height: f32) -> Bench {
         ("Places/Bran.md", "# Bran\n\nA village.\n"),
         ("Places/Dust.md", "# Dust\n\n## Road\n\nDry. ^dry\n"),
         ("Places/Dust Hollow.md", "# Dust Hollow\n"),
+        ("Canvases/Low water.canvas", "{}"),
     ] {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
         std::fs::write(root.join(path), words).unwrap();
@@ -2561,6 +2562,18 @@ fn the_link_picker() {
         ("Met ‸", "[[cinder wolf", "enter", "Met [[Cinder Wolf]]‸"),
         ("Met ‸", "[[dust", "enter", "Met [[Dust]]‸"),
         ("Met ‸", "[[bran", "enter", "Met [[Folk/Bran|Bran]]‸"),
+        (
+            "Met ‸",
+            "[[low wa",
+            "enter",
+            "Met [[Low water.canvas|Low water]]‸",
+        ),
+        (
+            "| A |\n|---|\n| ‸ |",
+            "[[low water.canvas|the map",
+            "enter",
+            "| A |\n|---|\n| [[Low water.canvas\\|the map]]‸ |",
+        ),
         // The first row is active before a letter is typed: the link nearest before the caret.
         (
             "By [[Dust]] and [[Verori]] ‸, not [[Dust Hollow]]",

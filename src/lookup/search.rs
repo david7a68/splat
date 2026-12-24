@@ -564,6 +564,13 @@ impl ContentIndex {
         std::iter::from_fn(move || found.pop()).map(|Reverse((.., at))| at)
     }
 
+    /// Whether `written_with` has a note.
+    pub fn is_written_with(&self, words: &str, named: &[usize]) -> bool {
+        let answer = self.answer(Asked::read(words), &self.texts, None);
+        let mut found = answer.found().map(|at| at as usize);
+        found.any(|at| self.items[at].note_role() != Some(Role::Transcript) && !named.contains(&at))
+    }
+
     pub fn place_in_order(&self, at: usize) -> u32 {
         self.tables.order[at]
     }
@@ -598,12 +605,17 @@ impl ContentIndex {
         of: Option<&RoaringBitmap>,
         wanted: impl Fn(&Item) -> bool,
     ) -> Vec<(Rank, Origin, usize)> {
-        let mut answer = self.shelf.look(asked, texts, of);
-        let none = answer.typed.is_empty();
-        self.shelf.look_close(&mut answer, texts, of, none);
+        let answer = self.answer(asked, texts, of);
         let found = answer.found().map(|at| at as usize);
         let found = found.filter(|&at| wanted(&self.items[at]));
         let rank = |at| (self.rank(&answer, at), self.items[at].origin, at);
         found.map(rank).collect()
+    }
+
+    fn answer(&self, asked: Asked, texts: &impl Texts, of: Option<&RoaringBitmap>) -> Answer {
+        let mut answer = self.shelf.look(asked, texts, of);
+        let none = answer.typed.is_empty();
+        self.shelf.look_close(&mut answer, texts, of, none);
+        answer
     }
 }

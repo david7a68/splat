@@ -2081,6 +2081,8 @@ pub enum Go {
     Many(Vec<usize>, Option<String>),
     Missing(String),
     Timeline(String),
+    /// A canvas of the campaign, by its name.
+    Canvas(String),
 }
 
 /// Whether the note's values have a row for its status. The line under the title has it otherwise.

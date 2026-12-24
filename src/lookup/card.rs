@@ -29,6 +29,7 @@ pub enum Destination {
         words: String,
     },
     Timeline(String),
+    Canvas(String),
 }
 
 /// A link that waits for the index. A `relative` one is a path, not a note's name.
@@ -134,6 +135,7 @@ impl ContentIndex {
             },
             Go::Many(positions, heading) => self.several(&positions, target, heading),
             Go::Timeline(id) => Destination::Timeline(id),
+            Go::Canvas(name) => Destination::Canvas(name),
             Go::Missing(_) => Destination::Nothing {
                 words: target.to_owned(),
             },
@@ -195,7 +197,7 @@ impl ContentIndex {
             }
             Destination::Several { .. } => Some(Card::Many),
             Destination::Nothing { .. } => Some(Card::Missing),
-            Destination::Timeline(_) | Destination::Pending(_) => None,
+            Destination::Timeline(_) | Destination::Canvas(_) | Destination::Pending(_) => None,
         }
     }
 }

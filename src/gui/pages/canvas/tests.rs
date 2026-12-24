@@ -9,6 +9,8 @@ use crate::gui::pages::sessions::tests::{
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS,
 };
+use crate::lookup::card::Destination;
+use crate::requests::Ask;
 use crate::world::files::{Note, Rename};
 use gpui::{point, px};
 use serde_json::json;
@@ -4267,6 +4269,50 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         assert_eq!(read(&mut shell, second), outside);
         shell.press("escape");
     }
+}
+
+#[test]
+fn a_link_opens_its_canvas() {
+    let mut shell = world("world-canvas-link", 1200., 800.);
+    let text = "[[High water.canvas|The flood]]\n\n[[Low water.canvas|the ebb]]\n";
+    let from = shell.flat_note("NPCs/Linker.md", "splat_type: npc", text);
+    shell.open_note(from);
+    let lost = |shell: &mut Shell| {
+        let index = shell.read_app(|app| app.lookup.index()).unwrap();
+        matches!(
+            index.note_link("High water.canvas", None),
+            Destination::Nothing { .. }
+        )
+    };
+    let open = |shell: &mut Shell| shell.read(|root| root.pages.canvas.active.current.clone());
+    assert!(lost(&mut shell), "no canvas has the name yet");
+    shell.click("Canvases");
+    shell.type_in("New canvas", "High water");
+    shell.press("enter");
+    assert_eq!(open(&mut shell).as_deref(), Some("High water"));
+    for (words, canvas) in [("the ebb", "Low water"), ("The flood", "High water")] {
+        shell.open_note(from);
+        super::super::world::tests::press_link(&mut shell, words);
+        shell.expect_unclipped(&format!("More actions for {canvas}"));
+        assert_eq!(open(&mut shell).as_deref(), Some(canvas), "{words}");
+    }
+    shell.capture("world-canvas__opened-by-link__1200x800");
+    // From one canvas to another, with no frame but those that the press asks for.
+    for canvas in ["Low water", "High water"] {
+        shell.update_unsettled(|root, _, cx| {
+            let to = Destination::Canvas(canvas.into());
+            root.app.world_page.asks.push(Ask::Open(to));
+            cx.notify();
+        });
+        assert_eq!(open(&mut shell).as_deref(), Some(canvas));
+    }
+    // The canvas goes, and its link has no canvas again.
+    shell.choose_menu("More actions for High water", "Remove canvas");
+    shell.settle();
+    assert!(lost(&mut shell), "the canvas is gone");
+    shell.click_starting("Undo remove");
+    shell.settle();
+    assert!(!lost(&mut shell), "the canvas is back");
 }
 
 #[test]

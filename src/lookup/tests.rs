@@ -1025,6 +1025,7 @@ fn leads(index: &ContentIndex, words: &str, from: Option<&NoteFile>) -> String {
         Go::Many(found, heading) => format!("{} notes{}", found.len(), at(heading)),
         Go::Missing(words) => format!("no {words}"),
         Go::Timeline(id) => format!("event {id}"),
+        Go::Canvas(name) => format!("canvas {name}"),
     }
 }
 
@@ -1046,6 +1047,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("NPCs/Rook.md", "Upper\n"),
         ("NPCs/rook.md", "Lower\n"),
         ("Room.md", "A room.\n\n## 3\n"),
+        ("Canvases/Low water.canvas", "{}"),
         ("Room #3.md", "The third room.\n"),
         ("Harbour.md", &new_world("Harbour", docks, "")),
         (
@@ -1078,6 +1080,11 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("Ver", "no Ver"),
         ("Timeline#^t-1", "event t-1"),
         ("#Culture", "own#Culture"),
+        ("low water.canvas#Pier", "canvas Low water"),
+        ("canvases/Low water.canvas", "canvas Low water"),
+        ("../Canvases/Low water.canvas", "canvas Low water"),
+        ("A/Low water.canvas", "no A/Low water.canvas"),
+        ("Low water", "no Low water"),
         // A campaign's copy wins over the entry that it was made from.
         ("Wolf", "Beasts/Grey Wolf.md"),
         ("Grey Wolf", "Beasts/Grey Wolf.md"),
@@ -1125,6 +1132,15 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     assert_eq!(leads(&index, &up, Some(&session)), "A/Twin.md");
     let gone = "../Played/A/Twin";
     assert_eq!(leads(&index, gone, Some(&session)), format!("no {gone}"));
+    // A canvas that comes or goes changes its links, also when another app does it.
+    put(root, "Canvases/Neap.canvas", "{}");
+    std::fs::remove_file(root.join("Canvases/Low water.canvas")).unwrap();
+    assert_eq!(leads(&index, "Neap.canvas", None), "no Neap.canvas");
+    let now = Arc::new(index.clone()).checked().unwrap();
+    assert_eq!(leads(&now, "Neap.canvas", None), "canvas Neap");
+    let gone = leads(&now, "Low water.canvas", None);
+    assert_eq!(gone, "no Low water.canvas");
+    assert!(now.link_generation > index.link_generation);
     // Bold words are a whole name. With two notes of that name they are a search.
     let mut lookup = lookup_in(index.clone(), &campaign);
     lookup.open_words("Room #3");

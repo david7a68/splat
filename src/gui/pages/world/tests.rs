@@ -4837,7 +4837,7 @@ fn world_link(body: &str) -> (Shell, Uuid) {
     (shell, from)
 }
 
-fn press_link(shell: &mut Shell, words: &str) {
+pub(crate) fn press_link(shell: &mut Shell, words: &str) {
     let link = shell
         .text_bounds(|s| s.contains(words))
         .unwrap_or_else(|| panic!("no text {words}"));

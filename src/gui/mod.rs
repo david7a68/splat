@@ -429,6 +429,8 @@ impl SplatRoot {
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
         kit::roll_link::show(ctx, rolled, run.and_then(|run| run.card_roll()));
         app.route(ctx);
+        pages::canvas::open_asked(self);
+        let Self { app, .. } = self;
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
             app.trackers.leave_trackers();

@@ -149,6 +149,16 @@ impl<'w> Written<'w> {
         self.links().filter(|link| !link.hidden)
     }
 
+    /// The words and the destination of each Markdown link that a reader does not hide.
+    pub fn shown_markdown(&self) -> impl Iterator<Item = (&'w str, &'w str)> {
+        let shown = self.markdown.iter();
+        let shown = shown.filter(|link| !holds(&self.comments, link.at.start));
+        shown.filter_map(|link| {
+            let (to, _) = self.destinations.get(&link.to)?;
+            Some((&self.words[link.label.clone()], &self.words[to.clone()]))
+        })
+    }
+
     /// The destinations of the Markdown links and pictures outside comments.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
         let shown = |path: &&Path| !holds(&self.comments, path.at);
