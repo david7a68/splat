@@ -1550,7 +1550,7 @@ impl Splat {
         self.update_carry();
     }
 
-    fn running_fight(&self) -> Option<Uuid> {
+    pub(crate) fn running_fight(&self) -> Option<Uuid> {
         let run = self.encounters.run()?;
         (run.state().phase == encounter_run::Phase::Running).then(|| run.id())
     }

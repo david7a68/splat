@@ -130,8 +130,8 @@ impl Ed<'_, '_> {
                 true
             }
             Key::FollowLink => {
-                self.follow_link_at_caret();
-                true
+                let kept = self.composing() || self.picker.open.is_some();
+                self.follow_link_at_caret() || kept || !self.host.page_takes_ctrl_enter
             }
             Key::Fold(fold) => {
                 self.fold_key(fold);
@@ -456,19 +456,23 @@ impl Ed<'_, '_> {
         }
     }
 
-    fn follow_link_at_caret(&mut self) {
+    /// `false`: no link is at the caret.
+    fn follow_link_at_caret(&mut self) -> bool {
+        // After a pick the DM goes on: the page has the key, and a caret in the link opens it.
         let written = self.picker.just_written(&self.model);
+        let written = written.filter(|_| !self.host.page_takes_ctrl_enter);
         let at = written.and_then(|end| end.checked_sub(1));
         let caret = self.model.selection().map(|now| now.head.get());
-        let Some(at) = at.or(caret) else { return };
-        let Some(target) = self.source_link(at, self.cx) else {
-            return;
+        let link = |at| Some((at, self.source_link(at, self.cx)?));
+        let Some((at, target)) = at.or(caret).and_then(link) else {
+            return false;
         };
         if field::missing_link(&target, &self.host.links, self.cx) {
             self.change_link(at);
         } else {
             field::follow_link(target, &self.s.host.links, self.window, self.cx);
         }
+        true
     }
 
     fn vertical(&mut self, toward: Toward, shift: bool, goal: Option<Goal>) -> bool {

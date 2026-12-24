@@ -353,6 +353,7 @@ pub(super) fn render(
         super::super::world::repair_link(root, source, &handle, window, cx);
     }
     let revision = now.revision;
+    let turn_key = root.app.page == crate::Page::Run && root.app.running_fight().is_some();
     let logs = session.filter(|_| !in_panel);
     let logs = logs.and_then(|session| log_ends(root, session, &id, cx));
     let editor = kit::NoteEditor::new(
@@ -366,6 +367,7 @@ pub(super) fn render(
         NoteView::Page | NoteView::Panel => "Note text",
     })
     .typed_here(typed_here)
+    .page_takes_ctrl_enter(in_panel && turn_key)
     .fill()
     .document(from.clone())
     .task_end(logs)

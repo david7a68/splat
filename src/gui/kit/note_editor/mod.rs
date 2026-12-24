@@ -95,6 +95,8 @@ struct Host {
     managed: Option<Managed>,
     /// The note's file, where its images go.
     file: Option<Rc<std::path::Path>>,
+    /// Ctrl+Enter with no link at the caret is a key of the page.
+    page_takes_ctrl_enter: bool,
 }
 
 #[derive(IntoElement)]
@@ -172,6 +174,13 @@ impl NoteEditor {
 
     pub fn fill(mut self) -> Self {
         self.height = Height::Fill;
+        self
+    }
+
+    /// Ctrl+Enter opens the link at the caret. With no link there, and after a link that the DM
+    /// just picked, it goes on to the page.
+    pub(crate) fn page_takes_ctrl_enter(mut self, takes: bool) -> Self {
+        self.host.page_takes_ctrl_enter = takes;
         self
     }
 
