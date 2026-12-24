@@ -53,7 +53,7 @@ enum Kind {
     Swap,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum State {
     Applied,
     Undone(ResultOrder),
@@ -69,7 +69,7 @@ pub struct Choice {
 
 /// The key order and names of one action. Both ordinary results and fight changes
 /// keep their payload here, including when the DM takes one back by name.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Step<T> {
     pub id: ResultOrder,
     pub words: String,

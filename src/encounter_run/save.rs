@@ -107,6 +107,9 @@ impl Run {
         if let Err(fault) = storage.write(&bytes) {
             let words = fault.words();
             let blocked = self.has_disk_conflict();
+            if let Fault::Changed = fault {
+                self.dock.chosen.clear();
+            }
             match &fault {
                 Fault::Changed if blocked => {}
                 Fault::Gone | Fault::Failed(_) if blocked || !self.unsaved => {}
@@ -312,6 +315,8 @@ impl Run {
     }
 
     fn count_change(&mut self, act: RunAct) {
+        // The choices for an action are newer than each step, or they end.
+        self.dock.chosen.clear();
         self.added.clear();
         self.last_act = act;
         self.count_step();
@@ -329,6 +334,9 @@ impl Run {
     }
 
     pub fn strip_undo(&self) -> Option<ResultOrder> {
+        if self.last_choice().is_some() {
+            return None;
+        }
         let step = self.next_step(false)?;
         (self.state.phase == Phase::Running && step.words == NEXT_STEP).then_some(step.id)
     }
@@ -336,11 +344,17 @@ impl Run {
     /// False after an Undo of this step, until Redo.
     #[cfg(feature = "test-support")]
     pub fn step_applied(&self, id: ResultOrder) -> Option<bool> {
+        if self.dock.chosen.iter().any(|choice| choice.id == id) {
+            return Some(true);
+        }
         let step = self.steps.iter().find(|step| step.id == id);
         step.map(RunStep::applied)
     }
 
     pub fn next_action(&self, redo: bool) -> Option<crate::design::acts::Choice> {
+        if let Some(choice) = self.last_choice().filter(|_| !redo) {
+            return Some(choice.choice(""));
+        }
         // Older fight deltas depend on this one. Its button can retry a refused write.
         self.next_step(redo)
             .filter(|s| s.refused.is_none())
@@ -348,13 +362,16 @@ impl Run {
     }
 
     pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
-        self.error = self.travel(id).err();
+        let choice = self.take_choice_back(id);
+        self.error = (!choice).then(|| self.travel(id).err()).flatten();
         self.error.clone()
     }
 
     pub fn undo(&mut self) {
-        if let Some(step) = self.next_step(false) {
-            self.take_action(step.id);
+        let choice = self.last_choice().map(|choice| choice.id);
+        let step = || self.next_step(false).map(|step| step.id);
+        if let Some(id) = choice.or_else(step) {
+            self.take_action(id);
         }
     }
 
@@ -559,11 +576,18 @@ impl Run {
         self.steps.iter().filter(|step| step.applied()).count()
     }
 
+    pub fn has_undo(&self) -> bool {
+        self.last_choice().is_some() || self.last_step().is_some()
+    }
+
     pub fn last_step(&self) -> Option<&str> {
         self.next_step(false).map(|step| step.words.as_str())
     }
 
     pub fn undo_label(&self) -> String {
+        if let Some((words, _)) = self.choice_words() {
+            return words.to_owned();
+        }
         self.next_step(false)
             .and_then(|step| step.undo.clone())
             .unwrap_or_else(|| "Undo".into())
@@ -571,8 +595,10 @@ impl Run {
 
     /// The act and the creature of [`Self::undo_label`], for a place with little room.
     pub fn undo_short(&self) -> [&str; 2] {
-        let step = self.next_step(false);
-        step.map_or([""; 2], |step| step.short.each_ref().map(String::as_str))
+        let choice = self.choice_words().map(|(_, short)| short);
+        let step = || self.next_step(false).map(|step| &step.short);
+        let short = choice.or_else(step);
+        short.map_or([""; 2], |short| short.each_ref().map(String::as_str))
     }
 
     pub fn redo_label(&self) -> Option<String> {

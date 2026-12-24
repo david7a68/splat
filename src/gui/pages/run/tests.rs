@@ -419,6 +419,28 @@ fn enter_after_a_dismissed_message_ends_no_turn() {
             shell.click("Next turn");
         }
     }
+    // Ctrl+Z takes back each target and then the action, before it takes back a step of the fight.
+    let file = run_path(&mut shell);
+    let written = fs::read(&file).unwrap();
+    shell.press("ctrl-2");
+    shell.click_through(&[HERO, PLAYER]);
+    let undo = |shell: &mut Shell| {
+        let named = shell.read_run(Run::undo_label);
+        shell.press("ctrl-z");
+        let aims = shell.read_run(|run| run.armed().is_some().then(|| run.targets().len()));
+        (named, aims, turn(shell).as_deref() == Some(CASTER))
+    };
+    let target = |name: &str| format!("Undo: target {name}");
+    assert_eq!(undo(&mut shell), (target(PLAYER), Some(1), true));
+    assert_eq!(undo(&mut shell), (target(HERO), Some(0), true));
+    let action = "Undo: choose Ember Burst".to_owned();
+    assert_eq!(undo(&mut shell), (action, None, true));
+    assert!(
+        fs::read(&file).unwrap() == written,
+        "the fight has no change"
+    );
+    assert_eq!(undo(&mut shell), ("Undo: next turn".into(), None, false));
+    shell.click("Next turn");
     shell.press("ctrl-1 ctrl-up");
     assert!(shell.read_run(|run| run.keyboard_mark().is_some()));
     let attack = |shell: &mut Shell| {
@@ -527,14 +549,15 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
         got.push((case, amount(shell), typed.to_owned()));
         shell.press("ctrl-a backspace");
     };
-    for (case, keys) in [
-        ("damage", "5 enter ctrl-z"),
-        ("healing", "5 shift-enter ctrl-z"),
-        ("temporary HP", "5 alt-t ctrl-z"),
-        ("Undo after Redo", "5 enter ctrl-z ctrl-shift-z ctrl-z"),
+    // Enter does the same act again: `+` heals, and no sign gives temporary HP.
+    for (case, keys, came) in [
+        ("damage", "5 enter ctrl-z", "5"),
+        ("healing", "5 shift-enter ctrl-z", "+5"),
+        ("temporary HP", "5 alt-t ctrl-z", ""),
+        ("Undo after Redo", "5 enter ctrl-z ctrl-shift-z ctrl-z", "5"),
     ] {
         shell.press(keys);
-        digit(&mut shell, case, "5", "7");
+        digit(&mut shell, case, came, "7");
     }
     shell.press("5 enter");
     shell.click("id:run-undo");

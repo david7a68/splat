@@ -597,7 +597,7 @@ pub(super) fn history(
         measure::fit_step(window, label.clone(), run.undo_short(), width - around)
     });
     // A frame with nothing to undo looks like an empty field.
-    let empty = run.last_step().is_none();
+    let empty = !run.has_undo();
     let make = match empty {
         true => kit::Button::quiet,
         false => kit::Button::secondary,
