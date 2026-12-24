@@ -168,24 +168,36 @@ fn creature_stat_block_and_its_dice() {
     shell.expect_unclipped("Roll with disadvantage");
     shell.press("escape");
     // In a run the armed action says what to do now. Its press goes to the run.
-    shell.update_and_notify(|root| {
-        let armed = crate::rolls::ArmedView {
-            link: action,
-            occurrence: None,
-            status: "Click a target. Escape stops.".into(),
-            actions: vec![("Stop", crate::rolls::ArmedAction::Stop)],
-        };
-        let row = crate::rolls::RunRow {
-            armed: Some(armed),
-            ..Default::default()
-        };
-        crate::rolls::set_run_row(&root.ctx, Some(row));
-    });
+    let arm = |shell: &mut Shell, words, act| {
+        shell.update_and_notify(|root| {
+            let armed = crate::rolls::ArmedView {
+                link: action.clone(),
+                occurrence: None,
+                status: "Click a target. Escape stops.".into(),
+                actions: vec![(words, act)],
+            };
+            let row = crate::rolls::RunRow {
+                armed: Some(armed),
+                ..Default::default()
+            };
+            crate::rolls::set_run_row(&root.ctx, Some(row));
+        });
+    };
+    let rolls = crate::rolls::ArmedAction::RollDamage;
+    let taken = |shell: &mut Shell| shell.read(|root| crate::rolls::take_armed_action(&root.ctx));
+    arm(&mut shell, "Roll damage", rolls);
+    let at = scroll_to(&mut shell, &scroll, "Roll damage").center();
+    shell.click_at_count(at, 1);
+    assert_eq!(taken(&mut shell), Some(rolls));
+    arm(&mut shell, "Reroll damage", rolls);
+    shell.click_at_count(at, 2);
+    assert_eq!(taken(&mut shell), None, "a double click rolls one time");
+    arm(&mut shell, "Stop", crate::rolls::ArmedAction::Stop);
     scroll_to(&mut shell, &scroll, "Stop");
     shell.capture("reader-armed-tile__01-armed-action-in-a-run__1200x800");
     shell.click("Stop");
-    let taken = shell.read(|root| crate::rolls::take_armed_action(&root.ctx));
-    assert_eq!(taken, Some(crate::rolls::ArmedAction::Stop));
+    let stop = Some(crate::rolls::ArmedAction::Stop);
+    assert_eq!(taken(&mut shell), stop);
     // Also in the narrow layout that puts the value under its label, a skill is one target.
     for (width, file, skills) in [
         (380., "ancient_red_dragon", ["Perception +16", "Stealth +7"]),

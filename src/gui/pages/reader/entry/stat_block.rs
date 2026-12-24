@@ -350,7 +350,7 @@ fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::D
     let view = plain::armed_under(ctx, chips)?;
     Some(kit::roll_link::armed_line(
         &view,
-        |at| parts::child(id, format!("armed-{at}")),
+        |words| parts::child(id, format!("armed-{words}")),
         |button, action| {
             let ctx = ctx.clone();
             button.on_click(move |_, window, _| {

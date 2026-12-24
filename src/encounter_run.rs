@@ -5687,15 +5687,24 @@ mod tests {
         run.add_one_more(8);
         assert_eq!(names(&run, 8..10), ["Scout", "Scout 2"]);
         assert_eq!(run.row(9).max_hp, Some(30));
-        // The maximum that the DM typed in the row, also when the stat block has none.
+        // A row with no maximum gives the one of the encounter.
+        run.fixture_state().random = Random::controlled([3]);
+        run.fixture_row(8).set_health(None, None).unwrap();
+        run.add_one_more(8);
+        assert_eq!(run.rows().last().unwrap().max_hp, Some(30));
+        // The maximum that the DM typed in the row, also after a roll of the HP dice and when the stat
+        // block has none.
         for typed in [35, 40] {
             let p = run.fixture_row(8);
-            p.set_health(Some(5), Some(typed)).unwrap();
+            p.hp_by = start::HpBy::Rolled;
             if typed == 40 {
                 let blank = Arc::make_mut(&mut p.definition);
-                blank.fields.remove("max_hp");
+                let stats = blank.fields.get_mut("splat_stats");
+                let stats = stats.and_then(Value::as_mapping_mut).unwrap();
+                assert!(stats.remove("max_hp").is_some());
                 p.changes = None;
             }
+            run.play(Command::Health(8, Some(5), Some(typed)));
             run.fixture_state().random = Random::controlled([3]);
             run.add_one_more(8);
             assert_eq!(run.error, None);

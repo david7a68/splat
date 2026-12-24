@@ -430,6 +430,8 @@ fn enter_after_a_dismissed_message_ends_no_turn() {
     on_run(&mut shell, |run| run.simulate_error("The dice fell."));
     shell.click("Dismiss");
     assert_eq!(attack(&mut shell), before);
+    let hit = Random::controlled([19]);
+    on_run(&mut shell, |run| run.fixture_state().random = hit);
     shell.press("enter");
     assert_eq!(turn(&mut shell).as_deref(), Some(CASTER), "no turn ends");
     let asks = attack(&mut shell).0;
@@ -1649,7 +1651,13 @@ fn a_sync_conflict_waits_for_the_dm() {
     // A cast is under way: the review puts it aside, deals nothing and offers it again.
     shell.click(CASTER);
     shell.click_starting("Ember Burst");
-    shell.click_through(&[WOLF, "Roll damage"]);
+    shell.click(WOLF);
+    let roll = shell.expect_unclipped("Roll damage").center();
+    shell.click_at_count(roll, 1);
+    let lines = shell.read_run(Run::log_len);
+    shell.click_at_count(roll, 2);
+    let after = shell.read_run(Run::log_len);
+    assert_eq!(after, lines, "a double click on Roll damage");
     shell.update_app(|app| app.encounters.simulate_sync_conflict(HERO));
     shell.capture("run-sync-conflict__02-conflict-with-nothing-expanded__1200x800");
     let left = hp(&mut shell, WOLF);

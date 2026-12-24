@@ -1,6 +1,6 @@
 //! One attack: its target, its roll, whether it hits, and what Enter does next.
 use super::dock::By;
-use super::rolling::damage_of;
+use super::rolling::{Answers, damage_of};
 use super::{FocusTarget, Run};
 use crate::rolls::{self, ArmedAction, Mode, Natural, Outcome};
 
@@ -27,9 +27,12 @@ pub struct Strike {
     pub total: Option<String>,
     /// The face of its die, when it is a natural 20 or a natural 1.
     pub natural: Option<i64>,
-    pub detail: String,
+    /// How each number came to be.
+    pub detail: Vec<String>,
     /// What it deals when it hits, and who gave that number.
     pub(super) damage: Option<(String, By)>,
+    /// The answers that a hit asks for before its damage rolls.
+    pub(super) asks: Answers,
 }
 
 impl Strike {
@@ -42,6 +45,10 @@ impl Strike {
     /// The DM types its damage: Splat did not roll it.
     pub fn typed(&self) -> bool {
         self.total.is_none() && self.hit != Some(false)
+    }
+
+    fn waits_for_answer(&self) -> bool {
+        self.hit != Some(false) && self.damage.is_none() && !self.asks.is_empty()
     }
 }
 
@@ -94,7 +101,7 @@ impl Run {
             .is_some_and(|armed| armed.aims() && armed.can_target(row))
     }
 
-    pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
+    pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome, asks: Answers) {
         self.aim(row);
         self.natural = Natural::of(outcome.first.as_ref()).map(|natural| (natural, true));
         let armor = self.rows()[row].armor_class;
@@ -110,6 +117,21 @@ impl Run {
             Some(1) => Some(false),
             _ => armor.map(|armor| first.total >= armor),
         });
+        self.set_stage(Stage::Rolled(Strike {
+            row,
+            hit,
+            total,
+            natural: first.and_then(rolls::Rolled::natural_face),
+            asks,
+            ..Strike::default()
+        }));
+        self.deal_strike(outcome);
+        self.ask_damage();
+    }
+
+    /// The damage of the attack rolled. A miss keeps it for the DM's ruling.
+    pub(super) fn deal_strike(&mut self, outcome: &Outcome) {
+        self.keep_kinds(outcome);
         let parts = rolls::plain::outcome_parts(outcome).into_iter();
         let hovers = parts.map(|part| match part.hover {
             Some(hover) => format!("{}: {hover}", part.words),
@@ -117,18 +139,21 @@ impl Run {
         });
         let damage = outcome.damage.as_ref();
         let dealt = damage.map(|damage| (damage.total.max(0).to_string(), By::Roll));
-        self.set_stage(Stage::Rolled(Strike {
-            row,
-            hit,
-            total,
-            natural: first.and_then(rolls::Rolled::natural_face),
-            detail: hovers.collect::<Vec<_>>().join("\n"),
-            damage: dealt.clone(),
-            ..Strike::default()
-        }));
-        self.keep_kinds(outcome);
-        if let Some((damage, by)) = dealt.filter(|_| hit != Some(false)) {
+        let Some(strike) = self.strike_mut() else {
+            return;
+        };
+        strike.detail.extend(hovers);
+        strike.damage.clone_from(&dealt);
+        if let Some((damage, by)) = dealt.filter(|_| strike.hit != Some(false)) {
             self.deal(damage, by);
+        }
+    }
+
+    /// `Which applies?`, for a hit that has no damage before the answer.
+    pub(super) fn ask_damage(&mut self) {
+        let strike = self.strike().filter(|strike| strike.waits_for_answer());
+        if let Some((row, asks)) = strike.map(|strike| (strike.row, strike.asks.clone())) {
+            self.ask(row, asks);
         }
     }
 
@@ -167,10 +192,11 @@ impl Run {
         if !hit {
             strike.damage = number.or(strike.damage.take());
             self.end_own_number();
-        } else if number.is_none()
-            && let Some((damage, by)) = strike.damage.clone()
-        {
-            self.deal(damage, by);
+        } else if number.is_none() {
+            match strike.damage.clone() {
+                Some((damage, by)) => self.deal(damage, by),
+                None => self.ask_damage(),
+            }
         }
         self.page.focus = Some(FocusTarget::Amount);
     }
@@ -184,7 +210,11 @@ impl Run {
         }
         let armed = self.armed()?;
         if let Some(strike) = self.strike() {
-            return (!strike.typed()).then_some(Enter::Pass);
+            let next = match strike.waits_for_answer() {
+                true => Enter::RollDamage,
+                false => Enter::Pass,
+            };
+            return (!strike.typed()).then_some(next);
         }
         if armed.saves() && !self.targets().is_empty() {
             let rolls = !damage_of(&armed.link).is_empty() && self.own_number().is_none();

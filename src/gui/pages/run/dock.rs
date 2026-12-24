@@ -76,7 +76,8 @@ pub(super) fn render(
             .blocked(empty.then_some("Type an amount first."))
             .on_click(on_run(cx, move |run| run.use_amount(press)))
     };
-    // The main button is what Enter does, and Enter goes on in each state.
+    // The main button is what Enter does, and Enter goes on in each state. Its words give the id:
+    // a double click on `Attack` does not press `Damage`, which comes to its place.
     let saves = run.save_caster().is_some();
     let player = run.player(run.panel_row());
     let (words, hint, goes_on) = match run.enter_does() {
@@ -85,14 +86,20 @@ pub(super) fn render(
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
         Some(Enter::Target(_)) => ("Attack", "Roll against this row.", true),
         // `Roll damage` shows the key itself where the action's controls stand.
-        Some(Enter::RollDamage) if elsewhere => ("Roll damage", "One roll for all targets.", true),
+        Some(Enter::RollDamage) if elsewhere || !saves => {
+            let hint = match several {
+                Some(_) => "One roll for all targets.",
+                None => "Roll the damage of this action.",
+            };
+            ("Roll damage", hint, true)
+        }
         _ => (
             if saves { "Apply" } else { "Damage" },
             "Apply damage. Temporary HP absorbs it first. Ctrl+click a row to add a target.",
             false,
         ),
     };
-    let damage = kit::Button::secondary("run-damage", words)
+    let damage = kit::Button::secondary(named(format!("run-damage-{words}")), words)
         .reserve_label("Damage")
         .density(Density::Glance)
         .hint(hint)
@@ -343,7 +350,7 @@ pub(super) fn verdict(run: &Run, turn: f32) -> Option<AnyElement> {
         .child(word(color, first))
         .children(total.map(|total| word(c.text, total)))
         .children(damage.map(|damage| word(c.accent, damage)))
-        .with_tooltip(strike.detail.clone());
+        .with_tooltip(strike.detail.join("\n"));
     Some(kit::named_target(line, gpui::Role::Status, words.join(" · ")).into_any_element())
 }
 
