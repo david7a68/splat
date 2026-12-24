@@ -217,7 +217,7 @@ impl Sessions {
             let named = |line| str::strip_prefix(line, &*note.date)?.strip_prefix(", ");
             let names = [Some(""), text.lines().find_map(named)];
             let found = names.into_iter().flatten().find_map(|name| {
-                let body = without_own_heading(text, note, name);
+                let body = without_own_heading(text, note, name.into());
                 Some(text.len() - body.len() + excerpt_source(body, excerpt)?)
             });
             if let Some(at) = found {

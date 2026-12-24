@@ -325,7 +325,7 @@ fn with_details(
     title: &str,
     date: &str,
     number: u32,
-    campaign: &str,
+    campaign: Names<'_>,
 ) -> Result<String, String> {
     let facts = |note: &Note| (note.id, note.number, note.title.clone(), note.date.clone());
     if parse_note(&note.path, text).as_ref().map(facts) != Some(facts(note)) {
@@ -635,7 +635,7 @@ fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
         .min_by_key(|range| Some(range.start) != plan)
 }
 
-fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
+fn new_note_line(found: &Headings<'_>, note: &Note, campaign: Names<'_>) -> FreshLine {
     let body = found.body();
     let start = template_header(body, note, campaign).map_or_else(
         || after_title(found, |text| text == note.title.trim()),
@@ -667,13 +667,33 @@ pub fn nested_in_note(text: &str) -> String {
     nested
 }
 
+/// The names that a campaign has and had. The line of the date in a session note has one of them.
+#[derive(Clone, Copy)]
+pub struct Names<'a>(&'a str, &'a [String]);
+
+impl<'a> Names<'a> {
+    pub fn of(campaign: Option<&'a Campaign>) -> Self {
+        campaign.map_or(Self("", &[]), |now| Self(&now.name, &now.old_names))
+    }
+
+    fn has(self, name: &str) -> bool {
+        !name.is_empty() && (self.0 == name || self.1.iter().any(|old| old == name))
+    }
+}
+
+impl<'a> From<&'a str> for Names<'a> {
+    fn from(name: &'a str) -> Self {
+        Self(name, &[])
+    }
+}
+
 struct TemplateHeader {
     heading: Range<usize>,
     date: Option<usize>,
     content: usize,
 }
 
-fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHeader> {
+fn template_header(body: &str, note: &Note, campaign: Names<'_>) -> Option<TemplateHeader> {
     let after_blank = |at: usize| match body[at..].trim_start() {
         "" => body.len(),
         rest => body[..body.len() - rest.len()]
@@ -689,7 +709,7 @@ fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHe
     let at = after_blank(start + line(start).len());
     let words = line(at).trim_end_matches(['\r', '\n']);
     let dated = words.strip_prefix(&note.date).is_some_and(|rest| {
-        rest.is_empty() || !campaign.is_empty() && rest.strip_prefix(", ") == Some(campaign)
+        rest.is_empty() || (rest.strip_prefix(", ")).is_some_and(|name| campaign.has(name))
     });
     let date = (dated && !note.date.is_empty()).then_some(at);
     Some(TemplateHeader {
@@ -699,13 +719,13 @@ fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHe
     })
 }
 
-pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'a str {
+pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: Names<'_>) -> &'a str {
     template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
 /// Where the editor starts below the title and the date, with one empty line between. The DM can
 /// write on the empty lines after it. A paragraph that goes on after the date stays in the editor.
-fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
+fn editor_body_start(body: &str, note: &Note, campaign: Names<'_>) -> usize {
     let Some(header) = template_header(body, note, campaign) else {
         return 0;
     };
@@ -1457,7 +1477,7 @@ impl Draft {
         title: &str,
         date: &str,
         number: u32,
-        campaign: &str,
+        campaign: Names<'_>,
     ) -> Result<NoteUndo, ActFault> {
         let act = self.apply_with_properties(note.id, |text| {
             with_details(text, note, title, date, number, campaign).map_err(ActFault::Why)
@@ -2293,7 +2313,7 @@ mod tests {
         campaign: &str,
     ) -> Result<Note, String> {
         let mut draft = Draft::open(&note.path, note.id)?;
-        let act = draft.change_details(note, title, date, number, campaign);
+        let act = draft.change_details(note, title, date, number, campaign.into());
         act.map_err(|fault| fault.words().to_owned())?;
         Ok(parse_note(&note.path, &draft.text()).unwrap())
     }
@@ -2380,13 +2400,36 @@ mod tests {
             ("2026-11-07\n", "", "2026-11-09\n"),
         ] {
             let body = format!("# Session 1\n\n{first}{facts}");
-            let shown = without_own_heading(&body, &note, "The Marches");
+            let shown = without_own_heading(&body, &note, "The Marches".into());
             assert_eq!(shown, format!("{read}{facts}"));
             fs::write(&note.path, format!("{front}{body}")).unwrap();
             update_details(&note, "The map", "2026-11-09", 2, "The Marches").unwrap();
             let written = fs::read_to_string(&note.path).unwrap();
             let expected = format!("# Session 2: The map\n\n{saved}{facts}");
             assert_eq!(body_of(&written), expected);
+        }
+        // The campaign has another name now, which Splat keeps beside the old one.
+        let mut campaign = Campaign::local(Uuid::nil(), "The Reach", dir.path());
+        campaign.old_names = vec!["The Marches".into()];
+        for (first, moved) in [
+            ("2026-11-07, The Marches\n", "2026-11-09, The Marches\n"),
+            ("2026-11-07, The Reach\n", "2026-11-09, The Reach\n"),
+            // The words of the DM.
+            (
+                "2026-11-07, we met the baron\n",
+                "2026-11-07, we met the baron\n",
+            ),
+        ] {
+            let body = format!("# Session 1\n\n{first}\nRain.\n");
+            fs::write(&note.path, format!("{front}{body}")).unwrap();
+            let names = Names::of(Some(&campaign));
+            let shown = without_own_heading(&body, &note, names);
+            assert_eq!(shown.starts_with(first), first == moved);
+            let mut draft = Draft::open(&note.path, note.id).unwrap();
+            let act = draft.change_details(&note, "", "2026-11-09", 1, names);
+            assert!(act.is_ok());
+            let written = fs::read_to_string(&note.path).unwrap();
+            assert!(written.ends_with(&format!("# Session 1\n\n{moved}\nRain.\n")));
         }
     }
 
@@ -2705,8 +2748,9 @@ mod tests {
             path: "a.md".into(),
             also: Vec::new(),
         };
-        let reader = |body| without_own_heading(body, &note, "The Marches");
-        let editor = |body: &'static str| &body[editor_body_start(body, &note, "The Marches")..];
+        let reader = |body| without_own_heading(body, &note, "The Marches".into());
+        let editor =
+            |body: &'static str| &body[editor_body_start(body, &note, "The Marches".into())..];
         let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
         assert_eq!(reader(body), "## What happened\n");
         assert_eq!(editor(body), "## What happened\n");

@@ -388,11 +388,11 @@ impl Sessions {
         if self.gv_locked() {
             return Err("Choose what to do with the unsaved notes first.".to_owned());
         }
-        let campaign = self.campaign_name().to_owned();
+        let campaign = self.campaign.clone();
         let title = form.title.trim();
         let mut act = self
             .with_note(id, |draft| {
-                draft.change_details(note, title, day, number, &campaign)
+                draft.change_details(note, title, day, number, Names::of(campaign.as_ref()))
             })
             .map_err(|fault| fault.words().to_owned())?;
         let old = note.label();

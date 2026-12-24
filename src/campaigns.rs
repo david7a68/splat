@@ -1,7 +1,7 @@
 use crate::{
     content_workspace::{CampaignDocument, ManifestWrite, PackageCopy},
     design,
-    persistence::{Campaign, FolderKind, Module, Store, UserData},
+    persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
 };
 use std::{
     collections::HashMap,
@@ -641,18 +641,27 @@ impl Campaigns {
         if to.is_empty() {
             return Err("Type a name first.".into());
         }
-        self.set_name(id, from, to)?;
+        let before = self.campaign(id).map(|campaign| campaign.old_names.clone());
+        let before = before.unwrap_or_default();
+        // The notes of its sessions have the old name in the line of the date.
+        self.set_name(id, from, to, old_names_after(before.clone(), from, to))?;
         let (old, new) = (from.to_owned(), to.to_owned());
         self.forms.done(
             id,
             format!("Renamed “{old}” to “{new}”."),
             format!("Undo rename {old}"),
-            move |page| page.set_name(id, &new, &old),
+            move |page| page.set_name(id, &new, &old, before.clone()),
         );
         Ok(())
     }
 
-    fn set_name(&mut self, id: Uuid, from: &str, to: &str) -> Result<(), String> {
+    fn set_name(
+        &mut self,
+        id: Uuid,
+        from: &str,
+        to: &str,
+        old_names: Vec<String>,
+    ) -> Result<(), String> {
         let mut data = self.data.clone();
         let campaign = data.campaigns.iter_mut().find(|c| c.id == id);
         let campaign = campaign.ok_or("This campaign is not in Splat now.")?;
@@ -662,7 +671,7 @@ impl Campaigns {
                 "Another program gave this campaign the name “{now}”."
             ));
         }
-        campaign.name = to.into();
+        (campaign.name, campaign.old_names) = (to.into(), old_names);
         self.persist(data)
     }
 
@@ -1365,8 +1374,22 @@ mod tests {
             crate::design::acts::undo(campaigns, |c| &mut c.forms, id)
         };
         assert!(campaigns.rename(north.id, "North", "  ").is_err());
+        // The file keeps the names from before, and the Undo gives its exact words back.
+        let words = std::fs::read_to_string(&manifest).unwrap();
+        campaigns.rename(north.id, "North", "Ash").unwrap();
+        campaigns.rename(north.id, "Ash", "Elm").unwrap();
+        let old = |campaigns: &Campaigns| campaigns.all()[0].old_names.clone();
+        campaigns.reload_from_disk();
+        assert_eq!(old(&campaigns), ["North", "Ash"]);
+        campaigns.rename(north.id, "Elm", "North").unwrap();
+        assert_eq!(old(&campaigns), ["Ash", "Elm"], "not the name it has");
+        std::fs::write(&manifest, &words).unwrap();
+        campaigns.reload_from_disk();
         campaigns.rename(north.id, "North", " Ash ").unwrap();
         assert_eq!(saved(&campaigns), "Ash");
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), words);
+        campaigns.rename(north.id, "North", "Ash").unwrap();
         // Another program writes a name: it stays, before and after Splat reads it.
         let words = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, words.replace("Ash", "Outside")).unwrap();

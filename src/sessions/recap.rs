@@ -254,7 +254,7 @@ impl Sessions {
                 (!events.is_empty()).then(|| events.join("\n"))
             })
         };
-        let own = without_own_heading(body, note, self.campaign_name());
+        let own = without_own_heading(body, note, self.campaign_names());
         LastTime {
             id: note.id,
             label,

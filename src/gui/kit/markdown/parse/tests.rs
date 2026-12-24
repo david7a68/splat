@@ -772,13 +772,8 @@ fn a_paragraph_that_is_only_an_embed_draws_the_note() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, words).unwrap();
     }
-    let campaign = crate::persistence::Campaign {
-        id: uuid::Uuid::new_v4(),
-        name: "Test".into(),
-        path: temp.path().into(),
-        dndbeyond_campaign_id: None,
-        dndbeyond_campaign_name: None,
-    };
+    let id = uuid::Uuid::new_v4();
+    let campaign = crate::persistence::Campaign::local(id, "Test", temp.path());
     let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
     let [me, top] = ["Self.md", "Loop.md"].map(crate::world::note_id);
     let ferry = "embed Ferry: It crosses at dawn.\n\n## Guards\n\nTwo guards.";

@@ -193,6 +193,7 @@ fn seed_campaigns(root: &Path, cache: &Path, scenario: &str, settings: &Path, se
         let campaign = Campaign {
             id: campaign_id(scenario, folder),
             name: name.into(),
+            old_names: Vec::new(),
             path: root.join("campaigns").join(folder),
             dndbeyond_campaign_id: remote.map(str::to_owned),
             dndbeyond_campaign_name: remote.map(|_| format!("{name} (D&D Beyond)")),

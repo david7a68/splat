@@ -173,7 +173,7 @@ impl Sessions {
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         let mut now = self.draft.as_ref()?.body.snapshot();
         now.header = self.gv_selected_note().map_or(0, |note| {
-            crate::sessions::editor_body_start(&now.words, note, self.campaign_name())
+            crate::sessions::editor_body_start(&now.words, note, self.campaign_names())
         });
         Some(now)
     }
@@ -297,7 +297,7 @@ impl Sessions {
                 crate::sessions::new_note_line(
                     &body.headings(),
                     self.gv_selected_note()?,
-                    self.campaign_name(),
+                    self.campaign_names(),
                 )
             }
             NoteLine::Before(next) => {
