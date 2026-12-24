@@ -304,8 +304,8 @@ enum Part {
     Name(String),
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
     Grid(Option<Arc<Grid>>),
+    /// Every grid in its place, the removed ones too.
     Order(Vec<String>),
-    /// Every grid, and the places of the removed ones among them.
     All(Screen, Vec<String>),
 }
 
@@ -613,7 +613,7 @@ impl DmScreen {
                 let after = Part::All(next.clone(), self.order.clone());
                 (String::new(), before, after, None)
             }
-            false => between(from, next),
+            false => between(from, next, [order, &self.order]),
         };
         let place = place.map_or_else(String::new, |(tile, grid)| match verb {
             "pin" => {
@@ -1129,9 +1129,11 @@ fn overlap(a: &str, b: &str) -> bool {
 }
 
 /// The grid that changed, its part before and after, and where a tile's change was made.
+/// `orders` has the places of the grids on both sides.
 fn between<'a>(
     before: &'a Screen,
     after: &'a Screen,
+    orders: [&[String]; 2],
 ) -> (String, Part, Part, Option<(&'a Tile, String)>) {
     let only = |screen: &'a Screen, other: &Screen| {
         let mut grids = screen.grids.iter();
@@ -1148,11 +1150,7 @@ fn between<'a>(
     let mut pairs = before.grids.iter().zip(&after.grids);
     let (old, new) = pairs.find(|(old, new)| old != new).expect("a change");
     if old.id != new.id {
-        let order = |screen: &Screen| {
-            let ids = screen.grids.iter().map(|grid| grid.id.clone());
-            Part::Order(ids.collect())
-        };
-        let (before, after) = (order(before), order(after));
+        let [before, after] = orders.map(|order| Part::Order(order.to_vec()));
         return ("the order of the grids".to_owned(), before, after, None);
     }
     if old.name != new.name {
