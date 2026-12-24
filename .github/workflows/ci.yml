@@ -26,9 +26,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Temporary runner stats
+        run: |
+          echo "STATS cores $(nproc)"
+          lscpu | grep -E 'Model name|Thread|Core|L3' | sed 's/^/STATS /'
+          free -m | sed 's/^/STATS /'
+          df -BM / /mnt | sed 's/^/STATS before cleanup: /' || true
+          sudo du -sm /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup | sed 's/^/STATS size: /' || true
+
       - name: Make room for Nix and Cargo on the GitHub runner
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup
+
+      - name: Temporary disk sampler
+        run: |
+          df -BM / | sed 's/^/STATS after cleanup: /'
+          nohup bash -c 'while sleep 2; do df -BM --output=avail / | tail -1 | tr -dc 0-9; echo; done' > "$RUNNER_TEMP/disk-avail" 2>&1 &
 
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
 
@@ -58,6 +71,13 @@ jobs:
       - name: Test the workspace including the headless GUI
         id: tests
         run: devenv test
+
+      - name: Temporary disk result
+        if: always()
+        run: |
+          echo "STATS samples $(wc -l < "$RUNNER_TEMP/disk-avail"), lowest free MB $(sort -n "$RUNNER_TEMP/disk-avail" | head -1)"
+          df -BM / | sed 's/^/STATS at end: /'
+          du -sm target /nix ~/.cargo 2>/dev/null | sed 's/^/STATS size: /' || true
 
       - name: Keep GUI captures for failed tests
         if: failure() && steps.tests.outcome == 'failure'
