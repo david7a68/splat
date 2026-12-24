@@ -2863,7 +2863,21 @@ fn tables_by_the_keys() {
         assert_eq!(bench.cell_at("After"), after, "at {width}");
     }
     bench.load("The ==ice== is thin.\n\n| Post | Signal |\n| --- | --- |\n| ==North== gate | Two ==long bells== |\n\nAfter");
-    bench.capture("note-table__05-highlight__1200x800");
+    bench.select(0..0, false);
+    let picture = bench.capture_pixels("note-table__05-highlight__1200x800");
+    let scale = picture.width() as f32 / 1200.;
+    // Above the signs, where only the ground of the words can show.
+    let ground = |bench: &mut Bench, words: &str| {
+        let cell = bench.text_bounds(|drawn| drawn == words);
+        let at = cell.expect("the cell").origin + point(px(3.), px(3.));
+        *picture.get_pixel(
+            (f32::from(at.x) * scale) as u32,
+            (f32::from(at.y) * scale) as u32,
+        )
+    };
+    let marked = ground(&mut bench, "==North== gate");
+    let plain = ground(&mut bench, "Two ==long bells==");
+    assert_ne!(marked, plain, "a cell at rest has the mark colour");
 }
 
 #[test]
