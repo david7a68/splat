@@ -90,8 +90,8 @@ pub(super) fn result(
     lines
 }
 
-fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>) {
-    let words = match value {
+fn shown_value(row: ValueRow, item: &Item, index: &ContentIndex) -> (String, Option<Uuid>) {
+    let words = match row.value {
         ValueShown::Link(at, name) => return (name, Some(index.items[at].entry.id)),
         ValueShown::Groups(groups) => {
             let names = groups.into_iter().map(|(name, target)| match target {
@@ -103,7 +103,9 @@ fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>
         ValueShown::NotSet => "Set place".to_owned(),
         ValueShown::NotRead => "Not read".to_owned(),
         ValueShown::Missing(name) => {
-            format!("{} {name} · Not found", crate::gui::icons::WARN)
+            let held = crate::world::reader_field(&item.entry, row.key);
+            let (why, _) = reader::lost_value(held, index);
+            format!("{} {name}{why}", crate::gui::icons::WARN)
         }
         ValueShown::Words(words) | ValueShown::PlaceChoices(words) => words,
         ValueShown::Relationships(all) => {
@@ -217,7 +219,8 @@ pub(super) fn render(
             }
             continue;
         }
-        let (words, chosen) = shown_value(row.value, &index);
+        let label = row.label;
+        let (words, chosen) = shown_value(row, item, &index);
         let value = if change {
             let owner = Subject::new(root, card, &campaign, item);
             place_picker(owner, (words, chosen, unset), cx)
@@ -235,7 +238,7 @@ pub(super) fn render(
             continue;
         }
         let row_height = if place { line } else { Type::Small.line_px() };
-        let label = kit::secondary_text(row.label).w(px(72.)).flex_none();
+        let label = kit::secondary_text(label).w(px(72.)).flex_none();
         let row = kit::h_flex().h(row_height).flex_none().gap(XS);
         fields = fields.child(row.child(label).child(value));
     }

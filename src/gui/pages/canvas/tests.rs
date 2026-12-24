@@ -1514,6 +1514,17 @@ fn a_card_whose_file_moved_is_reconnected() {
     assert!(kept.is_some_and(|words| words.ends_with(" Local. Still local.")));
     assert_eq!(read(&mut shell, "Notes/Copy.md"), outside);
     shell.click_through(&["World", "Canvases"]);
+
+    // A second note has the name of Mara's home. The card gives the same reason as World.
+    let mut shell = world("world-canvas-several", 1200., 800.);
+    let (home, second) = (read(&mut shell, REACH), "Notes/Coast/Fallow Reach.md");
+    let own = home.replace(
+        &stable_id(REACH).to_string(),
+        &stable_id(second).to_string(),
+    );
+    write(&mut shell, second, &own);
+    shell.reload_index(None);
+    shell.expect_contains("Fallow Reach · Several notes have this name");
 }
 
 #[test]
@@ -2300,8 +2311,12 @@ fn pasted_text_survives_sync_and_restart() {
         shell.replace_in("Canvas name", name);
         shell.press("enter");
         if name == "Ebb" {
+            // Also while the canvas is away.
+            shell.choose_menu("More actions for Ebb", "Remove canvas");
             shell.click("Recent actions");
             shell.click_starting("Undo discard text");
+            shell.press("ctrl-z");
+            shell.expect_unclipped("More actions for Ebb");
             shell.expect_contains("Text draft kept for Ebb.canvas.");
         }
     }
@@ -3034,6 +3049,14 @@ fn selected_cards_move_and_leave_together() {
     assert!(name.bottom() <= card.top(), "{name:?} over {card:?}");
     let bar = shell.expect_unclipped("Canvas actions");
     assert!(!bar.intersects(&name), "{bar:?} over {name:?}");
+    hover(&mut shell, card.center());
+    shell.capture("world-canvas__group-dots__1200x800");
+    let sides = ["top", "right", "bottom", "left"];
+    let dots = sides.map(|side| shell.bounds(&format!("Drag from {side} of Mara Venn")));
+    assert!(dots.iter().flatten().count() > 0, "a dot shows");
+    for dot in dots.iter().flatten() {
+        assert!(!dot.intersects(&name), "{dot:?} over {name:?}");
+    }
     shell.press("ctrl-0");
     // A group in a group goes over the outer one, whose picture would hide it.
     shell.click("Card Fallow Reach");
@@ -3068,20 +3091,31 @@ fn selected_cards_move_and_leave_together() {
     shell.press("escape");
     shell.expect_focus("Canvas item Old ferry");
     assert_eq!(nodes(&mut shell), renamed, "Escape keeps the name");
-    // A drag of the name moves the frame and what lies wholly in it, with one Undo.
+    // The arrow keys and a drag of the name move the frame and what lies wholly in it. One key or
+    // one drag has one Undo.
     let named = read(&mut shell, BOARD);
+    let place = |node: &serde_json::Value| (node["x"].as_i64(), node["y"].as_i64());
+    let expect_moved = |shell: &mut Shell, by: (i64, i64)| {
+        for (was, now) in renamed.iter().zip(nodes(shell)) {
+            let moved =
+                ["mara", "reach"].contains(&was["id"].as_str().unwrap()) || was["type"] == "group";
+            let by = if moved { by } else { (0, 0) };
+            let (x, y) = place(was);
+            let to = (x.map(|x| x + by.0), y.map(|y| y + by.1));
+            assert_eq!(place(&now), to, "{}", was["id"]);
+        }
+    };
+    for (key, by) in [("right", (16, 0)), ("shift-down", (16, 80))] {
+        shell.press(key);
+        expect_moved(&mut shell, by);
+        shell.expect_focus("Canvas item Old ferry");
+    }
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), named);
     let name = shell.text_bounds(|text| text == "Old ferry").unwrap();
     let at = name.center();
     shell.drag(at, at + point(px(48.), px(32.)));
-    let place = |node: &serde_json::Value| (node["x"].as_i64(), node["y"].as_i64());
-    for (was, now) in renamed.iter().zip(nodes(&mut shell)) {
-        let moved =
-            ["mara", "reach"].contains(&was["id"].as_str().unwrap()) || was["type"] == "group";
-        let by = if moved { (48, 32) } else { (0, 0) };
-        let (x, y) = place(was);
-        let to = (x.map(|x| x + by.0), y.map(|y| y + by.1));
-        assert_eq!(place(&now), to, "{}", was["id"]);
-    }
+    expect_moved(&mut shell, (48, 32));
     shell.press("ctrl-z");
     assert_eq!(
         read(&mut shell, BOARD),
@@ -3127,7 +3161,14 @@ fn selected_cards_move_and_leave_together() {
     let line = shell.expect_unclipped("Canvas item one").center().x;
     shell.click_at(point(line, name.center().y));
     shell.expect_target("Remove arrow", "the arrow takes the click on the name");
-    assert_eq!(read(&mut shell, BOARD), held, "neither moves the group");
+    let on_line = point(line, name.center().y);
+    shell.drag(on_line, on_line + point(px(48.), px(32.)));
+    shell.expect_target("Remove arrow", "and the drag");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        held,
+        "none of them moves the group"
+    );
     // Another program changes the name while its form is open.
     shell.click_at_count(from, 2);
     shell.type_text("The ferry");
@@ -3382,6 +3423,15 @@ fn the_pointer_moves_a_card_and_the_view() {
 
     let mut shell = world("world-canvas-pan", 1200., 800.);
     let quay = shell.expect_unclipped("Card Old quay");
+    // A sideways swipe over a card moves the board, as one over empty space does.
+    let over = shell.expect_unclipped("Edit Mara Venn").center();
+    let speed = shell.read_app(|app| app.touchpad_speed.factor());
+    for by in [px(-60.), px(60.)] {
+        let was = shell.expect_unclipped("Card Old quay").left();
+        let delta = gpui::ScrollDelta::Pixels(point(by / speed, px(0.)));
+        shell.scroll(over, delta, Default::default());
+        assert_eq!(shell.expect_unclipped("Card Old quay").left(), was + by);
+    }
     let area = shell.expect_unclipped("Canvas area");
     let from = shell.expect_unclipped("Card Mara Venn").center();
     shell.drag(from, point(from.x, area.bottom() - px(100.)));
@@ -4252,6 +4302,11 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
         shell.expect_contains(&format!("Kept {file}: {why}"));
     }
     shell.capture("world-canvas__links-same-name__1920x1080");
+    // The warning is about this canvas. It goes and comes back with it.
+    shell.choose_menu("More actions for Ebb", "Remove canvas");
+    assert!(!shell.has_text(|words| words.contains("Kept Notes/")));
+    shell.press("ctrl-z");
+    shell.expect_contains(&format!("Kept {late}: "));
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, plan), links("Quay") + "Wind.\n");
     assert_eq!(read(&mut shell, second), tide("Quay"));

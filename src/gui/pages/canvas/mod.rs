@@ -125,6 +125,8 @@ struct Tab {
     search: actions::State,
 }
 
+const BESIDE: &str = "beside ";
+
 impl Tab {
     fn new(board: Board) -> Self {
         Self {
@@ -143,6 +145,11 @@ impl Tab {
 
     fn key(&self) -> String {
         format!("{:?}", self.opened)
+    }
+
+    /// The owner of a warning about this canvas. It shows only while the canvas is on screen.
+    fn beside(&self) -> String {
+        format!("{BESIDE}{}", self.key())
     }
 
     fn cards(selection: Option<&Selection>) -> Option<&Selection> {
@@ -523,9 +530,12 @@ impl State {
         let here = self
             .tab()
             .filter(|tab| tab.acted == Some(tab.board.revision()));
-        let here = here.map(Tab::key);
+        let here = here.map(|tab| [tab.key(), tab.beside()]);
         let open: HashSet<_> = self.active.open.values().map(Tab::key).collect();
-        move |owner| here.as_deref() == Some(owner) || !open.contains(owner)
+        move |owner| {
+            let here = here.iter().flatten().any(|here| here == owner);
+            here || !open.contains(owner) && !owner.starts_with(BESIDE)
+        }
     }
 
     /// Whether `add_note` is about a new canvas: none is open, or a note waits for one.
@@ -635,7 +645,7 @@ impl State {
         let Some(tab) = self.active.open.remove(old) else {
             return;
         };
-        self.active.text.rename(old, tab.board.name());
+        self.active.text.rename(tab.opened, old, tab.board.name());
         self.names.retain(|other| other != old);
         self.put_tab(tab);
         self.resume();
@@ -692,12 +702,12 @@ impl State {
             return;
         };
         tab.acted = Some(tab.board.revision());
-        let (key, opened) = (tab.key(), tab.opened);
+        let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
         let (mut act, mut links) = (wrote.act, wrote.links);
         let renamed = links.as_ref().map(|links| links.report.words());
-        let owner = renamed.as_ref().map(|_| key.clone());
+        let owner = renamed.as_ref().map(|_| beside.clone());
         let mut kept = act
             .files()
             .iter()
@@ -729,7 +739,7 @@ impl State {
                 Ok(())
             });
         if let Some(why) = renamed {
-            kept_links(&mut self.active.acts, key, why);
+            kept_links(&mut self.active.acts, beside, why);
         }
     }
 

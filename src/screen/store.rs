@@ -406,8 +406,6 @@ struct Step {
     undone: bool,
     /// The tab that an Undo shows again.
     shows: Option<Selection>,
-    /// Another page made it while the DM arranged.
-    elsewhere: bool,
 }
 
 /// What moved a tile. A run of arrow keys on the same tiles is one step.
@@ -423,6 +421,8 @@ struct KeyRun {
     object: String,
     /// The layout before the first key.
     start: Screen,
+    /// What the visit had made of the layout before the first key.
+    left: Option<Screen>,
 }
 
 /// An Undo that the layout refused.
@@ -437,9 +437,9 @@ struct RefusedUndo {
 struct Visit {
     start: Screen,
     left: Screen,
-    /// The steps since then that are not in `left`: what another page did, and what the DM did on
-    /// top of that. Their Undo and Redo stay out of it too.
-    apart: Vec<ResultOrder>,
+    /// Whether the visit has a step. The first act, Undo or Redo of the step decides it: the visit
+    /// has what the DM does on the page to a layout that the visit left.
+    steps: HashMap<ResultOrder, bool>,
 }
 
 /// The grid and the tiles that Undo or Redo changed.
@@ -813,10 +813,9 @@ impl DmScreen {
         }
         let order = self.order.clone();
         self.follow_order(&made.next);
-        let elsewhere = !self.here;
         let mut told = self.tell(&before, &order, &made);
-        let visited = !elsewhere && self.visited(&told.grid, &told.before, &told.after);
         let mut start = before;
+        let mut left = self.visit.as_ref().map(|visit| visit.left.clone());
         let last = self.key_run.take().filter(|last| {
             by == By::Arrow
                 && (last.verb, &last.object) == (made.verb, &told.object)
@@ -828,6 +827,10 @@ impl DmScreen {
                 undo.freed = undo.freed.filter(|step| *step != last.step);
             }
             start = last.start;
+            left = last.left;
+            if let Some((visit, left)) = self.visit.as_mut().zip(left.as_ref()) {
+                visit.left.clone_from(left);
+            }
             if start == made.next {
                 self.refused_again(last.step);
                 return Ok(());
@@ -836,15 +839,14 @@ impl DmScreen {
         }
         self.replaced(&told.object);
         let id = ResultOrder::step(HasUndo::Now);
-        if let Some(visit) = self.visit.as_mut().filter(|_| !visited) {
-            visit.apart.push(id);
-        }
+        self.visited(id, &told.grid, &told.before, &told.after);
         if by == By::Arrow {
             self.key_run = Some(KeyRun {
                 step: id,
                 verb: made.verb,
                 object: told.object.clone(),
                 start,
+                left,
             });
         }
         let mut step = Step {
@@ -857,7 +859,6 @@ impl DmScreen {
             },
             undone: false,
             shows,
-            elsewhere,
         };
         self.acts
             .swap_at(id, told.object, told.words, told.label, move |screen| {
@@ -948,17 +949,7 @@ impl DmScreen {
             self.order_back(order);
         }
         self.follow_order(&next);
-        // To take back in Arrange what another page did is a step of Arrange too, if the visit
-        // had it.
-        let visit = self.visit.as_ref();
-        let apart = visit.is_some_and(|visit| visit.apart.contains(&step.id));
-        let visit = visit.filter(|_| self.here && !step.undone && !apart);
-        if visit.is_some_and(|visit| sides.now.stands(&visit.left, &sides.grid)) {
-            step.elsewhere = false;
-        }
-        if !step.elsewhere && !apart {
-            self.visited(&sides.grid, &sides.now, &sides.other);
-        }
+        self.visited(step.id, &sides.grid, &sides.now, &sides.other);
         self.key_run = None;
         self.select = shows;
         self.turned = Some(turned);
@@ -993,19 +984,18 @@ impl DmScreen {
         }
     }
 
-    /// A step of Arrange was written. What another page or program does in the meantime is not in
-    /// the visit, and neither is a step on top of it. Answers if the visit has the step.
-    fn visited(&mut self, grid: &str, before: &Part, after: &Part) -> bool {
-        let Some(visit) = &mut self.visit else {
-            return false;
-        };
+    /// A step was made, undone or made again. The visit has it when it had the step before, or when
+    /// the DM is on the page and meets the step for the first time. It has none that stands on
+    /// something from another page or program.
+    fn visited(&mut self, id: ResultOrder, grid: &str, before: &Part, after: &Part) {
+        let Some(visit) = &mut self.visit else { return };
         let mut left = visit.left.clone();
-        let of_visit =
-            before.stands(&left, grid) && after.put(grid, &self.order, &mut left).is_ok();
-        if of_visit {
+        let has = visit.steps.entry(id).or_insert(self.here);
+        *has =
+            *has && before.stands(&left, grid) && after.put(grid, &self.order, &mut left).is_ok();
+        if *has {
             visit.left = left;
         }
-        of_visit
     }
 
     /// Arrange begins or ends.
@@ -1015,7 +1005,7 @@ impl DmScreen {
         self.visit = start.map(|start| Visit {
             start: start.clone(),
             left: start.clone(),
-            apart: Vec::new(),
+            steps: HashMap::new(),
         });
     }
 

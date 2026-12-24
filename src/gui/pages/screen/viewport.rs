@@ -17,6 +17,8 @@ pub(super) struct GridState {
     width: Option<Pixels>,
     /// Where the page drew the active tile last, inside the grid.
     pub(super) drawn: Option<Rect>,
+    /// The tile that the DM pressed in last, and the place of the grid then.
+    pressed: Option<(String, Point<Pixels>)>,
     panel: Option<(Pixels, Option<Bookmark>)>,
     pub(super) visit: Option<Visit>,
 }
@@ -62,24 +64,36 @@ impl GridState {
         }
     }
 
-    /// The DM can see half of the active tile, or half a view of it.
+    pub(super) fn press(&mut self, tile: String) {
+        self.pressed = Some((tile, self.scroll.offset()));
+    }
+
+    /// The DM can see half of the active tile, or half a view of it. After a press in the tile, any
+    /// part of it is enough until the grid moves.
     fn shows_active(&self) -> bool {
+        let pressed = self.pressed.as_ref().is_some_and(|(tile, at)| {
+            Some(tile) == self.active.as_ref() && *at == self.scroll.offset()
+        });
         self.drawn.is_some_and(|rect| {
             let at = point(px(rect.x) + XS, px(rect.y) + XS) + self.scroll.offset();
             let tile = Bounds::new(at, size(px(rect.width), px(rect.height)));
             let view = Bounds::new(Point::default(), self.scroll.bounds().size);
             let (shown, most) = (tile.intersect(&view).size, tile.size.min(&view.size));
-            shown.width >= most.width * 0.5 && shown.height >= most.height * 0.5
+            let least = if pressed { 0. } else { 0.5 };
+            tile.intersects(&view)
+                && shown.width >= most.width * least
+                && shown.height >= most.height * least
         })
     }
 
-    /// A new width gives the tiles new places. The active tile stays in view when it was in view:
-    /// the DM can have moved the grid to read another one.
+    /// A new width gives the tiles new places, which `place` answers. The active tile stays in view
+    /// when it was in view: the DM can have moved the grid to read another one.
     pub(super) fn follow_panel(
         &mut self,
         open: bool,
         width: Pixels,
         focused: Option<String>,
+        place: impl Fn(&str) -> Option<Rect>,
     ) -> Option<AnyElement> {
         let now = self.scroll.offset();
         let moved = matches!(&self.panel, Some((_, Some(back))) if back.placed.get() != now);
@@ -89,13 +103,36 @@ impl GridState {
         }
         let shown = another || self.shows_active();
         self.active = focused.or(self.active.take());
+        let was = self.drawn.filter(|_| !another);
+        self.drawn = self.active.as_deref().and_then(place);
         let last = self.width.replace(width);
         let panel = self.panel.take();
+        let mut keeps = None;
         // At the width from before the panel, the place from before the panel is right.
         let returns = !open && matches!(&panel, Some((_, Some(back))) if back.width == Some(width));
         if shown && !returns && last.is_some_and(|old| old != width) && self.reveal.is_none() {
-            self.reveal.clone_from(&self.active);
+            // A tile that is taller than the view keeps the lines that the DM reads.
+            let tall = |tile: &Rect| px(tile.height) + XS * 2. > self.scroll.bounds().size.height;
+            match was.zip(self.drawn.filter(tall)) {
+                Some((was, tile)) => keeps = Some(now.y + px(was.y - tile.y)),
+                None => self.reveal.clone_from(&self.active),
+            }
         }
+        let remember = self.follow_bookmark(open, width, last, now, panel);
+        if let Some(y) = keeps {
+            self.scroll.set_offset(point(self.scroll.offset().x, y));
+        }
+        remember
+    }
+
+    fn follow_bookmark(
+        &mut self,
+        open: bool,
+        width: Pixels,
+        last: Option<Pixels>,
+        now: Point<Pixels>,
+        panel: Option<(Pixels, Option<Bookmark>)>,
+    ) -> Option<AnyElement> {
         let back = match panel {
             None if !open => return None,
             None => Bookmark {

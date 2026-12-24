@@ -35,7 +35,7 @@ use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
-pub(crate) use values::plain as plain_values;
+pub(crate) use values::{lost as lost_value, plain as plain_values};
 
 pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     at: 0,

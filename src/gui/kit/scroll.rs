@@ -438,24 +438,36 @@ fn pan_gesture(grid: ScrollHandle, gesture: Gesture) -> impl IntoElement {
                 if event.modifiers.alt && event.modifiers.shift && by.x == px(0.0) {
                     by = gpui::point(by.y, px(0.0));
                 }
+                let sideways = by.y.abs() <= by.x.abs();
+                let axis = match sideways {
+                    true => gpui::Axis::Horizontal,
+                    false => gpui::Axis::Vertical,
+                };
+                let moves = |area: &ScrollHandle| {
+                    use gpui::Along as _;
+                    let (offset, most) = (area.offset().along(axis), area.max_offset().along(axis));
+                    (offset + by.along(axis)).clamp(-most, px(0.0)) != offset
+                };
+                let inner = || {
+                    let mut areas = columns.iter().rev();
+                    areas.find(|area| area.bounds().contains(&event.position) && moves(area))
+                };
                 let target = if event.modifiers.alt {
                     &grid
                 } else if let Some(owner) = &active {
                     owner
-                } else if by.y.abs() <= by.x.abs() {
-                    return;
+                } else if sideways {
+                    // A card takes the pointer, so GPUI does not move the grid under it.
+                    let Some(target) = inner().or(moves(&grid).then_some(&grid)) else {
+                        return;
+                    };
+                    by.y = px(0.0);
+                    target
                 } else {
-                    columns
-                        .iter()
-                        .rev()
-                        .find(|column| {
-                            let offset = column.offset().y;
-                            let next = (offset + by.y).clamp(-column.max_offset().y, px(0.0));
-                            column.bounds().contains(&event.position) && next != offset
-                        })
-                        .unwrap_or(&grid)
+                    inner().unwrap_or(&grid)
                 };
-                if event.touch_phase == TouchPhase::Started {
+                // A hand that starts a step down can first go a little to the side.
+                if event.touch_phase == TouchPhase::Started && !sideways {
                     *held = Some(target.clone());
                 }
                 pan_by(target, by, window);
@@ -493,9 +505,7 @@ fn takes_asks_with_margin(
     let aside = std::rc::Rc::new(std::cell::Cell::new(None));
     let (column, outer) = (handle.clone(), aside.clone());
     let before = super::on_prepaint(move |_, window, cx| {
-        if axis == gpui::Axis::Vertical {
-            grid_column(&column, window, cx);
-        }
+        grid_column(&column, window, cx);
         outer.set(window.take_autoscroll());
     });
     let handle = handle.clone();

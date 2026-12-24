@@ -417,6 +417,15 @@ enum Form {
 pub(super) const NOT_FOUND: &str = " · Not found";
 pub(super) const SEVERAL: &str = " · Several notes have this name";
 
+/// Why a link of a value leads to no note, and the choice when several notes have its name.
+pub(crate) fn lost(
+    held: Option<&serde_yaml_ng::Value>,
+    index: &ContentIndex,
+) -> (&'static str, Option<Destination>) {
+    let several = held.and_then(|held| index.name_choice(held));
+    (several.as_ref().map_or(NOT_FOUND, |_| SEVERAL), several)
+}
+
 /// The key of a link in a line is its target and its number among equal ones, so it keeps the
 /// keyboard when the file changes the order.
 pub(super) fn link_key(
@@ -454,8 +463,7 @@ fn shown(
     let mut link_id = |to: String| ids(link_key(&mut seen, format!("{key}-{to}")));
     let mut link = |name: String, target: Option<usize>, held: Option<&serde_yaml_ng::Value>| {
         let Some(at) = target else {
-            let several = held.and_then(|held| index.name_choice(held));
-            let why = several.as_ref().map_or(NOT_FOUND, |_| SEVERAL);
+            let (why, several) = lost(held, index);
             let name = match (repair.take(), several) {
                 (Some(press), _) => {
                     let label = format!("Choose or make {name}");

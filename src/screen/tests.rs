@@ -527,6 +527,49 @@ fn a_change_from_another_path_stops_the_way_back() {
         assert_eq!(desk.disk().as_deref(), start);
     }
 
+    // Redo in Arrange of a pin that another page made and took back is a step of the visit. An Undo
+    // from another page leaves a step of the visit in it.
+    let mut desk = Desk::new(Some(LAYOUT));
+    front(&mut desk, false);
+    let pin = New::tab("fight", Kind::Due);
+    desk.screen.add("table", pin, None).unwrap();
+    desk.step(false).unwrap();
+    front(&mut desk, true);
+    desk.screen.arrange(true);
+    desk.step(true).unwrap();
+    assert_eq!(desk.screen.layout_waits(), None, "Redo of the pin");
+    desk.move_to("party", 0, 6).unwrap();
+    front(&mut desk, false);
+    desk.step(false).unwrap();
+    front(&mut desk, true);
+    assert_eq!(desk.screen.layout_waits(), None, "Undo from another page");
+    desk.screen.put_layout_back().unwrap();
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+
+    // Another program moved the tile. A run of arrow keys through its old row does not bring that
+    // change into the visit.
+    let mut desk = Desk::new(Some(LAYOUT));
+    front(&mut desk, true);
+    desk.move_to("party", 0, 4).unwrap();
+    desk.screen.arrange(true);
+    let own = desk.disk().unwrap();
+    let program = own.replace(r#""row":4"#, r#""row":6"#);
+    assert_ne!(program, own);
+    desk.outside(&program);
+    front(&mut desk, true);
+    let party = desk.key("party");
+    for row in [5, 4, 3] {
+        let to = Place::new(0, row, Span { cols: 4, rows: 3 }).unwrap();
+        desk.screen.place_tile(&party, to, By::Arrow).unwrap();
+    }
+    for redo in [None, Some(false), Some(true)] {
+        if let Some(redo) = redo {
+            desk.step(redo).unwrap();
+        }
+        let why = desk.screen.layout_waits().expect("an outside change");
+        assert!(why.contains("changed outside Arrange"), "{redo:?}: {why}");
+    }
+
     // The DM removes two pins of another page and takes that back. The pins stay outside the visit.
     for tabs in [true, false] {
         let mut desk = Desk::new(Some(LAYOUT));
