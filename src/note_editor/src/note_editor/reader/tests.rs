@@ -195,6 +195,9 @@ fn keys_change_only_what_they_say() {
         ),
         (Nest, "- one\n- two‸\n  ```\n \tx\n  ```", None),
         (Strong, "a« word »b", Some("a« **word** »b")),
+        // The words of a footnote are text, and a destination is not.
+        (Strong, "[^1]: «Hob»", Some("[^1]: **«Hob»**")),
+        (Strong, "[a]: «Hob.md»", None),
         (Strong, "«- [ ] task»", Some("«- [ ] **task»**")),
         (Strong, "a «**word**» b", Some("a «word» b")),
         (Emphasis, "**«word»**", Some("***«word»***")),

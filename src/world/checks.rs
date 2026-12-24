@@ -29,7 +29,7 @@ fn markdown_request(
 ) -> Option<String> {
     use crate::lookup::RelativeLink;
     match index.relative_link(path, Some(from))? {
-        RelativeLink::Note(..) => None,
+        RelativeLink::Note(..) | RelativeLink::Canvas(_) => None,
         RelativeLink::Missing(..) => {
             let written = splat::content::links::RelativePath::of(path)?;
             Some(super::repair_name(&written.path, Some(from)))
@@ -347,7 +347,7 @@ impl Words {
                 let list = if done { &mut resolved } else { &mut questions };
                 list.push(Found {
                     open_box: line.open_box.clone(),
-                    ..found(line.words())
+                    ..found(line.words_in(index, &from))
                 });
             }
             if line.kind == super::lines::Kind::Heading || line.in_log() {
@@ -356,11 +356,11 @@ impl Words {
             if line.task.is_none() && asks(line) {
                 questions.push(Found {
                     open_box: line.open_box.clone(),
-                    ..found(line.words())
+                    ..found(line.words_in(index, &from))
                 });
             }
             if !dated && line.has_date() {
-                dates.push(found(line.words()));
+                dates.push(found(line.words_in(index, &from)));
             }
             if !line.bare && line.kind != super::lines::Kind::Row {
                 for sentence in line.sentences(SENTENCE_WORDS) {

@@ -2,7 +2,7 @@
 //! is the destination of a link, so that a rename, a check before a delete, a count and the reader
 //! do not disagree about one `[[link]]`.
 use super::{comments, links::Inside, note_events, uses::link_spans};
-use crate::markdown_events::{borrowed_range, names_file};
+use crate::markdown_events::borrowed_range;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
@@ -15,8 +15,7 @@ pub struct Written<'w> {
     paths: Vec<Path>,
     tables: Vec<Range<usize>>,
     /// By its start: a destination, and whether it stands in `<>`. Links with one definition share it,
-    /// and the path of a definition that no link here uses is one too: a value of the Timeline is read
-    /// apart.
+    /// and a definition that no link here uses has one too: a value of the Timeline is read apart.
     pub destinations: BTreeMap<usize, (Range<usize>, bool)>,
     pub markdown: Vec<MarkdownLink>,
 }
@@ -170,7 +169,7 @@ impl<'w> Written<'w> {
         let (mut wiki_end, mut html_end) = (0, part.start);
         let part_words = &words[part.clone()];
         let mut events = note_events(part_words);
-        for (dest, at) in events.definitions().filter(|(dest, _)| names_file(dest)) {
+        for (dest, at) in events.definitions() {
             if let Some(to) = defined(part_words, dest, at) {
                 self.destination(within(to));
             }

@@ -2,12 +2,12 @@
 use super::{SplatRoot, act, on_key, on_words, reader::Host};
 use crate::{
     design::{Acts, acts::undo},
-    gui::kit,
+    gui::{kit, theme},
     lookup::{Changed, ContentIndex, Item},
     sessions::page::threads::Edit,
     world::{Passage, texts::DraftUse},
 };
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -295,6 +295,7 @@ pub(super) fn render(
         .on_action(act::<crate::gui::Save>(cx, move |root, _, index, _, _| {
             add(root, index, key)
         }))
+        .gap(theme::S)
         .child(field);
     let actions = kit::button::form_actions(discard, save);
     Some(column.child(form.child(actions)).into_any_element())

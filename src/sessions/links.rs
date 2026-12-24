@@ -6,7 +6,7 @@ use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::{Go, files::note_by_path, texts::DraftUse};
 use splat::content::links::fold;
-use splat_content_ui::library::name_list;
+use splat_content_ui::library::{LISTED_NAMES, name_list};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -428,8 +428,13 @@ impl Sessions {
     }
 
     /// The session notes with a link to this file that shows `old`: the words are the DM's, so a new
-    /// name leaves them.
-    pub fn links_that_show(&self, index: &ContentIndex, file: &str, old: &str) -> String {
+    /// name leaves them. With more notes than the words name, also a line for each note.
+    pub fn links_that_show(
+        &self,
+        index: &ContentIndex,
+        file: &str,
+        old: &str,
+    ) -> (String, Option<String>) {
         use splat::content::{links::LinkText, written};
         let root = self.campaign.as_ref().map(|campaign| &*campaign.path);
         let root = root.unwrap_or("".as_ref());
@@ -460,12 +465,16 @@ impl Sessions {
                 .any(|(label, to)| says(label) && leads(note_by_path(index, from.path(), to)));
             shows.then(|| from.path().to_owned())
         });
-        // The page of the encounter lists its plans, so the result stays short with many of them.
-        match &*shown.collect::<Vec<_>>() {
+        let shown: Vec<_> = shown.collect();
+        let words = match &*shown {
             [] => String::new(),
             [one] => format!("A link in {one} still shows “{old}”."),
             all => format!("Links in {} still show “{old}”.", name_list(all)),
-        }
+        };
+        (
+            words,
+            (shown.len() > LISTED_NAMES).then(|| shown.join("\n")),
+        )
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {

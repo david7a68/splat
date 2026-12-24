@@ -55,6 +55,8 @@ const PIECES: &[&str] = &[
     "[the ford](ferry.md \"High road\")",
     "<https://x.org>",
     "[^n]\n\n[^n]: note",
+    "\n> [^n]: Hob\n> \"the smith\"",
+    "\n[o]: ",
     "\n===",
     "\n\n    x",
     "\n| A | B |\n|---|---|\n",

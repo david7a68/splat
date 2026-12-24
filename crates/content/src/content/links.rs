@@ -162,7 +162,27 @@ impl RelativePath {
         Some(offset + first..offset + end)
     }
 
+    /// A Markdown destination that can be a note.
     pub fn of(destination: &str) -> Option<Self> {
+        let mut link = Self::file(destination)?;
+        let file = link.path.rsplit('/').next().unwrap_or_default();
+        if let Some((name, extension)) = file.rsplit_once('.') {
+            if !extension.eq_ignore_ascii_case("md") || link.path.len() == extension.len() + 1 {
+                return None;
+            }
+            let end = link.path.len() - file.len() + name.len();
+            link.path.truncate(end);
+        }
+        Some(link)
+    }
+
+    /// A Markdown destination that is a canvas. The path keeps its ending.
+    pub fn canvas(destination: &str) -> Option<Self> {
+        Self::file(destination).filter(|link| link.path.ends_with(".canvas"))
+    }
+
+    /// A Markdown destination that is a file, and no address or heading of this note.
+    fn file(destination: &str) -> Option<Self> {
         let destination = destination.trim();
         if destination.is_empty() || destination.starts_with(['#', '/']) {
             return None;
@@ -177,18 +197,7 @@ impl RelativePath {
             Some((path, heading)) => (path, Some(heading)),
             None => (decoded.as_str(), None),
         };
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let path = match file.rsplit_once('.') {
-            Some((_, extension)) if extension.eq_ignore_ascii_case("md") => {
-                &path[..path.len() - extension.len() - 1]
-            }
-            Some(_) => return None,
-            None => path,
-        };
-        if file.is_empty() || path.is_empty() {
-            return None;
-        }
-        Some(Self {
+        (!path.is_empty() && !path.ends_with('/')).then(|| Self {
             path: path.to_owned(),
             section: heading.map_or_else(String::new, |heading| format!("#{heading}")),
         })

@@ -1120,10 +1120,27 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         };
         match link.resolve(&index) {
             card::Destination::Object { path, .. } => path,
+            card::Destination::Canvas(name) => format!("canvas {name}"),
             other => format!("{other:?}"),
         }
     };
-    assert_eq!(by_path("../Barge.md", &from), "Barge.md");
+    // A canvas too. The path stays exact when another folder differs only by its capitals.
+    for (path, leads_to) in [
+        ("../Barge.md", "Barge.md"),
+        ("../NPCs/rook.md", "NPCs/rook.md"),
+        ("../NPCs/Rook", "NPCs/Rook.md"),
+        ("../canvases/Low%20water.canvas", "canvas Low water"),
+        ("Low%20water.canvas#Pier", "canvas Low water"),
+    ] {
+        assert_eq!(by_path(path, &from), leads_to);
+        // The reader goes by the words that it keeps for the link.
+        let link = index.relative_link(path, Some(&from)).unwrap();
+        let words = link.target(&index).unwrap();
+        assert_eq!(leads(&index, &words, Some(&from)), leads_to);
+    }
+    let gone = index.relative_link("Gone.canvas", Some(&from));
+    let missing = RelativeLink::Missing("Gone.canvas".into(), String::new());
+    assert_eq!(gone, Some(missing));
     // The folder of the sessions is beside the campaign.
     let root = dir.path();
     let session = NoteFile::session(root, &root.with_file_name("Played/1.md"));
@@ -1142,10 +1159,19 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let (dock, barge) = (in_package("Rules/Dock.md"), in_package("Barge.md"));
     let dock = NoteFile::of(&shelved.items[dock.unwrap()].entry);
     let id = shelved.items[barge.unwrap()].entry.id.to_string();
-    let link = shelved.relative_link("../Barge.md", Some(&dock)).unwrap();
-    assert_eq!(link.target(&shelved), Ok(id));
-    let wiki = shelved.resolve_link("../Barge", Some(&dock));
-    assert!(matches!(wiki, Go::Item(at, _) if Some(at) == barge));
+    // From its folder, in other capitals, and from the top of its package.
+    for path in ["../Barge.md", "../barge.md", "Barge.md"] {
+        let link = shelved.relative_link(path, Some(&dock)).unwrap();
+        assert_eq!(link.target(&shelved), Ok(id.clone()), "{path}");
+    }
+    for path in ["../Barge", "../barge"] {
+        let wiki = shelved.resolve_link(path, Some(&dock));
+        assert!(matches!(wiki, Go::Item(at, _) if Some(at) == barge));
+    }
+    // A file that only the campaign has.
+    let link = shelved.relative_link("A/Twin.md", Some(&dock));
+    let twin = shelved.at_path("A/Twin.md").unwrap();
+    assert_eq!(link, Some(RelativeLink::Note(twin, String::new())));
     // A canvas that comes or goes changes its links, also when another app does it.
     put(root, "Canvases/Neap.canvas", "{}");
     std::fs::remove_file(root.join("Canvases/Low water.canvas")).unwrap();

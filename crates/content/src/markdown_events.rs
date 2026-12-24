@@ -3,7 +3,10 @@ use pulldown_cmark::{
     CowStr, DefaultBrokenLinkCallback, Event, LinkType, OffsetIter, Options, Parser, RefDefs, Tag,
     TagEnd,
 };
-use std::{collections::VecDeque, ops::Range};
+use std::{
+    collections::{HashSet, VecDeque},
+    ops::Range,
+};
 
 pub fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
     let CowStr::Borrowed(words) = text else {
@@ -66,9 +69,12 @@ impl Defines {
 }
 
 /// Whether these words of a definition can be ordinary words: no sign of a path, of an address or of
-/// a coding is in them. Nobody writes `<Hob>` as text, so the signs `<>` make a name a destination.
+/// a coding is in them. A full stop at the end is the end of a sentence. Nobody writes `<Hob>` as
+/// text, so the signs `<>` make a name a destination.
 pub fn only_a_name(words: &str) -> bool {
-    !words.contains(['/', '%', '#', '.', ':'])
+    !words
+        .trim_end_matches('.')
+        .contains(['/', '%', '#', '.', ':'])
 }
 
 /// Whether these words of a definition are the path of a note, also when no link uses it.
@@ -82,26 +88,32 @@ fn holds_link(words: &str) -> bool {
     words.contains("[[") || words.contains("](")
 }
 
-/// The definitions whose words are text, in order.
+/// The definitions whose words are text, in order. A note can have thousands of them, so each step
+/// finds its definitions by their place.
 fn text_definitions(text: &str, options: Options, all: &RefDefs<'_>) -> Vec<Range<usize>> {
     let (mut texts, mut names) = (Vec::new(), Vec::new());
+    let mut spans = Vec::new();
     for (key, definition) in all.iter() {
         let at = definition.span.clone();
         let (_, after) = text[at.clone()].split_once("]:").unwrap_or_default();
         let angled = after
             .trim_start_matches([' ', '\t', '\n', '>'])
             .starts_with('<');
+        spans.push(at.clone());
         match Defines::of(key, &definition.dest, angled) {
             Defines::Destination => {}
             Defines::Name => names.push(at),
             Defines::Text => texts.push(at),
         }
     }
-    let mut again = Vec::new();
-    if all.iter().next().is_some() {
-        again = defined_again(text, all);
+    if spans.is_empty() {
+        return texts;
     }
+    spans.sort_unstable_by_key(|at| at.start);
+    let again = defined_again(text, all, &spans);
     if !names.is_empty() || !again.is_empty() {
+        // The definitions that a link uses, and the lines that a block has as its words.
+        let (mut used, mut taken) = (HashSet::new(), HashSet::new());
         for (event, at) in parsed(text, options) {
             let link = match &event {
                 Event::Start(
@@ -110,27 +122,32 @@ fn text_definitions(text: &str, options: Options, all: &RefDefs<'_>) -> Vec<Rang
                 _ => None,
             };
             if let Some((LinkType::Reference | LinkType::Collapsed, id)) = link
-                && let Some(used) = all.get(id)
+                && let Some(definition) = all.get(id)
             {
-                names.retain(|name| *name != used.span);
+                used.insert(definition.span.start);
             }
             let words = matches!(
                 event,
                 Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_)
             );
             if words || link.is_some() {
-                again.retain(|line| !at.contains(&line.start));
+                let first = again.partition_point(|line| line.start < at.start);
+                let own = again[first..].iter().map(|line| line.start);
+                taken.extend(own.take_while(|start| *start < at.end));
             }
         }
+        names.retain(|name| !used.contains(&name.start));
+        texts.extend(again.into_iter().filter(|at| !taken.contains(&at.start)));
     }
-    texts.extend(names.into_iter().chain(again));
+    texts.extend(names);
     texts.sort_unstable_by_key(|at| at.start);
     texts
 }
 
-/// The lines that can define a key a second time. The parser gives nothing of such a definition, and
-/// no link uses it. A line in a paragraph or in code is no definition: the caller takes it out.
-fn defined_again(text: &str, all: &RefDefs<'_>) -> Vec<Range<usize>> {
+/// The lines that can define a key a second time, in order. The parser gives nothing of such a
+/// definition, and no link uses it. A line in a paragraph or in code is no definition: the caller
+/// takes it out. `spans`: the definitions that the parser has, in order.
+fn defined_again(text: &str, all: &RefDefs<'_>, spans: &[Range<usize>]) -> Vec<Range<usize>> {
     let marks = |c: char| " \t>-*+.)".contains(c) || c.is_ascii_digit();
     let mut end = 0;
     let lines = text.split_inclusive('\n').filter_map(|line| {
@@ -144,7 +161,8 @@ fn defined_again(text: &str, all: &RefDefs<'_>) -> Vec<Range<usize>> {
         let dest = own.unwrap_or(after).trim_end().split(ends).next()?;
         let text =
             all.get(key).is_some() && Defines::of(key, dest, own.is_some()) != Defines::Destination;
-        let read = text && all.iter().any(|(_, first)| first.span.contains(&at));
+        let before = spans.partition_point(|span| span.start <= at);
+        let read = before > 0 && spans[before - 1].contains(&at);
         (text && !read).then(|| at..at + words.trim_end().len())
     });
     lines.collect()
@@ -193,25 +211,54 @@ impl<'a> OffsetEvents<'a> {
     /// bracket, so it finds no definition there.
     fn paragraph(&mut self, at: Range<usize>) {
         let own = at.start + 1;
-        let words: &'a str = &self.text[own..at.end];
-        let moved = |(event, part): Read<'a>| (event, own + part.start..own + part.end);
+        let bracket = self.text[at.start..own].into();
+        let words = self.one_paragraph(own..at.end);
+        let words = words.unwrap_or_else(|| self.lines(own..at.end));
+        self.waiting.extend([
+            (Event::Start(Tag::Paragraph), at.clone()),
+            (Event::Text(bracket), at.start..own),
+        ]);
+        self.waiting.extend(words);
+        self.waiting.push_back((Event::End(TagEnd::Paragraph), at));
+    }
+
+    /// What is in the paragraph that these words are, when they are one paragraph.
+    fn one_paragraph(&self, at: Range<usize>) -> Option<Vec<Read<'a>>> {
+        let moved = |(event, part): Read<'a>| (event, at.start + part.start..at.start + part.end);
+        let words: &'a str = &self.text[at.clone()];
         let mut read: Vec<_> = parsed(words, self.options).map(moved).collect();
         let starts = |(event, _): &&Read| matches!(event, Event::Start(Tag::Paragraph));
         let one =
             read.first().as_ref().is_some_and(starts) && read.iter().filter(starts).count() == 1;
-        if !(one && matches!(read.last(), Some((Event::End(TagEnd::Paragraph), _)))) {
-            // The words after the bracket look like the start of a list or of a heading.
-            read = vec![
-                (Event::Start(Tag::Paragraph), at.clone()),
-                (Event::Text(words.into()), own..at.end),
-                (Event::End(TagEnd::Paragraph), at.clone()),
-            ];
+        let end = matches!(read.last(), Some((Event::End(TagEnd::Paragraph), _)));
+        (one && end).then(|| {
+            read.pop();
+            read.split_off(1)
+        })
+    }
+
+    /// The words of a definition that go on in a quotation, or that look like the start of a list or
+    /// of a heading: each line without its quote marks.
+    fn lines(&self, at: Range<usize>) -> Vec<Read<'a>> {
+        let text: &'a str = self.text;
+        let mut read = Vec::new();
+        let (mut next, mut before) = (at.start, None);
+        for line in text[at].split_inclusive('\n') {
+            let from = next;
+            next += line.len();
+            let end = from + line.trim_end_matches(['\r', '\n']).len();
+            let mut start = from;
+            if let Some(before) = before {
+                read.push((Event::SoftBreak, before..from));
+                let words = text[from..end].trim_start_matches([' ', '\t', '>']);
+                start = end - words.len();
+            }
+            before = Some(end);
+            let words = self.one_paragraph(start..end);
+            let text = || vec![(Event::Text(text[start..end].into()), start..end)];
+            read.extend(words.unwrap_or_else(text));
         }
-        let last = read.len() - 1;
-        (read[0].1, read[last].1) = (at.clone(), at.clone());
-        let bracket = self.text[at.start..own].into();
-        read.insert(1, (Event::Text(bracket), at.start..own));
-        self.waiting.extend(read);
+        read
     }
 
     /// The brackets of a link whose definition is text are words.
@@ -324,6 +371,12 @@ mod tests {
                 "[^1]: <x>|[^1]: <y>|",
             ),
             ("- [^1]:\n  Hob\n- b", "[^1]: Hob|b"),
+            (
+                "> [^1]: Hob\n> \"by [Mara](Mara.md)\"\n\nb",
+                "[^1]: Hob \"by <Mara>\"|b|",
+            ),
+            // A full stop ends a sentence, and makes no path.
+            ("[Owner]\n\n[Owner]: Hob.", "[Owner]|[Owner]: Hob.|"),
             // The name alone is a destination when a link with its own words uses it.
             (
                 "[Owner] is out.\n\n[Owner]: Hob\nMore.",

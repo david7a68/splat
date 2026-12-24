@@ -6,7 +6,7 @@ use splat::content::{
     links::{
         Edit, Inside, LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name, with_edits,
     },
-    written::{MarkdownLink, Written as Read},
+    written::Written as Read,
 };
 use splat_content::markdown_events::only_a_name;
 use std::{
@@ -363,9 +363,15 @@ impl Renames<'_> {
             let to = &words[at.clone()];
             let follows = markdown(path, to, *angled);
             if let Some(mut words) = asked.link(To::Markdown(to.to_owned(), *angled), follows) {
-                // With `[him]` alone, the name alone would be text.
-                let by_key = |link: &MarkdownLink| link.to == *key && link.label_is_key;
-                let text = !angled && only_a_name(&words) && read.markdown.iter().any(by_key);
+                // With `[him]` alone, or with a link only in a value of the Timeline, the name alone
+                // would be text.
+                let mut uses = read
+                    .markdown
+                    .iter()
+                    .filter(|link| link.to == *key)
+                    .peekable();
+                let as_text = uses.peek().is_none() || uses.any(|link| link.label_is_key);
+                let text = !angled && as_text && only_a_name(&words);
                 if text && !matches!(self.shows, Shows::Text) {
                     words = format!("<{words}>");
                 }
