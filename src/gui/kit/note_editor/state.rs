@@ -54,6 +54,8 @@ pub(super) enum Reveal {
     /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
     Passage(usize),
     Nearest,
+    /// The caret at the start of the text, with what stands above it when both fit.
+    Start,
 }
 
 pub(super) struct Frame {
@@ -428,7 +430,7 @@ impl NoteState {
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
             Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
-            Some(Reveal::Nearest) => return self.reveal,
+            Some(Reveal::Nearest | Reveal::Start) => return self.reveal,
             None => {}
         }
         let line = self.line_in_view(kept, cx);

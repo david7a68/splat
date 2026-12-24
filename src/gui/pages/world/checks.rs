@@ -222,7 +222,7 @@ pub(super) fn render(
                         note_link(format!("world-check-page-{at}-{n}"), &index, page, cx)
                     });
                     let links: Vec<_> = links.collect();
-                    let links = kit::wrapping_row().gap_x(theme::S).children(links);
+                    let links = kit::wrapping_row().gap_x(theme::L).children(links);
                     kit::v_flex().children(words).child(links)
                 }
                 None => div(),

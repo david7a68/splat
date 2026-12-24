@@ -851,6 +851,12 @@ impl Reader<'_> {
                     start = end;
                 }
             }
+            // Splat's words for a picture that it cannot show: no HTML starts with a bracket.
+            Event::InlineHtml(words) if words.starts_with('(') => {
+                let (look, line) = self.look(false);
+                let color = colors().muted;
+                self.add(&words, Look { color, ..look }, line, range);
+            }
             Event::SoftBreak | Event::HardBreak if self.table.is_none() => {
                 let soft = event == Event::SoftBreak && self.inputs.source == Source::Tracked;
                 let text = if soft && !self.next.to.code_block {

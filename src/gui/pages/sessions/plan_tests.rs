@@ -332,6 +332,17 @@ fn a_short_page_keeps_the_line_that_the_dm_types() {
     shell.reload_index(None);
     shell.expect_contains("The gate is shut.");
     assert_eq!(shell.caret_top(), line, "a preview above it");
+
+    // Ctrl+Home shows the plan too. A letter in the first line brings only its line into view.
+    set_note(shell, &long_note(short));
+    shell.focus_note();
+    shell.press("ctrl-end ctrl-home");
+    assert_eq!(shell.page_scroll(), px(0.));
+    let above = shell.caret_top() - shell.note_view().top();
+    shell.wheel_page(8. - f32::from(above));
+    let line = shell.caret_top();
+    shell.type_text("T");
+    assert!(shell.caret_top() - line < px(30.), "the page stays");
 }
 
 /// The note shows the plan whole, each line once, with the panel open too. A tick stays in its
