@@ -2164,7 +2164,34 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, false, "the press closes the picker first");
     shell.click("Next turn");
     moves(&mut shell, true, "the next press moves the turn");
-    shell.press("escape escape");
+    // Ctrl+Enter goes on from the note. Its words and its caret stay.
+    shell.press("ctrl-end");
+    shell.type_text("Rai");
+    let words = sessions::note_words(&mut shell);
+    assert!(words.ends_with("Rai"), "{words}");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter moves the turn from the note");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    shell.type_text("n");
+    assert_eq!(sessions::note_words(&mut shell), format!("{words}n"));
+    // After a pick the DM goes on: the key moves the turn, and the new link stays closed.
+    shell.type_text(" [[cinder wolf");
+    shell.press("enter");
+    let words = sessions::note_words(&mut shell);
+    assert!(words.ends_with("Rain [[Cinder Wolf]]"), "{words}");
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
+    assert!(shell.notes_open() && !shell.lookup_open());
+    assert_eq!(sessions::note_words(&mut shell), words);
+    // On a link the key is the note's.
+    let link = "## What happened\n\n[[No such note]]";
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(link));
+    shell.press("ctrl-end left left left ctrl-enter");
+    moves(&mut shell, false, "Ctrl+Enter opens the link at the caret");
+    shell.expect_bounds("Choose existing", "a link to no note asks");
+    shell.press("ctrl-enter");
+    moves(&mut shell, false, "the picker of the note has the keyboard");
+    shell.press("escape escape escape");
     assert!(!shell.notes_open());
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter works after Notes");
@@ -2177,4 +2204,13 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.click("Amount");
     shell.type_text("9");
     assert_eq!(aim(&mut shell).2, "9", "the search does not get the number");
+    // The key from the note leaves the number on its creature, as the key on the page does.
+    shell.press("ctrl-j ctrl-end enter ctrl-enter");
+    moves(
+        &mut shell,
+        true,
+        "Ctrl+Enter from the note, with a number that waits",
+    );
+    let waits = shell.read_run(|run| run.unapplied_note());
+    assert!(waits.is_some_and(|words| words.contains("9 damage for")));
 }

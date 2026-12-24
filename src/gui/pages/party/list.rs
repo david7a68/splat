@@ -4,7 +4,8 @@ use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
+    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeExt, TypeFace, XS,
+    colors,
 };
 use crate::gui::{SplatRoot, icons};
 use crate::matching::choices::ChoiceList;
@@ -432,7 +433,8 @@ impl<'a> Member<'a> {
         format!("{} {part}", self.glance.name)
     }
 
-    fn subtitle(&self) -> gpui::Div {
+    /// A condition comes before the words of the sync state: without room for both, its icon stays.
+    fn subtitle(&self, room: Pixels) -> gpui::Div {
         let c = colors();
         let line = kit::h_flex()
             .h(Type::Small.line_px())
@@ -440,7 +442,15 @@ impl<'a> Member<'a> {
             .whitespace_nowrap();
         let small =
             |color, words: &SharedString| kit::text::one_line(Type::Small, color, words.clone());
-        let attention = self.attention.as_ref();
+        let attention = self.attention.as_ref().map(|status| {
+            if self.glance.conditions.is_empty() || room >= px(240.) {
+                small(status.color, &status.word)
+            } else {
+                let color = status.icon_color.unwrap_or(status.color);
+                let icon = div().icon_font(Type::Small).text_color(color);
+                icon.child(status.icon.clone())
+            }
+        });
         let conditions = (!self.glance.conditions.is_empty()).then(|| {
             let words = self.glance.condition_words().into();
             let words = small(c.participant.condition, &words);
@@ -449,7 +459,7 @@ impl<'a> Member<'a> {
         let quiet = |words: &String| small(c.muted, &words.clone().into()).min_w_0();
         line.child(quiet(&self.class).flex_none().max_w(gpui::relative(0.6)))
             .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()))
-            .children(attention.map(|status| small(status.color, &status.word).flex_none()))
+            .children(attention.map(|state| state.flex_none()))
             .children(conditions)
             .children(self.source.as_ref().map(quiet))
     }
@@ -481,7 +491,7 @@ impl<'a> Member<'a> {
             .child(kit::target(ac, self.part("AC")))
     }
 
-    fn who(&self) -> gpui::Div {
+    fn who(&self, room: Pixels) -> gpui::Div {
         let g = self.glance;
         let title = kit::list::title(g.name.clone(), self.selected, &[]).min_w_0();
         let name = kit::h_flex()
@@ -490,7 +500,7 @@ impl<'a> Member<'a> {
             .child(kit::target(title, self.part("name")))
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
         let who = kit::v_flex().min_w_0().whitespace_nowrap();
-        who.child(name).child(self.subtitle())
+        who.child(name).child(self.subtitle(room))
     }
 
     fn numbers(&self, room: Pixels) -> gpui::Div {
@@ -530,7 +540,9 @@ impl<'a> Member<'a> {
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
         let room = (width * 0.5).clamp(CARD_MIN, px(320.));
-        let button = self.button(height, at, cx).child(self.who().flex_1());
+        let button = self
+            .button(height, at, cx)
+            .child(self.who(width - room).flex_1());
         let button = button.child(self.numbers(room).w(room).flex_none());
         self.hinted(div()).child(button).into_any_element()
     }
@@ -552,7 +564,7 @@ impl<'a> Member<'a> {
             Pixels::ZERO
         };
         let room = (width - S * 2. - menu).max(Pixels::ZERO);
-        let column = kit::v_flex().w_full().child(self.who());
+        let column = kit::v_flex().w_full().child(self.who(room));
         let column = column.child(self.numbers(room));
         let button = self.button(height, at, cx).child(column);
         let edge = div()

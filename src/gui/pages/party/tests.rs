@@ -2066,6 +2066,12 @@ fn a_value_changes_where_it_stands() {
         shell.expect_words(&format!("Set Current HP of {name} to 0."));
         shell.click_through(&["Change conditions", "Poisoned"]);
         shell.capture(&step("03-conditions"));
+        let line = shell.expect_bounds(&format!("{name} conditions"), "the card's conditions");
+        let drawn = shell.drawn_words();
+        let whole = |(words, at): &(String, Bounds<Pixels>)| {
+            words == "Poisoned" && line.contains(&at.center())
+        };
+        assert!(drawn.iter().any(whole), "{size}: {line:?} {drawn:?}");
         shell.press("escape");
         shell.click(&format!("Undo Poisoned of {name}"));
         assert!(!shell.shows_text("Sheet: Poisoned"));
