@@ -1504,51 +1504,60 @@ fn a_note_gets_back_the_property_lines_that_it_lost() {
     let mut bench = Bench::new(&["Wolf"]);
     let whole = format!("{}\nMy words.\n", rule("Ash"));
     let id = note_id(&whole);
-    let without = |start: &str| {
+    let without = |starts: &[&str]| {
         let lines = whole.split_inclusive('\n');
         lines
-            .filter(|line| !line.starts_with(start))
+            .filter(|line| !starts.iter().any(|start| line.starts_with(start)))
             .collect::<String>()
     };
+    let no_kind = without(&["splat_kind"]);
+    let group = no_kind.replace("splat_rule:", "splat_rule_group:");
     let open = |bench: &mut Bench, path: &str, text: &str| {
         bench.write(path, text);
         bench.watch();
         bench.open(path);
     };
     let unopened = whole.strip_prefix("---\n").unwrap().to_owned();
-    for (torn, same_id) in [
-        (unopened.clone(), true),
-        (format!("\n{unopened}"), true),
-        (without("splat_schema"), true),
-        (without("splat_kind"), true),
-        (without("splat_name"), true),
-        (without("splat_rule"), true),
-        (without("splat_name").replace('\n', "\r\n"), true),
-        (without("splat_id"), false),
+    let no_name = without(&["splat_name"]);
+    for (path, torn, kind, same_id) in [
+        (ASH, unopened.clone(), "rule", true),
+        (ASH, format!("\n{unopened}"), "rule", true),
+        (ASH, without(&["splat_schema"]), "rule", true),
+        (ASH, no_kind.clone(), "rule", true),
+        (ASH, no_name.clone(), "rule", true),
+        (ASH, no_name.replace('\n', "\r\n"), "rule", true),
+        (ASH, without(&["splat_id"]), "rule", false),
+        // The property of a kind comes before the folder, which holds rules and rule groups.
+        (ASH, group, "rule_group", true),
+        ("Ash.md", no_kind.clone(), "rule", true),
     ] {
-        open(&mut bench, ASH, &torn);
+        open(&mut bench, path, &torn);
         assert!(bench.library.lost_lines(), "{torn}");
         bench.library.add_lost_lines();
         bench.frame();
-        let now = bench.read(ASH);
+        let now = bench.read(path);
         let kept = torn.replace('\r', "");
         let kept = kept.trim_start().trim_start_matches("---\n");
         assert!(now.ends_with(kept), "{now}");
-        let entry = Entry::parse(ASH, &now).unwrap();
-        assert_eq!((&*entry.name, &*entry.kind), ("Ash", "rule"));
+        let entry = Entry::parse(path, &now).unwrap();
+        assert_eq!((&*entry.name, &*entry.kind), ("Ash", kind), "{torn}");
         assert_eq!(Some(entry.id) == id, same_id, "{torn}");
         assert_eq!(bench.library.open_name(), Some("Ash"));
         assert_eq!(bench.undo("Undo added lines"), None);
-        assert_eq!(bench.read(ASH), torn);
+        assert_eq!(bench.read(path), torn);
+        fs::remove_file(bench.file(path)).unwrap();
     }
 
-    // A wrong line, or a kind that nothing says, waits for the DM.
+    // A wrong line, a kind that nothing says, or a folder of another kind waits for the DM.
     let wrong = [
         (ASH, BROKEN.to_owned()),
         (ASH, whole.replace("splat_id: ", "splat_id: x")),
-        (ASH, without("splat_name").replacen("\n---\n", "\n", 1)),
-        ("Ash.md", without("splat_kind")),
-        ("Ash.md", without("splat_rule")),
+        (ASH, no_name.replacen("\n---\n", "\n", 1)),
+        (ASH, no_kind.replace("splat_rule: {}", "splat_type: npc")),
+        ("Effects/Ash.md", no_kind),
+        ("Ash.md", without(&["splat_kind", "splat_rule"])),
+        // A feat is a rule too, and only its folder says so.
+        ("Ash.md", without(&["splat_name", "splat_rule"])),
     ];
     for (path, text) in wrong {
         open(&mut bench, path, &text);
@@ -1559,7 +1568,7 @@ fn a_note_gets_back_the_property_lines_that_it_lost() {
     }
 
     // The editor gets the lines first, and the file at Save.
-    let torn = without("splat_name");
+    let torn = no_name;
     open(&mut bench, ASH, &torn);
     bench.library.set_source(true);
     bench.library.add_lost_lines();

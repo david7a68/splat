@@ -64,8 +64,9 @@ fn properties(id: Uuid, name: &str, kind: &str, namespace: Option<&str>) -> serd
     fields
 }
 
-/// The note with the property lines that it lost. Every line that is there stays as it is. Nothing
-/// comes back when a line is wrong, or when neither the note nor its folder says the kind.
+/// The note with the property lines that it lost. Every line that is there stays as it is. The
+/// properties say the kind: `splat_kind`, or one such as `splat_spell`. Its folder says the rest.
+/// Nothing comes back when a line is wrong, when nothing says the kind, or when the two disagree.
 fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
     let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     let words = text.trim_start();
@@ -73,13 +74,24 @@ fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
     let (front, body) = words.split_once("\n---\n")?;
     let fields: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(front).ok()?;
     let said = fields.get("splat_kind").and_then(|kind| kind.as_str());
-    let mut kinds = content::dm_words::NEW_KINDS.iter().map(|(kind, ..)| *kind);
-    let by_folder = kinds.clone().find(|kind| {
+    let of_field = |key: &serde_yaml_ng::Value| content::kind_of_field(key.as_str()?);
+    let says: Vec<_> = match said {
+        Some(kind) => vec![kind],
+        None => fields.keys().filter_map(of_field).collect(),
+    };
+    let kinds = || content::dm_words::NEW_KINDS.iter().map(|(kind, ..)| *kind);
+    let in_folder = |kind: &&str| {
         let mut folders = path.split('/').rev().skip(1);
-        said.is_none_or(|said| said == saved_kind(kind))
-            && folders.any(|folder| folder == kind_folder(kind))
-    });
-    let kind = by_folder.or_else(|| kinds.find(|kind| Some(*kind) == said))?;
+        folders.any(|folder| folder == kind_folder(kind))
+    };
+    let mut by_folder = kinds().filter(in_folder);
+    let by_folder = by_folder.find(|kind| says.is_empty() || says.contains(&saved_kind(kind)));
+    let other_folder = by_folder.is_none() && kinds().any(|kind| in_folder(&kind));
+    // Only a World note has a `splat_type`.
+    if said.is_none() && (other_folder || fields.contains_key("splat_type")) {
+        return None;
+    }
+    let kind = by_folder.or_else(|| kinds().find(|kind| says == [*kind]))?;
     let heading = body.lines().find_map(|line| line.strip_prefix("# "));
     let name = heading.map(str::trim).filter(|name| !name.is_empty());
     let name = name.or(Path::new(path).file_stem()?.to_str())?;
