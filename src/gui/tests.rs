@@ -1520,7 +1520,7 @@ fn the_keyboard_comes_back_to_its_encounter(mut shell: Shell) -> Shell {
     super::pages::sessions::tests::new_session_on_page(&mut shell, "The river road");
     shell.click_through(&["Events", "Add a fight"]);
     shell.click_starting("Shrine of Cinders · ");
-    for way in ["rail", "keys", "show", "campaign", "restart"] {
+    for way in ["rail", "keys", "show", "draft", "campaign", "restart"] {
         for (before, control) in [("name", NAME), ("search", SEARCH), ("other", SEARCH)] {
             let other = before == "other";
             ready(&mut shell);
@@ -1535,6 +1535,10 @@ fn the_keyboard_comes_back_to_its_encounter(mut shell: Shell) -> Shell {
                 "rail" => shell.click_through(&["Library", "Encounters"]),
                 "keys" => shell.press("alt-left alt-right"),
                 "show" => shell.click_through(&["Back to encounters", "Show The ford"]),
+                "draft" => {
+                    shell.click("Library");
+                    shell.open_draft("The ford · Encounters");
+                }
                 "campaign" => {
                     switch(&mut shell, HARBOR);
                     switch(&mut shell, EMBERFALL);
@@ -1553,26 +1557,39 @@ fn the_keyboard_comes_back_to_its_encounter(mut shell: Shell) -> Shell {
             }
             let open = ["The ford", "Shrine of Cinders"][usize::from(other)];
             assert_eq!(shell.draft_name().as_deref(), Some(open), "{way}, {before}");
-            let at = shell.bounds(control);
-            let focused = kit::probe::focused().map(|(bounds, _)| bounds);
-            assert_eq!(focused, at, "{way}, {before}: the keyboard is at {control}");
+            shell.expect_focus(control);
             shell.open_draft("The ford · Encounters");
             shell.click("Discard");
         }
     }
-    // The campaign is read while the DM types in Lookup. The keyboard stays there.
+    // The campaign is read while the DM is in Lookup or in a menu. The keyboard stays there.
     ready(&mut shell);
     shell.type_in("New encounter", "The ford");
-    switch(&mut shell, HARBOR);
-    shell.update_app(|app| app.encounters.hold_reads = true);
-    switch(&mut shell, EMBERFALL);
-    shell.press("ctrl-k");
-    shell.type_text("gob");
-    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
-    ready(&mut shell);
-    shell.type_text("lin");
+    for place in ["search", "row", "menu"] {
+        switch(&mut shell, HARBOR);
+        shell.update_app(|app| app.encounters.hold_reads = true);
+        switch(&mut shell, EMBERFALL);
+        match place {
+            "menu" => shell.click(SWITCHER),
+            _ => shell.press("ctrl-k"),
+        }
+        match place {
+            "search" => shell.type_text("gob"),
+            _ => shell.press("down"),
+        }
+        shell.settle();
+        let held = kit::probe::focused().map(|(bounds, _)| bounds);
+        assert!(held.is_some(), "{place}");
+        shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+        ready(&mut shell);
+        let there = match place {
+            "menu" => kit::probe::focused().map(|(bounds, _)| bounds) == held,
+            _ => shell.read_root_window(super::pages::lookup::has_keyboard),
+        };
+        assert!(there, "{place}");
+        shell.press("escape");
+    }
     assert_eq!(shell.draft_name().as_deref(), Some("The ford"));
-    shell.press("escape");
     shell.click("Discard");
     shell.resize(size.width.into(), size.height.into());
     shell
@@ -1596,6 +1613,14 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(!locked(&mut shell));
     let harbor = switch(&mut shell, HARBOR);
     assert_ne!(harbor, emberfall);
+    // This campaign has no encounters: Back names no row of the other one.
+    for page in [Page::Encounters, Page::World, Page::Encounters, Page::World] {
+        shell.show_page(page);
+    }
+    shell.right_click("Go back");
+    assert!(shell.read_window(kit::menu::any_open));
+    assert!(!shell.shows_text("The crossing"));
+    shell.press("escape");
     shell.show_page(Page::Party);
     shell.expect_no_target("Unsaved character Mira", "Mira belongs to Emberfall");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);

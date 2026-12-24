@@ -116,6 +116,24 @@ fn two_drafts_survive_a_third_fight_and_quit() {
     );
     shell.click_through(&["Back to encounters", "Show The ford"]);
     shell.expect_focus("Find a creature or party member");
+    // A narrow editor shows one part at a time: the one with the search.
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Encounter name", "Shrine of Ash");
+    shell.click("Back to encounters");
+    shell.resize(960., 640.);
+    for name in ["The ford", "Shrine of Ash"] {
+        shell.click(&format!("Show {name}"));
+        shell.expect_focus("Find a creature or party member");
+        shell.click("Back to encounters");
+    }
+    shell.resize(1200., 800.);
+    // The Undo of a discard opens the editor again, at the place where the DM was.
+    shell.type_in("New encounter", "The pond");
+    shell.click("Discard");
+    assert!(!shell.encounter_editor_open());
+    shell.press("ctrl-z");
+    assert_eq!(shell.draft_name().as_deref(), Some("The pond"));
+    shell.expect_focus("Encounter name");
     shell.click("Back to encounters");
     // With more than a name, the next letters do not replace the name.
     for (name, field, words) in [
@@ -1113,8 +1131,32 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.expect_words("Shrine of Cinders");
     shell.press("escape alt-left alt-left alt-left");
     assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
+    // The menu says the name of now, also after a change that the list did not show.
+    shell.press("alt-right alt-right alt-right");
+    std::fs::write(&mill_file, &renamed).unwrap();
+    shell.update_app(|app| app.encounters.reload());
+    shell.settle();
+    assert_eq!(shell.read_app(|app| app.page), Page::World);
+    shell.right_click("Go back");
+    let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the menu of Back");
+    let mut items = shell.texts();
+    items.retain(|(words, at)| words.contains("Mill") && menu.contains(&at.center()));
+    let items: Vec<_> = items.iter().map(|(words, _)| words.as_str()).collect();
+    assert_eq!(items, ["Burned Mill"]);
+    shell.press("escape");
+    std::fs::write(&mill_file, &mill).unwrap();
+    shell.update_app(|app| app.encounters.reload());
+    shell.settle();
+    // An editor that another page opened is not what the list showed.
+    shell.press("alt-left alt-left alt-left");
+    assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
+    shell.click_through(&["Session", "Events"]);
+    shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
+    assert_eq!(shell.draft_name().as_deref(), Some("Shrine of Cinders"));
+    shell.press("alt-left alt-left");
+    assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
     // The menu goes to the row that it names, also from an open editor.
-    shell.press("alt-right alt-right");
+    shell.click_through(&["World", "Encounters"]);
     shell.click("id:edit:Encounters/Shrine of Cinders.md");
     shell.right_click("Go back");
     let (_, item) = shell.unique_text(|text, _| text == "Mill Raid").unwrap();
@@ -1195,6 +1237,8 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.click("Discard");
     shell.click("Back to encounters");
     shell.click("New encounter");
+    // The empty one goes away, and is no step for Back.
+    shell.press("ctrl-n");
     shell.expect_unclipped("Cancel");
     let first = save(&mut shell);
     shell.replace_in("Encounter name", "Toll Bridge");
@@ -1240,6 +1284,11 @@ fn history_opens_a_run_in_place() {
         "Goblin Crossing",
     );
     shell.expect_bounds("Show log and rewards", "search selects History");
+    // Back gives the keyboard to the search, and its end still leads to the tab from before it.
+    shell.show_page(Page::World);
+    shell.press("alt-left");
+    shell.expect_bounds("Show log and rewards", "Back shows the row of the visit");
+    shell.expect_focus("Search encounters, groups and fights by name");
     shell.click("Clear encounter search");
     shell.expect_no_target("Show log and rewards", "Clear returns to Ready");
     // Who fought finds a fight, also when its encounter is empty now or is gone.
@@ -2226,6 +2275,23 @@ fn a_new_group_needs_a_creature() {
     shell.type_in("New group", "Ash Pack");
     shell.press("escape");
     shell.expect_unclipped("Unsaved group: Ash Pack");
+    // Back shows a group on its own tab: from its editor, and where the list had it.
+    let on_groups = |shell: &mut Shell, name: &str| {
+        let tab = shell.read_app(|app| app.encounter_section);
+        assert_eq!(tab, crate::EncounterSection::Groups, "{name}");
+        let ledger = ledger(shell);
+        let shown = shell.read_app(|app| app.encounters.listed.clone());
+        let row = ledger
+            .listed(&shown.expect(name))
+            .map(|row| row.name.as_str());
+        assert_eq!(row, Some(name));
+    };
+    shell.click("Show Ash Pack");
+    shell.press("alt-left");
+    on_groups(&mut shell, "Ash Pack");
+    shell.click("World");
+    shell.press("alt-left");
+    on_groups(&mut shell, "Ash Pack");
     shell.click("Show Ash Pack");
     shell.click("Discard");
     shell.expect_words("Discarded the draft of “Ash Pack”.");
@@ -2261,7 +2327,13 @@ fn a_new_group_needs_a_creature() {
         Some("Grey Pack"),
         "Forward after Groups"
     );
-    shell.click("Back to encounters");
+    shell.replace_in("Group name", "Gray Pack");
+    shell.press("alt-left");
+    on_groups(&mut shell, "Gray Pack");
+    shell.press("alt-right");
+    shell.click("Discard");
+    shell.press("alt-left");
+    on_groups(&mut shell, "Grey Pack");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
 
@@ -3721,7 +3793,7 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell).len(), rolled.len() - 1,);
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
-    // The lines move under the keyboard: the next letters go into no other line.
+    // The lines move under the keyboard: the next letters go into the line that had it.
     for words in ["A silver bell", "A silver horn"] {
         shell.type_in("Add loot to the encounter", words);
         shell.press("enter");
@@ -3733,7 +3805,21 @@ fn the_encounters_loot_list() {
     shell.expect_focus("the encounter loot line 3");
     shell.click("Undo remove loot");
     shell.type_text("x");
-    assert_eq!(loot(&mut shell), four, "no line takes the letter");
+    let mut typed = four.clone();
+    typed[3].push('x');
+    assert_eq!(loot(&mut shell), typed, "no other line takes the letter");
+    shell.press("backspace");
+    assert_eq!(loot(&mut shell), four);
+    // An empty line goes when the DM leaves it. The next click keeps the keyboard, above and below.
+    for (empty, next, then) in [(4, 3, 3), (3, 4, 3)] {
+        shell.click(&format!("the encounter loot line {empty}"));
+        shell.press("ctrl-a backspace");
+        shell.click(&format!("the encounter loot line {next}"));
+        assert_eq!(loot(&mut shell).len(), four.len() - 1);
+        shell.expect_focus(&format!("the encounter loot line {then}"));
+        shell.click("Undo remove loot");
+        assert_eq!(loot(&mut shell), four);
+    }
     shell.click("Remove the encounter loot line 4");
     shell.click("Remove the encounter loot line 3");
     assert_eq!(loot(&mut shell), rolled);
@@ -6030,6 +6116,15 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.press("ctrl-a backspace");
     shell.type_in("Find a creature or party member", "Aboleth");
     shell.press("enter");
+    // Also while it is the open one.
+    shell.show_page(Page::Library);
+    shell.right_click(&row);
+    shell.click(Query::menu(ASK));
+    shell.click("Another encounter");
+    shell.type_text("Untitled");
+    shell.press("enter");
+    assert_eq!(counts(&mut shell, ""), [2]);
+    shell.show_page(Page::Encounters);
     shell.click("Back to encounters");
     open_encounter(&mut shell, SHRINE);
     shell.show_page(Page::Library);

@@ -173,7 +173,7 @@ fn add_to_draft(
         });
     state.added.offer("Open draft", |root: &mut SplatRoot| {
         root.app.page = Page::Encounters;
-        root.app.encounters.refocus_draft();
+        root.app.encounters.resume_open();
     });
     true
 }

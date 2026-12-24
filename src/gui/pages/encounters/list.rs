@@ -107,13 +107,15 @@ impl Column {
         let mut unread = Vec::new();
         let mut sections = [Vec::new(), Vec::new(), Vec::new()];
         for &at in found.keys() {
-            match ledger.rows[at].kind {
-                RowKind::Draft { group, .. } => drafts.push((at, usize::from(group))),
+            let row = &ledger.rows[at];
+            let tab = row.section() as usize;
+            match row.kind {
+                RowKind::Draft { .. } => drafts.push((at, tab)),
                 RowKind::Run { .. } => runs.push(at),
                 RowKind::Unread(_) => unread.push(at),
-                RowKind::Ready { .. } => sections[0].push(at),
-                RowKind::Group { .. } => sections[1].push(at),
-                RowKind::Past { .. } => sections[2].push(at),
+                RowKind::Ready { .. } | RowKind::Group { .. } | RowKind::Past { .. } => {
+                    sections[tab].push(at);
+                }
             }
         }
         // A stable sort: equal matches keep the order of the list.
@@ -494,6 +496,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::pane_step::list_home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    root.app.encounters.listed = None;
     let body = with_story(root, |page, story| page.list_body(story));
     let reading = matches!(body, Body::Reading);
     let mut header = kit::Header::new("Encounters").count(reading.then_some("Reading encounters…"));
@@ -590,7 +593,13 @@ fn ledger_body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     use crate::encounters::Reveal;
-    let mut wanted = match root.app.encounters.reveal.take() {
+    let reveal = root.app.encounters.reveal.take();
+    let returns = matches!(reveal, Some(Reveal::Visit(_)));
+    let mut in_tab = |row: &ListRow| {
+        root.app.encounter_section = row.section();
+        row.id.clone()
+    };
+    let mut wanted = match reveal {
         Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
         Some(Reveal::Run(path, _)) => {
             let key = ledger.run(&path).map(|row| row.id.clone());
@@ -599,15 +608,8 @@ fn ledger_body(
             }
             key
         }
-        Some(Reveal::Row(id)) => ledger.row_of(&id).map(|at| {
-            root.app.encounter_section = match ledger.rows[at].kind {
-                RowKind::Group { .. } => Section::Groups,
-                RowKind::Past { .. } => Section::History,
-                _ => Section::Ready,
-            };
-            root.app.encounter_search_origin = None;
-            id
-        }),
+        Some(Reveal::Row(id)) => ledger.row_of(&id).map(|at| in_tab(&ledger.rows[at])),
+        Some(Reveal::Visit(row)) => ledger.listed(&row).map(in_tab),
         Some(Reveal::NoRow) => {
             let state = &mut root.pages.encounters.list;
             state.keys.reset();
@@ -621,6 +623,10 @@ fn ledger_body(
         let found = root.app.encounters.find_rows(&ledger, search);
         if !found.keys().any(|at| ledger.rows[*at].id == *id) {
             root.pages.encounters.list.search.clear();
+        }
+        // The tab of the row stays. Only Back to a search still ends on the tab from before it.
+        if !returns || root.pages.encounters.list.search.trim().is_empty() {
+            root.app.encounter_search_origin = None;
         }
     }
     let state = &mut root.pages.encounters.list;
@@ -674,7 +680,7 @@ fn ledger_body(
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
-    let focus = wanted.is_some() && !moved;
+    let focus = wanted.is_some() && !moved && !returns;
     let searched = was.is_some() && typed && !words.trim().is_empty();
     if !searched && was.is_none_or(|(old, _, typed)| typed || old != section) {
         let chosen = state.chosen[section as usize].clone();
@@ -748,11 +754,7 @@ fn ledger_body(
     if !state.keys.suggested() {
         state.chosen[section as usize] = row.map(|row| row.id.clone());
     }
-    let listed = &mut root.app.encounters.listed;
-    let shown = row.map(|row| (&row.id, &row.name));
-    if listed.as_ref().map(|(id, name)| (id, name)) != shown {
-        *listed = shown.map(|(id, name)| (id.clone(), name.clone()));
-    }
+    root.app.encounters.listed = row.and_then(ListRow::listed);
     let details = details::pane(root, row, window, cx);
     let details = kit::target(div().size_full().child(details), "Selected encounter pane");
     let paused = paused.map(|(count, first)| {

@@ -403,15 +403,24 @@ impl Encounters {
         }
         let there = self.return_to(Some(id));
         if there {
-            self.open.focus = Some(self.open.place());
+            self.resume_open();
         }
         there
+    }
+
+    /// The keyboard goes where the DM goes on in the open draft, and a narrow editor shows that part.
+    pub fn resume_open(&mut self) {
+        let place = self.open.place();
+        if place == EditorFocus::Search {
+            self.pane = NarrowPane::Add;
+        }
+        self.open.focus = Some(place);
     }
 
     /// `busy`: the DM has the keyboard in another place, and keeps it.
     pub fn place_recovered(&mut self, busy: bool) {
         if self.open.take_focus(EditorFocus::Recovered) && !busy {
-            self.open.focus = Some(self.open.place());
+            self.resume_open();
         }
     }
 
@@ -655,7 +664,12 @@ impl Encounters {
                 return Err("This draft already has newer changes.".into());
             }
             let to = Destination::FromSession(draft.from_session);
-            world.visit(id, to, Some(draft))
+            let opens = world.open.id() != Some(id);
+            world.visit(id, to, Some(draft))?;
+            if opens {
+                world.resume_open();
+            }
+            Ok(())
         });
     }
 

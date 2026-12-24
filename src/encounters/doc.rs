@@ -1156,6 +1156,14 @@ impl Encounter {
     }
 }
 
+/// A name for a list or a message, which has no field to show that it is empty.
+pub fn shown_name(name: &str) -> &str {
+    match name.trim() {
+        "" => "Untitled",
+        name => name,
+    }
+}
+
 pub(super) fn notes_and_loot(prose: &str) -> (String, Vec<String>, bool) {
     let rest = loot::without(prose);
     if loot::only_items(prose) && !loot::has_section(&rest) {

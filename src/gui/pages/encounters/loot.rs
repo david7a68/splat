@@ -28,6 +28,7 @@ pub(crate) struct State {
     /// The line with its words in a text field: its place, its count and the words.
     editing: Option<(usize, u32, String)>,
     focus_line: Cell<bool>,
+    fields: Fields,
     /// The chosen table. A roll with results is part of the draft.
     roll: Option<Roll>,
     find_table: Option<String>,
@@ -35,6 +36,36 @@ pub(crate) struct State {
     /// Escape closed the suggestions of these words. A letter or an arrow key opens them again.
     closed: bool,
     reason: Option<String>,
+}
+
+/// The number of each line's field. A line keeps its number when another line comes or goes, so the
+/// keyboard stays with the line.
+#[derive(Default)]
+struct Fields {
+    lines: Vec<String>,
+    numbers: Vec<usize>,
+    next: usize,
+}
+
+impl Fields {
+    /// `changed`: the line that an act took away or replaced.
+    fn follow(&mut self, lines: &[String], changed: Option<usize>) {
+        if self.lines.len() != lines.len() {
+            let least = self.lines.len().min(lines.len());
+            let same = |(a, b): &(&String, &String)| a == b;
+            let first = self.lines.iter().zip(lines).take_while(same).count();
+            let first = changed.unwrap_or(first).min(least);
+            let last = self.lines.iter().rev().zip(lines.iter().rev());
+            let last = last.take(least - first).take_while(same).count();
+            let new = lines.len() - first - last;
+            let end = self.numbers.len() - last;
+            self.numbers.splice(first..end, self.next..self.next + new);
+            self.next += new;
+        }
+        if self.lines != lines {
+            self.lines = lines.to_vec();
+        }
+    }
 }
 
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
@@ -173,7 +204,9 @@ impl List {
         let page = &mut root.app.encounters;
         let changed = page.change_loot(&self.key, at, rewards, words, undo);
         if changed {
+            let lines = page.loot(&self.key);
             let state = self.state(root);
+            state.fields.follow(&lines, at);
             (state.editing, state.reason) = (None, None);
         }
         changed
@@ -241,7 +274,9 @@ pub(super) fn list(
     let list = List::new(root, key, name, window);
     let lines = root.app.encounters.loot(key);
     let catalogue = loot_editor::catalogue(&root.ctx);
-    let mode = list.state(root).mode;
+    let state = list.state(root);
+    state.fields.follow(&lines, None);
+    let mode = state.mode;
     let mut actions = kit::wrapping_row().gap(XS);
     for (part, act, icon, opens) in [
         ("generate", "Roll on a table", icons::DICE, Mode::Tables),
@@ -497,8 +532,8 @@ fn row(
                     leaving.remove(root, at, "Removed an empty line.".to_owned());
                 }
             };
-            // When a line comes or goes, the keyboard does not go to another line.
-            let field = id(&format!("line:{}", lines.len()));
+            let field = list.state(root).fields.numbers[at];
+            let field = list.id(&format!("field:{field}"));
             let mut field = kit::TextField::new(field, words)
                 .name(name.clone())
                 .placeholder("What the party finds")

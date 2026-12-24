@@ -2,6 +2,7 @@
 //! shows, and `Places::observe` leaves the last one on the trail when it changed, so no way to move
 //! can skip the history. A page that is loading is no place.
 use crate::design::memo::Revision;
+use crate::encounters::{Listed, Reveal};
 use crate::history::{Step, Trail};
 use crate::sessions::page::View;
 use crate::{EncounterSection, Page, PageTab, Splat};
@@ -18,8 +19,8 @@ pub(crate) struct Place {
     card: Option<Box<CardVisit>>,
     /// What Lookup showed when its entry opened on a page of its own. The way back shows it again.
     lookup: Option<Box<crate::lookup::Visit>>,
-    /// The row that the list of Encounters showed: its id and its name.
-    row: Option<(String, String)>,
+    /// The row that the list of Encounters showed.
+    row: Option<Listed>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +87,14 @@ impl Item {
             (Self::Library(a), Self::Library(b)) => a.file == b.file,
             (Self::Sheet(a, _), Self::Sheet(b, _)) => a == b,
             _ => self == other,
+        }
+    }
+
+    /// The encounter or the group in the editor.
+    fn in_editor(&self) -> Option<Uuid> {
+        match self {
+            Self::Group(id) | Self::Encounter(id) => Some(*id),
+            _ => None,
         }
     }
 
@@ -363,6 +372,22 @@ impl Places {
             })
     }
 
+    /// The row that the list of Encounters shows after a step to its visit. The nearest visit from
+    /// an editor shows what was open there. Each other one shows the row that it had.
+    fn row_after(&self, nth: usize, to: &Place) -> Option<Listed> {
+        let open = self.here.as_ref().filter(|_| nth == 0);
+        let open = open.and_then(|here| here.item.in_editor());
+        open.map(Listed::Note).or_else(|| to.row.clone())
+    }
+
+    /// What tells the `nth` visit of the menu from another one with its title.
+    pub(crate) fn source(&self, nth: usize, place: &Place, app: &Splat) -> Option<String> {
+        match place.item {
+            Item::Ledger(_) => app.encounters.listed_name(&self.row_after(nth, place)?),
+            _ => place.source(app),
+        }
+    }
+
     /// Go one step, or to one visit of the menu. The skipped visits stay on the other side.
     pub(crate) fn go(
         &mut self,
@@ -373,17 +398,16 @@ impl Places {
         let chosen = |(at, place): &(usize, &Place)| {
             choice.is_none_or(|(i, chosen)| i == at && *place == chosen)
         };
-        let Some((mut offset, target)) = self.visits(step, app).find(chosen) else {
+        let mut visits = self.visits(step, app).enumerate();
+        let found = visits.find(|(_, visit)| chosen(visit));
+        let Some((nth, (mut offset, target))) = found else {
             return false;
         };
+        drop(visits);
         let page = app.page;
         let opened = app.open_place(target);
-        // One step from an editor to the list chooses the row of what was open there. Each other
-        // way chooses the row that the visit showed.
-        if let (Item::Ledger(_), Some((row, _))) = (&target.item, &target.row)
-            && (offset > 0 || app.encounters.reveal.is_none())
-        {
-            app.encounters.reveal = Some(crate::encounters::Reveal::Row(row.clone()));
+        if matches!(target.item, Item::Ledger(_)) {
+            app.encounters.reveal = self.row_after(nth, target).map(Reveal::Visit);
         }
         self.arrival = Arrival::History;
         if !opened {
@@ -475,7 +499,7 @@ impl Place {
         (title, Some(page))
     }
 
-    pub(crate) fn source(&self, app: &Splat) -> Option<String> {
+    fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
             Item::World(at) => {
                 let passage = at.passage_detail(app.lookup.index()?.as_ref());
@@ -484,7 +508,6 @@ impl Place {
             Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
             Item::Event(id) => Some(format!("Event {}", app.timeline.position(id)? + 1)),
             Item::Library(at) => app.library.place_source(at),
-            Item::Ledger(_) => self.row.as_ref().map(|(_, name)| name.clone()),
             _ => None,
         }
     }
@@ -519,13 +542,10 @@ impl Splat {
 
     /// A return to the list visits the tab that holds the requested row.
     pub(crate) fn reveal_encounter(&mut self) {
-        use crate::encounters::Reveal;
-        self.encounter_section = match self.encounters.reveal {
-            Some(Reveal::Note(_, section) | Reveal::Run(_, section)) => section,
-            // The list finds the tab of the row.
-            Some(Reveal::Row(_) | Reveal::NoRow) | None => return,
-        };
-        self.encounter_search_origin = None;
+        if let Some(Reveal::Note(_, section) | Reveal::Run(_, section)) = self.encounters.reveal {
+            self.encounter_section = section;
+            self.encounter_search_origin = None;
+        }
     }
 
     fn current_item(&self) -> Item {
@@ -634,7 +654,9 @@ impl Splat {
             Item::Group(id) | Item::Encounter(id) => self.encounters.return_to(Some(*id)),
             Item::Ledger(section) => {
                 self.encounters.return_to(None);
-                self.encounter_search_origin = None;
+                // The words of the search can lead to a row of another tab. Without them the list
+                // is on this one again.
+                self.encounter_search_origin = Some(*section);
                 self.encounter_section = *section;
                 true
             }

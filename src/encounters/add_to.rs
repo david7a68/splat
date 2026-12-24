@@ -19,11 +19,7 @@ impl Encounters {
     /// The encounter in the editor, with its name.
     pub fn open_place(&self) -> Option<(Uuid, String)> {
         let draft = self.open.draft.as_ref()?;
-        let title = match draft.title().trim() {
-            "" => "Untitled",
-            title => title,
-        };
-        Some((draft.id, title.to_owned()))
+        Some((draft.id, shown_name(&draft.name).to_owned()))
     }
 
     /// Put the open editor first, then planned encounters, then drafts and other ready encounters.
@@ -31,10 +27,9 @@ impl Encounters {
     pub fn add_places(&mut self, story: &Story<'_>) -> Vec<AddPlace> {
         let mut places = Vec::new();
         if let Some((id, title)) = self.open_place() {
-            let name = self.encounter_label(id);
             places.push(AddPlace {
                 id,
-                name: name.filter(|name| !name.trim().is_empty()).unwrap_or(title),
+                name: self.encounter_label(id).unwrap_or(title),
                 detail: "Open in Encounters".into(),
             });
         }
@@ -146,8 +141,7 @@ impl Encounters {
         };
         let (id, opening) = (draft.id, draft.key);
         let name = &creature.name;
-        let title = draft.title();
-        let title = if title.is_empty() { "Untitled" } else { title };
+        let title = shown_name(&draft.name);
         if creature.in_rows(&draft.rows, snapshot) {
             return Err(format!("“{name}” is already in “{title}”."));
         }

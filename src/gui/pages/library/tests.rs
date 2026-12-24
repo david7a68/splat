@@ -1833,7 +1833,9 @@ fn library_to_encounter_copy() {
     shell.click("Copy");
     wait_for_copy(&mut shell);
     reader_action(&mut shell, "Add to Deep Ford");
-    shell.click_through(&["Open draft", "Save encounter", "id:encounter-back"]);
+    shell.click("Open draft");
+    shell.expect_focus("Find a creature or party member");
+    shell.click_through(&["Save encounter", "id:encounter-back"]);
     assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
     library(&mut shell);
     shell.click_through(&[

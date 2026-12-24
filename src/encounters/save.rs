@@ -451,6 +451,7 @@ impl Encounters {
 
 /// The words of a discarded draft and the label of its Undo.
 pub(super) fn discarded(name: &str, gone: bool) -> (String, String) {
+    let name = shown_name(name);
     if gone {
         return (
             format!("Removed “{name}” and discarded its draft."),
