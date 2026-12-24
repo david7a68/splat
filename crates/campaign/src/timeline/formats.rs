@@ -752,6 +752,16 @@ impl Story {
             Some(next) => self.pieces.iter().position(|piece| piece.event.id == *next),
             None => Some(self.pieces.len()),
         };
+        // An event that stood after it can stand before it now. The words between them split where
+        // the delete joined them, so the words after both stay after both.
+        if let Some(end) = end.filter(|end| *end < at)
+            && self.gaps[end] == removed.joined
+        {
+            self.gaps[end] = before;
+            self.gaps.insert(end + 1, after);
+            self.pieces.insert(at, removed.piece.clone());
+            return at;
+        }
         if let Some(end) = end.filter(|end| *end > at)
             && self.gaps[at] == "\n"
             && removed.joined != "\n"

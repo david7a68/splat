@@ -270,12 +270,11 @@ fn form(
     }
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
-        let session = event.session;
-        let assigned = session.is_some();
+        let assigned = event.session.is_some();
         let press = kit::clicked(cx, move |root| {
-            let (sessions, book) = (&root.app.sessions, &mut root.app.timeline);
-            let to_come = sessions.is_to_come(session, book);
-            book.set_restores(&owner, !restores, to_come);
+            let app = &mut root.app;
+            app.sessions
+                .count_rest(&mut app.timeline, &owner, !restores);
         });
         let ruling = rest_ruling(part(id, "ruling"), restores, assigned, press);
         form = form.child(div().pb(M).child(ruling));

@@ -124,7 +124,7 @@ fn rolled(text: &str) -> String {
 fn told_apart(marks: Vec<(String, i64)>) -> Vec<String> {
     let same = |name| marks.iter().filter(|(other, _)| other == name).count() > 1;
     let shown = marks.iter().map(|(name, at)| match same(name) {
-        true => format!("{name} at {at}"),
+        true => format!("{name} at {}", whole(*at)),
         false => name.clone(),
     });
     shown.collect()
@@ -364,7 +364,7 @@ pub(super) fn due_rows(rules: &Rules, state: &State) -> Vec<DueRow> {
         {
             let key = &row.notice.key;
             let tracker = rules.def(key).map_or(key, |def| &def.name);
-            row.short = format!("{} at {at} · {tracker}", row.short);
+            row.short = format!("{} at {} · {tracker}", row.short, whole(*at));
         }
     }
     rows

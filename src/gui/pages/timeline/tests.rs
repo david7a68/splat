@@ -1404,12 +1404,17 @@ fn moving_and_adding_follow_the_event_on_disk() {
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
     clear(&mut shell);
-    shell.click(&row(&original[52]));
+    shell.click("Search the timeline");
     let (from, _) = endpoints(&mut shell);
-    let same = shell.expect_unclipped(&row(&original[56]));
-    shell.hold_and_move(from, gpui::point(from.x, same.top() + px(1.)));
-    shell.release(gpui::point(from.x, same.top() + px(1.)));
-    assert!(list_focused(&mut shell), "a drop that moves nothing");
+    let own = shell.expect_unclipped(&row(&original[56])).top() + px(1.);
+    shell.hold_and_move(from, gpui::point(from.x, own));
+    shell.release(gpui::point(from.x, own));
+    // The drop moves nothing, and the row takes the keyboard from the field.
+    assert!(list_focused(&mut shell));
+    shell.press("down");
+    let next = ids(&mut shell)[57].clone();
+    expect_active(&mut shell, &next);
+    shell.click(&row(&original[52]));
     let (from, to) = endpoints(&mut shell);
     edit(&mut shell, &original[5], |e| e.notes = "Saved.".into());
     shell.hold_and_move(from, to);
@@ -2249,6 +2254,14 @@ fn the_timeline_at_each_window_size() {
         }
         shell.replace_in("How long", "three hours and");
         shell.expect_contains("Try 3h or 2 days.");
+        let warning = format!(
+            "{} Not counted in the day’s time",
+            crate::design::icons::WARN
+        );
+        let long = shell.expect_bounds(&row(&rest), "the row of the rest");
+        let mut drawn = shell.drawn_words();
+        drawn.retain(|(words, at)| *words == warning && long.contains(&at.center()));
+        assert_eq!(drawn.len(), 1, "a long title leaves the warning its room");
         shell.capture_step("timeline-length__warning");
         shell.type_text(" 20 min");
         shell.expect_words("= 3 hours 20 minutes");

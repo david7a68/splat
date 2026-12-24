@@ -257,7 +257,8 @@ pub struct Sessions {
     pub ended: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
     /// Those that ended while Splat was open.
     ended_now: HashSet<Uuid>,
-    /// The session whose play started, until its rests have their order.
+    /// The session whose play started, until its rests have their order. It stays after End play
+    /// while the Timeline cannot take the order.
     pub started: Option<Uuid>,
     /// The World notes from before the last play that began, for what the evening made.
     before_play: Option<Rc<evening::Before>>,
@@ -450,6 +451,7 @@ impl Sessions {
         self.travel = Default::default();
         self.threads = threads::State::default();
         self.before_play = None;
+        self.started = None;
         self.next_steps = None;
         self.moves.clear();
         self.event_act = None;

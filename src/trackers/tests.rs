@@ -989,6 +989,19 @@ fn a_broken_rule_keeps_the_unrelated_notices() {
     let rules = &race.trackers.rules;
     let words = plain_reminder(rules, "race_clock", None, -2);
     assert_eq!(words.as_deref(), Some("Elapsed race time reached −2"));
+    // Two marks with one name also show their values.
+    let bells = "    - {at: -4, say: Bell. Ask.}\n>     - {at: -2, say: Bell. Ask.}";
+    race.edit_note(|note| note.replacen(&below, bells, 1));
+    let t = &mut race.trackers;
+    type_value(t, "race_clock", None, "-5");
+    type_value(t, "race_clock", None, "0");
+    let words = said(t);
+    assert!(
+        words.contains("Bell at −4 and Bell at −2 are due."),
+        "{words}"
+    );
+    let mut names = t.due_rows.iter().map(|row| &*row.short);
+    assert!(names.any(|name| name == "Bell at −2 · Elapsed race time"));
 
     // No note in play: the ledger is not read, and nothing shows.
     put_in_play(&race.campaign, &[]);
