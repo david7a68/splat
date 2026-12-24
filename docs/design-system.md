@@ -4302,14 +4302,15 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `This tile shows nine. 3 more are chosen.`, and keep the rest in the file.
 - When an amount field closes, the tile has the keyboard, so the next digit presses the next button. When the
   control with the keyboard goes (the Undo of a result), or the DM comes back to the page, the tile that had the
-  keyboard last has it again (`screen::last_tile`).
+  keyboard last has it again (`screen::last_tile`), also when the amount field that had it is gone.
 - **Trackers** shows every tracker in play, the pinned ones first: the name, which opens Trackers, the value with
   its goal in one column at the end, a link to what is due, and the actions with the same buttons and amount
   field as Quick actions. The actions stand in the line when every line has the room, else under it.
+  A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row and
   its link open the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
   and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers. The row says
-  `2 rolls to make` while rolls wait. `Dismiss` (Delete) ends the notice
+  `2 rolls to make` while rolls wait: each name of a table is one roll. `Dismiss` (Delete) ends the notice
   without changes. A grouped notice also has its series in the menu.
 - Say `Day notices paused` or `Some notices may be missing` with a link to Trackers when the clock or a rule
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
