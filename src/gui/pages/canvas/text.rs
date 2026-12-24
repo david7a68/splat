@@ -71,7 +71,7 @@ pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
     let room = px(width as f32) - inset - theme::SCROLL_BAR_WIDTH;
     let lines = kit::measure::plain_lines(window, Type::ProseCompact, words, room);
     // A line with a link is as high as a target.
-    let line = match words.contains('[') {
+    let line = match words.contains('[') || words.contains("://") {
         true => theme::MIN_TARGET,
         false => Type::ProseCompact.line_px(),
     };
@@ -81,6 +81,7 @@ pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
 
 impl Visit {
     fn new(card: TextCard, save: Save) -> Self {
+        let new = card.at.is_some();
         Self {
             card,
             pan: None,
@@ -89,7 +90,7 @@ impl Visit {
             fit: true,
             focus: true,
             typed: false,
-            new: false,
+            new,
         }
     }
 
@@ -198,7 +199,6 @@ impl State {
         let Some(tab) = self.tab() else { return };
         let card = TextCard::new(&tab.board, site.at, words);
         let mut visit = Visit::new(card, Save::Clean);
-        visit.new = true;
         visit.pan = site.pan;
         if !visit.card.words.is_empty() {
             visit.measure(None, window);

@@ -23,8 +23,8 @@ pub(super) struct Cards {
 fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
     let index = root.app.lookup.index();
     let mut names = Vec::with_capacity(cards.len());
-    let mut groups = HashMap::<String, Vec<usize>>::new();
-    for (at, card) in cards.iter().enumerate() {
+    let mut folders = HashMap::<&str, Vec<&str>>::new();
+    for card in cards {
         let note = index.as_ref().zip(super::resolve(&root.app, card));
         let title = note.map_or_else(
             || card.caption(),
@@ -37,20 +37,42 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
             (_, "") => "Empty card",
             (_, name) => name,
         };
-        let end = folder.map_or_else(String::new, |folder| format!("({folder})"));
+        if let Some(folder) = folder {
+            folders.entry(name).or_default().push(folder);
+        }
+        names.push((name, folder));
+    }
+    let mut groups = HashMap::<String, Vec<usize>>::new();
+    let mut shown = Vec::with_capacity(cards.len());
+    for (at, (name, folder)) in names.into_iter().enumerate() {
+        let end = folder.map_or_else(String::new, |folder| {
+            // Leave out the end that these folders share. What tells them apart stays.
+            let same = folders[name].iter().filter(|other| **other != folder);
+            let same = same.map(|other| {
+                let pairs = folder.rsplit('/').zip(other.rsplit('/'));
+                pairs.take_while(|(a, b)| a == b).count()
+            });
+            let end = same.min().unwrap_or(0).max(1);
+            match folder.rmatch_indices('/').nth(end - 1) {
+                Some((at, _)) if folder[at + 1..].contains('/') => {
+                    format!("({}/…)", &folder[..at])
+                }
+                _ => format!("({folder})"),
+            }
+        });
         let full = if end.is_empty() {
             name.to_owned()
         } else {
             format!("{name} {end}")
         };
         groups.entry(full).or_default().push(at);
-        names.push((name.to_owned(), end));
+        shown.push((name.to_owned(), end));
     }
     for (name, group) in &groups {
         if group.len() > 1 {
             let numbers = (1..).filter(|n| !groups.contains_key(&format!("{name} {n}")));
             for (&at, numbered) in group.iter().zip(numbers) {
-                let end = &mut names[at].1;
+                let end = &mut shown[at].1;
                 if !end.is_empty() {
                     end.push(' ');
                 }
@@ -58,7 +80,7 @@ fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, String)> {
             }
         }
     }
-    names
+    shown
 }
 
 fn index_cards(root: &mut SplatRoot) {
@@ -823,7 +845,9 @@ pub(super) fn render(
 
 pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let state = &root.pages.canvas;
-    let faults = [&state.read_error, &state.error].into_iter().flatten();
+    let label = state.label_fault();
+    let faults = [&state.read_error, &label, &state.error];
+    let faults = faults.into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));

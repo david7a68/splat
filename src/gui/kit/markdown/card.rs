@@ -95,6 +95,7 @@ pub(crate) fn card(
         hits.height = (height - room - XS).min(height);
         let last = rows.peek().is_none_or(|(next, ..)| room < next.line_px());
         if last && count <= fit && (rows.peek().is_some() || prefix.len() < words.len()) {
+            text.truncate(text.trim_end_matches('.').len());
             text.push('…');
         }
         let line = div()

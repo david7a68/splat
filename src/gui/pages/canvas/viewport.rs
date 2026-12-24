@@ -98,11 +98,17 @@ impl Pull {
     pub(super) fn check(&self, root: &mut SplatRoot) -> Result<(), String> {
         let state = &mut root.pages.canvas;
         state.refresh(true);
-        if !super::at_revision(root, self.source.revision) || root.pages.canvas.read_error.is_some()
+        if super::at_revision(root, self.source.revision) && root.pages.canvas.read_error.is_none()
         {
-            return Err("The canvas changed on disk. Draw the arrow again.".into());
+            return Ok(());
         }
-        Ok(())
+        // No choice of the open note picker can end this arrow.
+        if matches!(root.pages.canvas.mode, Mode::Search(_)) {
+            super::cancel(root);
+        }
+        let name = root.pages.canvas.active.current.as_deref();
+        let name = name.unwrap_or_default();
+        Err(format!("{name}.canvas changed. Draw the arrow again."))
     }
 
     fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
@@ -1743,10 +1749,19 @@ fn background(
                 Mode::Search(placement) => placement.pull().cloned(),
                 _ => None,
             };
-            let site = Site { at: layout.position(point), pan: None };
+            let mut site = Site { at: layout.position(point), pan: None };
             if state.adding() {
                 super::search(root, Placement::Add { site, from });
             } else {
+                // A card on another one would hide it.
+                if let Some(tab) = state.tab_mut()
+                    && let Some(id) = super::covered(&tab.board, site.at, CARD_HEIGHT)
+                        .find(|card| !matches!(card.content, Content::Group { .. }))
+                        .map(|card| card.id.clone())
+                {
+                    let size = (CARD_WIDTH, CARD_HEIGHT);
+                    site = tab.view.suggest(&tab.board, Some(&id), size, Point::default());
+                }
                 state.add_text(site, String::new(), window);
             }
             cx.notify();
@@ -1983,7 +1998,7 @@ pub(super) fn render(
         state.reveal = request.clone();
     }
     let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
-    let start = "Double-click to add text or choose Add note.";
+    let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
         Some(Hand::Resize(grip)) => root.pages.canvas.tab().and_then(|tab| {
