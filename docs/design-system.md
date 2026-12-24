@@ -3135,12 +3135,12 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 `Fire Breath ready` and `Fire Breath spent`. On the row that has the turn, an effect of that turn comes first. A
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
-The first roll of an action with a recharge or with uses per day spends one, as its own Undo step
-(`Run::use_of`). The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's
-reminder says the roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each
-hit adds one save, saved with the run. The oldest shows first, and the menu says how many more are due. A failed
-save or the end of concentration ends them all. Another row's step ends none, and Undo of a hit takes back the
-save it added.
+The first roll of an action with a recharge or with uses per day spends one (`Run::use_of`). One Undo step
+has the use and the concentration that the roll starts. The attack and the save of one spell spend one use.
+The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
+roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each hit adds one save,
+saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
+of concentration ends them all. Another row's step ends none, and Undo of a hit takes back the save it added.
 
 ### Rolls
 
@@ -3174,7 +3174,8 @@ Undo. No roll and no save result stays beside a number that it did not make.
 without one shows `Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
 the keyboard goes to the next one. `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
-own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them.
+own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
+first the one that `F` and `H` answer for.
 
 **Undo of the damage** gives an attack or a save back as it stood before the step: its rolls, its targets, the
 number in Amount, and a spell that has not started.

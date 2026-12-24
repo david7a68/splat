@@ -1,6 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
-use super::rolling::{Cast, RowChoice, Share, ask_ruling};
+use super::rolling::{Cast, RowChoice, SAVE_NEEDED, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -626,9 +626,13 @@ impl Run {
         self.spend(from, &shares, press, Share::Full)
     }
 
-    pub fn amount_refusal(&self) -> Option<&str> {
-        let (words, reason) = self.dock.refused.as_ref()?;
-        (*words == self.amount()).then_some(reason)
+    pub fn amount_refusal(&self) -> Option<String> {
+        let refused = self.dock.refused.as_ref();
+        let (_, reason) = refused.filter(|(words, _)| *words == self.amount())?;
+        // It names first the row that F and H act on, also after an arrow key.
+        let saves = reason.starts_with(SAVE_NEEDED);
+        let saves = saves.then(|| self.pending_save()).flatten();
+        Some(saves.unwrap_or_else(|| reason.clone()))
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {

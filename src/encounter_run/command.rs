@@ -83,6 +83,7 @@ impl Command {
             | C::Concentrate(row, ..)
             | C::DeathSaves(row, ..)
             | C::Note(row, ..)
+            | C::Counter(row, ..)
             | C::Tag(row, ..) => Some(*row),
             _ => None,
         }
@@ -255,10 +256,6 @@ impl Run {
             let row = self.rows().get(index);
             row.map_or_else(|| "a participant".to_owned(), Participant::shown_name)
         };
-        let effect = |index: usize, at: usize| {
-            let conditions = &self.rows().get(index)?.conditions;
-            conditions.get(at).map(Condition::name)
-        };
         Ok(match command {
             C::RollNpcs(grouping) => {
                 let line = roll_npcs(next, grouping)?;
@@ -351,22 +348,7 @@ impl Run {
                 let label = StepWords::on(format!("concentration save {word}"), who);
                 (label, next.record_conc_save(index, made)?)
             }
-            C::Counter(index, at, press) => {
-                use effect::Move;
-                let what = effect(index, at).unwrap_or("an effect");
-                let who = name(index);
-                let (line, rolled) = effect::press(next, index, at, press)?;
-                let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
-                match press {
-                    Move::Spend => (on("spend"), format!("{who}: {line}")),
-                    Move::Refill => (on("refill"), line),
-                    _ if rolled => {
-                        let label = StepWords::on(RECHARGE_STEP, format!(" for {who}"));
-                        (label, line)
-                    }
-                    _ => (format!("{what} spent").into(), line),
-                }
-            }
+            C::Counter(index, at, press) => counter(next, index, at, press)?,
             C::Loot(rolls) => {
                 let label = loot::describe(&rolls);
                 let mut lines = loot::roll(next, rolls)?;
@@ -413,6 +395,30 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
     turns.into_iter().flatten().collect()
 }
 
+fn counter(
+    next: &mut State,
+    index: usize,
+    at: usize,
+    press: effect::Move<'_>,
+) -> Result<Did, String> {
+    use effect::Move;
+    let p = next.participants.get(index);
+    let p = p.ok_or("Participant is missing.")?;
+    let what = p.conditions.get(at).map_or("an effect", Condition::name);
+    let (who, what) = (p.shown_name(), what.to_owned());
+    let (line, rolled) = effect::press(next, index, at, press)?;
+    let on = |act: &str| StepWords::on(format!("{act} {what}"), format!(" on {who}"));
+    Ok(match press {
+        Move::Spend => (on("spend"), format!("{who}: {line}")),
+        Move::Refill => (on("refill"), line),
+        _ if rolled => {
+            let label = StepWords::on(RECHARGE_STEP, format!(" for {who}"));
+            (label, line)
+        }
+        _ => (format!("{what} spent").into(), line),
+    })
+}
+
 fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
     let hit = |one: &Command| matches!(one, Command::Damage(..) | Command::Hit(..));
     let kind = std::mem::discriminant::<Command>;
@@ -426,7 +432,10 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
         if let Command::Damage(_, amount) | Command::Hit(_, amount, _) = command {
             most = most.max((amount, at));
         }
-        let (label, line) = participant(next, command, ties)?;
+        let (label, line) = match command {
+            Command::Counter(index, at, press) => counter(next, index, at, press)?,
+            command => participant(next, command, ties)?,
+        };
         labels.push(label);
         next.log.push(line);
     }
