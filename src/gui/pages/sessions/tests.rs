@@ -455,7 +455,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
     assert_eq!(section(&mut shell, "People and places"), people);
     set_note(&mut shell, &words);
-    shell.click("Write what happened");
+    shell.click_through(&["1 older result", "Write what happened"]);
     shell.type_text("Rain all night.");
     assert_eq!(section(&mut shell, "What happened"), "Rain all night.");
     shell.update_and_notify(|root| {
