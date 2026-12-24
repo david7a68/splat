@@ -506,14 +506,14 @@ fn named_items(paragraph: &str) -> Option<Vec<&str>> {
     let items: Vec<_> = items
         .map(|(start, end)| paragraph[start + 2..end].trim())
         .collect();
-    let named = |item: &&str| {
+    let named = |item: &str| {
         let bold = item
             .strip_prefix("**")
             .map(|name| name.trim_start_matches('*'));
         let name = bold.and_then(|name| name.split_once("**"));
         name.is_some_and(|(name, rest)| name.trim_end().ends_with('.') || rest.starts_with('.'))
     };
-    let rolls = |item: &&str| !find(&item.replace(['*', '_'], ""), "").is_empty();
+    let rolls = |item: &str| !find(&item.replace(['*', '_'], ""), "").is_empty();
     (items.iter().all(|item| named(item)) && items.iter().any(|item| rolls(item))).then_some(items)
 }
 

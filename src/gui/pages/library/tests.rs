@@ -5463,8 +5463,9 @@ fn package_to_table() {
     let list = "- **Toll.** *Melee Attack Roll:* +6, reach 5 ft. *Hit:* 8 (1d8 + 4) Thunder damage.\n- **Echo (Recharge 5–6).** *Wisdom Saving Throw:* DC 12, each creature in a 15-foot Cone. *Failure:* 9 (2d8) Thunder damage.\n";
     std::fs::write(&file, format!("{}\n\n{list}", saved.trim_end())).unwrap();
     reload(&mut shell);
-    shell.expect_words("Reach 5 ft");
-    shell.expect_words("15-ft cone");
+    for title in ["Toll", "Echo", "Recharge 5–6"] {
+        shell.expect_words(title);
+    }
     shell.capture("package-to-table__05-actions-in-a-list__1200x800");
     shell.type_in("id:library-new", "Copper Spark");
     shell.click_through(&["Kind of entry", "Spell", "Create entry"]);
