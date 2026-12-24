@@ -23,6 +23,23 @@ pub fn comments(yaml: &str) -> Vec<Range<usize>> {
     }
 }
 
+/// How many of the lines of a property are its value: from its key to its last line that is not
+/// blank and no comment. A line of its text can start with `#`.
+pub fn value_lines(lines: &[&str]) -> usize {
+    let marked = |line: &str| line.trim_start().starts_with('#');
+    let block = lines.join("\n") + "\n";
+    let value = lines.iter().any(|line| marked(line)).then(|| read(&block));
+    let comments = value.flatten().map(|value| comments_of(&block, &value));
+    let mut start = block.len();
+    let last = lines.iter().rposition(|line| {
+        start -= line.len() + 1;
+        let at = start + line.len() - line.trim_start().len();
+        let none = |comments: &Vec<Range<usize>>| comments.iter().all(|own| own.start != at);
+        !line.trim().is_empty() && (!marked(line) || comments.as_ref().is_some_and(none))
+    });
+    last.map_or(0, |last| last + 1)
+}
+
 fn comments_of(yaml: &str, value: &Value) -> Vec<Range<usize>> {
     // Splat's own form has no comment.
     if words(value).is_ok_and(|own| own == yaml) {
@@ -35,18 +52,22 @@ fn comments_of(yaml: &str, value: &Value) -> Vec<Range<usize>> {
     let marks: Vec<usize> = yaml.match_indices('#').map(|(at, _)| at).collect();
     let marks: Vec<usize> = marks.into_iter().filter(starts).collect();
     // Each mark gets its number. The numbers that come back in the value are no comments.
+    let mut tag = "#x".to_owned();
+    while yaml.contains(&tag) {
+        tag.push('x');
+    }
     let numbered = |of: &[usize]| {
         let (mut text, mut from) = (String::with_capacity(yaml.len()), 0);
         for (number, at) in of.iter().enumerate() {
-            text.push_str(&yaml[from..=*at]);
-            text.push_str(&format!("x{number}y"));
+            text.push_str(&yaml[from..*at]);
+            text.push_str(&format!("{tag}{number}y"));
             from = at + 1;
         }
         text + &yaml[from..]
     };
     let mut inside = HashSet::new();
     if let Some(value) = read(&numbered(&marks)) {
-        numbers_in(&value, &mut inside);
+        numbers_in(&value, &tag, &mut inside);
     }
     let own: Vec<usize> = (0..marks.len()).filter(|n| !inside.contains(n)).collect();
     let mut own: Vec<usize> = own.into_iter().map(|number| marks[number]).collect();
@@ -64,18 +85,18 @@ fn comments_of(yaml: &str, value: &Value) -> Vec<Range<usize>> {
     found
 }
 
-fn numbers_in(value: &Value, found: &mut HashSet<usize>) {
+fn numbers_in(value: &Value, tag: &str, found: &mut HashSet<usize>) {
     match value {
         Value::String(words) => {
-            let marks = words.split("#x").skip(1);
+            let marks = words.split(tag).skip(1);
             found.extend(marks.filter_map(|mark| mark.split_once('y')?.0.parse::<usize>().ok()));
         }
-        Value::Sequence(rows) => rows.iter().for_each(|row| numbers_in(row, found)),
+        Value::Sequence(rows) => rows.iter().for_each(|row| numbers_in(row, tag, found)),
         Value::Mapping(map) => map.iter().for_each(|(key, value)| {
-            numbers_in(key, found);
-            numbers_in(value, found);
+            numbers_in(key, tag, found);
+            numbers_in(value, tag, found);
         }),
-        Value::Tagged(tagged) => numbers_in(&tagged.value, found),
+        Value::Tagged(tagged) => numbers_in(&tagged.value, tag, found),
         _ => {}
     }
 }

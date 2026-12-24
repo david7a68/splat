@@ -919,10 +919,12 @@ fn each_writer_of_a_note_keeps_the_comments_of_its_data() {
     }
 }
 
-/// Forms of one line against a new value, a list and no value. No path loses a comment.
+/// Forms of a property against a new value, a list, no value and the same value. No path loses a
+/// comment, and a line of a text that starts with `#` is none.
 #[test]
-fn a_property_on_one_line_keeps_its_comment_or_stops() {
+fn a_property_keeps_its_comment_or_stops() {
     const REFUSED: Option<&str> = None;
+    const TEXT: [Option<&str>; 3] = [Some("a: two"), Some("a:\n- x"), Some("")];
     for (line, then) in [
         (
             "a: one # c",
@@ -957,6 +959,25 @@ fn a_property_on_one_line_keeps_its_comment_or_stops() {
         ("a: *old # c", [REFUSED; 3]),
         ("a: *old", [Some("a: two"), Some("a:\n- x"), Some("")]),
         ("a: \"o # e\n  f\" # c", [REFUSED; 3]),
+        ("a: |\n  Ana\n  #tavern", TEXT),
+        ("a: >\n  #inn\n\n  Ana\n  #tavern", TEXT),
+        ("a: \"Ana\n  #tavern\n  #inn\"", TEXT),
+        ("a: 'Ana\n  #tavern'", TEXT),
+        ("a: Ana\n  goes home", TEXT),
+        ("a:\n- |\n  Ana\n  #tavern", TEXT),
+        (
+            "a: |\n  Ana\n  #tavern\n\n# c\n  # d",
+            [
+                Some("a: two\n\n# c\n  # d"),
+                Some("a:\n- x\n\n# c\n  # d"),
+                Some("\n# c\n  # d"),
+            ],
+        ),
+        // The alias has no meaning without the line above, so nothing says that this is a text.
+        (
+            "a:\n  by: *old\n  say: |\n    Ana\n    #tavern",
+            [REFUSED; 3],
+        ),
     ] {
         for end in ["\n", "\r\n"] {
             let note = |line: &str| {
@@ -968,6 +989,13 @@ fn a_property_on_one_line_keeps_its_comment_or_stops() {
                 format!("---\nname: &old kept # own\n{line}z: 1 # last\n---\nWords # here.\n")
             };
             let old = note(line).replace('\n', end);
+            if line.contains('#') {
+                let front = crate::split_note(&old).unwrap().0;
+                let front = front.trim_end().trim_end_matches("---");
+                let same: Value = serde_yaml_ng::from_str(front).unwrap();
+                let got = patch_fields(&old, &[("a", same.get("a").cloned())]);
+                assert_eq!(got.as_deref(), Ok(&*note(line)), "the same value again");
+            }
             let list = Value::Sequence(vec!["x".into()]);
             for (value, then) in [Some("two".into()), Some(list), None].into_iter().zip(then) {
                 let got = patch_fields(&old, &[("a", value)]);

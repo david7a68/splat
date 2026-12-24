@@ -1056,9 +1056,7 @@ pub fn list_lines(lines: &[&str], key: &str) -> Option<std::ops::Range<usize>> {
     let below = lines[start + 1..].iter();
     let below = below.take_while(|line| below_key(line) && **line != "---");
     let len = below.count();
-    let own = |line: &&str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
-    let last = lines[start..=start + len].iter().rposition(own)?;
-    Some(start..start + last + 1)
+    Some(start..start + yaml::value_lines(&lines[start..=start + len]))
 }
 
 pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
@@ -1106,7 +1104,20 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
                 "Cannot safely edit {key}. Use a plain, unquoted top-level field in Markdown first."
             ));
         };
-        if let Some(v) = value
+        let below = lines[i + 1..].iter();
+        let below = below.take_while(|slot| slot.as_deref().is_some_and(below_key));
+        let below = below.count();
+        let under: Vec<&str> = lines[i..=i + below]
+            .iter()
+            .flatten()
+            .map(|l| &**l)
+            .collect();
+        let end = i + yaml::value_lines(&under).max(1);
+        if value.as_ref() == Some(before) && under.iter().any(|line| line.contains('#')) {
+            continue;
+        }
+        if end == i + 1
+            && let Some(v) = value
             && simple(v)
             && simple(before)
             && let Some(patched) = inline_value(line, v)
@@ -1114,20 +1125,8 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
             lines[i] = Some(Cow::Owned(patched));
             continue;
         }
-        let own = |line: &str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
-        let below = lines[i + 1..].iter();
-        let below = below.take_while(|slot| slot.as_deref().is_some_and(below_key));
-        let below = below.count();
-        let end = (i..=i + below).rfind(|at| lines[*at].as_deref().is_some_and(own));
-        let end = end.unwrap_or(i) + 1;
-        let block: String = lines[i..end]
-            .iter()
-            .flatten()
-            .flat_map(|line| [&**line, "\n"])
-            .collect();
-        if block.contains('#') && value.as_ref() == Some(before) {
-            continue;
-        }
+        let block = under[..end - i].iter().flat_map(|line| [*line, "\n"]);
+        let block: String = block.collect();
         let new = value.as_ref().map(|value| map([(key, value.clone())]));
         if let Some(edited) = yaml::edit(key, &block, &new.unwrap_or(Value::Null))? {
             let words = yaml::text(&block, &edited);
@@ -1137,12 +1136,8 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
                 .map(|words| Cow::Owned(words.to_owned()));
             continue;
         }
+        lines[i..end].fill(None);
         lines[i] = encoded;
-        for slot in &mut lines[i + 1..end] {
-            if slot.as_deref().is_some_and(own) {
-                *slot = None;
-            }
-        }
     }
     if front == "{}" && !append.is_empty() {
         lines.clear();

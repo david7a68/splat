@@ -35,6 +35,11 @@ const TABLE: &[(&str, &[(&str, &str)])] = &[
             ("{'x: y': '#2'}", REFUSED),
         ],
     ),
+    // A value with the words that mark the comments while they are read.
+    (
+        "a: b#x1y # c1\nb: 2 # c2\n",
+        &[("{a: 'b#x1y', b: 3}", "a: b#x1y # c1\nb: 3 # c2\n")],
+    ),
     // Block text with a line that starts with `#`.
     (
         "text: |\n  # A heading\n  words\n\n# c1\nb: 1 # c2\n",
