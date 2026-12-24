@@ -2,6 +2,7 @@
 //! `Next turn`; under them Undo and Redo, what the DM must hear now, and the fight's menu. The
 //! strip and Setup share its parts.
 use super::{measure, on_run};
+use crate::encounter_run::view::Reminders;
 use crate::encounter_run::{Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -14,11 +15,17 @@ use theme::{Density, Type, TypeExt, TypeFace, colors};
 
 pub(crate) fn turn_reminder(
     id: impl Into<gpui::ElementId>,
-    (words, count, full): (String, String, String),
+    reminders: Reminders,
     room: Pixels,
     window: &Window,
 ) -> impl IntoElement {
     let id = id.into();
+    let Reminders {
+        whole,
+        first,
+        more,
+        full,
+    } = reminders;
     let button = |words: String| {
         kit::Button::quiet(id.clone(), words)
             .density(Density::Read)
@@ -26,14 +33,22 @@ pub(crate) fn turn_reminder(
             .name(full.clone())
             .hint(full.clone())
     };
-    let mut trigger = button(words);
-    if trigger.width(window) > room {
-        let many = if count == "1" { "" } else { "s" };
-        trigger = button(format!("{count} reminder{many}"));
-    }
-    if trigger.width(window) > room {
-        trigger = button(count);
-    }
+    // All the words, else the start of the first reminder and how many more there are.
+    let around = button(String::new()).width(window);
+    let count = (more + 1).to_string();
+    let more = match more {
+        0 => String::new(),
+        more => format!(" +{more}"),
+    };
+    let free = room - around - measure::width(window, Type::Body, &more);
+    let trigger = if button(whole.clone()).width(window) <= room {
+        button(whole)
+    } else if free >= measure::FEW_LETTERS {
+        let first = measure::fit_name(window, Type::Body, &first, free);
+        button(format!("{first}{more}"))
+    } else {
+        button(count)
+    };
     kit::MenuButton::popover(
         gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "details".into()),
         trigger,
@@ -347,7 +362,6 @@ fn tools(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let narrow = width < NARROW;
-    let undo = (width * 0.42).clamp(px(180.0), px(300.0));
     let add = add_to_fight(run, false, cx);
     let add = match width < px(theme::RUN_REGULAR.max_width) {
         true => add.glyph(icons::ADD),
@@ -359,14 +373,19 @@ fn tools(
         .density(Density::Read);
     let tabs = (!narrow).then(|| super::panel::fight_tabs(run, cx));
     let tabs_width = tabs.as_ref().map_or(px(0.0), |tabs| tabs.width(window));
-    let taken = undo + kit::IconButton::SIZE + add.width(window) + fight.width(window);
-    let slot = (width - taken - tabs_width - theme::S * 5.0).max(px(0.0));
+    let taken = kit::IconButton::SIZE + add.width(window) + fight.width(window);
+    let free = width - taken - tabs_width - theme::S * 5.0;
 
-    // The slot has what the DM must hear now, else the names.
+    // Undo has one width in all states, so that Redo does not move under the pointer. The slot has
+    // what the DM must hear now. Else it has the names, which the menu of the fight has too.
     let reader = &root.app.party.reader;
     let roll = crate::gui::live_rolls::latest(reader, cx);
+    let reminders = run.turn_reminders();
+    let hears = reminders.is_some() || roll.is_some();
+    let undo = (free * 0.5).clamp(px(194.0), px(300.0));
+    let slot = (free - undo).max(px(0.0));
     let wide = slot >= px(360.0);
-    let reminder = run.turn_reminders().map(|words| {
+    let reminder = reminders.map(|words| {
         let room = match (&roll, wide) {
             (None, _) => slot,
             (_, true) => slot / 2.0,
@@ -376,9 +395,12 @@ fn tools(
             .flex_none()
             .child(turn_reminder("run-turn-reminders", words, room, window))
     });
-    let named = wide || (reminder.is_none() && roll.is_none());
+    let whole = fight_name(root, run);
+    let named = match hears {
+        true => wide,
+        false => measure::width(window, Type::Small, &run.name) <= slot,
+    };
     let named = named.then(|| {
-        let whole = fight_name(root, run);
         let words = kit::text::one_line(Type::Small, colors().muted, whole.clone());
         super::cut("run-encounter", words, whole).flex_1()
     });
@@ -455,6 +477,19 @@ pub(super) fn alerts(
         let whole = kit::text(Type::Small, next_ink(run), words).min_w_0();
         kit::target(whole, words).into_any_element()
     });
+    // The end is the DM's word: an enemy can still flee, wake or come.
+    let over = run.enemies_are_down().then(|| {
+        let words = "All enemies are at 0 HP.";
+        let end = kit::Button::quiet("run-enemies-down", "End fight…")
+            .density(Density::Read)
+            .on_click(on_run(cx, Run::ask_end));
+        let words = kit::target(kit::text(Type::Small, colors().text, words), words);
+        kit::h_flex()
+            .gap(theme::S)
+            .child(words)
+            .child(end)
+            .into_any_element()
+    });
     let recording = run.recording_notice.map(|whole| {
         let status = kit::Status::new(icons::WARN, "Recording silence", colors().result.warning);
         let status = div()
@@ -464,10 +499,13 @@ pub(super) fn alerts(
     });
     let alert = sync_alert(run, width - theme::ICON_SLOT - theme::XL, window, cx);
     let alert = alert.map(IntoElement::into_any_element);
-    [reason, recording, alert].into_iter().flatten().collect()
+    [reason, over, recording, alert]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
-/// Undo and Redo. With a width, Undo keeps it, and cuts its words before the creature.
+/// Undo and Redo. With a width, Undo keeps it, and cuts the name before the act.
 pub(super) fn history(
     run: &Run,
     density: Density,

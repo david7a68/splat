@@ -225,13 +225,9 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
     // With Alt a letter is a key of the fight, not a word of the DM.
-    if letter && free && !alt {
-        match run.page.notes {
-            NotesBeside::Closed => {}
-            NotesBeside::TakesWords => return false,
-            // The words of the DM have no note to go to, and they are no commands.
-            NotesBeside::NoNote => return true,
-        }
+    if letter && free && !alt && !run.page.letters_are_keys() {
+        // With no note to go to, the words of the DM are no commands either.
+        return run.page.notes == NotesBeside::NoNote;
     }
     if action == RunKey::Escape && (run.closing() || run.ending()) {
         run.dismiss_dialog();

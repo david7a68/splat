@@ -2160,7 +2160,7 @@ mod tests {
             "from 20 to 15 passes no count"
         );
         assert_eq!(run.row(2).conditions[1], "Hold Person · last round");
-        let reminders = |run: &Run| run.turn_reminders().map(|(whole, ..)| whole);
+        let reminders = |run: &Run| run.turn_reminders().map(|all| all.whole);
         let due = format!("{}: Hold Person · last round", names[2]);
         assert_eq!(
             reminders(&run),

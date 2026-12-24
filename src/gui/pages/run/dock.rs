@@ -1,5 +1,5 @@
 //! The selected participant's fixed controls, and the free dice.
-use super::{named, on_run, on_run_plain, on_value, run_field};
+use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
 use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
@@ -172,7 +172,14 @@ pub(super) fn render(
         .child(name)
         .children(life)
         .child(correct);
-    let under = head_line(run, index, own, identity, cx);
+    let under = head_line(
+        run,
+        index,
+        own,
+        identity,
+        (width - theme::S * 2.0, window),
+        cx,
+    );
     controls
         .child(
             kit::v_flex()
@@ -200,12 +207,14 @@ pub(super) fn head_has_saves(run: &Run) -> bool {
 }
 
 /// The line under the name keeps one height, so that the next creature moves nothing: who acts on it
-/// or the names of the targets, else the death saves, else the DM's note, else what the creature is.
+/// or the names of the targets, else the death saves, else its conditions and the DM's note, else what
+/// the creature is.
 fn head_line(
     run: &Run,
     index: usize,
     own: bool,
     identity: String,
+    (room, window): (Pixels, &Window),
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
@@ -214,7 +223,18 @@ fn head_line(
     if head_has_saves(run) {
         return line.child(super::correct::death_saves_line(run, index, cx));
     }
+    let states = match own {
+        true => super::roster::States::of_head(run, index),
+        false => Vec::new(),
+    };
+    let plain = states.is_empty();
+    let line = line.gap(theme::S);
     let note = p.note_line().filter(|_| own);
+    let beside = match note {
+        Some(_) => theme::S + theme::XL + measure::FEW_LETTERS,
+        None => px(0.0),
+    };
+    let line = line.children((!plain).then(|| head_states(p, states, room - beside, window)));
     if let Some(note) = note {
         let words = format!("{} {note}", icons::NOTES);
         let words = kit::text::one_line(Type::Small, c.text, words);
@@ -224,9 +244,60 @@ fn head_line(
         let name = format!("Note on {}: {note}", p.shown_name());
         return line.child(kit::named_target(words, gpui::Role::Button, name));
     }
+    if !plain {
+        return line;
+    }
     let words = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
     let words = super::cut("run-identity", words, identity.clone());
     line.child(kit::target(words, identity))
+}
+
+/// The conditions and effects in words, where the row can only count them. What has no room is
+/// counted, and the hint has it.
+fn head_states(
+    p: &crate::encounter_run::Participant,
+    states: Vec<(String, gpui::Hsla)>,
+    room: Pixels,
+    window: &Window,
+) -> impl IntoElement {
+    const DOT: &str = "\u{a0}·\u{a0}";
+    let width = |words: &str| measure::width(window, Type::Body, words).ceil();
+    let all = states.iter().map(|(words, _)| words.as_str());
+    let whole = Vec::from_iter(all.clone()).join(" · ");
+    let name = kit::fact::words(&format!("Conditions of {}", p.shown_name()), all);
+    let count = states.len();
+    let more = |shown: usize| match count - shown {
+        0 => String::new(),
+        more => format!("{DOT}+{more}"),
+    };
+    let taken = |shown: usize| {
+        let parts = states[..shown].iter().map(|(words, _)| width(words));
+        let dots = width(DOT) * (shown - 1) as f32;
+        parts.fold(dots + width(&more(shown)), |sum, part| sum + part)
+    };
+    let shown = (1..=count).rev().find(|shown| taken(*shown) <= room);
+    let shown = shown.unwrap_or(1);
+    let more = more(shown);
+    let muted = |words: String| kit::text(Type::Body, colors().muted, words);
+    let left = room - width(&more);
+    let parts = states.into_iter().take(shown).enumerate();
+    let parts = parts.flat_map(|(at, (words, color))| {
+        // Only one that is alone here can be too long.
+        let words = match shown {
+            1 => measure::fit_name(window, Type::Body, &words, left),
+            _ => words,
+        };
+        let dot = (at > 0).then(|| muted(DOT.to_owned()));
+        dot.into_iter().chain([kit::text(Type::Body, color, words)])
+    });
+    let more = (!more.is_empty()).then(|| muted(more));
+    let line = kit::flex_row()
+        .id("run-head-states")
+        .flex_none()
+        .whitespace_nowrap()
+        .children(parts.chain(more).map(|part| part.flex_none()))
+        .with_tooltip(whole);
+    kit::target(line, name)
 }
 
 /// How far the die of the last roll still has to turn. `die` gives it to the line of that roll.

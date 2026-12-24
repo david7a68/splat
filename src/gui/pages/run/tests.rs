@@ -1180,7 +1180,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.click("id:run-strip-next-turn");
     assert_ne!(turn(&mut shell).unwrap(), current);
     assert_eq!(shell.expect_unclipped("id:run-strip-next-turn"), next);
-    let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
+    let reminder = shell.read_run(|run| run.turn_reminders().unwrap().full);
     assert!(reminder.contains(&format!(": Lair action at {total} · ")));
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
@@ -1564,12 +1564,11 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.click("Fire Bolt");
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
-    // Undo keeps the creature, and never shows a part of a number.
+    // Undo keeps what it takes back, and never shows a part of a number.
     shell.expect_unclipped("id:run-undo");
     let shown = shell.target_starting("label:Undo: ");
-    let act = shown.strip_suffix("… on Iselle Marrowind");
     assert!(
-        act.is_some_and(|act| !act.ends_with(char::is_numeric)),
+        !shown.trim_end_matches('…').ends_with(char::is_numeric),
         "{shown}"
     );
     shell.expect_unclipped(&*shown);
@@ -2284,6 +2283,18 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
     assert!(shell.notes_open() && !shell.lookup_open());
     assert_eq!(sessions::note_words(&mut shell), words);
+    // F and H are letters of the note here, so the hint of a save does not name them.
+    on_run(&mut shell, |run| {
+        run.select(index_in(run, CASTER));
+        run.arm_by_number(2);
+        run.row_click(index_in(run, HERO), None);
+    });
+    shell.expect_words("1 target. Click more or roll damage.");
+    on_run(&mut shell, Run::disarm);
+    // A letter in Amount takes the keyboard back to the note.
+    shell.click("Amount");
+    shell.type_text("c");
+    assert_ne!(sessions::note_words(&mut shell), words);
     // On a link the key is the note's.
     let link = "## What happened\n\n[[No such note]]";
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(link));

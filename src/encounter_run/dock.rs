@@ -678,7 +678,8 @@ impl Run {
                 _ => "deals damage",
             };
             let row = self.key_row();
-            let share = self.can_toggle_half(row).then(|| {
+            let share = self.page.letters_are_keys() && self.can_toggle_half(row);
+            let share = share.then(|| {
                 let share = if self.takes_half(row) { "full" } else { "half" };
                 format!("H: {share} for {}.", self.rows()[row].shown_name())
             });

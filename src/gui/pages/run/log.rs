@@ -57,13 +57,28 @@ fn rows(log: &[String]) -> Vec<Row> {
             last = Some(round);
         }
         rows.extend(round.map(|_| Row::Turn(who.to_owned().into())));
-        rows.extend(
-            lines
-                .into_iter()
-                .map(|line| Row::Line(line.to_owned().into())),
-        );
+        let lines = match round {
+            None if newest > 0 => one_line_of_totals(lines),
+            _ => Vec::from_iter(lines.into_iter().map(|line| line.to_owned().into())),
+        };
+        rows.extend(lines.into_iter().map(Row::Line));
     }
     rows
+}
+
+/// The roster shows each total, so after Setup one line says that they were set. The others stay.
+fn one_line_of_totals(lines: Vec<&str>) -> Vec<SharedString> {
+    let total = |line: &&str| line.starts_with("Initiative for ");
+    let names = lines.iter().copied().filter(total);
+    let names = names.map(|line| line.rsplit_once(": ").map_or(line, |(name, _)| name));
+    let count = std::collections::BTreeSet::from_iter(names).len();
+    let mut one = (count > 1).then(|| format!("Initiative set for {count} participants.").into());
+    let folds = one.is_some();
+    let shown = |line: &str| match folds && total(&line) {
+        true => one.take(),
+        false => Some(line.to_owned().into()),
+    };
+    lines.into_iter().filter_map(shown).collect()
 }
 
 impl Shown {
@@ -156,6 +171,10 @@ fn draw(row: &Row, ty: Type) -> gpui::Div {
 fn the_log_goes_by_round_and_turn_with_the_newest_turn_first() {
     let log = [
         "Bridge Ambush opened.",
+        "Initiative for Mara: 12.",
+        "Initiative for Wolf: 9.",
+        "Initiative for Mara: 14.",
+        "NPC initiative: Wolf 9.",
         "Round 1: Mara’s turn. Lair action at 20.",
         "Mara, Bow → Wolf: 17 vs AC 13 (1d20 + 5: [12]).",
         "6 damage to Wolf (Mara, Bow); 5 HP left.",
@@ -180,10 +199,20 @@ fn the_log_goes_by_round_and_turn_with_the_newest_turn_first() {
         "# Round 1",
         "## Mara",
         "Lair action at 20.",
-        log[2],
-        log[3],
+        log[6],
+        log[7],
         "# Setup",
         log[0],
+        "Initiative set for 2 participants.",
+        log[4],
     ];
     assert_eq!(shown, wanted);
+    // Before round 1 each total has its line.
+    let setup = rows(
+        &log[..5]
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(setup.len(), 6);
 }
