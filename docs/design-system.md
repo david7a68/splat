@@ -3319,8 +3319,9 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
   the words, targets and shares, and the action that they ended. Undo of `Apply` on a waiting number puts it back
   on its row. After Redo that number waits nowhere, also when the DM changed it.
 - Undo of a number from Amount ends the matter. The number is there to change or to apply again. When the DM goes
-  on and did not change the number, its targets or its shares, it does not wait (`Run::returned`). The Log keeps
-  its roll.
+  on and did not change the number, its targets or its shares, it does not wait (`Run::returned`). The same is
+  true for the number of a save that is put aside, when the DM goes on without `Resume` (`Cast::returned`). The
+  Log keeps its roll.
 - A number that has no target goes to no row. The footer names it first,
   `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
   names.
@@ -3337,6 +3338,7 @@ In Lookup, Trackers and Notes beside the fight, Ctrl+Enter goes to the next turn
 the panel. With the caret in a link, or with a picker of the note open, the key is the note's. After the DM picks
 a link, the caret is behind it and the key goes to the next turn. A list keeps Ctrl+Enter for its alternate act
 only on a page with no fight. While the Notes panel has no note, letters do nothing: they are the DM's words.
+A letter with Alt is a key of the fight beside Notes too. In an open find bar, Ctrl+Enter is the key of the bar.
 Amount takes no letter.
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`

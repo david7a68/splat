@@ -2222,6 +2222,13 @@ fn keys_go_to_the_pane_that_has_them() {
             "{place}"
         );
     }
+    // A letter with Alt is still a key of the fight.
+    let temp = |shell: &mut Shell| row(shell, CASTER).temporary_hp;
+    shell.click(CASTER);
+    shell.replace_in("Amount", "50");
+    shell.press("alt-t");
+    assert_eq!(temp(&mut shell), 50, "Alt+T with no note");
+    on_run(&mut shell, Run::undo);
     shell.press("ctrl-enter");
     moves(&mut shell, true, "from Notes with no note");
     // Notes beside the fight keep the keyboard after an amount.
@@ -2237,6 +2244,14 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.type_text("c");
     assert!(sessions::note_words(&mut shell).ends_with('c'));
     shell.press("backspace");
+    let words = sessions::note_words(&mut shell);
+    shell.click(CASTER);
+    shell.replace_in("Amount", "50");
+    shell.press("alt-t");
+    assert_eq!(temp(&mut shell), 50, "Alt+T beside a note");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    // The keyboard is in the note, so Ctrl+Z is the note's.
+    on_run(&mut shell, Run::undo);
     let left = hp(&mut shell, CASTER);
     enter(&mut shell, "Amount", "3");
     assert_eq!(hp(&mut shell, CASTER), left - 3);

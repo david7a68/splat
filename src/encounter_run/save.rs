@@ -416,7 +416,7 @@ impl Run {
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         (self.notice, self.kept_temp) = (None, None);
-        self.waiting = None;
+        self.end_waiting();
         self.travel_numbers(&step, forward);
         self.count_change();
         if forward {

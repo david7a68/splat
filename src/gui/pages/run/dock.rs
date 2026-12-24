@@ -353,8 +353,8 @@ fn amount_keys(
     cx: &mut Context<SplatRoot>,
 ) {
     let keys = &event.keystroke;
-    let letter =
-        |typed: &&String| typed.chars().any(char::is_alphabetic) && !keys.modifiers.control;
+    let command = keys.modifiers.control || keys.modifiers.alt;
+    let letter = |typed: &&String| typed.chars().any(char::is_alphabetic) && !command;
     if let Some(run) = root.app.encounters.run_mut()
         && run.page.notes == NotesBeside::TakesWords
         && let Some(typed) = keys.key_char.as_ref().filter(letter)
