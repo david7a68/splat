@@ -346,7 +346,7 @@ fn copy(
             super::note::card_words(item, held.as_ref()).to_owned()
         }
         CopyNote::Link => {
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_link(&index, at, None, context)?;
             link.text().to_owned()
         }

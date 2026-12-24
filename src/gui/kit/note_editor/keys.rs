@@ -13,9 +13,9 @@ use gpui::{
 };
 use gpui_component::input as library;
 use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::table::{Cell, Insert, Move};
-use splat_content_ui::note_editor::{
+use splat_note_editor::markdown_keys::MarkdownKey;
+use splat_note_editor::table::{Cell, Insert, Move};
+use splat_note_editor::{
     BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Taken,
     Toward, slice,
 };

@@ -6,8 +6,9 @@ use super::markdown_keys::{
 };
 use super::reader::{EMPHASIS, STRONG, Shown, read, same};
 use super::*;
-use crate::note_draft::NoteBody;
 use proptest::prelude::*;
+use pulldown_cmark::TagEnd;
+use splat_content_ui::note_draft::NoteBody;
 
 /// The draft and one view of it, joined as the kit joins them.
 pub(super) struct Doc {

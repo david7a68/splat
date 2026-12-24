@@ -14,7 +14,7 @@ use gpui::{
     FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
     Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point, prelude::*, px,
 };
-use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
+use splat_note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -27,7 +27,7 @@ pub(crate) enum Action {
 }
 
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
-type Owner = (EntityId, splat_content_ui::note_editor::Revision);
+type Owner = (EntityId, splat_note_editor::Revision);
 
 pub(crate) struct Editor {
     pub owner: Owner,

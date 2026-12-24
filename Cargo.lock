@@ -6703,6 +6703,7 @@ dependencies = [
  "splat-design",
  "splat-encounters-ui",
  "splat-library-page",
+ "splat-note-editor",
  "splat-party",
  "splat-party-page",
  "splat-sessions-ui",
@@ -6929,6 +6930,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "splat-note-editor"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "pulldown-cmark",
+ "splat-content-ui",
+]
+
+[[package]]
 name = "splat-party"
 version = "0.1.0"
 dependencies = [
@@ -6998,6 +7008,7 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
+ "splat-note-editor",
  "splat-session-records",
  "tempfile",
  "uuid",
