@@ -15,10 +15,9 @@ pub struct Registered {
 #[derive(Default)]
 pub struct PackageNames {
     pub registered: Vec<Registered>,
-    /// The package files that Splat can use, and the one of the built-in package.
     pub known: Readable,
-    /// A registered package that Splat cannot use now. Its names are not known.
-    pub unusable: Option<Unusable>,
+    /// The registered packages that Splat cannot use now. Only their names in Settings are known.
+    pub unusable: Vec<Unusable>,
 }
 
 pub struct Unusable {
@@ -30,25 +29,40 @@ pub struct Unusable {
 impl PackageNames {
     pub fn read(registered: Vec<Registered>) -> Self {
         let mut known: Vec<_> = packages(super::builtin::entries()).collect();
-        let mut unusable = None;
+        let mut unusable = Vec::new();
         for package in &registered {
             match manifest(package) {
                 Ok(manifest) => known.push(manifest),
-                Err(repair) => {
-                    unusable.get_or_insert_with(|| Unusable {
-                        id: package.id,
-                        name: package.name.clone(),
-                        repair,
-                    });
-                }
+                Err(repair) => unusable.push(Unusable {
+                    id: package.id,
+                    name: package.name.clone(),
+                    repair,
+                }),
             }
         }
         Self {
-            known: Readable::new(&known),
+            known: known_names(known, &registered),
             registered,
             unusable,
         }
     }
+}
+
+/// What a name in `Campaign.md` can mean: these package files. A registered package without one has
+/// its name in Settings, so a line with that name does not go to another package.
+pub fn known_names(mut files: Vec<Entry>, registered: &[Registered]) -> Readable {
+    let manifest = packages(super::builtin::entries()).next();
+    for package in registered {
+        if let Some(manifest) = &manifest
+            && !files.iter().any(|file| file.id == package.id)
+        {
+            let mut file = manifest.clone();
+            (file.id, file.name, file.key) = (package.id, package.name.clone(), None);
+            file.fields = Default::default();
+            files.push(file);
+        }
+    }
+    Readable::new(&files)
 }
 
 fn packages(entries: &[Entry]) -> impl Iterator<Item = Entry> + '_ {
@@ -62,7 +76,7 @@ fn manifest(package: &Registered) -> Result<Entry, &'static str> {
         return Err("Bring the folder back");
     }
     let mut found = package_files(&package.path);
-    if found.is_empty() {
+    if found.is_empty() && !package.path.join("Package.md").exists() {
         // The file can have another name. Only this rare case reads all the notes.
         let folder = super::read_folder(&package.path).ok();
         found.extend(folder.iter().flat_map(|folder| packages(&folder.entries)));

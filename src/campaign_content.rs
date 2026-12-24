@@ -119,10 +119,11 @@ impl OldDraft {
     fn read(work: OldChoices, snapshot: &Snapshot) -> Option<Self> {
         let (before, choices, _) = &work;
         // The order of the entries is no choice.
+        let key = |entry: &EntryRef| format!("{:?}", entry.identity());
         let entries = |choice: &PackageSelection| match &choice.selection {
             Selection::All => None,
             Selection::Selected { entries } => {
-                Some(entries.iter().map(EntryRef::label).collect::<BTreeSet<_>>())
+                Some(entries.iter().map(key).collect::<BTreeSet<_>>())
             }
         };
         let (mut left, mut changed, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
@@ -214,9 +215,9 @@ impl Past {
     fn words(
         package: &(Option<Uuid>, String),
         file: &CampaignDocument,
-        links: &Readable,
+        packages: &Readable,
     ) -> String {
-        file.words((package.0, &package.1), links)
+        file.words((package.0, &package.1), packages)
     }
 
     /// The name of its acts.
@@ -812,7 +813,7 @@ impl CampaignContent {
             Err(error) => (self.error, self.snapshot) = (Some(error), None),
             Ok(new) => {
                 campaigns.remember_campaign_document(&new.file);
-                self.compare(&new.file, new.catalogue.links());
+                self.compare(&new.file, new.catalogue.packages());
                 // The page starts at a package. The needed entries come after all packages.
                 let known = |id: &Uuid| new.counts.contains_key(id);
                 let first = |module: &&ModuleIndex| !module.private;
@@ -857,10 +858,10 @@ impl CampaignContent {
 
     /// Splat read the file. The history of a package ends when its task has other words than
     /// Splat last read or wrote.
-    fn compare(&mut self, file: &CampaignDocument, links: &Readable) {
+    fn compare(&mut self, file: &CampaignDocument, packages: &Readable) {
         let acts = &mut self.acts;
         self.pasts.retain(|past| {
-            let same = Past::words(&past.package, file, links) == past.words;
+            let same = Past::words(&past.package, file, packages) == past.words;
             if !same {
                 acts.end(Past::object(&past.package));
             }
@@ -871,7 +872,7 @@ impl CampaignContent {
     fn read_again(&mut self) -> Result<CampaignDocument, String> {
         let snapshot = self.current()?;
         let (now, catalogue) = (snapshot.file.again()?, Arc::clone(&snapshot.catalogue));
-        self.compare(&now, catalogue.links());
+        self.compare(&now, catalogue.packages());
         Ok(now)
     }
 
@@ -917,7 +918,8 @@ impl CampaignContent {
         if let Some(snapshot) = &mut self.snapshot {
             self.refresh_pending |= snapshot.wrote(text, tick).is_err();
             for past in &mut self.pasts {
-                past.words = Past::words(&past.package, &snapshot.file, snapshot.catalogue.links());
+                past.words =
+                    Past::words(&past.package, &snapshot.file, snapshot.catalogue.packages());
             }
         }
         self.read_old();
@@ -937,7 +939,7 @@ impl CampaignContent {
         self.pasts
             .retain(|past| past.package.0 != package.0 || past.package.1 != package.1);
         if let Some(snapshot) = &self.snapshot {
-            let words = Past::words(&package, &snapshot.file, snapshot.catalogue.links());
+            let words = Past::words(&package, &snapshot.file, snapshot.catalogue.packages());
             self.pasts.push(Past { package, words });
         }
         self.acts.swap(object, words, undo, move |page| {

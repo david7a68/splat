@@ -213,13 +213,12 @@ fn seed_campaigns(root: &Path, cache: &Path, scenario: &str, settings: &Path, se
     ];
     let mut document = CampaignDocument::load(&active).unwrap();
     document.selections.push(PackageSelection {
-        name: None,
-        package: EntryRef::id(module.id),
         selection: Selection::Selected {
             entries: chosen
                 .map(|entry| EntryRef::id(module_entry_id(entry)))
                 .to_vec(),
         },
+        ..PackageSelection::all(None, module.id)
     });
     document.save().unwrap();
 
