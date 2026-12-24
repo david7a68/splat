@@ -10,6 +10,7 @@ pub(crate) mod sheet;
 pub(crate) mod sync_editor;
 #[cfg(test)]
 pub(crate) mod tests;
+mod values;
 
 use crate::design::Tone;
 use crate::design::memo::{Memo, Revised, Revision};
@@ -21,7 +22,6 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
-use splat_party::combat_sync::editor::Editor;
 use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
@@ -40,9 +40,10 @@ pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
-    last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
+    /// The state of the open sheet's sync opens with the page.
+    open_state: bool,
     /// The sheet whose Hit Dice open after its read.
     dice_for: Option<splat_party::party::SheetOwner>,
     /// The keyboard goes back to `New character…` when the form closes.
@@ -74,11 +75,16 @@ impl State {
     }
 }
 
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if !kit::menu::any_open(window, cx) {
+        root.app.party.end_edit();
+    }
+    values::open_state(root, window, cx);
     inventory::poll(root);
     sheet::poll(root);
     rest::open_dice(root);
     let here = root.app.page == crate::Page::Party;
+    root.pages.party.open_state &= here;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
 }
 
@@ -132,11 +138,10 @@ fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     cx.notify();
 }
 
+/// The open sheet, with the state of its sync open.
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
-    if root.app.party_sheet_open {
-        root.pages.party.page = sheet::SYNC_PAGE;
-    }
+    root.pages.party.open_state = root.app.party_sheet_open;
 }
 
 pub(super) const NEW_CHARACTER: &str = "New character";
@@ -218,6 +223,7 @@ pub(crate) fn open_fight(app: &crate::Splat) -> FightParty {
 /// Before each draw, so that every page and reader has the same HP and conditions of a member.
 pub(crate) fn begin_draw(root: &mut SplatRoot) {
     root.pages.party.fight.set(open_fight(&root.app));
+    root.app.party.follow_fight(&root.pages.party.fight);
 }
 
 type Stamp = (Revision, Revision, Revision, Revision);
@@ -400,8 +406,10 @@ pub(crate) fn render(
         })
     });
     let from = from.words();
+    let run = root.app.encounters.run();
+    let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());
     let (icon, words) =
-        splat_party_page::page_status(party, connected, linked, showing_sheet, from);
+        splat_party_page::page_status(party, (connected, linked, apart), showing_sheet, from);
     let context = kit::status(&kit::Status::new(icon, words, c.muted));
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
@@ -423,7 +431,6 @@ pub(crate) fn render(
                 splat_party::combat_sync::COMBAT_SYNC,
                 live,
             )
-            .blocked((!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.party.request_combat_sync(!live);
             }))

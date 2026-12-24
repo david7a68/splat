@@ -288,6 +288,13 @@ impl<W: ?Sized> Acts<W> {
         self.here.push(Step::new(id, words, undo, line));
     }
 
+    /// Takes a done act away, because the next one says both. False when it is not there to take.
+    pub fn retract(&mut self, id: ResultOrder) -> bool {
+        let done = |act: &Act<W>| act.id == id && act.applied() && act.refused.is_none();
+        let at = self.here.iter().position(done);
+        at.map(|at| self.here.remove(at)).is_some()
+    }
+
     /// An act that did nothing, and why. It ends at the next act or when the page opens another
     /// object, and leaves every result and its Undo as they are.
     pub fn refuse(&mut self, why: impl Into<String>) {

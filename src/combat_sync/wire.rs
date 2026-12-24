@@ -92,27 +92,7 @@ impl Remote {
             }
             Some(values.into())
         });
-        for (field, key, levels) in [("spellSlots", "slots", 9), ("pactMagic", "pact", 5)] {
-            sheet.group(key.into(), raw.get(field), |slots| {
-                let mut used = BTreeMap::new();
-                for slot in slots.as_array()? {
-                    let old = used.insert(slot["level"].as_u64()?, count(&slot["used"])?);
-                    old.is_none().then_some(())?;
-                }
-                let pool: Map<_, _> = (1..=levels)
-                    .map(|level| {
-                        (
-                            format!("level{level}"),
-                            used.remove(&level).unwrap_or(0).into(),
-                        )
-                    })
-                    .collect();
-                used.is_empty().then_some(pool.into())
-            });
-        }
-        for source in ["actions", "spells", "classSpells"] {
-            sheet.limited_uses(&raw[source]);
-        }
+        sheet.read_pools(raw);
         let inspiration = raw.get("inspiration");
         sheet.group("inspiration".into(), inspiration, |on| {
             let on = if on.is_null() { false } else { on.as_bool()? };
@@ -169,6 +149,37 @@ impl Remote {
             }
         }
         Ok(sheet)
+    }
+
+    /// Only the slots and the limited uses of a sheet.
+    pub fn pools(raw: &Value) -> Self {
+        let mut sheet = Self::default();
+        sheet.read_pools(raw);
+        sheet
+    }
+
+    fn read_pools(&mut self, raw: &Value) {
+        for (field, key, levels) in [("spellSlots", "slots", 9), ("pactMagic", "pact", 5)] {
+            self.group(key.into(), raw.get(field), |slots| {
+                let mut used = BTreeMap::new();
+                for slot in slots.as_array()? {
+                    let old = used.insert(slot["level"].as_u64()?, count(&slot["used"])?);
+                    old.is_none().then_some(())?;
+                }
+                let pool: Map<_, _> = (1..=levels)
+                    .map(|level| {
+                        (
+                            format!("level{level}"),
+                            used.remove(&level).unwrap_or(0).into(),
+                        )
+                    })
+                    .collect();
+                used.is_empty().then_some(pool.into())
+            });
+        }
+        for source in ["actions", "spells", "classSpells"] {
+            self.limited_uses(&raw[source]);
+        }
     }
 
     /// The most of a thing that the sheet counts by what is gone.

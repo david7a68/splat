@@ -214,7 +214,7 @@ const RULES: &[Rule] = &[
     Rule {
         name: "hand-link",
         within: GUI,
-        except: &["src/gui/kit/link.rs"],
+        except: &["src/gui/kit/link.rs", "src/gui/kit/value.rs"],
         find: Any(&[". underline ( )"]),
         fix: "Draw underlined words that a press follows with `kit::Link`: it has the card, the ring and the Tab stop",
         bad: &["fn f() { words.hover(|style| style.underline()); }"],

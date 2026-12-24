@@ -294,8 +294,7 @@ pub(super) fn render(
     }
     if p.definition.fields.contains_key("splat_external") {
         let settings = if connected {
-            let host = sync_editor::Host::Run(index);
-            sync_editor::panel(host, sync, &p.shown_name(), None, window, cx)
+            sync_editor::panel(index, sync, &p.shown_name(), window, cx)
         } else {
             kit::Link::new("run-sync-connect", "Connect D&D Beyond")
                 .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
