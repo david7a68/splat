@@ -187,10 +187,10 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
 
 - **Later** adds a task line to the session note. Tick it there.
 - **Already taken** adds an event to the selected session. You can also record a rest
-  on **Timeline**. To count a long rest, assign a session, open the event and
-  choose **Count for starting HP**. In a session that you did not play yet, the
+  on **Timeline**. That changes no HP. To start the next fight at full HP, press **Start at full HP** in
+  the result, or open the event and tick **Party starts at full HP**. The rest needs a session. In a session that you did not play yet, the
   rest changes no HP in older sessions. It counts for the campaign from when you
-  play that session or a newer one. **Ignore for starting HP** keeps the event without that effect. This
+  play that session or a newer one. Clear the tick to keep the event without that effect. This
   never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
@@ -457,7 +457,7 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   A fight linked to combat keeps its kind. A long rest after it goes in the session where
   the fight started. To use a session where it continued, filter by that session first.
   Choose **Add long rest after this fight**,
-  then **Count for starting HP** if the rest should restore HP in that session.
+  then **Start at full HP** if the rest should restore HP in that session.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.

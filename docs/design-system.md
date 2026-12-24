@@ -4519,7 +4519,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   takes the place of **Add tab**, which Arrange has too.
 - Party's header and the session's plan offer the party's rests too. The words, the question, the reason and the
   result come from one place (`src/rests.rs`). A menu says where the rest goes, and each item that is off says
-  why.
+  why. With no session in play, the menu has the way out: `Play Session 8`.
+- A long rest that the DM only adds to the Timeline heals nobody. Its result says so
+  (`The party’s HP stays as it is.`) and offers **Start at full HP**.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
   A double click is one rest. A later press adds one more, and the result counts them:

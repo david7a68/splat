@@ -421,7 +421,7 @@ pub(crate) fn rest_menu(
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
-    party::rest_menu(menu, &mut root.app, (window, cx), |rest| {
+    party::rest_menu(menu, root, (window, cx), |rest| {
         let act = ask(rest, Who::Party, key);
         tile::on(key, cx, move |root, _, window, cx| act(root, window, cx))
     })

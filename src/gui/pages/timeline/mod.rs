@@ -530,6 +530,9 @@ fn added(root: &mut SplatRoot, id: String) {
     let runs = &app.timeline_page.plan_names.saved_runs;
     let to = to.as_deref().map(short_session);
     app.timeline.record_added(&id, to, runs);
+    let session = at.and_then(|at| app.timeline.events()[at].session);
+    let to_come = app.sessions.is_to_come(session, &app.timeline);
+    app.timeline.offer_full_hp(&id, to_come);
 }
 
 fn destination_id(root: &mut SplatRoot, after: Option<&str>) -> Option<uuid::Uuid> {

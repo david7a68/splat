@@ -186,7 +186,7 @@ fn events_are_added_edited_moved_and_deleted() {
     assert_eq!(rest.kind, Kind::LongRest);
     assert!(!rest.restores && rest.session.is_none());
     assert_eq!(selected(&mut shell), Some(rest.id.clone()));
-    shell.expect_no_target("Count for starting HP", "the rest has no session");
+    shell.expect_no_target("Party starts at full HP", "the rest has no session");
     shell.expect_contains("This rest has no session, so it does not change starting HP.");
     shell.expect_bounds("Undo add Long rest", "the act has its Undo");
     shell.type_text("Rest at the mill");
@@ -204,9 +204,9 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("enter");
     let restores = |shell: &mut Shell| event(shell, &rest.id).restores;
     assert!(!restores(&mut shell));
-    shell.click("Count for starting HP");
+    shell.click("Party starts at full HP");
     assert!(restores(&mut shell));
-    shell.click("Ignore for starting HP");
+    shell.click("Party starts at full HP");
     shell.press("ctrl-z");
     assert!(restores(&mut shell), "Ctrl+Z takes the last act back");
 
@@ -1870,10 +1870,16 @@ fn a_rest_after_a_fight_counts_for_its_session() {
     let before = fights(&mut shell);
     assert!(!before.is_empty());
     shell.click("Add long rest after fight");
+    shell.expect_contains("The party’s HP stays as it is.");
+    shell.click("Start at full HP");
+    assert!(fights(&mut shell).is_empty(), "the result has the act");
+    shell.expect_words("The party starts at full HP after this long rest.");
+    shell.press("ctrl-z");
+    assert_eq!(fights(&mut shell), before);
     shell.type_in("How long", "overnight");
     shell.expect_words("= 8 hours");
     assert_eq!(fights(&mut shell), before);
-    shell.click("Count for starting HP");
+    shell.click("Party starts at full HP");
     assert!(fights(&mut shell).is_empty());
     let order = self::events(&mut shell);
     let at = order.iter().position(|event| event.id == fight.id).unwrap();
