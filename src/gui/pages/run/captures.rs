@@ -253,7 +253,7 @@ fn a_save_hits_each_target_by_its_own_result() {
         let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
         asks.retain(|words| words.contains("Save needed"));
         let ask = format!("Save needed: {who} and 1 more.");
-        assert_eq!(asks, [ask.clone()], "one refusal names them");
+        assert_eq!(asks, [&*ask], "one refusal names them");
         shell.expect_unclipped(&*ask);
     };
     asks(
