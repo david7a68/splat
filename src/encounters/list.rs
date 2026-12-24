@@ -455,6 +455,12 @@ impl Encounters {
         self.reading.busy().then_some(STILL_READING)
     }
 
+    /// The file that an issue is about.
+    pub fn issue_file(&self, issue: &str) -> Option<&std::path::Path> {
+        let files = &self.snapshot.as_ref()?.catalogue.error_files;
+        files.get(issue).map(PathBuf::as_path)
+    }
+
     /// Splat could not read a note or a package.
     pub fn read_failed(&self) -> bool {
         let snapshot = self.snapshot.as_ref();

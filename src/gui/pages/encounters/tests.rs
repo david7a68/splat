@@ -2741,7 +2741,12 @@ fn an_encounters_own_groups() {
     // A note that Splat cannot read is named with no press. `Try again` reads it after a repair.
     std::fs::write(&note, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
-    shell.expect_contains("Shrine Reserve.md");
+    shell.expect_contains(
+        "Shrine Reserve.md: The properties at the top of this note cannot be read (line 2).",
+    );
+    shell.expect_unclipped("Edit in Obsidian: Shrine Reserve.md");
+    shell.expect_unclipped("Show file: Shrine Reserve.md");
+    shell.capture("encounter-group-joins__file-to-repair__1200x800");
     std::fs::write(&note, foes).unwrap();
     shell.click("Try again");
     ready(&mut shell);

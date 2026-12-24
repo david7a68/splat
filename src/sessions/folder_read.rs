@@ -4,6 +4,7 @@ use super::page::plain_words;
 use crate::design::memo::{Changed, Revised};
 use crate::matching::{cut_from, find_ignoring_case};
 use splat_campaign::file_batch::{Print, owned::Owned};
+use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
@@ -33,10 +34,18 @@ pub fn files_parsed() -> usize {
     PARSED.with(std::cell::Cell::get)
 }
 
+/// A session file whose properties Splat cannot read, and the line of the fault.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unreadable {
+    pub path: PathBuf,
+    pub line: Option<usize>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Found {
     note: Option<Note>,
     broken: bool,
+    broken_line: Option<usize>,
     text: bool,
     mentions: Vec<String>,
     labels: Vec<(String, String)>,
@@ -94,7 +103,7 @@ pub struct SessionFolder {
     now: Option<SystemTime>,
     notes: Vec<Note>,
     rows: HashMap<Uuid, usize>,
-    unreadable: Vec<String>,
+    unreadable: Vec<Unreadable>,
     /// Splat could not read a note, here or in a folder below.
     any_unread: bool,
     planned: Revised<PlannedIn>,
@@ -319,7 +328,8 @@ impl SessionFolder {
                 None => kept.extend(file.found.note.clone()),
             }
             if file.found.broken && path.parent() == Some(folder) {
-                self.unreadable.push(super::path_name(path));
+                let (path, line) = (path.clone(), file.found.broken_line);
+                self.unreadable.push(Unreadable { path, line });
             }
         }
         self.unreadable.sort();
@@ -390,7 +400,7 @@ impl SessionFolder {
         self.words.revision
     }
 
-    pub fn unreadable(&self) -> &[String] {
+    pub fn unreadable(&self) -> &[Unreadable] {
         &self.unreadable
     }
 
@@ -503,6 +513,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
         let found = match broken {
             true => Found {
                 broken,
+                broken_line: repair_problem(&path.to_string_lossy(), &text).1,
                 text: true,
                 mentions: crate::timeline::ids_in_file(&text),
                 ..kept
@@ -523,6 +534,7 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
     let found = Found {
         note: Some(note),
         broken: false,
+        broken_line: None,
         text: true,
         mentions: crate::timeline::ids_in_file(&text),
         labels: timeline_labels(&body),

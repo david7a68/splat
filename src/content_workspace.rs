@@ -888,6 +888,8 @@ pub struct Catalogue {
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
     pub errors: Vec<String>,
+    /// The file of an error, for the commands beside its words.
+    pub error_files: BTreeMap<String, PathBuf>,
     pub manifest_problems: BTreeMap<Uuid, ManifestRepair>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
     claimed: Vec<IndexedEntry>,
@@ -951,6 +953,12 @@ fn name_beside(value: &Value, target: &str) -> Option<String> {
         let name = link.or(value["overrides"]["name"].as_str())?.trim();
         (!name.is_empty()).then(|| name.to_owned())
     })
+}
+
+/// What each page says about a file whose properties are no YAML.
+pub fn unread_properties(line: Option<usize>) -> String {
+    let line = in_line(line);
+    format!("The properties at the top of this note cannot be read{line}.")
 }
 
 fn in_line(line: Option<usize>) -> String {
@@ -1152,6 +1160,21 @@ impl Catalogue {
         };
         self.files.insert(entry.id, (path.clone(), text));
         self.insert(entry, owner, private)
+    }
+
+    fn name_errors(&mut self, root: &Path, folder: &content::Folder, owner: &str) {
+        for error in &folder.errors {
+            let path = note_path(root, &error.path).ok();
+            let text = path.as_ref().and_then(|path| fs::read_to_string(path).ok());
+            let line = text.and_then(|text| repair_problem(&error.path, &text).1);
+            let why = line.map(|line| unread_properties(Some(line)));
+            let why = why.unwrap_or_else(|| error.message.clone());
+            let words = format!("{owner}{}: {why}", error.path);
+            if let Some(path) = path {
+                self.error_files.insert(words.clone(), path);
+            }
+            self.errors.push(words);
+        }
     }
 
     fn remember_unreadable(&mut self, root: &Path, folder: &content::Folder) {
@@ -1467,9 +1490,7 @@ impl Catalogue {
             entries.push(manifest);
         }
         self.remember_unreadable(&module.path, folder);
-        let errors = folder.errors.iter();
-        self.errors
-            .extend(errors.map(|e| format!("{} / {}: {}", module.name, e.path, e.message)));
+        self.name_errors(&module.path, folder, &format!("{} / ", module.name));
         let manifest = entries.iter().filter(|entry| own(entry));
         let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
         let mut others = entries.iter().filter(|entry| {
@@ -1528,9 +1549,7 @@ impl Catalogue {
     ) -> Result<(), String> {
         self.remember_unreadable(&campaign.path, folder);
         self.broken = folder.broken().cloned().collect();
-        let errors = folder.errors.iter();
-        self.errors
-            .extend(errors.map(|e| format!("{}: {}", e.path, e.message)));
+        self.name_errors(&campaign.path, folder, "");
         let manifest = folder
             .entries
             .iter()
