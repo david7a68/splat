@@ -82,7 +82,7 @@ impl Party {
     }
 
     /// The sheet speaks for a value that tonight's fight or rest holds.
-    pub(super) fn from_sheet(&self, member: Uuid) -> Option<Own> {
+    pub(super) fn sheet_own(&self, member: Uuid) -> Option<Own> {
         self.held(member).then(|| Own {
             after: self.last_event(member),
             value: None,
@@ -160,7 +160,7 @@ impl Party {
 
     /// The sheet's HP takes the place of Splat's own.
     pub fn drop_own(&mut self, member: Uuid) {
-        let sheet = self.from_sheet(member);
+        let sheet = self.sheet_own(member);
         for value in [Health::Hp, Health::Temp] {
             let own = self.own(member, value).and_then(|own| own.value);
             if own.is_some() && !self.in_fight(member) {
