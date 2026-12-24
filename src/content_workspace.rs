@@ -2027,17 +2027,17 @@ impl CampaignDocument {
             text,
             row,
         };
+        let now = self.checked(package, &write.text, entries)?;
+        let wrong = match take {
+            Take::Nothing => now.is_some(),
+            Take::Only { entries: [], .. } => false,
+            Take::All => now != Some(Selection::All),
+            Take::Also(_) | Take::Only { .. } => now.is_none(),
+        };
+        if wrong {
+            return Err(cannot_choose(package.1));
+        }
         if write.changed() {
-            let now = self.checked(package, &write.text, entries)?;
-            let wrong = match take {
-                Take::Nothing => now.is_some(),
-                Take::Only { entries: [], .. } => false,
-                Take::All => now != Some(Selection::All),
-                Take::Also(_) | Take::Only { .. } => now.is_none(),
-            };
-            if wrong {
-                return Err(cannot_choose(package.1));
-            }
             let (root, path) = (write.campaign.path.clone(), write.path.clone());
             let (before, after) = (self.text.clone(), write.text.clone());
             ContentEdits::write(vec![(root, path, before, after)])?;
@@ -3820,6 +3820,46 @@ mod tests {
                 .unwrap();
             assert_eq!(act.text, after, "{first}");
             act.undo().unwrap();
+        }
+
+        // The other package has the name as an alias. Splat cannot see that while it is away.
+        let folder = folders.path().join("northern");
+        let id = Uuid::from_u128(0xabc4);
+        write_package(&folder, "northern", "Northern Guide", "dnd2024:package", id);
+        let manifest = folder.join("Package.md");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            text.replacen("---\n", "---\naliases: [Guide]\n", 1),
+        )
+        .unwrap();
+        let northern = crate::library::local_module(&folder).unwrap();
+        campaigns.unregister_module(&modules[0]).unwrap();
+        campaigns.register_module(northern.clone()).unwrap();
+        let modules = [northern, modules[1].clone()];
+        let named = "- [x] Guide\n  - Only: [[North Ranger|Mira's scout]]\n";
+        let before = format!("{head}## Packages\n\n{named}");
+        let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
+        fs::write(&path, &before).unwrap();
+        for northern in ["here", "away"] {
+            if northern == "away" {
+                fs::rename(&folder, folders.path().join("gone")).unwrap();
+            }
+            let act = campaigns
+                .choose_in_campaign(campaign.id, modules[1].id, None)
+                .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{northern}");
+            act.undo().unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{northern}");
+            // The Packages page.
+            let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
+            let package = (Some(modules[1].id), "Guide");
+            let act = document
+                .take(package, Take::All, catalogue.links())
+                .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{northern}");
+            act.undo().unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{northern}");
         }
     }
 

@@ -1804,7 +1804,8 @@ impl PackageTask {
     }
 }
 
-/// The one task of a package. Two of them are for the DM to sort out.
+/// The one task of a package. Two of them are for the DM to sort out. When Splat is not sure of
+/// a name, a task with the ID comes before the one with the name.
 fn task_of(
     text: &str,
     (id, name): (Option<Uuid>, &str),
@@ -1819,6 +1820,9 @@ fn task_of(
         "" => named(&task.name),
         known => id.is_some() && Uuid::parse_str(known).ok() == id,
     });
+    if entries.unsure() && tasks.iter().any(|task| !task.id.is_empty()) {
+        tasks.retain(|task| !task.id.is_empty());
+    }
     match tasks.len() {
         0 | 1 => Ok(tasks.pop()),
         _ => Err(two_tasks(name)),
@@ -1834,7 +1838,16 @@ pub fn take_package(
     entries: &formats::Readable,
 ) -> Result<Taken, String> {
     let text = whole_lines(text);
-    let task = task_of(&text, (id, name), entries)?;
+    // The task can be the one of a package that Splat cannot read now. An act that would change
+    // the DM's lines under it adds a task with the ID.
+    let task = task_of(&text, (id, name), entries)?.filter(|task| {
+        let changes = match take {
+            Take::Nothing | Take::Only { entries: [], .. } => false,
+            Take::Also(_) => !task.enabled,
+            Take::All | Take::Only { .. } => true,
+        };
+        !(changes && task.id.is_empty() && task.lines.len() > 1 && entries.unsure())
+    });
     let link = |id: &Uuid| {
         let reference = map([("id", id.to_string().into())]);
         match entries.entry(*id) {

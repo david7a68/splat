@@ -677,6 +677,12 @@ impl Readable {
         self
     }
 
+    /// Splat cannot read a registered package now, so it does not know all names of that package.
+    /// A name can belong to it.
+    pub fn unsure(&self) -> bool {
+        !self.away.is_empty()
+    }
+
     /// The one package that a task without an ID can mean. A package that Splat cannot read now
     /// still has its name.
     pub fn package(&self, raw: &str) -> Option<Uuid> {
