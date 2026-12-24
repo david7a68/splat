@@ -169,9 +169,12 @@ impl Ed<'_, '_> {
         let format = on_selection.then(|| self.format());
         let at = match (drawn, point) {
             (Some((at, _)), _) => Some(at),
-            (None, Some(_)) => hit
-                .and_then(|hit| self.source_byte(hit))
-                .or(under.map(|(at, _)| at.get())),
+            (None, Some(_)) => hit.and_then(|hit| self.source_byte(hit)).or_else(|| {
+                // The empty space after a line is not its last letter.
+                let (at, line) = under?;
+                let away = (point?.x - line.left()).abs();
+                (away < line.size.height / 2.).then_some(at.get())
+            }),
             (None, None) => caret,
         };
         let link = at.and_then(|at| {
@@ -208,8 +211,7 @@ impl Ed<'_, '_> {
         }
         if let Some((at, _)) = place {
             self.dm(|model| {
-                model.set_selection(model.caret(at));
-                model.resume_cell();
+                model.select_in_cell(model.caret(at));
             });
         }
         let model = &self.model;

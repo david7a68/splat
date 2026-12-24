@@ -2,7 +2,7 @@ use super::*;
 use crate::note_editor::markdown_keys::MarkdownKey::{
     Emphasis, Enter, Level, Nest, Strong, Unmark, Unnest,
 };
-use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key, numbered};
+use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 
 /// `‸` is the caret, `«` and `»` the ends of a selection.
 fn press(key: MarkdownKey, marked: &str) -> Option<String> {
@@ -13,7 +13,7 @@ fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     if !accepts(&words, &proposal) {
         return None;
     }
-    let edit = numbered(&words, &proposal.edit)?;
+    let edit = proposal.with_numbers(&words)?;
     let mut after = applied(&words, &edit);
     let selected = edit.after.range();
     if selected.is_empty() {
@@ -113,6 +113,8 @@ fn keys_change_only_what_they_say() {
             Some("‸12. The hall\n\n- Ash"),
         ),
         (Unmark, "## ‸<!--\n\nOak -->", None),
+        // Its number would not stay: the list counts it as 2.
+        (Unmark, "1. Gate\n\n## ‸3. Vault", None),
         (
             Unmark,
             "Fir\n> ‸Ash\nand elm\n>\n> - oak\nBirch",

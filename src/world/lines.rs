@@ -94,6 +94,46 @@ pub(crate) fn indexed_note(
     (body, lines)
 }
 
+fn by_name(
+    index: &crate::lookup::ContentIndex,
+    target: &str,
+    from: Option<&crate::lookup::NoteFile>,
+) -> Option<usize> {
+    match index.resolve_link(target, from) {
+        super::Go::Item(at, _) => Some(at),
+        _ => None,
+    }
+}
+
+fn by_path(
+    index: &crate::lookup::ContentIndex,
+    path: &str,
+    from: Option<&crate::lookup::NoteFile>,
+) -> Option<usize> {
+    use crate::lookup::RelativeLink;
+    match index.relative_link(path, from)? {
+        RelativeLink::Note(at, _) => Some(at),
+        RelativeLink::Name(name, _) => by_name(index, &name, from),
+        RelativeLink::Missing(..) => None,
+    }
+}
+
+/// The notes that `text` links to, by a name or by a path, in the order of the links.
+pub fn linked_notes(
+    text: &str,
+    index: &crate::lookup::ContentIndex,
+    from: Option<&crate::lookup::NoteFile>,
+) -> Vec<usize> {
+    let names = super::visible_links(text);
+    let names = names.filter(|(_, embed, _)| !embed);
+    let names = names.map(|(at, _, target)| (at, by_name(index, &target, from)));
+    let paths = super::checks::markdown_paths(text);
+    let paths = paths.map(|(at, path)| (at, by_path(index, &path, from)));
+    let mut all: Vec<_> = names.chain(paths).collect();
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().filter_map(|(_, note)| note).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub kind: Kind,
@@ -139,23 +179,10 @@ impl Line {
         index: &'a crate::lookup::ContentIndex,
         from: Option<&'a crate::lookup::NoteFile>,
     ) -> impl Iterator<Item = usize> + 'a {
-        use crate::lookup::RelativeLink;
-        let resolve = move |target: &str| match index.resolve_link(target, from) {
-            super::Go::Item(at, _) => Some(at),
-            _ => None,
-        };
-        let wiki = self
-            .targets
-            .iter()
-            .filter_map(move |target| resolve(target));
-        let markdown = self.markdown_paths.iter().filter_map(move |path| {
-            match index.relative_link(path, from)? {
-                RelativeLink::Note(at, _) => Some(at),
-                RelativeLink::Name(name, _) => resolve(&name),
-                RelativeLink::Missing(..) => None,
-            }
-        });
-        wiki.chain(markdown)
+        let wiki = self.targets.iter();
+        let wiki = wiki.filter_map(move |target| by_name(index, target, from));
+        let paths = self.markdown_paths.iter();
+        wiki.chain(paths.filter_map(move |path| by_path(index, path, from)))
     }
 
     pub fn has_date(&self) -> bool {

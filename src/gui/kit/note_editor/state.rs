@@ -74,6 +74,17 @@ pub(super) struct Frame {
     pub headings: HeadingFolds,
 }
 
+/// The empty room below the text, in the last frame.
+#[derive(Default)]
+pub(super) struct Below {
+    view: Pixels,
+    room: Pixels,
+    /// The room when the DM last wrote.
+    wrote: Pixels,
+    /// The part that the text did not stand on before the frame. Only writing scrolls into it.
+    pub free: Pixels,
+}
+
 pub struct NoteState {
     pub(super) model: NoteModel,
     pub(super) input: Entity<TextareaState>,
@@ -115,6 +126,7 @@ pub struct NoteState {
     /// The empty line that waits for words. The last frame before a press gives it.
     writing: Option<Stamped<NoteByte>>,
     pub(super) scroll: ScrollHandle,
+    pub(super) below: Below,
     pub(super) origin: Point<Pixels>,
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
@@ -259,6 +271,7 @@ impl NoteState {
             probe: SourceProbe::default(),
             writing: None,
             scroll: ScrollHandle::new(),
+            below: Default::default(),
             origin: Point::default(),
             drop_area: Default::default(),
             held_drop: None,
@@ -928,6 +941,31 @@ impl Ed<'_, '_> {
             self.s.probe.let_go(self.cx);
         }
         self.cx.notify();
+    }
+
+    /// The empty room below the text. When the keyboard leaves, the room that the text stands on
+    /// stays, so the text keeps its place. A larger view starts without it, and so does a note that
+    /// fits the view.
+    pub(super) fn room_below(&mut self, scrolls: bool) -> Pixels {
+        let (view, scroll) = (self.scroll.bounds().size.height, self.scroll.offset().y);
+        let (line, most) = (self.size.line(Type::Prose), super::page::writing_room(view));
+        let longest = self.scroll.max_offset().y;
+        let (hidden, room) = ((longest + scroll).max(px(0.)), self.below.room);
+        let fits = longest <= (room - line).max(px(0.));
+        let used = match scrolls && scroll < px(0.) && !fits {
+            true => (room - hidden).clamp(px(0.), most),
+            false => px(0.),
+        };
+        let writes = self.model.seat().is_some() && self.owns_keys(self.window, self.cx);
+        let room = match scrolls && writes {
+            // The view of the last frame can be lower than this one: the bar of Find closes.
+            true => std::mem::replace(&mut self.below.wrote, most).max(most),
+            false if view > self.below.view => px(0.),
+            false => used,
+        };
+        let free = room.max(line) - used.max(line);
+        (self.below.view, self.below.room, self.below.free) = (view, room, free);
+        room
     }
 
     pub(super) fn frame(&mut self, given: &NoteEditor) -> Frame {

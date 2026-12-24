@@ -143,6 +143,9 @@ impl NoteState {
         }
         let scrolls_to = (room - self.scroll.max_offset().y).min(px(0.));
         let (mut lowest, mut highest) = (scrolls_to, px(0.));
+        if let Some(Reveal::Keep(..) | Reveal::Passage(_)) = reveal {
+            lowest = (lowest + self.below.free).min(px(0.));
+        }
         let mut place = offset.y + room;
         match (reveal, page) {
             // In this frame the page is at a place that the DM asked for.
