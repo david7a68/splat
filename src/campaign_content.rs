@@ -1184,7 +1184,11 @@ impl CampaignContent {
         let names = snapshot.catalogue.package_names();
         let write = match self.write((Some(package), &name), &choose, tick, &names) {
             Err(why) => return self.acts.refuse(why),
-            Ok(write) if !write.changed() => return,
+            Ok(write) if !write.changed() => {
+                // The page showed a choice that the file does not have, so it reads the files again.
+                self.refresh_pending = true;
+                return;
+            }
             Ok(write) => write,
         };
         let (mut words, undo) = words(&label);

@@ -592,6 +592,8 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                 assert!(read().contains(&row), "{case}: {}", read());
                 let same = nothing || ["clear the last", "off"].contains(&act);
                 assert_eq!(read() == before, same, "{case}");
+                // The page showed a choice that the file does not have now.
+                assert!(nothing || !same || content.refresh_pending, "{case}");
             }
         }
 
