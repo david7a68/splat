@@ -396,6 +396,7 @@ press alt-right              | [storm notes] Acid Arrow, no row, entry",
         assert_eq!((shell.page(), shell.lookup_open()), (to, false));
         shell.press("ctrl-f");
         shell.expect_target("Find", name);
+        shell.expect_unclipped("Find");
         shell.press("escape alt-left");
         assert_eq!((shell.page(), shell.lookup_open()), (page, true), "{name}");
         assert_eq!(shell.lookup_query(), name);
@@ -594,6 +595,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_index();
     shell.click("Generate NPC");
     let name = held(&mut shell).name;
+    assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
     // The keyboard is in the name, and the next words replace it.
     shell.press("backspace");
     shell.expect_words("Type a name first.");
@@ -609,6 +611,12 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.press("ctrl-k");
     shell.click("id:lookup-unsaved-show");
     assert_eq!(held(&mut shell), made);
+    // The card names only a template of the campaign.
+    let template = shell.campaign().path.join("Sessions/Templates/NPC.md");
+    std::fs::create_dir_all(template.parent().unwrap()).unwrap();
+    std::fs::write(template, "## Rumour\n").unwrap();
+    shell.reload_index(None);
+    shell.expect_words("Template · NPC.md");
     shell.click("Reroll look");
     let rolled = held(&mut shell);
     assert_ne!(rolled.attributes[0], "Brass spectacles");
