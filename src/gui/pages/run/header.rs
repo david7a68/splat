@@ -11,7 +11,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
-use theme::{Density, Type, TypeExt, TypeFace, colors};
+use theme::{Density, RunScale, Type, TypeExt, TypeFace, colors};
 
 pub(crate) fn turn_reminder(
     id: impl Into<gpui::ElementId>,
@@ -218,12 +218,13 @@ pub(super) fn live(
     root: &SplatRoot,
     run: &Run,
     width: Pixels,
+    rows: RunScale,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     kit::v_flex()
         .flex_none()
-        .child(turn_row(run, width, window, cx))
+        .child(turn_row(run, width, rows, window, cx))
         .child(kit::gap(px(2.0)))
         .child(tools(root, run, width, window, cx))
         .child(kit::gap(px(2.0)))
@@ -254,10 +255,12 @@ fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
 }
 
 /// Who acts and who is next are the large words. The key of `Next turn` goes before a word is
-/// cut, then the turn takes its smaller size, then both names are cut.
+/// cut, then the turn takes its smaller size, then both names are cut. Over rows in the large type
+/// the turn is large too, while it has the room.
 fn turn_row(
     run: &Run,
     width: Pixels,
+    rows: RunScale,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -291,7 +294,9 @@ fn turn_row(
     let whole = format!("{name}\u{2019}s turn");
     let title = |size| measure::width_at(window, Type::Title, size, &whole);
     let (large, small) = (px(scale.hp), px(scale.name));
-    let mut tries = [(true, large), (false, large), (false, small)].into_iter();
+    let tries = [(true, large), (false, large), (false, small)];
+    let largest = (rows.hp > scale.hp).then(|| (true, px(rows.hp)));
+    let mut tries = largest.into_iter().chain(tries);
     let room = |key, cx: &mut _| width - around - next_turn(run, key, cx).width(window);
     let fits =
         tries.find(|(key, size)| (!narrow || !key) && title(*size) + beside <= room(*key, cx));
@@ -311,6 +316,7 @@ fn turn_row(
             .whitespace_nowrap()
             .ty(Type::Title)
             .text_size(size)
+            .line_height(Type::Title.line_px().max(size * 1.2))
             .text_color(c.text)
             .child(words.clone());
         kit::target(heading, format!("Turn heading: {words}"))

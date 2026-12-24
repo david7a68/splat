@@ -3171,13 +3171,18 @@ aligned columns, with one height and one set of columns for the whole roster (`r
 are `—`. Hide the PP column when no value is known, or when most are unknown on a narrow roster. While an attack
 is armed the column says `HIT` and gives the chance to hit.
 
-- From 760 px the roster uses the regular type and a separate states column. Below that it uses the compact
-  type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
+- A list with room for each row in two lines has larger type and the states under the name (`ROOMY`): the large
+  type from 640 px wide with 72 px for each row, and the regular type from 520 px wide with 60 px. A 1920 × 1080
+  window shows 12 rows in the large type and 15 in the regular one. The turn heading grows with the rows.
+- The size fits the most rows that the fight had (`RunPage::most_rows`). When a creature leaves, the rows keep
+  their size, so the list never jumps in both directions.
+- In a list with more rows, from 760 px the roster uses the regular type and a separate states column. Below
+  that it uses the compact type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
 - The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster the names
   take the width that no state needs.
 - States below a name stand close under it. Their links start under the middle of the row, because a click on
-  the middle chooses the creature. A name with no state is in the middle alone.
+  the middle chooses the creature. A name keeps its line with no state too, so a state that comes moves nothing.
 - Each row of a running fight keeps the room of its menu button, so the button covers no link under the pointer.
 - A row shows a hint only when it cuts something: the whole name, all the states, or both. Else a hint would cover
   the next targets. What a click does stands beside the armed action and on `Damage`.

@@ -70,6 +70,13 @@ fn side_mark(side: &str, size: f32) -> gpui::Div {
     }
 }
 
+/// The type and the row heights of a list that has the room for each row in two lines: the states
+/// under the name. Then the type can grow and no name loses its width to the states.
+const ROOMY: [(RunScale, f32, f32); 2] = [
+    (theme::RUN_LARGE, 72.0, 84.0),
+    (theme::RUN_REGULAR, 60.0, 64.0),
+];
+
 /// The heights that the rows of a list can have in its room.
 #[derive(Clone, Copy)]
 struct Heights {
@@ -91,11 +98,14 @@ pub(super) struct Plan {
     /// What the end of each row, for its [`tools`], takes from the numbers and from the states.
     overlap: f32,
     heights: Heights,
+    /// The rows that the heights have room for, also when fewer are left.
+    most: f32,
     /// The states and the result have a line each.
     stacked: bool,
-    scale: RunScale,
+    pub(super) scale: RunScale,
     aiming: bool,
     beside: bool,
+    line: f32,
     picture: f32,
     name: f32,
     ac: f32,
@@ -106,25 +116,38 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn new(run: &Run, order: &[usize], width: f32, room: f32, window: &Window) -> Self {
-        let count = order.len().max(1) as f32;
+        // The results keep the smaller rows, so the rewards stand higher on the page.
+        let ended = run.ended();
+        let most = if ended { 0 } else { run.page.most_rows } as f32;
+        let count = most.max(order.len() as f32).max(1.0);
         let wide = width >= WIDE;
         let tight = 52.0 * count > room;
-        let beside = wide || (tight && (width >= 560.0 || count >= 10.0));
-        let (floor, top) = match (beside, wide) {
-            (false, _) => (52.0, 52.0),
-            (true, true) => (32.0, 68.0),
-            (true, false) => (28.0, 52.0),
+        let roomy = ROOMY
+            .into_iter()
+            .filter(|_| !ended)
+            .find(|(scale, floor, _)| floor * count <= room && width >= scale.max_width - 120.0);
+        let beside = roomy.is_none() && (wide || (tight && (width >= 560.0 || count >= 10.0)));
+        let (floor, top) = match (roomy, beside, wide) {
+            (Some((_, floor, top)), ..) => (floor, top),
+            (_, false, _) => (52.0, 52.0),
+            (_, true, true) => (32.0, 68.0),
+            (_, true, false) => (28.0, 52.0),
         };
         let heights = Heights { room, floor, top };
         let height = heights.of(count);
-        let scale = if wide && height >= 42.0 {
-            theme::RUN_REGULAR
-        } else {
-            theme::RUN_COMPACT
+        let scale = match roomy {
+            Some((scale, ..)) => scale,
+            None if wide && height >= 42.0 => theme::RUN_REGULAR,
+            None => theme::RUN_COMPACT,
         };
-        let picture = if wide { 24.0 } else { 17.0 };
+        let line = f32::from(LINE).max(scale.hp * 1.2);
+        let picture = match roomy {
+            Some(_) => line - 2.0,
+            None if wide => 24.0,
+            None => 17.0,
+        };
         let hp = match width {
-            _ if wide => 164.0,
+            _ if wide || roomy.is_some() => scale.hp * 6.8,
             610.0.. => 130.0,
             560.0.. => 108.0,
             _ => 100.0,
@@ -138,12 +161,12 @@ impl Plan {
         let narrow = beside && width < 560.0;
         let ac = match narrow {
             true => 30.0,
-            false if wide => 54.0,
+            false if wide || roomy.is_some() => 54.0,
             false => 38.0,
         };
         let perception = if !aiming && (known == 0 || (narrow && known * 2 < order.len())) {
             0.0
-        } else if wide {
+        } else if wide || roomy.is_some() {
             52.0
         } else {
             36.0
@@ -156,7 +179,7 @@ impl Plan {
         });
         let need = need.fold(0.0, f32::max);
         // In two lines, the names come before the tools.
-        let end = match run.ended() {
+        let end = match ended {
             true => f32::from(theme::S),
             false => TOOLS,
         };
@@ -185,10 +208,12 @@ impl Plan {
             height,
             overlap: end - kept,
             heights,
+            most,
             stacked: beside && height >= 52.0,
             scale,
             aiming,
             beside,
+            line,
             picture,
             name,
             ac,
@@ -257,9 +282,8 @@ impl Plan {
         } else {
             vec![motion::Entry::REST; order.len()]
         };
-        let height = self
-            .heights
-            .of(entries.iter().map(|entry| entry.open).sum());
+        let open: f32 = entries.iter().map(|entry| entry.open).sum();
+        let height = self.heights.of(open.max(self.most));
         let plan = Self { height, ..*self };
         let mut end = 0.0;
         let place = |entry: &motion::Entry| {
@@ -1169,7 +1193,11 @@ fn initiative(
     let c = colors();
     let p = &run.rows()[index];
     let current = live && run.current() == Some(index);
-    let place = div().relative().w(INITIATIVE_FIELD).h(LINE).flex_none();
+    let place = div()
+        .relative()
+        .w(INITIATIVE_FIELD)
+        .h(px(plan.line))
+        .flex_none();
     if live && run.page.inline_total(index) {
         let field = kit::TextField::new(
             named(format!("run-live-initiative-{}", p.key)),
@@ -1184,7 +1212,7 @@ fn initiative(
         .on_enter(on_run_plain(cx, move |run| run.submit_total(index)))
         .on_escape(on_run_plain(cx, move |run| run.cancel_total(index)))
         .on_blur(on_run_plain(cx, move |run| run.leave_total(index)));
-        let top = (LINE - Density::Read.control()) / 2.0;
+        let top = (px(plan.line) - Density::Read.control()) / 2.0;
         let field = super::run_field(field)
             .absolute()
             .left_0()
@@ -1243,7 +1271,7 @@ fn identity(root: &SplatRoot, run: &Run, index: usize, plan: &Plan) -> gpui::Div
         .child(side_mark(&p.side, plan.scale.name * 0.55));
     kit::h_flex()
         .w(px(plan.slot()))
-        .h(LINE)
+        .h(px(plan.line))
         .flex_none()
         .child(kit::target(side, format!("Side mark of {}", p.name)))
         .child(picture)
@@ -1361,6 +1389,7 @@ fn row(
         .child(kit::target(name, format!("Name of {shown}")));
     let cell = |width: f32, words| {
         let words = kit::text(Type::Numeral, c.muted, words);
+        let words = words.text_size(px(scale.stat));
         div().flex_none().w(px(width)).child(words)
     };
     let known = if plan.aiming {
@@ -1377,7 +1406,7 @@ fn row(
         kit::hp::moving(&id, p.hp(), p.max_hp, window, cx)
     });
     let first = kit::h_flex()
-        .h(LINE)
+        .h(px(plan.line))
         .pl(TURN_BAR + theme::XS)
         .child(initiative(run, index, plan, live, cx))
         .child(div().w(px(6.0)).flex_none())
@@ -1445,14 +1474,15 @@ fn row(
         kit::h_flex().size_full().child(first).child(words)
     } else {
         // The states stand close under their name. Their links start under the middle of the row,
-        // which chooses the creature. A name with no states is in the middle.
+        // which chooses the creature. The name keeps its line with no states too, so a state that
+        // comes moves nothing.
         let left = px(NAME_LEFT + plan.slot());
-        let states = div().absolute().bottom(px(1.0)).left_0().pl(left);
+        // What the row has more than its two lines goes above and below them.
+        let more = ((plan.height - plan.line - f32::from(LINE)) / 2.0).max(0.0);
+        let states = div().absolute().bottom(px(1.0 + more)).left_0().pl(left);
         let rows = kit::v_flex().relative().size_full();
-        match second_line {
-            true => rows.pt(px(4.0)).child(first).child(states.child(words)),
-            false => rows.justify_center().child(first),
-        }
+        let first = rows.pt(px(4.0 + more)).child(first);
+        first.children(second_line.then(|| states.child(words)))
     };
     let row = div()
         .id(named(format!("run-row-{}", p.key)))
