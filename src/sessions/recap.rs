@@ -1,12 +1,9 @@
 //! What a session's words say in short: the recap of the session before the open one, and the
 //! words that a search reads.
 use super::*;
-use splat_campaign::file_batch::Print;
 use std::ops::Range;
 
 pub(super) struct LastTime {
-    body: Arc<str>,
-    print: Print,
     id: Uuid,
     label: String,
     what_happened: Option<String>,
@@ -22,14 +19,6 @@ pub struct LastTimeView {
     pub preview: String,
     pub full: String,
     pub carry: Option<Result<String, String>>,
-}
-
-#[derive(Default)]
-pub enum Comparison {
-    #[default]
-    Empty,
-    Read(Print, Arc<str>),
-    Failed(Print, u64),
 }
 
 pub(super) fn words_to_read(body: &str) -> String {
@@ -267,8 +256,6 @@ impl Sessions {
         };
         let own = without_own_heading(body, note, self.campaign_name());
         LastTime {
-            body: splat_content_ui::note_editor::normalise_line_endings(body).into(),
-            print: Print::of(text.as_bytes()),
             id: note.id,
             label,
             what_happened: recap_preview(own, processed),
@@ -295,29 +282,9 @@ impl Sessions {
         })
     }
 
-    pub fn gv_compare(&self, note: &Note, cache: &mut Comparison) -> Option<Arc<str>> {
-        let print = self.folder_read.note_print(&note.path)?;
-        if let Some((owner, Some(last))) = &self.last_time
-            && Some(*owner) == self.selected
-            && (last.id, last.print) == (note.id, print)
-        {
-            return Some(last.body.clone());
-        }
-        let scan = self.folder_read.scans();
-        match cache {
-            Comparison::Read(seen, words) if *seen == print => return Some(words.clone()),
-            Comparison::Failed(seen, at) if (*seen, *at) == (print, scan) => return None,
-            _ => {}
-        }
-        *cache = Comparison::Failed(print, scan);
-        let text = fs::read_to_string(&note.path).ok()?;
-        if Print::of(text.as_bytes()) != print {
-            return None;
-        }
-        let body = body_of(&text);
-        let body: Arc<str> = splat_content_ui::note_editor::normalise_line_endings(body).into();
-        *cache = Comparison::Read(print, body.clone());
-        Some(body)
+    /// The words of a session as Splat read them last, for the page that compares two.
+    pub fn gv_compare(&self, note: &Note) -> Option<Arc<str>> {
+        self.folder_read.body(&note.path).cloned()
     }
 }
 

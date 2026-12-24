@@ -4,7 +4,7 @@
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::sessions::Note;
-use crate::sessions::page::{Comparison, ListModel};
+use crate::sessions::page::ListModel;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     Styled, div,
@@ -29,7 +29,6 @@ const MONTHS_FROM: usize = 12;
 pub(super) struct State {
     chosen: HashMap<Owner, Uuid>,
     scrolls: HashMap<Owner, ScrollHandle>,
-    body: Comparison,
     search: HashMap<Owner, kit::FindHandle>,
 }
 
@@ -243,7 +242,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             kit::Answer::Took
         });
     let id = note.id;
-    let compared = sessions.gv_compare(note, &mut root.pages.sessions.comparison.body);
+    let compared = sessions.gv_compare(note);
     let shown = compared.clone();
     let navigation = kit::h_flex()
         .flex_none()
@@ -330,13 +329,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             ),
         )
         .action(
-            kit::Button::secondary("retry-comparison", "Try again").on_click(kit::clicked(
-                cx,
-                |root| {
-                    root.app.sessions.refresh();
-                    root.pages.sessions.comparison.body = Comparison::default();
-                },
-            )),
+            kit::Button::secondary("retry-comparison", "Try again")
+                .on_click(kit::clicked(cx, |root| root.app.sessions.refresh())),
         )
         .into_any_element(),
     };

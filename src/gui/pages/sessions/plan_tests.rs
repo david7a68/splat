@@ -2275,6 +2275,9 @@ fn planner_moves_through_the_sections() {
         shell.click_through(&["Close Lookup", "Crossing"]);
         assert!(!shell.lookup_open());
 
+        set_note(shell, "##\n\nLoose.\n");
+        let row = Query::under("outline-scroll", "Untitled section");
+        shell.expect_bounds(row, "a heading with no words has a name");
         // Two sections of one name are told apart, and the outline's row follows a move.
         let twice = SECTIONS.replace("## What", "## Tower\n\nThe other hill.\n\n## What");
         set_note(shell, &twice);
@@ -2382,8 +2385,23 @@ fn planner_and_play_keep_different_places() {
         shell.capture(&format!("planner__03-previous__{dims}"));
         shell.click("Return to play");
         assert_eq!(shell.selected_session(), live);
+        shell.click("Sections");
+        shell.press("up enter");
+        assert_eq!(shell.section_title(), "Tower · 1 of 2");
+        let path = session_file(shell);
         shell.click("Prep");
         assert_eq!(shell.selected_session(), next);
+        // Another program takes the live section away. Its namesake is not the live section.
+        let whole = fs::read_to_string(&path).unwrap();
+        let first = "## Tower\n\nWatch the hill.\n\n";
+        assert!(whole.contains(first), "{whole}");
+        fs::write(&path, whole.replace(first, "")).unwrap();
+        shell.click("Return to play");
+        shell.expect_contains("The last section is missing or its name is repeated.");
+        fs::write(&path, whole).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.choose_menu("Choose section", "Tower · 1 of 2");
+        shell.click("Prep");
         // A live section that left the note is asked for again.
         shell.click("Open Session 1");
         assert_eq!(shell.selected_session(), live);

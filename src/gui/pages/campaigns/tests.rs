@@ -982,7 +982,25 @@ fn data_integrity() {
     shell.click("Undo separate session");
     assert_eq!(crate::sessions::list_notes(&folder)[0].path, note.path);
     fs::remove_file(&copy).unwrap();
-    shell.update_app(|app| app.sessions.refresh());
+    // The system refuses to list a folder: one below, then the session folder.
+    let refuses = |shell: &mut Shell, folder: &std::path::Path, words: &str, name: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o300);
+        shell.refresh_sessions();
+        mode(0o755);
+        shell.expect_contains(words);
+        shell.capture(&format!("data-integrity__{name}__1200x800"));
+        shell.refresh_sessions();
+        assert!(!shell.has_text(|shown| shown.contains(words)));
+    };
+    let below = folder.join("Arc 1");
+    fs::create_dir(&below).unwrap();
+    let words = "The sessions in it are not in the list.";
+    refuses(&mut shell, &below, words, "08-folder-not-read");
+    fs::remove_dir(&below).unwrap();
+    let words = "Session folder not readable";
+    refuses(&mut shell, &folder, words, "09-session-folder-not-read");
     let runs = shell.read_app(|app| app.encounters.saved_runs());
     let run_folder = runs
         .iter()

@@ -61,7 +61,12 @@ pub(crate) fn render(
             kit::v_flex().children(offer).into_any_element()
         }
         NotesPanel::NoCurrent => {
-            let words = "Choose Play session on the Session page to open the note.";
+            let sessions = &root.app.sessions;
+            let playing = sessions.explicit_play();
+            let words = match playing.is_some_and(|id| sessions.place_of(id).is_none()) {
+                true => format!("{}.", super::planner::NO_NOTE),
+                false => "Choose Play session on the Session page to open the note.".into(),
+            };
             let open = kit::Button::secondary("notes-panel-sessions", "Open Session");
             let open = open.on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.notes_open = false;

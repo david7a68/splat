@@ -56,13 +56,13 @@ impl HeadingOrder {
 
     pub(crate) fn label(&self, at: usize, heading: &Heading) -> String {
         let count = self.places[&heading.key].len();
+        let words = match heading.words.as_str() {
+            "" => "Untitled section",
+            words => words,
+        };
         if count == 1 {
-            return heading.words.clone();
+            return words.to_owned();
         }
-        format!(
-            "{} · {} of {count}",
-            heading.words,
-            self.occurrences[at] + 1
-        )
+        format!("{words} · {} of {count}", self.occurrences[at] + 1)
     }
 }
