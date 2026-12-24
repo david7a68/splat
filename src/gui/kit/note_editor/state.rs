@@ -99,6 +99,8 @@ pub struct NoteState {
     pub(super) pointer: Pointer,
     /// Where the last click was in the note's content, and its byte.
     pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
+    /// The words of the note took the press of the last release, and the note kept the keyboard.
+    pub(super) took_press: bool,
     pub(super) goal: Option<Goal>,
     /// Where Page Up or Page Down puts the caret once the page is drawn at its new place.
     pub(super) turned: Option<Stamped<Point<Pixels>>>,
@@ -243,6 +245,7 @@ impl NoteState {
             focus,
             pointer: Pointer::Idle,
             last_click: None,
+            took_press: false,
             goal: None,
             turned: None,
             painted: None,

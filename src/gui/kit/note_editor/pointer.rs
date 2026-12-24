@@ -225,6 +225,10 @@ impl Ed<'_, '_> {
         if matches!(self.pointer, Pointer::Pressed(held) if held.origin == origin) {
             return;
         }
+        // A double click belongs to what took its first press: a menu item that opened this note.
+        if event.click_count > 1 && !self.took_press {
+            return super::claim_press(self.window, self.cx);
+        }
         if self.model.dragging() {
             self.settle();
         }
@@ -289,6 +293,11 @@ impl Ed<'_, '_> {
 
     /// `true`: the release ended a selection by the pointer.
     pub(super) fn pointer_up(&mut self, position: Point<Pixels>) -> bool {
+        self.took_press = match self.pointer {
+            Pointer::Idle => false,
+            Pointer::Pressed(held) => held.press != Press::Control,
+            Pointer::Dragging { .. } => true,
+        };
         match self.pointer {
             Pointer::Idle => false,
             Pointer::Pressed(held) => {
@@ -360,6 +369,8 @@ impl Ed<'_, '_> {
 
     pub(super) fn cancel_pointer(&mut self) {
         self.last_click = None;
+        // A note that is not drawn sees no release, so its answer ends with the keyboard.
+        self.took_press = false;
         if !self.selecting() {
             return;
         }
