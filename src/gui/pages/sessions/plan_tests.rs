@@ -585,7 +585,7 @@ fn plan_add_reveals_its_row() {
     assert_eq!(fs::read_to_string(first).unwrap(), original);
 }
 
-/// `Delete the saved run` deletes the file that the row showed, with Undo, and refuses when a
+/// `Delete the saved fight` deletes the file that the row showed, with Undo, and refuses when a
 /// sync brought a second file of that run.
 #[test]
 fn a_saved_run_is_deleted_from_its_row() {
@@ -607,7 +607,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     let copy = path.with_file_name("sync copy.json");
     shell.click("More actions for Bridge Ambush");
     fs::write(&copy, &original).unwrap();
-    shell.click("Delete the saved run");
+    shell.click("Delete the saved fight");
     assert!(shell.has_text(|words| words.contains("Several files")));
     let why = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
@@ -619,10 +619,10 @@ fn a_saved_run_is_deleted_from_its_row() {
     assert_eq!(files, [&*original; 2]);
 
     fs::remove_file(&copy).unwrap();
-    shell.click_through(&["More actions for Bridge Ambush", "Delete the saved run"]);
+    shell.click_through(&["More actions for Bridge Ambush", "Delete the saved fight"]);
     assert!(!path.exists());
     shell.expect_no_target("Resume fight: Bridge Ambush", "its run is gone");
-    let undo = shell.target_starting("Undo delete run “Bridge Ambush”");
+    let undo = shell.target_starting("Undo delete fight “Bridge Ambush”");
     let mine = shell.selected_session();
     new_session(&mut shell, "The Ford");
     shell.expect_no_target(&undo, "the result of another session");

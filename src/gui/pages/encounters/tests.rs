@@ -772,7 +772,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(runs(&mut shell), saved - 1);
     assert_eq!(active(&mut shell).as_deref(), Some("Ambush at the Ropes"));
     shell.expect_words("Deleted the saved fight of “Bridge Ambush”.");
-    shell.click("Undo delete run “Bridge Ambush”");
+    shell.click("Undo delete fight “Bridge Ambush”");
     assert_eq!(runs(&mut shell), saved);
     assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
 
@@ -1011,7 +1011,7 @@ fn history_opens_a_run_in_place() {
         app.encounters.list_act(ListAction::Delete(target), &active);
     });
     assert!(!path.exists());
-    shell.click(&format!("Undo delete run “{name}”"));
+    shell.click(&format!("Undo delete fight “{name}”"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let unread_run = |shell: &mut Shell| {
         let folder = shell.read_app(|app| {
