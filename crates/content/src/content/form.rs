@@ -135,11 +135,10 @@ fn name_place(text: &str) -> Option<Range<usize>> {
             let end = loop {
                 match inside.next()? {
                     (_, '\\') if quote == '"' => drop(inside.next()),
-                    (at, end) if end == quote => {
-                        if quote == '"' || inside.next_if(|(_, next)| *next == quote).is_none() {
-                            break at + 1;
-                        }
-                    }
+                    (at, end) if end == quote => match inside.peek() {
+                        Some((_, next)) if quote == '\'' && *next == quote => drop(inside.next()),
+                        _ => break at + 1,
+                    },
                     _ => {}
                 }
             };
