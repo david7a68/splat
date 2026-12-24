@@ -39,9 +39,7 @@ impl WriteUndo {
         Some(Self(Arc::new(wrote.0.replacement()?)))
     }
 
-    /// For an act that leaves this file as it is. Its Undo needs the same words there and writes none.
-    pub fn unchanged(path: PathBuf, words: String) -> Self {
-        let (before, after) = (words.clone(), words);
+    fn completed(path: PathBuf, before: String, after: String) -> Self {
         let file = file_batch::Change {
             path,
             before,
@@ -50,15 +48,16 @@ impl WriteUndo {
         Self(Arc::new(FileAct::completed(vec![file])))
     }
 
+    /// For an act that leaves this file as it is. Its Undo needs the same words there and writes none.
+    pub fn unchanged(path: PathBuf, words: String) -> Self {
+        Self::completed(path, words.clone(), words)
+    }
+
     /// This write and the next one of the same file as one, when nothing came between them.
     pub fn join(&self, next: &Self) -> Option<Self> {
         let follows = self.path() == next.path() && self.written() == next.replaced();
-        let file = file_batch::Change {
-            path: self.path().to_owned(),
-            before: self.replaced().to_owned(),
-            after: next.written().to_owned(),
-        };
-        follows.then(|| Self(Arc::new(FileAct::completed(vec![file]))))
+        let (before, after) = (self.replaced().to_owned(), next.written().to_owned());
+        follows.then(|| Self::completed(self.path().to_owned(), before, after))
     }
 
     /// The Undo of this file in an act over many: only the words there decide.
@@ -341,6 +340,18 @@ fn settle_gap<'a>(above: &mut Section<'a>, left: &Section<'a>, old: &Section<'a>
     }
 }
 
+/// Where `sections` has this one, by its headings. Two with the same headings are a guess.
+fn place_of(section: &Section, sections: &[Section]) -> Result<usize, String> {
+    let mut places = (0..sections.len()).filter(|i| sections[*i].chain == section.chain);
+    match (places.next(), places.next()) {
+        (Some(at), None) => Ok(at),
+        _ => {
+            let name = section.name();
+            Err(format!("Cannot find a single section for “{name}”."))
+        }
+    }
+}
+
 /// Take the sections `made` of `left` away from `current` while they hold the same words.
 fn take_sections<'a>(
     current: &mut Vec<Section<'a>>,
@@ -350,13 +361,7 @@ fn take_sections<'a>(
 ) -> Result<(), String> {
     let above = made.start - 1;
     for section in &left[made] {
-        let mut places = (0..current.len()).filter(|i| current[*i].chain == section.chain);
-        let (Some(i), None) = (places.next(), places.next()) else {
-            return Err(format!(
-                "Cannot find a single section for “{}”.",
-                section.name()
-            ));
-        };
+        let i = place_of(section, current)?;
         if current[i].blocks != section.blocks {
             return Err(format!("The section “{}” changed.", section.name()));
         }
@@ -386,13 +391,7 @@ fn give_sections<'a>(
             ));
         }
     }
-    let mut places = (0..current.len()).filter(|i| current[*i].chain == left[above].chain);
-    let (Some(i), None) = (places.next(), places.next()) else {
-        return Err(format!(
-            "Cannot find a single section for “{}”.",
-            left[above].name()
-        ));
-    };
+    let i = place_of(&left[above], current)?;
     settle_gap(&mut current[i], &left[above], &old[above]);
     let mut new = new.to_vec();
     if i + 1 < current.len()
@@ -410,19 +409,6 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
         return Ok(now.into());
     }
     let [old, left, mut current] = [before, after, now].map(Section::read);
-    let mut places = HashMap::new();
-    for (i, section) in current.iter().enumerate() {
-        places
-            .entry(section.chain.clone())
-            .and_modify(|at| *at = None)
-            .or_insert(Some(i));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for section in &left {
-        if !seen.insert(&section.chain) {
-            places.remove(&section.chain);
-        }
-    }
     let (Some(made), Some(gone)) = (extra(&left, &old), extra(&old, &left)) else {
         return Err("The note’s sections changed.".into());
     };
@@ -430,18 +416,16 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
     let both = |i: &usize, own: &Range<usize>| !own.contains(i);
     let kept_old = (0..old.len()).filter(|i| both(i, &gone)).map(|i| &old[i]);
     let kept_left = (0..left.len()).filter(|i| both(i, &made)).map(|i| &left[i]);
-    for (old, left) in kept_old.zip(kept_left) {
-        if old.blocks == left.blocks {
+    for (old, own) in kept_old.zip(kept_left) {
+        if old.blocks == own.blocks {
             continue;
         }
-        let name = left.name();
-        let i = places
-            .get(&left.chain)
-            .copied()
-            .flatten()
-            .ok_or_else(|| format!("Cannot find a single section for “{name}”."))?;
+        // Refuse when the act left two sections of this name: the one in the note can be the other.
+        place_of(own, &left)?;
+        let i = place_of(own, &current)?;
+        let name = own.name();
         current[i]
-            .apply(&old.blocks, &left.blocks)
+            .apply(&old.blocks, &own.blocks)
             .map_err(|why| format!("Cannot put the text back in “{name}”. {why}"))?;
     }
     let moved = !made.is_empty() || !gone.is_empty();

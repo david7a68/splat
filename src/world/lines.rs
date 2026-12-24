@@ -95,7 +95,7 @@ pub(crate) fn indexed_note(
     (body, lines)
 }
 
-fn by_name(
+pub(super) fn by_name(
     index: &crate::lookup::ContentIndex,
     target: &str,
     from: Option<&crate::lookup::NoteFile>,
@@ -106,7 +106,7 @@ fn by_name(
     }
 }
 
-fn by_path(
+pub(super) fn by_path(
     index: &crate::lookup::ContentIndex,
     path: &str,
     from: Option<&crate::lookup::NoteFile>,

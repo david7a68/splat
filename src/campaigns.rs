@@ -1120,6 +1120,16 @@ impl Campaigns {
         self.modules().iter().find(|module| module.id == id)
     }
 
+    /// An act on a package waits while the list has something other than what the DM saw.
+    pub fn still_registered(&self, id: Uuid, seen: Option<&Module>) -> Result<(), String> {
+        match self.registered_module(id) == seen {
+            true => Ok(()),
+            false => {
+                Err("Your list of packages changed. Check the folder of this one again.".into())
+            }
+        }
+    }
+
     pub fn unregistered_modules(&self) -> &[Module] {
         &self.data.unregistered_modules
     }
@@ -1191,11 +1201,7 @@ impl Campaigns {
         module: Module,
         expected: Option<&Module>,
     ) -> Result<(), String> {
-        if self.registered_module(module.id) != expected {
-            return Err(
-                "Your list of packages changed. Check the folder of this one again.".into(),
-            );
-        }
+        self.still_registered(module.id, expected)?;
         let mut data = self.data.clone();
         data.unregistered_modules
             .retain(|known| known.id != module.id);
@@ -1217,11 +1223,7 @@ impl Campaigns {
 
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
-        if self.registered_module(id) != Some(module) {
-            return Err(
-                "Your list of packages changed. Check the folder of this one again.".into(),
-            );
-        }
+        self.still_registered(id, Some(module))?;
         let mut data = self.data.clone();
         data.unregistered_modules.retain(|known| known.id != id);
         data.unregistered_modules.push(module.clone());

@@ -560,7 +560,7 @@ impl Splat {
         }
         if let Some(name) = party.by_hand.held_name() {
             let name = if name.trim().is_empty() {
-                "New character"
+                splat_party::members::NEW_CHARACTER
             } else {
                 name
             };

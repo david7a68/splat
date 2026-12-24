@@ -403,18 +403,19 @@ fn half_on_success(plain: &str) -> bool {
     })
 }
 
+/// The damage that starts in this part of the text.
+fn damage_in(groups: &[(Range<usize>, DamagePart, bool)], part: Range<usize>) -> Vec<DamagePart> {
+    let damage = groups.iter().filter(|(.., damage)| *damage);
+    let inside = damage.filter(|(group, ..)| part.contains(&group.start));
+    inside.map(|(_, damage, _)| damage.clone()).collect()
+}
+
 fn save_damage(
     text: &str,
     groups: &[(Range<usize>, DamagePart, bool)],
     dc: usize,
 ) -> Vec<DamagePart> {
-    let within = |range: Range<usize>| -> Vec<DamagePart> {
-        groups
-            .iter()
-            .filter(|(group, _, damage)| *damage && range.contains(&group.start))
-            .map(|(_, part, _)| part.clone())
-            .collect()
-    };
+    let within = |part| damage_in(groups, part);
     let Some(label) = text[dc..].find("Failure:").map(|at| dc + at) else {
         // Damage before the DC in that sentence is the hit's, not the save's.
         return within(dc..sentence_end(text, dc));
@@ -586,13 +587,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
         }
     }
     groups.sort_by_key(|(range, ..)| range.start);
-    let damage_in = |range: Range<usize>| -> Vec<DamagePart> {
-        groups
-            .iter()
-            .filter(|(group, _, damage)| *damage && range.contains(&group.start))
-            .map(|(_, part, _)| part.clone())
-            .collect()
-    };
+    let damage_in = |part| damage_in(&groups, part);
     let mut spans = Vec::new();
     for (range, part, damage) in &groups {
         let sentence =
