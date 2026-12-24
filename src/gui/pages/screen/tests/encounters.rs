@@ -10,7 +10,7 @@ const OUTCOME: &str = "The cult fled through the crypt with the bell and two cap
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
 /// fight played once to its end.
-fn tonight(name: &str, window: (f32, f32)) -> Shell {
+pub(super) fn tonight(name: &str, window: (f32, f32)) -> Shell {
     let mut shell = Shell::sized(name, Seed::Groups, window.0, window.1);
     shell.click("Session");
     crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
@@ -185,11 +185,27 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     assert!(taken.contains(&true) && taken.contains(&false));
 
+    // The open fight has one line. A second plan of its encounter stays a plan to the results.
+    add_to_plan(&mut shell, &[SHRINE]);
+    for step in ["setup", "fight", "results"] {
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            match step {
+                "fight" => begin(run),
+                "results" => run.apply(Command::End(OUTCOME.into())).unwrap(),
+                _ => {}
+            }
+        });
+        let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
+        assert_eq!(back, step == "setup", "{step}");
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", step);
+    }
+
     // With no line left: the empty state.
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
     assert!(rows(&mut shell).is_empty());
     shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
     shell.expect_unclipped(in_table(TILE, "Open Session"));
@@ -199,7 +215,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
 /// and a reader in Lookup.
 const WAYS: [&str; 6] = ["Continue", "Start", "Resume", "bar", "menu", "Lookup"];
 
-fn fight_by(shell: &mut Shell, way: &str) {
+pub(super) fn fight_by(shell: &mut Shell, way: &str) {
     match way {
         "bar" => shell.click("id:play-resume"),
         "menu" => {
@@ -221,7 +237,7 @@ fn fight_by(shell: &mut Shell, way: &str) {
 }
 
 /// Only the fight of the plan is paused, so the bar resumes it.
-fn one_paused(shell: &mut Shell) {
+pub(super) fn one_paused(shell: &mut Shell) {
     shell.update_and_notify(|root| {
         let runs = root.app.encounters.saved_runs();
         let mut runs = runs.iter();
@@ -424,17 +440,32 @@ fn a_fight_that_stays_ended_starts_no_play() {
     let mut shell = tonight("screen-fight-ended", SIZES[1]);
     let session = shell.selected_session();
     fight_by(&mut shell, "Continue");
-    let fight = shell.update(|root, _, _| {
+    let fight = shell.read_run(Run::id);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let result = || {
+        let text = fs::read_to_string(&file).unwrap();
+        let events = crate::timeline::formats::read_file(&text, None)
+            .unwrap()
+            .events;
+        events
+            .into_iter()
+            .find(|event| event.run == Some(fight))
+            .unwrap()
+            .result
+    };
+    shell.update_app(|app| app.timeline.save());
+    assert_eq!(result(), "Round 1", "Continue replaces the saved outcome");
+    shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
         while run.state().round < 2 {
             run.next_turn();
         }
         run.apply(Command::End("Party won".into())).unwrap();
-        run.id()
     });
+    shell.settle();
     pause(&mut shell);
+    assert_eq!(result(), "Party won, round 2");
     shell.click_through(&["End play", "DM screen"]);
-    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
     let text = fs::read_to_string(&file).unwrap();
     shell.update_app(|app| {
         let id = app.timeline.events()[0].id.clone();

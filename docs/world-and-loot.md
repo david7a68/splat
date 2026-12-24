@@ -156,6 +156,12 @@ onto the board with Ctrl+V. The words belong to the canvas. Double-click the
 text card or press Enter to edit it. Choose **Done** or press Escape to finish.
 Undo on the board takes back all the words from that visit.
 
+To use the idea elsewhere, right-click the text card or press Shift+F10.
+Choose **Make a World note…**. Keep the first line as the heading or type
+another name to keep all the words below a new heading. Press Enter.
+The card stays in place with its arrows. Undo restores the text card and
+removes the new note if both files are unchanged and nothing else uses the note.
+
 Drag empty space to pan. Select **Overview** to see how the cards connect.
 Choose a card to return to reading size, or use **Cards** to find it by
 name, type or file. Drag a title to move a card. With the title focused, use the arrow
@@ -163,6 +169,12 @@ keys to move it, or Shift and an arrow key to move it five steps. Hold
 the key to keep moving. Release it to save one move, or press Escape to
 cancel. Use
 Ctrl+Alt and an arrow key to go to the next card in that direction.
+
+Select a note or text card and drag its lower right corner to change its size.
+With the title focused, press Ctrl+Shift and an arrow key. Press Escape to cancel a drag.
+Right-click a card or press Shift+F10 and choose **Card colour…**.
+Choose one of six colours or **No colour**. On pictures, links and group
+titles the menu opens straight to the colours.
 
 Click the card’s text to edit at that point. Press Enter on its title to
 return to your last position on that card, or to start at the top on your
@@ -338,7 +350,9 @@ edit.
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
 result in Trackers or on the DM screen to record it as a Major event. You
 can edit the result in the event's Notes. Use **Undo** on a result to reverse
-that action while Splat is open. If later changes depend on it, select
+that action while Splat is open. Ctrl+Z takes back one press at a time.
+Ctrl+Shift+Z restores the same numbers and rolls. A separate Timeline event
+stays until you undo its own addition. If later changes depend on an action, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
 an older action, open the tracker's history in its house-rule note. Press
 Escape to return to the tracker.

@@ -301,6 +301,17 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Move an owner's results with it, including the original order and the Undo payloads.
+    pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
+        let owner = owner.to_string();
+        let mine = self
+            .here
+            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        to.here.extend(mine);
+        to.here.sort_by_key(|act| act.id);
+        to.ended = to.ended.max(self.ended);
+    }
+
     /// One more button on the newest result.
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
         if let Some(newest) = self.here.last() {
@@ -341,6 +352,15 @@ impl<W: ?Sized> Acts<W> {
             act.offers.retain(|(other, _)| *other != label);
             act.offers.push((label, Rc::new(run)));
         }
+    }
+
+    /// Redo may bring back a result replaced by a later step on the same object.
+    /// Set its buttons by ticket, even when a newer step still waits for Redo.
+    pub fn show_result(&mut self, id: ResultOrder) -> Option<&mut ResultLine<W>> {
+        let act = self.here.iter_mut().find(|a| a.id == id)?;
+        act.replaced = false;
+        act.dismissed = false;
+        Some(&mut act.change)
     }
 
     /// The object changed by other means: its result ends.

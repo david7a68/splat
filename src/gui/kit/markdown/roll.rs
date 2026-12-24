@@ -8,7 +8,7 @@ use crate::roll_table::{self, RollResult, TableAct, TableKey};
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*, px,
 };
-use splat_content_ui::note_editor::table::Table;
+use splat_note_editor::table::Table;
 use std::rc::Rc;
 
 pub(crate) const YOUR_ROLL: &str = "Your roll";
@@ -86,11 +86,7 @@ impl Draw {
             laid,
             result.as_ref().and_then(|result| result.row),
             recorder.as_ref().zip(self.source[at].as_ref()),
-            (
-                self.doc.table_editor.as_ref(),
-                area,
-                self.doc.spelling.is_some(),
-            ),
+            (self.doc.table_editor.as_ref(), area),
             (window, cx),
         );
         let fault = table.roll().and_then(Result::err).map(warning);

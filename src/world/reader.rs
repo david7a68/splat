@@ -189,6 +189,7 @@ pub struct LogView {
 pub enum Part {
     Field(InlineField),
     Log(Uuid),
+    Link,
     Text,
 }
 
@@ -197,6 +198,7 @@ impl Part {
         match self {
             Self::Field(field) => field.key().to_owned(),
             Self::Log(id) => format!("log-{id}"),
+            Self::Link => "link".to_owned(),
             Self::Text => "text".to_owned(),
         }
     }
@@ -219,9 +221,10 @@ struct Saved {
 }
 
 #[derive(Clone)]
-pub struct Picker {
+pub struct LinkDraft {
+    source: String,
     pub key: &'static str,
-    pub creation: Option<FieldCreation>,
+    pub creation: FieldCreation,
 }
 
 /// A note to make for a link field, before the DM confirms it.
@@ -327,9 +330,11 @@ pub struct Reader {
     typed: Option<(Uuid, InlineField)>,
     /// All text fields stand open in one form.
     pub form: bool,
+    /// Lookup shows the controls of the values, after `Edit fields`.
+    editing: bool,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
-    pub picker: Option<Picker>,
+    pub picker: Option<&'static str>,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
@@ -433,7 +438,7 @@ impl Reader {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.form = false;
+        (self.form, self.editing) = (false, false);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
@@ -600,6 +605,21 @@ impl Reader {
             lost(log.note, Part::Log(log.id), &log.name, what, &log.words)
         });
         let mut waiting: Vec<_> = fields.chain(logs).collect();
+        for (&(owner, note), draft) in self.texts.links.borrow().iter() {
+            if owner == campaign.id && gone(&note) {
+                let source = &draft.source;
+                let name = &draft.creation.name;
+                let kind = type_label(&draft.creation.kind);
+                waiting.push(Waiting {
+                    note,
+                    part: Part::Link,
+                    message: format!(
+                        "“{source}” is missing. The draft of “{name}” ({kind}) is waiting for it."
+                    ),
+                    words: name.clone(),
+                });
+            }
+        }
         let writable = |id: Uuid| {
             index
                 .position(id)
@@ -625,6 +645,9 @@ impl Reader {
             return;
         };
         match part {
+            Part::Link => {
+                self.texts.links.borrow_mut().remove(&(campaign, note));
+            }
             Part::Field(field) => {
                 if let Some(at) = self.field_at(note, field) {
                     self.discard_draft(at);
@@ -1042,10 +1065,7 @@ impl Reader {
             return;
         }
         let Some(field) = InlineField::of_key(key) else {
-            self.picker = Some(Picker {
-                key,
-                creation: None,
-            });
+            self.picker = Some(key);
             return;
         };
         self.picker = None;
@@ -1064,14 +1084,47 @@ impl Reader {
         }
     }
 
-    /// Closes the picker, else the form.
+    /// Closes the picker, else the form, else the controls of the values.
     pub fn escape(&mut self) -> bool {
         let picker = self.picker.take().is_some();
         let form = !picker && self.form;
         if form {
             self.save_form(None);
         }
-        picker || form
+        picker || form || std::mem::take(&mut self.editing)
+    }
+
+    /// Ctrl+S with the keyboard beside the fields. A picker waits for its own keys.
+    pub fn save_values(&mut self) {
+        self.editing &= self.form || self.picker.is_some();
+        self.save_form(None);
+    }
+
+    /// Done ends the form and the controls. Words that cannot be saved keep their field.
+    pub fn done(&mut self) {
+        self.save_form(None);
+        self.editing = false;
+    }
+
+    pub fn edit_values(&mut self) {
+        self.editing = true;
+    }
+
+    /// Escape ends the controls of the values. An open field has its own answer.
+    pub fn ends_editing(&self) -> bool {
+        self.editing && self.open_fields().next().is_none()
+    }
+
+    /// The controls that change the values show. An open field and a linked note that waits for
+    /// `Create and link` keep them.
+    pub fn edits_values(&self) -> bool {
+        let owner = self.campaign.as_ref().map(|campaign| campaign.id);
+        let links = || {
+            owner
+                .zip(self.showing())
+                .is_some_and(|owner| self.texts.links.borrow().contains_key(&owner))
+        };
+        self.editing || self.open_fields().next().is_some() || links()
     }
 
     pub fn choose_place(&mut self, at: usize) {
@@ -1085,10 +1138,9 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let (Some((_, index, _)), Some(picker)) = (self.shown(), &self.picker) else {
+        let (Some((_, index, _)), Some(key)) = (self.shown(), self.picker) else {
             return;
         };
-        let key = picker.key;
         let done = match act {
             PickAct::Match(to) => {
                 let link = picked_link(&index, to, is_link_list(key));
@@ -1099,6 +1151,53 @@ impl Reader {
         };
         if let Err(why) = done {
             self.acts.refuse(why);
+        }
+    }
+
+    pub fn link_draft(&self, note: Uuid) -> Option<LinkDraft> {
+        let owner = (self.campaign.as_ref()?.id, note);
+        self.texts.links.borrow().get(&owner).cloned()
+    }
+
+    pub fn start_link(&mut self, note: Uuid, key: &'static str, creation: FieldCreation) -> bool {
+        let Some((campaign, index, at)) = self.shown() else {
+            return false;
+        };
+        let entry = &index.items[at].entry;
+        if entry.id != note || self.picker != Some(key) {
+            return false;
+        }
+        self.picker = None;
+        let mut links = self.texts.links.borrow_mut();
+        let std::collections::btree_map::Entry::Vacant(slot) = links.entry((campaign.id, note))
+        else {
+            self.acts.refuse("Create or discard the linked note first.");
+            return false;
+        };
+        slot.insert(LinkDraft {
+            source: entry.name.clone(),
+            key,
+            creation,
+        });
+        true
+    }
+
+    pub fn edit_link(&mut self, note: Uuid, edit: impl FnOnce(&mut FieldCreation)) {
+        if let Some(campaign) = &self.campaign
+            && let Some(link) = self.texts.links.borrow_mut().get_mut(&(campaign.id, note))
+        {
+            edit(&mut link.creation);
+        }
+    }
+
+    pub fn create_link(&mut self, note: Uuid) {
+        if self.showing() == Some(note)
+            && let Some(link) = self.link_draft(note)
+        {
+            match self.create(link.key, link.creation) {
+                Ok(()) => self.discard_waiting(note, Part::Link),
+                Err(why) => self.acts.refuse(why),
+            }
         }
     }
 
@@ -1385,13 +1484,39 @@ impl Reader {
         due.min()
     }
 
+    /// Save now what the timer would save.
+    pub fn save_fields(&mut self) {
+        self.save_fields_if(|_| true);
+    }
+
+    /// Whether a field or a Log line of the note has words that no timer saves.
+    pub fn field_waits(&self, note: Uuid) -> bool {
+        let (mut fields, mut logs) = self.dirty();
+        let timer = |draft: &FieldDraft| {
+            matches!(draft.state, FieldState::Waiting(_)) && self.saves_by_timer(draft.field)
+        };
+        fields.any(|draft| draft.note == note && !timer(draft)) || logs.any(|log| log.note == note)
+    }
+
+    /// The file did not take a field of the note, or holds another value.
+    pub fn field_stuck(&self, note: Uuid) -> bool {
+        let stuck =
+            |state: &FieldState| matches!(state, FieldState::Failed(_) | FieldState::Conflict(_));
+        let mut fields = self.dirty().0;
+        fields.any(|draft| draft.note == note && stuck(&draft.state))
+    }
+
     pub fn save_fields_due(&mut self, now: Instant) {
+        self.save_fields_if(|due| due <= now);
+    }
+
+    fn save_fields_if(&mut self, is_due: impl Fn(Instant) -> bool) {
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         for at in (0..self.fields.len()).rev() {
             let draft = &self.fields[at];
             if Some(draft.campaign) == campaign
                 && self.saves_by_timer(draft.field)
-                && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
+                && matches!(draft.state, FieldState::Waiting(deadline) if is_due(deadline.due))
             {
                 self.save_typed(at);
             }
@@ -1986,6 +2111,16 @@ impl Reader {
     }
 
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        self.value_rows_of(item, index, |_| true)
+    }
+
+    /// The rows of the wanted keys. The links of the others are not resolved.
+    pub fn value_rows_of(
+        &self,
+        item: &Item,
+        index: &ContentIndex,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<ValueRow> {
         let entry = &item.entry;
         let definition = world_type(entry).definition();
         let editable = edit::editable(item, index);
@@ -2001,7 +2136,7 @@ impl Reader {
             .chain(fields)
             .filter(|key| !FIRST_VALUES.contains(key));
         let rows = FIRST_VALUES.iter().copied().chain(others);
-        let rows = rows.filter_map(|key| {
+        let rows = rows.filter(|key| wanted(key)).filter_map(|key| {
             let field = InlineField::of_key(key);
             let blocked = details::unread(entry, key);
             let value = match field {

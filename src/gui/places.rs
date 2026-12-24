@@ -179,9 +179,10 @@ fn navigate(
 }
 
 /// After the page drew: the place that the window shows now.
-pub(crate) fn observe(root: &mut SplatRoot) {
+pub(crate) fn observe(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     root.pages.world.jump.resume_text = None;
-    root.places.observe(&root.app);
+    root.places
+        .observe_from(&root.app, kit::pane_step::take_preview(window, cx));
     pages::canvas::history(root, false);
 }
 
@@ -208,21 +209,17 @@ fn arrow(
             "nav-back-menu",
             "Go back",
             " (Alt+Left)",
-            "Back · No earlier visit.",
+            "Back · No earlier page.",
         ),
         Step::Forward => (
             "nav-forward",
             "nav-forward-menu",
             "Go forward",
             " (Alt+Right)",
-            "Forward · No later visit.",
+            "Forward · No later page.",
         ),
     };
-    let to = root.places.destination(step, &mut root.app);
-    let to = to.map(|place| match place.label(&mut root.app) {
-        (title, Some(page)) => format!("{page} · {title}"),
-        (title, None) => title,
-    });
+    let to = root.places.way(step, &mut root.app);
     let go = |choice: Option<(usize, Place)>| {
         cx.listener(move |root, _: &ClickEvent, window, cx| {
             navigate(root, step, choice.as_ref(), window, cx);
@@ -232,7 +229,10 @@ fn arrow(
     let key = if in_lookup { "" } else { key };
     let hint = to.map_or_else(
         || empty.to_owned(),
-        |to| format!("{name} to {to}{key}. Right-click or press Shift+F10 for visits."),
+        |to| match step {
+            Step::Back => format!("Back to {to}{key}"),
+            Step::Forward => format!("Forward to {to}{key}"),
+        },
     );
     let button = kit::IconButton::history(id, step, name)
         .hint(hint)

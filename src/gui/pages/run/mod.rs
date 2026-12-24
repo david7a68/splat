@@ -73,6 +73,11 @@ pub struct State {
 }
 
 impl State {
+    /// The DM did not see this panel yet, and nothing asked for a place in it.
+    fn new_panel(&self, id: &str) -> bool {
+        !self.panel_scrolls.borrow().contains_key(id)
+    }
+
     fn panel_scroll(&self, id: &str) -> gpui::ScrollHandle {
         let mut scrolls = self.panel_scrolls.borrow_mut();
         scrolls.entry(id.to_owned()).or_default().clone()

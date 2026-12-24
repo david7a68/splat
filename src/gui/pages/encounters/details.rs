@@ -5,7 +5,7 @@ use super::*;
 use crate::encounter_run::loot::Rewards;
 use crate::encounters::{BACK_TO_FIGHT, RESUME_FIGHT, START_ANOTHER_FIGHT};
 use crate::gui::theme::{
-    self, Density, L, M, MIN_TARGET, PANEL_MIN_WIDTH, READER_MEASURE, TypeExt, XXL,
+    self, Density, HAIRLINE_WIDTH, L, M, MIN_TARGET, PANEL_MIN_WIDTH, READER_MEASURE, TypeExt, XXL,
 };
 use splat_content::content::loot::{Loot, parts};
 use splat_encounters_ui::encounters::{
@@ -245,7 +245,7 @@ fn plan_links(plans: &std::sync::Arc<[(String, Uuid)]>, cx: &mut Context<SplatRo
     };
     let links = plans.iter().take(3).map(|(label, id)| {
         let open = open(*id);
-        kit::Link::new(name_id(format!("planned-{id}")), label.clone())
+        kit::Link::object(name_id(format!("planned-{id}")), label.clone(), None)
             .small()
             .wrap()
             .on_click(cx.listener(move |root, _, _, cx| open(root, cx)))
@@ -463,7 +463,8 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         }
     };
     let mut creature = 0;
-    let mut sides = kit::flex_row().flex_wrap().gap_x(L);
+    // The left edge of the viewport hides the first rule on each wrapped line.
+    let mut sides = kit::flex_row().flex_wrap().gap_x(L).ml(-L);
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
         let long = |hp: &String| hp.contains(['/', '+']) || hp.ends_with(" max");
         let long = side
@@ -489,8 +490,11 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         let label = kit::label(side[0].1.side.clone(), count).flex_1().min_w_0();
         let mut column = kit::v_flex()
             .flex_1()
-            .min_w(PANEL_MIN_WIDTH - L * 3.0)
-            .max_w(READER_MEASURE)
+            .min_w(PANEL_MIN_WIDTH - L * 2.0)
+            .max_w(READER_MEASURE + L)
+            .border_l(HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .pl(L - HAIRLINE_WIDTH)
             .child(kit::h_flex().gap(XS).pt(M).pb(XS).child(label).child(names));
         for (count, member) in side {
             creature += 1;
@@ -516,7 +520,9 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         }
         sides = sides.child(column);
     }
-    let mut body = kit::v_flex().child(kit::rule()).child(sides);
+    let mut body = kit::v_flex()
+        .child(kit::rule())
+        .child(div().overflow_hidden().child(sides));
     if !preview.notes.is_empty() {
         let notes = kit::Markdown::new("ledger-notes", preview.notes.clone())
             .read_note()

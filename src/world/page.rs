@@ -92,12 +92,22 @@ pub struct Place {
 }
 
 impl Place {
+    /// The tab of the page, or the view that covers it.
+    pub fn tab(&self) -> &'static str {
+        match (self.view, self.layout) {
+            (View::Canvases, _) => "Canvases",
+            (View::Questions, _) => "Questions",
+            (View::Problems, _) => PROBLEMS_TITLE,
+            (View::Reader, Layout::Places | Layout::Types) => "Outline",
+            (View::Reader, Layout::Directory(_)) => "Directory",
+            (View::Reader, Layout::Storylines | Layout::Reminders) => "Storylines",
+        }
+    }
+
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
-        match self.view {
-            View::Canvases => Some("Canvases".into()),
-            View::Questions => Some("Questions".into()),
-            View::Problems => Some(PROBLEMS_TITLE.into()),
-            View::Reader => Some(index.shown_name(index.position(self.note?)?)),
+        match self.note.filter(|_| self.view == View::Reader) {
+            Some(note) => Some(index.shown_name(index.position(note)?)),
+            None => Some(self.tab().to_owned()),
         }
     }
 
@@ -122,11 +132,14 @@ impl Place {
         })
     }
 
+    /// One visit. The first note that opens in a tab replaces the visit of the empty tab.
     pub fn is(&self, other: &Self) -> bool {
-        self.note == other.note
-            && self.view == other.view
+        let empty = |place: &Self| place.view == View::Reader && place.note.is_none();
+        self.tab() == other.tab()
             && self.list_visit == other.list_visit
-            && self.passage == other.passage
+            && (empty(self)
+                || empty(other)
+                || self.note == other.note && self.passage == other.passage)
     }
 }
 
@@ -550,6 +563,24 @@ impl WorldPage {
         self.open_passage(id, heading.map(Passage::Heading));
     }
 
+    /// Pressing the result that a pause just showed keeps its place in Back.
+    pub fn open_result(&mut self, id: Uuid, target: Option<Passage>) {
+        if self.row_selected(id)
+            && self.at.passage.as_ref().map(|jump| &jump.target) == target.as_ref()
+        {
+            self.reader.show_passage(Some(id), target);
+            self.press_note(id);
+        } else {
+            let named = target.is_none() && !self.at.search.trim().is_empty();
+            self.open_passage(id, target);
+            if named {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.campaign, id, None);
+                self.at.passage = None;
+            }
+        }
+    }
+
     pub fn open_passage(&mut self, id: Uuid, target: Option<Passage>) {
         self.reader.show_passage(Some(id), target);
         self.visit(id);
@@ -578,8 +609,8 @@ impl WorldPage {
         }
     }
 
-    pub fn place(&self) -> Option<Place> {
-        (self.at.note.is_some() || self.at.view != View::Reader).then(|| self.at.clone())
+    pub fn place(&self) -> Place {
+        self.at.clone()
     }
 
     pub fn shows(&self, place: &Place) -> bool {
@@ -1054,6 +1085,13 @@ impl WorldPage {
 
     pub fn has_answers(&self) -> bool {
         !self.answers.is_empty()
+    }
+
+    /// The Questions view covers all notes. A reader keeps only its own answers.
+    pub fn has_answer_text(&self, note: Option<Uuid>) -> bool {
+        self.answers.iter().any(|draft| {
+            note.is_none_or(|id| draft.tick.note == id) && !draft.tick.answer.is_empty()
+        })
     }
 
     /// The answers whose question is not open in its note now, each with the questions there

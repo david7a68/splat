@@ -329,7 +329,7 @@ fn note_link(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Link {
     let note = index.items[page].entry.id;
-    kit::Link::new(id.into(), index.shown_name(page))
+    kit::Link::object(id.into(), index.shown_name(page), None)
         .wrap()
         .on_click(act(cx, move |root, _, index, _, _| {
             if let Some(page) = index.position(note) {
@@ -354,7 +354,7 @@ fn found_lines(
     for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
         let place = ("world-check-line", slot(line));
-        let link = kit::Link::new(place, line.words.clone())
+        let link = kit::Link::object(place, line.words.clone(), None)
             .wrap()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if index.position(id).is_some() {

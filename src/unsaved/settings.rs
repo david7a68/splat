@@ -1,4 +1,4 @@
-use super::{Lock, Work, key};
+use super::{Lock, Save, Work, key};
 use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,9 @@ impl SettingsForm {
     }
 }
 
+/// The row of all keys that are not saved.
+pub(crate) const API_KEY: &str = "api-key";
+
 pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
     if let Some(line) = app.processing.key_close_warning() {
         let open = |root: &mut crate::gui::SplatRoot| {
@@ -71,7 +74,8 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         // No local draft holds a credential.
         rows.push(Work {
             line,
-            ..Work::new("api-key", "API key", "Settings", open)
+            save: Some(Save::Recording),
+            ..Work::new(API_KEY, "API key", "Settings", open)
         });
     }
     let forms = SettingsForm::ALL
@@ -94,10 +98,11 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         let open = move |root: &mut crate::gui::SplatRoot| {
             root.app.open_tab(tab);
         };
-        let work = Work::new(id, format!("{name} draft"), tab.page().name(), open);
+        let work = Work::new(id, name, tab.page().name(), open);
         Work {
             line,
             draft,
+            save: (form == SettingsForm::Recording).then_some(Save::Recording),
             lock,
             ..work
         }

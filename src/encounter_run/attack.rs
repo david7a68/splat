@@ -192,6 +192,21 @@ impl Run {
         }
     }
 
+    /// What happens to the creatures that the panel names, with the AC of the one that is attacked:
+    /// `AC 13 · Bite by Cinder Wolf 1`.
+    pub fn acted_on(&self) -> Option<String> {
+        let actor = self.card_apart()?;
+        let armed = self.dock.armed.as_ref()?;
+        let action = rolls::link_label(&armed.link);
+        let words = format!("{action} by {}", self.rows()[actor].shown_name());
+        let one = !armed.saves() && self.several().is_none();
+        let armor = self.rows()[self.page.selected].armor_class.filter(|_| one);
+        Some(match armor {
+            Some(armor) => format!("AC {armor} · {words}"),
+            None => words,
+        })
+    }
+
     /// The action that is done, for the next attack of a Multiattack: its words, and its
     /// number on the card.
     pub fn again(&self) -> Option<(String, Option<usize>)> {

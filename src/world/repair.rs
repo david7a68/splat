@@ -183,7 +183,7 @@ mod tests {
         let mut cases = vec![
             (
                 BROKEN.to_owned(),
-                "Line 3 opens a list with [ that never closes.",
+                "Line 3 opens a list with [ that never closes. Add ] at its end.",
             ),
             ("---\nsplat_schema: 2\nsplat_id: \n---\n".into(), ""),
             (
