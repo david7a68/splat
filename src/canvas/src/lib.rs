@@ -75,6 +75,15 @@ fn color(value: &str) -> Option<crate::design::Color> {
 }
 
 impl Card {
+    /// This group has the whole of the other card in its frame. A group moves with such cards.
+    pub fn holds(&self, card: &Self) -> bool {
+        let ends = |at: i32, size: i32| (at, at.saturating_add(size));
+        let inside = |(from, to): (i32, i32), (start, end)| from <= start && end <= to;
+        matches!(self.content, Content::Group { .. })
+            && inside(ends(self.x, self.width), ends(card.x, card.width))
+            && inside(ends(self.y, self.height), ends(card.y, card.height))
+    }
+
     pub fn note_name(&self) -> Option<&str> {
         let Content::Text(words) = &self.content else {
             return None;
@@ -710,7 +719,11 @@ impl Board {
         if card.color.as_deref() == code {
             return Ok(());
         }
-        self.change(("Changed", "change"), "card colour", |file| {
+        let object = match card.content {
+            Content::Group { .. } => "group colour",
+            _ => "card colour",
+        };
+        self.change(("Changed", "change"), object, |file| {
             item(&mut file.nodes, id).edit(|node| match code {
                 Some(value) => node["color"] = value.into(),
                 None => {
@@ -756,14 +769,17 @@ impl Board {
 
     pub fn move_cards(&mut self, positions: &BTreeMap<String, (i32, i32)>) -> Result<(), String> {
         let mut changed = false;
+        let mut group = false;
         for (id, pos) in positions {
-            let card = self.require(id)?;
+            let card = self.card(id).ok_or("Choose a card on this canvas.")?;
             changed |= (card.x, card.y) != *pos;
+            group |= matches!(card.content, Content::Group { .. });
         }
         if !changed {
             return Ok(());
         }
         let object = match positions.len() {
+            _ if group => "group".to_owned(),
             1 => "card".to_owned(),
             n => format!("{n} cards"),
         };
@@ -803,6 +819,75 @@ impl Board {
                 .retain(|edge| !chosen(&edge["fromNode"]) && !chosen(&edge["toNode"]));
         })?;
         Ok(before - self.layout.document.edges.len())
+    }
+
+    /// A frame around these cards and behind them, over each group that has all of them. Answers
+    /// its ID.
+    pub fn group(&mut self, ids: &HashSet<String>) -> Result<String, String> {
+        const EDGE: i32 = 20;
+        /// The name stands inside the frame, over the cards, also when the board is small.
+        const NAME: i32 = 64;
+        let mut span: Option<[i32; 4]> = None;
+        for id in ids {
+            let card = self.require(id)?;
+            let right = card.x.saturating_add(card.width);
+            let bottom = card.y.saturating_add(card.height);
+            let [x, y, to_x, to_y] = span.unwrap_or([card.x, card.y, right, bottom]);
+            span = Some([
+                x.min(card.x),
+                y.min(card.y),
+                to_x.max(right),
+                to_y.max(bottom),
+            ]);
+        }
+        let [x, y, right, bottom] = span.ok_or("Choose the cards of the group.")?;
+        let (x, y) = (x.saturating_sub(EDGE), y.saturating_sub(NAME));
+        let id = crate::hermetic::new_uuid().simple().to_string();
+        let node = Item::new(json!({
+            "type": "group", "id": id, "label": "", "x": x, "y": y,
+            "width": right.saturating_add(EDGE).saturating_sub(x),
+            "height": bottom.saturating_add(EDGE).saturating_sub(y)
+        }));
+        let around = |card: &&Card| {
+            let held = |id: &String| self.card(id).is_some_and(|held| card.holds(held));
+            ids.iter().all(held)
+        };
+        let around = self.cards().iter().rfind(around);
+        let around = around.map(|card| card.id.clone());
+        self.change(("Added", "add"), "group", |file| {
+            let last = file
+                .nodes
+                .iter()
+                .position(|node| around.as_ref().is_some_and(|around| node["id"] == **around));
+            file.nodes.insert(last.map_or(0, |last| last + 1), node);
+        })?;
+        Ok(id)
+    }
+
+    pub fn group_name(&self, id: &str) -> Result<&str, String> {
+        match self.card(id).map(|card| &card.content) {
+            Some(Content::Group { label, .. }) => Ok(label),
+            _ => Err("The group is no longer on this canvas.".into()),
+        }
+    }
+
+    pub fn name_group(&mut self, id: &str, label: &str) -> Result<(), String> {
+        if self.group_name(id)? == label {
+            return Ok(());
+        }
+        self.change(("Renamed", "rename"), "group", |file| {
+            item(&mut file.nodes, id).edit(|node| node["label"] = label.into());
+        })
+    }
+
+    /// The frame goes with its arrows. The cards in it stay.
+    pub fn remove_group(&mut self, id: &str) -> Result<(), String> {
+        self.group_name(id)?;
+        self.change(("Removed", "remove"), "group", |file| {
+            file.nodes.retain(|node| node["id"] != id);
+            file.edges
+                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
+        })
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {

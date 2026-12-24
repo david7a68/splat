@@ -182,8 +182,8 @@ Ctrl+Alt and an arrow key to go to the next card in that direction.
 Select a note or text card and drag its lower right corner to change its size.
 With the title focused, press Ctrl+Shift and an arrow key. Press Escape to cancel a drag.
 Right-click a card or press Shift+F10 and choose **Card colour…**.
-Choose one of six colours or **No colour**. On pictures, links and group
-titles the menu opens straight to the colours.
+Choose one of six colours or **No colour**. On pictures and links the menu
+opens straight to the colours. On the name of a group, choose **Group colour…**.
 
 Click the card’s text to edit at that point. Press Enter on its title to
 return to your last position on that card, or to start at the top on your

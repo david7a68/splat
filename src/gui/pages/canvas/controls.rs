@@ -292,6 +292,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
         Field::Rename => (format!("Rename {}", board(root)?.name()), "Rename"),
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
+        Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
             let heading = format!("{} → {}", title(root, &ends.from), title(root, &ends.to));
             (
@@ -307,6 +308,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     let label = match field {
         Field::Arrow { .. } => "Arrow label (optional)",
         Field::MakeNote { .. } => "World note name",
+        Field::Group(_) => "Group name",
         _ => "Canvas name",
     };
     let input = kit::TextField::new("canvas-input", words)
@@ -384,6 +386,20 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     });
     if removed.is_some() {
         state.select(None);
+    }
+}
+
+/// Put the selected cards in a new group, and ask for its name.
+fn group(root: &mut SplatRoot, id: &str, revision: Revision) {
+    if !super::at_revision(root, revision) {
+        return;
+    }
+    let ids = super::group(root, id);
+    let state = &mut root.pages.canvas;
+    if let Some(group) = state.change(|board| board.group(&ids)) {
+        state.open_group(&group);
+        // Its name stands above the cards, where the view can end.
+        state.viewport().show(&group);
     }
 }
 
@@ -469,7 +485,13 @@ pub(super) fn card_menu(
     for link in links {
         layer = layer.item(link);
     }
-    let label = removal(root, id).unwrap_or_else(|| REMOVE.to_owned());
+    let several = removal(root, id);
+    if several.is_some() {
+        let id = id.to_owned();
+        let click = kit::clicked(cx, move |root| group(root, &id, revision));
+        layer = layer.item(kit::MenuItem::new("Group").rule_before().on_click(click));
+    }
+    let label = several.unwrap_or_else(|| REMOVE.to_owned());
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     layer.item(
@@ -639,11 +661,18 @@ pub(super) fn card_actions(
     let name = title(root, &id);
     if let Some(label) = removal(root, &id) {
         let revision = tab.board.revision();
+        let of = id.clone();
+        let click = kit::once(kit::clicked(cx, move |root| group(root, &of, revision)));
+        let make = kit::Button::quiet("canvas-group", "Group")
+            .compact()
+            .hint("Put the selected cards in a new group.");
+        let make = make.density(Density::Read).on_click(click);
         let click = kit::clicked(cx, move |root| remove(root, &id, revision));
         let button = kit::Button::quiet("canvas-remove", label)
             .compact()
             .hint("Keep the notes. Remove the selected cards and their arrows.");
-        return (None, vec![button.density(Density::Read).on_click(click)]);
+        let remove = button.density(Density::Read).on_click(click);
+        return (None, vec![make, remove]);
     }
     let reveal = tab
         .board

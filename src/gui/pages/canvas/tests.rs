@@ -2923,6 +2923,164 @@ fn selected_cards_move_and_leave_together() {
     assert!(board(&mut shell).cards().is_empty());
     shell.press("ctrl-z");
     assert_eq!(board(&mut shell).cards().len(), 9);
+
+    // A group goes around the chosen cards and behind them. Obsidian takes its fields as they are.
+    let before = read(&mut shell, BOARD);
+    shell.press("escape");
+    shell.click("Card Fallow Reach");
+    let mara = shell.expect_unclipped("Edit Mara Venn").center();
+    shell.click_at_with(mara, shift);
+    shell.click("Group");
+    let area = shell.expect_unclipped("Canvas area");
+    let frame = shell.bounds("Canvas item ").unwrap();
+    assert!(
+        area.contains(&frame.origin),
+        "the place of the name: {frame:?}"
+    );
+    shell.type_text("The ferry");
+    shell.press("enter");
+    let nodes = |shell: &mut Shell| -> Vec<serde_json::Value> {
+        let file: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+        file["nodes"].as_array().unwrap().clone()
+    };
+    let grouped = nodes(&mut shell);
+    let frame = &grouped[0];
+    assert_eq!(
+        (&frame["type"], &frame["label"]),
+        (&json!("group"), &json!("The ferry"))
+    );
+    let edges = |node: &serde_json::Value| {
+        let of = |key: &str| node[key].as_i64().unwrap();
+        [
+            of("x"),
+            of("y"),
+            of("x") + of("width"),
+            of("y") + of("height"),
+        ]
+    };
+    let [left, top, right, bottom] = edges(frame);
+    let inside = |node: &&serde_json::Value| {
+        let [x, y, to_x, to_y] = edges(node);
+        left < x && top < y && to_x < right && to_y < bottom
+    };
+    let held: Vec<_> = grouped[1..].iter().filter(inside).collect();
+    let held: Vec<_> = held
+        .iter()
+        .map(|node| node["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(held, ["mara", "reach"]);
+    shell.capture("world-canvas__group__1200x800");
+    // The cards leave the name free in a small view too.
+    shell.press("ctrl-- ctrl-- ctrl-- ctrl-- ctrl--");
+    let name = shell.text_bounds(|text| text == "The ferry").unwrap();
+    let card = shell.expect_unclipped("Canvas card Mara Venn");
+    assert!(name.bottom() <= card.top(), "{name:?} over {card:?}");
+    let bar = shell.expect_unclipped("Canvas actions");
+    assert!(!bar.intersects(&name), "{bar:?} over {name:?}");
+    shell.press("ctrl-0");
+    // A group in a group goes over the outer one, whose picture would hide it.
+    shell.click("Card Fallow Reach");
+    let mara = shell.expect_unclipped("Edit Mara Venn").center();
+    shell.click_at_with(mara, shift);
+    shell.click("Group");
+    shell.press("escape");
+    let labels = nodes(&mut shell)[..2].to_vec();
+    let labels = labels.iter().map(|node| node["label"].as_str().unwrap());
+    assert_eq!(labels.collect::<Vec<_>>(), ["The ferry", ""]);
+    shell.press("ctrl-z");
+    let name = shell.text_bounds(|text| text == "The ferry").unwrap();
+    shell.click_at_count(name.center(), 2);
+    shell.type_text("Old ferry");
+    shell.press("enter");
+    let renamed = nodes(&mut shell);
+    assert_eq!(
+        renamed[0]["label"], "Old ferry",
+        "a double click edits the name"
+    );
+    assert_eq!(renamed.len(), 10, "and makes no card");
+    // With the keyboard only: the group keeps the keyboard through its form and its menu.
+    shell.expect_focus("Canvas item Old ferry");
+    shell.press("enter");
+    shell.type_text("Ferry");
+    shell.press("escape");
+    shell.expect_focus("Canvas item Old ferry");
+    shell.press("shift-f10");
+    for item in ["Rename group…", "Group colour…", "Remove group"] {
+        shell.expect_unclipped(Query::menu(item));
+    }
+    shell.press("escape");
+    shell.expect_focus("Canvas item Old ferry");
+    assert_eq!(nodes(&mut shell), renamed, "Escape keeps the name");
+    // A drag of the name moves the frame and what lies wholly in it, with one Undo.
+    let named = read(&mut shell, BOARD);
+    let name = shell.text_bounds(|text| text == "Old ferry").unwrap();
+    let at = name.center();
+    shell.drag(at, at + point(px(48.), px(32.)));
+    let place = |node: &serde_json::Value| (node["x"].as_i64(), node["y"].as_i64());
+    for (was, now) in renamed.iter().zip(nodes(&mut shell)) {
+        let moved =
+            ["mara", "reach"].contains(&was["id"].as_str().unwrap()) || was["type"] == "group";
+        let by = if moved { (48, 32) } else { (0, 0) };
+        let (x, y) = place(was);
+        let to = (x.map(|x| x + by.0), y.map(|y| y + by.1));
+        assert_eq!(place(&now), to, "{}", was["id"]);
+    }
+    shell.press("ctrl-z");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        named,
+        "one Undo for the group and its cards"
+    );
+    let name = shell.text_bounds(|text| text == "Old ferry").unwrap();
+    shell.button_at(
+        name.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    shell.capture("world-canvas__group-menu__1200x800");
+    shell.click("Remove group");
+    assert_eq!(nodes(&mut shell).len(), 9, "the cards stay");
+    shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), before, "Undo of each step");
+
+    // The name of a group is a part of the board.
+    let text = |id: &str, x: i32, y: i32| json!({"id":id,"type":"text","text":id,"x":x,"y":y,"width":120,"height":80});
+    let grouped = |label: &str| {
+        let group =
+            json!({"id":"group","type":"group","label":label,"x":0,"y":0,"width":400,"height":200});
+        json!({
+            "nodes": [group, text("one", 10, 64), text("two", 200, 64), text("over", 10, -160)],
+            "edges": [{"id":"line","fromNode":"over","fromSide":"bottom","toNode":"one","toSide":"top"}]
+        })
+        .to_string()
+    };
+    let held = grouped("The north ferry");
+    write(&mut shell, BOARD, &held);
+    shell.focus_window_again();
+    shell.click("Fit");
+    let name = shell.text_bounds(|text| text == "The north ferry").unwrap();
+    let scale = shell.expect_unclipped("Canvas item one").size.width / px(120.);
+    let end = name.origin + point(px(300. * scale), px(100. * scale));
+    let from = point(name.right() - S, name.center().y);
+    shell.mouse(MouseInput::Down, from, shift);
+    shell.mouse(MouseInput::Move, from + (end - from) * 0.5, shift);
+    shell.mouse(MouseInput::Move, end, shift);
+    shell.mouse(MouseInput::Up, end, shift);
+    shell.expect_unclipped("Remove 2 cards");
+    let line = shell.expect_unclipped("Canvas item one").center().x;
+    shell.click_at(point(line, name.center().y));
+    shell.expect_target("Remove arrow", "the arrow takes the click on the name");
+    assert_eq!(read(&mut shell, BOARD), held, "neither moves the group");
+    // Another program changes the name while its form is open.
+    shell.click_at_count(from, 2);
+    shell.type_text("The ferry");
+    let changed = grouped("The old ferry");
+    write(&mut shell, BOARD, &changed);
+    shell.press("enter");
+    shell.expect_words("The name changed to “The old ferry”. Save again to use your words.");
+    assert_eq!(read(&mut shell, BOARD), changed);
+    shell.press("enter");
+    assert_eq!(nodes(&mut shell)[0]["label"], "The ferry");
     let mut shell = world("canvas-clipped-box", 1200., 800.);
     let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), S);
     shell.drag(gap, gap - point(px(300.), px(0.)));

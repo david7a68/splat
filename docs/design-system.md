@@ -2530,9 +2530,17 @@ Keep all note and arrow actions in the menu at every size, including **Reconnect
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths.
-**Card colour…** offers the six JSON Canvas colours and **No colour**. On an item with no other
-actions, open the colours directly. Use the title or border of a group. Keep an imported RGB
-colour until the DM changes it. Keep the colour visible inside the selection border.
+**Card colour…**, or **Group colour…** on a group, offers the six JSON Canvas colours and **No colour**. On an item
+with no other actions, open the colours directly. Use the title or border of a group.
+Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
+**Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
+them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
+group…** to edit the name. **Remove group** takes away the frame and its arrows, and keeps the cards. A group is a
+plain JSON Canvas group, so a card is in it only by its place. Drag its name to move the frame with each card that
+lies wholly inside it, as one act. A drag on the border or on the ground inside pans the board. Shift+drag of the
+name selects cards, as it does on the board. An arrow that crosses the name takes the click there. A new group
+moves the view as little as needed to show the place of its name, and the bar of the selected cards leaves the name
+of a group free.
 Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 

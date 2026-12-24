@@ -267,6 +267,7 @@ impl Form {
 enum Field {
     Name(Option<Box<Note>>),
     MakeNote { id: String, revision: Revision },
+    Group(String),
     Rename,
     Arrow { ends: Ends, edge: Option<String> },
 }
@@ -401,6 +402,24 @@ impl State {
             self.resume_label(Some(form));
         } else {
             self.mode = Mode::Form(form);
+        }
+    }
+
+    /// The name of a group, in the form of the page.
+    fn open_group(&mut self, id: &str) {
+        let card = self.tab().and_then(|tab| tab.board.card(id));
+        let Some(canvas::Content::Group { label, .. }) = card.map(|card| &card.content) else {
+            return;
+        };
+        let label = label.clone();
+        self.open_form(Field::Group(id.to_owned()), label);
+    }
+
+    /// The form of a group ends, and the group has the keyboard.
+    fn back_to_group(&mut self, id: &str) {
+        self.resume();
+        if self.tab().is_some_and(|tab| tab.board.card(id).is_some()) {
+            self.viewport().resume(id);
         }
     }
 
@@ -864,6 +883,23 @@ impl State {
                 tab.board.make_note(files, &id, &words)?;
                 self.select(Some(id));
             }
+            (Field::Group(id), Some(tab)) => {
+                if let Some(why) = tab.refresh(true) {
+                    return Err(why);
+                }
+                let now = tab.board.group_name(&id)?.to_owned();
+                if let Mode::Form(form) = &mut self.mode
+                    && now != form.was
+                    && now != words.trim()
+                {
+                    let why = format!("The name changed to “{now}”. Save again to use your words.");
+                    form.was = now;
+                    return Err(why);
+                }
+                let tab = self.tab_mut().unwrap();
+                tab.board.name_group(&id, words.trim())?;
+                self.back_to_group(&id);
+            }
             (Field::Rename, Some(tab)) => {
                 let old = tab.board.name().to_owned();
                 tab.board.rename(files, &words)?;
@@ -1045,6 +1081,13 @@ fn cancel(root: &mut SplatRoot) {
     if state.renaming() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
         state.reset();
+    } else if let Mode::Form(Form {
+        field: Field::Group(id),
+        ..
+    }) = &state.mode
+    {
+        let id = id.clone();
+        state.back_to_group(&id);
     } else {
         state.leave(state.new_text());
     }
