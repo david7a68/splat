@@ -1320,31 +1320,9 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click(&undo);
     assert_eq!(
         shell.read_app(|app| app.world_page.held_npc().map(str::to_owned)),
-        Some(name.clone()),
+        Some(name),
         "Undo brings the same NPC back"
     );
-    // The Undo by key takes the keyboard to the NPC, and the next older result still comes.
-    let campaign = shell.campaign().id;
-    shell.update_app(|app| {
-        let acts = &mut app.world_page.acts;
-        acts.say(format!("{campaign}/tide"), "The river rose in the night.");
-    });
-    if !shell.has_target("Save NPC") {
-        shell.click_starting("Unsaved NPC");
-    }
-    shell.click("Discard");
-    let on_undo = |shell: &mut Shell| {
-        let at = shell.expect_unclipped(&undo);
-        probe::focused().is_some_and(|(focus, _)| focus == at)
-    };
-    let reached = (0..60).any(|_| {
-        shell.press("tab");
-        on_undo(&mut shell)
-    });
-    assert!(reached, "Tab reaches the Undo");
-    shell.press("enter");
-    assert!(shell.read_app(|app| app.world_page.held_npc().is_some()));
-    shell.expect_words("The river rose in the night.");
     if !shell.has_target("Save NPC") {
         shell.click_starting("Unsaved NPC");
     }
@@ -7118,10 +7096,21 @@ fn a_relationship_and_a_portrait_are_chosen() {
     assert_eq!(read_note(&file), saved);
     assert!(copy.exists());
     shell.reload_index(None);
-    let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
-    let title = title.expect("the title").1.center();
-    shell.drop_files(title, &[copy.to_str().unwrap()]);
+    shell.click("Search the world");
+    shell.type_text("Varra");
+    let drop_on_title = |shell: &mut Shell, picture: &std::path::Path| {
+        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+        let title = title.expect("the title").1.center();
+        // The pointer moves on its way to the other program.
+        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(title)]);
+        shell.drop_files(title, &[picture.to_str().unwrap()]);
+    };
+    drop_on_title(&mut shell, &copy);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&file), saved, "the drop came after the letters");
+    let search = shell.read_app(|app| app.world_page.at.search.clone());
+    assert_eq!(search, "Varra", "the letters stay");
     shell.expect_no_target("Face 2.png", "a file of the campaign is not copied");
 
     // A note that cannot take the picture keeps its words, says why and gets no copy.
@@ -7147,9 +7136,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         if reload {
             shell.reload_index(None);
         }
-        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
-        let title = title.expect("the title").1.center();
-        shell.drop_files(title, &[from.to_str().unwrap()]);
+        drop_on_title(&mut shell, &from);
         shell.expect_contains(why);
         assert_eq!(read_note(&file), theirs);
         assert_eq!(files(&mut shell), before, "no copy stays");

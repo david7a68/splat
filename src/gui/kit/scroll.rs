@@ -129,7 +129,7 @@ impl RenderOnce for ScrollColumn {
                     &self.id,
                     &handle,
                     area,
-                    move |window, cx| bar.hides_words(window, cx),
+                    move |window, cx| bar.hides_words(area, window, cx),
                     window,
                     cx,
                 )
@@ -229,13 +229,16 @@ impl<H: ScrollbarHandle> Bar<H> {
         hides > self.state.empty.get() + UNSEEN
     }
 
-    /// Words are out of sight: below the column, above it, or under a result.
-    fn hides_words(&self, window: &Window, cx: &App) -> bool {
+    /// Words are out of sight: below the column, above it, or under a result. The results have no
+    /// result over them, and a dialog lies over it.
+    fn hides_words(&self, area: Area, window: &Window, cx: &App) -> bool {
         let view = self.viewport_bounds();
         let hides = self.whole_size().height - view.size.height;
-        let covered = super::results::over(view, window, cx);
+        let under = area == Area::Reading && !super::dialog::any_open(window, cx);
+        let covered = under.then(|| super::results::over(view, window, cx));
+        let covered = covered.unwrap_or_default();
         -self.offset().y > UNSEEN
-            || hides > px(0.) && hides + covered > self.state.empty.get() + UNSEEN
+            || hides > UNSEEN && hides + covered > self.state.empty.get() + UNSEEN
     }
 }
 

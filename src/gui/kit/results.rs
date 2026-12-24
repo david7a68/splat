@@ -729,8 +729,9 @@ mod tests {
                 let done = done.clone();
                 addition(window, cx, order, || {
                     let message = Message::new(crate::design::Tone::Info, "Done.");
-                    let undone = move |_: &mut Window, _: &mut App| {
+                    let undone = move |window: &mut Window, cx: &mut App| {
                         done.borrow_mut().retain(|(other, _)| *other != order);
+                        window.blur(cx);
                     };
                     match undo {
                         true => {
@@ -765,10 +766,10 @@ mod tests {
             message: None,
         };
         let top = shell.expect_unclipped("Act").top();
-        // The wheel moves the foot of a tile past under the bar.
+        // The wheel turns where the pointer pressed, and moves the foot of a tile past under the bar.
+        let page = shell.expect_unclipped("Act").center();
         shell.click("Act");
         let bar = shell.expect_unclipped("Window results");
-        let page = point(px(500.), px(300.));
         let step = gpui::ScrollDelta::Pixels(point(px(0.), px(-20.)));
         for up in [30., 0., -30.] {
             shell.scroll(page, step, Default::default());
@@ -803,9 +804,28 @@ mod tests {
                 message: Some(bar.bottom() - top + below),
             };
             put(&mut shell, message);
-            shell.expect_no_target("Window results", "a message came under it");
+            if older {
+                shell.expect_no_target("Window results", "a message after the Undo");
+            } else {
+                shell.expect_no_target("Window results", "a message in its gap");
+            }
             put(&mut shell, Under::default());
         }
+        // An Undo by key takes the keyboard away, and the next older result still comes.
+        acts.borrow_mut().push((ResultOrder::issue(), true));
+        shell.update_and_notify(|_| {});
+        let at = shell.expect_unclipped("id:undo");
+        let reached = (0..40).any(|_| {
+            shell.press("tab");
+            kit::probe::focused().is_some_and(|(focus, _)| focus == at)
+        });
+        assert!(reached, "Tab reaches the Undo");
+        shell.press("enter");
+        assert!(
+            acts.borrow().iter().all(|(_, undo)| !undo),
+            "the Undo by key"
+        );
+        shell.expect_unclipped("Window results");
     }
 
     /// The DM presses a row or a button, and the list shows the row that the act asks for.
@@ -816,7 +836,7 @@ mod tests {
         use crate::gui::kit;
         const ROW: f32 = 30.;
         let handle = gpui::UniformListScrollHandle::new();
-        let height = Rc::new(Cell::new(px(700.)));
+        let height = Rc::new(Cell::new(px(780.)));
         let asks = Rc::new(Cell::new(None::<usize>));
         let undo = Rc::new(Cell::new(None::<ResultOrder>));
         let (list, high, ask, act) = (handle.clone(), height.clone(), asks.clone(), undo.clone());

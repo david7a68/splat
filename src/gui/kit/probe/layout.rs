@@ -221,10 +221,12 @@ fn overlaps(parts: &[super::Target]) {
         ROOMY.with_borrow(|columns| {
             for (part, at) in &controls {
                 // A surface does not move when the column behind it scrolls. One in the column does.
+                // A surface that cuts its own content has its own box as `view`.
                 let surface = surface_of(part, *at);
                 let clear = columns.iter().any(|column| {
                     let moves = surface.is_none_or(|surface| {
-                        within(column, &surface.whole) || within(&surface.view, column)
+                        let own_cut = within(&surface.view, &surface.whole);
+                        within(column, &surface.whole) || !own_cut && within(&surface.view, column)
                     });
                     moves && column.contains(&at.center())
                 });
@@ -405,7 +407,9 @@ mod tests {
                 .child(rows);
             let on_rows = kit::menu::raised().absolute().left(px(10.)).top(px(690.));
             let on_rows = on_rows.w(px(130.)).h(px(60.));
+            let on_rows = on_rows.when(is("cuts its own"), |rows| rows.overflow_hidden());
             let on_rows = on_rows.child(button("Mark", px(10.), px(15.)));
+            let mark_on = is("over a column") || is("cuts its own");
             // A surface with a column of its own, one in a column, and one that its box cuts.
             let low_box = |top: f32, height: f32| {
                 let place = div().absolute().left_0().top(px(top));
@@ -440,11 +444,10 @@ mod tests {
                 .when(is("a surface in a column"), |page| {
                     page.child(low_box(650., 150.).child(inner))
                 })
-                .when(
-                    is("a column") || is("over a column") || is("a cut surface"),
-                    |page| page.child(rows),
-                )
-                .when(is("over a column"), |page| page.child(on_rows))
+                .when(mark_on || is("a column") || is("a cut surface"), |page| {
+                    page.child(rows)
+                })
+                .when(mark_on, |page| page.child(on_rows))
                 .into_any_element()
         }));
         let mut found = |name| {
@@ -468,6 +471,7 @@ mod tests {
             ("on a surface", "overlap First over Second"),
             ("a column", ""),
             ("over a column", "result Mark"),
+            ("cuts its own", "result Mark"),
             ("a surface with a column", ""),
             ("a surface in a column", ""),
             ("a cut surface", ""),
