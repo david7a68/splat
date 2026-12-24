@@ -2226,7 +2226,10 @@ Campaign has no second editor. The inspiration rule offers `Choose in Rules and 
 encounters below; each opens in Lookup.
 
 **A missing file or folder is a warning.** For a missing campaign folder, show its path once, with
-`Choose the new folder…` and `Create campaign folder`. For a missing `Campaign.md`, `Write Campaign.md again`
+`Choose the new folder…` and `Create campaign folder`. A folder above the campaign gives the folder
+that holds its `Campaign.md`, here and in the form that adds a campaign, so no note goes above it. A chosen folder with
+other notes of Splat is the campaign's own and stays. With more than one `Campaign.md` that fits, or one in the chosen
+folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
 packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
 `Try again`.
