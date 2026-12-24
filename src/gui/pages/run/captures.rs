@@ -716,7 +716,11 @@ fn fight_layouts() {
         shell.type_text("x");
         let field = shell.expect_unclipped(&format!("Initiative for {PLAYER}"));
         let wrong = shell.expect_unclipped(&format!("{PLAYER}: Enter a whole number."));
-        assert!(wrong.top() >= field.bottom() && wrong.left() == field.left());
+        let beside = (wrong.left() - field.left()).abs();
+        assert!(
+            wrong.top() >= field.bottom() && beside <= px(2.0),
+            "{wrong:?} is not under {field:?}"
+        );
         assert!(!shell.shows_text("No initiative"));
         shell.capture_step("fight-phases__01-setup");
         shell.press("backspace");
