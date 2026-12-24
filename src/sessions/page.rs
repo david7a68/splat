@@ -922,8 +922,10 @@ impl Sessions {
         self.event_act = None;
     }
 
+    /// The next poll reads the open note and the folder again.
     pub fn check_files(&mut self) {
         self.last_check = None;
+        self.last_scan = None;
     }
 }
 

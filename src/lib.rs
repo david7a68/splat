@@ -1150,6 +1150,8 @@ impl Splat {
                 self.timeline.open(None);
             }
             Ask::CampaignWritten => {
+                // The encounters show the plans of the session notes.
+                self.sessions.check_files();
                 if let Some(campaign) = active {
                     self.folder_changed(&campaign.path);
                 }

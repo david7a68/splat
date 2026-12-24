@@ -1806,7 +1806,8 @@ one has the keyboard. The search finds the rest. **New encounter** opens the edi
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as one row. Splat
 writes no file: the DM saves in the editor. The result has **Undo**, which takes out only that row and refuses
 if it changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
-fight** is for all these acts. An NPC joins only once.
+fight** is for all these acts. In the reader of the Library with an open draft, it is beside **Add to <name>**,
+the first act that uses it. An NPC joins only once.
 
 **A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
 alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
