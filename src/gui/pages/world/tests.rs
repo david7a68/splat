@@ -5186,9 +5186,27 @@ fn world_answers_stay_with_their_questions() {
     let mut shell = world_over(NAME, Seed::Campaign, small_size());
     let ira = shell.flat_note("Ira.md", "splat_type: npc", "- [ ] Who sent Ira?\n");
     let esen = shell.flat_note("Esen.md", "splat_type: npc", "- [ ] Has Esen arrived?\n");
+    let toll =
+        "The map is at https://a.example/ford_map.\n\n## Questions\n\n- Who takes the toll?\n";
+    let ford = shell.flat_note("Ford.md", "splat_type: location", toll);
     let path = shell.campaign().path.join("Ira.md");
     shell.reload_index(Some(ira));
+    shell.resize(1200., 800.);
+    shell.open_note(ford);
+    shell.capture("world-answers__01-address__1200x800");
     shell.click_starting("Tasks and questions ·");
+    // An item without a box takes its answer here too.
+    shell.expect_unclipped("Resolve: Who takes the toll?");
+    shell.capture("world-answers__02-question__1200x800");
+    shell.resize(960., 640.);
+    shell.click("Answer Who takes the toll?");
+    shell.insert_text("The miller");
+    shell.press("enter");
+    let ford = read_note(shell.campaign().path.join("Ford.md"));
+    assert!(
+        ford.ends_with("- [x] Who takes the toll? The miller\n"),
+        "{ford}"
+    );
     shell.click("Answer Who sent Ira?");
     shell.press("escape");
     shell.expect_focus("Answer Who sent Ira?");

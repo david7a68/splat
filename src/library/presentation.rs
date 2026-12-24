@@ -127,22 +127,29 @@ pub fn book_case(value: &str) -> String {
         .join(" ")
 }
 
+/// What an entry is: `NPC`, `Creature`, `Magic item`.
+pub fn kind_label(entry: &Entry) -> String {
+    if entry.kind == "world" {
+        return crate::world::type_label(&crate::world::world_type(entry));
+    }
+    let item = entry.fields.get("splat_item");
+    match item.and_then(|item| item.get("rarity")) {
+        Some(_) => "Magic item".into(),
+        None => kind_word(category(entry)),
+    }
+}
+
 pub fn subtitle(entry: &Entry) -> String {
     if entry.kind == "package" {
         return "Package".into();
     }
+    let mut category = kind_label(entry);
     if entry.kind == "world" {
-        let kind = crate::world::type_label(&crate::world::world_type(entry));
         return match &*crate::world::status_words(entry) {
-            "" => kind,
-            status => format!("{kind} · {status}"),
+            "" => category,
+            status => format!("{category} · {status}"),
         };
     }
-    let item = entry.fields.get("splat_item");
-    let mut category = match item.and_then(|item| item.get("rarity")) {
-        Some(_) => "Magic item".into(),
-        None => kind_word(category(entry)),
-    };
     if let Some(fact) = list_fact(entry) {
         category.push_str(" · ");
         category.push_str(&fact);

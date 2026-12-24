@@ -8,6 +8,7 @@ use gpui_component::input::{self as library, TextDecoration};
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::source_events;
 use splat_content_ui::markdown_source::{Look, Role, source_looks};
+use splat_content_ui::note_editor::addresses::with_addresses;
 use std::ops::Range;
 
 pub(crate) struct SourceStyle {
@@ -19,7 +20,8 @@ pub(crate) struct SourceStyle {
 
 /// The links as written: a relative path is resolved at the press.
 fn links(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
-    source_events(text).filter_map(move |(event, range)| {
+    let events = with_addresses(text, source_events(text)).into_iter();
+    events.filter_map(move |(event, range)| {
         let (link_type, dest) = match event {
             Event::Start(Tag::Link {
                 link_type,

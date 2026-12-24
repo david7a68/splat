@@ -2792,9 +2792,10 @@ clears Forward.
 
 **Tasks and questions** lists the tasks of the World notes, `Open` or `Resolved`, with a filter for the words and the
 source. It also lists each item, and each paragraph that ends with `?`, under a heading `Open questions` or
-`Questions`. Such a line has no checkbox and no answer: a press opens it in its note. The name of each note
-heads its questions, with its summary beside it. **Answer…** stands in one column at the right, for a task whose words end with `?` or that
-stands under such a heading. Another task has only its checkbox. The checkbox
+`Questions`. An item without a checkbox gets one in its note with its answer. A paragraph takes no answer: a press
+opens it in its note. The name of each note heads its questions, with its summary beside it. **Answer…** stands
+in one column at the right, for a task whose words end with `?` and for an item that stands under such a
+heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
 the decision and ticks the task. Each act has an Undo. Every write needs the line to be as it was read. If it is
 not, say `This question changed in <note>. Nothing was written.`
@@ -3954,7 +3955,8 @@ never the files, and ranks only the best rows.
   - When names leave room, notes that match by a heading or their text follow. The label says what stands
     below it: `Rules`, `Other matches`, or `Rules and other matches`. A list with only books has no label. When
     no name has the words, **Create** is active.
-- A row is a file, so two notes with one name are two rows, each with its folder. A link that Obsidian cannot
+- A row is a file, so two notes with one name are two rows. Each says what it is (`NPC`, `Creature`), and a
+  plain note names its folder. A link that Obsidian cannot
   follow says `Splat only` on its row. An alias shows after the name and stays as the label. A link to an event is
   `[[Timeline#^<id>|<name>]]`.
 - After **`#`** the picker lists the headings and block IDs of the note named before it, or of this note. A
@@ -3978,6 +3980,7 @@ never the files, and ranks only the best rows.
   **Resume NPC**, also after a restart. **Discard** has an Undo.
 
 A press on a link in a drawn block follows it. In the open block, Ctrl+Enter follows the link at the caret.
+A web address in plain words is a link as it stands. Its menu has only **Follow link**.
 Ctrl+press opens a link beside, in a drawn block and in the open one. A link to nothing opens the picker instead.
 
 Each note or image that a pick made offers `Undo add “<name>”`. It removes the file

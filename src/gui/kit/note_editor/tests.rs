@@ -2576,6 +2576,21 @@ fn the_link_picker() {
             .join("Locations/Reed Fort.md")
             .is_file()
     );
+    // A person says so. A row that still looks like another one says its file first.
+    for path in ["Folk/Orsa.md", "Guild/Orsa.md", "Folk/Orsa Vane.md"] {
+        bench.world_entry(path, "npc", "");
+    }
+    bench.reload_index(None);
+    bench.set("Met ‸");
+    bench.type_text("[[orsa");
+    let names = kit::probe::names();
+    for row in [
+        "Orsa · Folk/Orsa.md · NPC",
+        "Orsa · Guild/Orsa.md · NPC",
+        "Orsa Vane · NPC",
+    ] {
+        assert!(names.iter().any(|name| name == row), "{row} in {names:?}");
+    }
 }
 
 /// Undo of an addition takes out its file and its own link, and leaves a later one.
@@ -3339,6 +3354,20 @@ fn menus_of_a_link_and_of_selected_words() {
     assert!(bench.lookup_open());
     bench.update_app(|app| app.lookup.close());
     bench.expect(selected);
+    // A web address is a link as it stands.
+    bench.set("See https://a.exam‸ple/map.");
+    bench.press("shift-f10");
+    bench.expect_unclipped("Follow link");
+    bench.expect_no_target("Remove link", "an address has no marks to take away");
+    bench.press("escape");
+    let address = bench.of("example");
+    let address = bench.at(address);
+    bench.pointer_batch(vec![pointer::hover(address)]);
+    bench.wait(Duration::from_millis(800));
+    assert!(bench.shows_text(super::state::LINK_HINT));
+    bench.set("See https://a.example/map‸");
+    bench.type_text(" now");
+    bench.expect("See https://a.example/map now‸");
     // A link to no note offers to choose one.
     bench.set("See [[Now‸here]].");
     let link = bench.of("Nowhere") + 1;

@@ -7,6 +7,7 @@ pub use splat_content::content::{
 pub use splat_content::normalise_line_endings;
 use std::ops::Range;
 
+pub mod addresses;
 pub mod callout;
 pub mod folds;
 pub mod history;

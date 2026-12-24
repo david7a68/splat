@@ -65,7 +65,7 @@ pub(super) fn note_questions(
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::Section> {
-    // A task has its box in the note. A question with no check box takes no answer here.
+    // A task has its box in the note. A paragraph under `Open questions` takes no answer here.
     let questions = page.checks()?.questions.on(at).iter();
     let questions: Vec<_> = questions
         .filter(|line| line.open_box.is_some() && line.asks)
