@@ -301,7 +301,7 @@ impl Run {
         });
         let tied: Vec<_> = tied.collect();
         let tied: Vec<_> = tied.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&tied);
+        let words = splat_combat::encounter_run::some_names(&tied);
         (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 
@@ -497,6 +497,14 @@ impl Run {
         Some(life(now)? - life(was)?).filter(|change| *change != 0)
     }
 
+    /// The last step put the row in the fight. It is so until the next step.
+    pub fn just_joined(&self, row: usize) -> bool {
+        let step = self.next_step(false);
+        let step = step.filter(|_| self.state.phase == Phase::Running);
+        step.and_then(|step| step.rows.get(&row))
+            .is_some_and(|[was, now]| was.is_none() && now.is_some())
+    }
+
     /// Makes the panel name `row`. One of several targets comes first and leaves none out.
     pub(super) fn bring(&mut self, row: usize) {
         if self.page.also.contains(&row) {
@@ -625,6 +633,11 @@ impl Run {
 
     pub fn sync_needs_sign_in(&self) -> bool {
         !self.connected && !self.simulate_connection && !self.linked_participants().is_empty()
+    }
+
+    /// Its sheets sync, and only an account is missing.
+    pub fn sync_waits_for_account(&self) -> bool {
+        self.sync_needs_sign_in() && !self.party_sync_off()
     }
 
     pub fn save_state(&self) -> design::Save<'static> {

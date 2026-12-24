@@ -148,6 +148,11 @@ fn undo_act(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.acts, label)
 }
 
+fn redo_act(t: &mut Trackers) -> Option<String> {
+    let id = t.acts.next(true).expect("a tracker press to redo").id;
+    acts::undo(t, |t| &mut t.acts, id)
+}
+
 fn undo_delete(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.deleted, label)
 }
@@ -170,6 +175,28 @@ fn delete(t: &mut Trackers, entry: &Entry) -> String {
 
 #[test]
 fn a_race_runs_between_fights() {
+    // An unrelated press still anchors Keyring in the file, but it cannot supply Old Guard's turn.
+    let mut turns = race();
+    let t = &mut turns.trackers;
+    press(t, "race_clock", None, "Cistern or Sands");
+    let bell = t.due_rows[0].clone();
+    roll_on(t, &bell, 0, true, &turns.timeline);
+    assert!(said(t).contains("for Old Guard:"));
+    press(t, "favor", None, "Crowd loves it");
+    let bell = t.due_rows[0].clone();
+    roll_on(t, &bell, 0, true, &turns.timeline);
+    assert!(said(t).contains("for Keyring:"));
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
+    let mut outside = t.ledger.clone();
+    outside.changes.remove(1);
+    let changed = outside.render(&turns.file()).unwrap();
+    turns.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut turns.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(turns.file(), changed);
+
     let mut race = race();
     let t = &mut race.trackers;
     let good = |tracker: &Tracker| tracker.def.is_ok();
@@ -186,6 +213,10 @@ fn a_race_runs_between_fights() {
         roll(t, 0);
         assert!(said(t).contains(&format!(" on Rival Track for {name}: ")));
     }
+    let rolled = (t.ledger.clone(), said(t));
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
+    assert_eq!(redo_act(t), None);
+    assert_eq!((t.ledger.clone(), said(t)), rolled, "no new roll on Redo");
     // Only the latest roll of a turn can go, and a deleted one comes back only to its own turn.
     let words = "Undo or delete “Rival Track roll” first.";
     assert_eq!(undo_oldest(t, "Rival Track roll").as_deref(), Some(words));
@@ -251,9 +282,13 @@ fn a_race_runs_between_fights() {
     press(t, "race_clock", None, "Collect soul");
     let words = "Elapsed race time changed to 30. Souls in the jar changed to 1.";
     assert_eq!(said(t), words);
+    let both = t.ledger.clone();
     assert_eq!(undo_act(t, "Collect soul"), None);
     assert_eq!(value(t, "race_clock", None), 20);
     assert_eq!(value(t, "souls", None), 0);
+    assert_eq!(redo_act(t), None);
+    assert_eq!(t.ledger, both, "the whole press returns with the same ids");
+    assert_eq!(undo_act(t, "Collect soul"), None);
     // An Undo would take back the old value of a line that changed again.
     type_value(t, "souls", None, "4");
     assert_eq!(t.history["souls"].last().unwrap().words, "Set to 4");
@@ -319,6 +354,34 @@ fn with_day_marks(text: &str) -> String {
 
 #[test]
 fn day_marks_follow_the_campaigns_day_count() {
+    // A sync ended the wagon after the place where Redo would grant its seals.
+    let mut sync = race();
+    sync.edit_note(with_day_marks);
+    sync.add_event(Kind::Day, "");
+    sync.add_event(Kind::Travel, "2 days");
+    let t = &mut sync.trackers;
+    let wagon = t
+        .due_rows
+        .iter()
+        .find(|row| row.notice.key == "wagon")
+        .unwrap()
+        .clone();
+    let ticks: Vec<_> = wagon.checks.into_iter().map(|(_, tick)| tick).collect();
+    t.press_done(&wagon.notice, &ticks, clock_now(&mut sync.timeline));
+    assert_eq!(value(t, "seals", Some("Party")), 3);
+    assert_eq!(undo_act(t, "Supply wagon"), None);
+    let dismissed = Entry::test_notice("c-sync", wagon.notice.id, NoticeAct::Dismissed);
+    let outside = t.ledger.apply(&Op::Append(vec![dismissed])).unwrap();
+    let changed = outside.render(&sync.file()).unwrap();
+    sync.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut sync.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(sync.file(), changed);
+    assert_eq!(value(&sync.trackers, "seals", Some("Party")), 0);
+    assert_eq!(sync.trackers.state.finished_days["wagon"], "Dismissed");
+
     let mut race = race();
     race.edit_note(with_day_marks);
     let days = |t: &Trackers, key: &str| {
@@ -537,7 +600,36 @@ fn a_definition_must_fit_its_trackers() {
 
 #[test]
 fn each_write_path_of_the_ledger_holds() {
+    let mut comments = race();
+    press(&mut comments.trackers, "race_clock", None, "Enter room");
+    let saved = comments.file();
+    let comment = |text: &str| text.replace("changes:", "# Check this with the players\nchanges:");
+    let commented = comment(&saved);
+    assert_ne!(commented, saved);
+    comments.write_file(&commented);
+    let why = undo_act(&mut comments.trackers, "Enter room").unwrap();
+    assert!(why.contains("comment"), "{why}");
+    assert_eq!(comments.file(), commented);
+    comments.write_file(&saved);
+    assert_eq!(undo_act(&mut comments.trackers, "Enter room"), None);
+    let commented = comment(&comments.file());
+    comments.write_file(&commented);
+    let why = redo_act(&mut comments.trackers).unwrap();
+    assert!(why.contains("comment"), "{why}");
+    assert_eq!(comments.file(), commented);
+
     let mut race = race();
+    press(&mut race.trackers, "race_clock", None, "Enter room");
+    assert_eq!(undo_act(&mut race.trackers, "Enter room"), None);
+    fs::remove_file(race.ledger_file()).unwrap();
+    assert_eq!(
+        redo_act(&mut race.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert!(
+        !race.ledger_file().exists(),
+        "Redo did not recreate a moved file"
+    );
     // Press: the act is applied to the file as it is now, with another program's entry.
     let outside = "---\ntrackers_version: 1\nchanges:\n- id: c-0b51de00\n  tracker: favor\n  add: 2\n  why: Typed in Obsidian\n---\n";
     race.write_file(outside);
@@ -549,13 +641,25 @@ fn each_write_path_of_the_ledger_holds() {
     // Undo leaves an unrelated act.
     press(t, "favor", None, "Crowd loves it");
     press(t, "race_clock", None, "Enter room");
+    let both = race.file();
     assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
     assert_eq!(value(&race.trackers, "favor", None), 1);
     assert_eq!(value(&race.trackers, "race_clock", None), 10);
+    assert_eq!(redo_act(&mut race.trackers), None);
+    assert_eq!(race.file(), both, "A goes back before unrelated B");
+    assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
 
     // Delete, and Undo of an entry that changed on disk: the file's words stay.
     let text = race.file();
     let older = entry(&race.trackers, "favor", 0);
+    let changed = text.replace("Throw a gift", "Changed in Obsidian");
+    assert_ne!(text, changed);
+    race.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut race.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(race.file(), changed);
     let edited = text.replace("why: Typed in Obsidian", "why: Typed again");
     race.write_file(&edited);
     let said_deleted = delete(&mut race.trackers, &older);
@@ -733,7 +837,13 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     assert!(t.acts.of("favor/").is_none(), "its result ends with it");
     assert_eq!(undo_delete(t, "Enter room"), None);
     assert_eq!(t.ledger, kept, "A is back whole, and B stays out");
-    delete(t, &second);
+    let redo = t.deleted.next(true).unwrap().id;
+    assert_eq!(acts::undo(t, |t| &mut t.deleted, redo), None);
+    assert_eq!(
+        t.ledger.changes,
+        std::slice::from_ref(&first),
+        "Redo deletes the same three entries"
+    );
     assert_eq!(undo_delete(t, "Crowd loves it"), None);
     assert_eq!(t.ledger.changes, [first, favor]);
 

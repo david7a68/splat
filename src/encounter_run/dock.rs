@@ -115,6 +115,9 @@ pub struct Number {
     /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
+    /// The attack or the save that it comes from, for its line in the Log.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    from: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,13 +180,14 @@ impl Run {
         let armed = self.armed().filter(|armed| {
             armed.can_target(self.page.selected) && self.number_of(armed.id).is_none()
         });
-        let own = armed.map(|armed| (armed.id, self.spell_of(armed)));
-        let (id, spell) = own.unwrap_or_else(|| (self.next_id(), None));
+        let own = armed.map(|it| (it.id, self.spell_of(it), Some(self.source_of(it))));
+        let (id, spell, from) = own.unwrap_or_else(|| (self.next_id(), None, None));
         self.hold(Number {
             id,
             whole,
             typed,
             spell,
+            from,
             ..Number::default()
         });
     }
@@ -338,7 +342,7 @@ impl Run {
         let free = free.map(|words| format!("{words} with no target"));
         let rows: Vec<_> = free.into_iter().chain(rows).collect();
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&rows);
+        let words = splat_combat::encounter_run::some_names(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
     }
 
@@ -438,7 +442,10 @@ impl Run {
                 kept.get_or_insert((Vec::new(), amount)).0.push(row);
                 continue;
             }
-            commands.extend(row.map(|row| act.command(self, row, share.of(amount))));
+            commands.extend(row.map(|row| match (act, number.from.clone()) {
+                (Act::Damage, Some(from)) => Command::Hit(row, share.of(amount), from),
+                _ => act.command(self, row, share.of(amount)),
+            }));
             if act == Act::Damage && !self.is_cast(number.id) {
                 cast_now.push(number.id);
                 spells.extend(&number.spell);
@@ -604,6 +611,7 @@ impl Run {
         if !self.is_own(&number, press) {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
+            number.from = None;
         }
         let from = Applied::Field {
             number,

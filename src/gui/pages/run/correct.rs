@@ -284,8 +284,9 @@ pub(super) fn render(
         column.children(initiative_rows(run, index, window, cx))
     };
     column = column
+        .child(kit::group_heading("Notes", 0, false))
         .child(typed_row(run, p, Field::Tag, cx))
-        .child(kit::group_heading("DM notes", 0, false))
+        .child(kit::help("The short note stands after the name."))
         .child(typed_row(run, p, Field::Note, cx));
     if !p.notes.is_empty() {
         column = column
@@ -294,8 +295,7 @@ pub(super) fn render(
     }
     if p.definition.fields.contains_key("splat_external") {
         let settings = if connected {
-            let host = sync_editor::Host::Run(index);
-            sync_editor::panel(host, sync, &p.shown_name(), None, window, cx)
+            sync_editor::panel(index, sync, &p.shown_name(), window, cx)
         } else {
             kit::Link::new("run-sync-connect", "Connect D&D Beyond")
                 .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
@@ -371,7 +371,12 @@ fn labelled(label: &'static str) -> gpui::Div {
     kit::h_flex().gap(theme::XS).child(label)
 }
 
-pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
+/// The counts and the roll of a death save.
+fn death_parts(
+    run: &Run,
+    index: usize,
+    cx: &mut Context<SplatRoot>,
+) -> (kit::Button, [(&'static str, kit::Stepper); 2]) {
     let p = &run.rows()[index];
     let name = p.name.clone();
     let roll = kit::Button::quiet("run-death-roll", "Roll")
@@ -399,12 +404,39 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
             });
         });
         let stepper = kit::Stepper::new(id, label, count.into(), 0..=3).on_enter_or_leave(set);
-        labelled(label).child(run_field(stepper))
+        (label, stepper)
     });
-    let help = "Roll records the die only. Mark the result yourself.";
+    (roll, counts)
+}
+
+const DEATH_HELP: &str = "Roll records the die only. Mark the result yourself.";
+
+/// One line in the head of the card, with the marks that the row has.
+pub(super) fn death_saves_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let (roll, counts) = death_parts(run, index, cx);
+    let counts = counts.map(|(label, stepper)| {
+        let icon = match label {
+            "Successes" => icons::OK,
+            _ => icons::CLOSE,
+        };
+        let mark = kit::icon(icon, Type::Small, colors().hp.zero);
+        kit::h_flex()
+            .flex_none()
+            .child(mark)
+            .child(run_field(stepper))
+    });
+    let roll = roll
+        .glyph(icons::DICE)
+        .hint(format!("Roll a death save. {DEATH_HELP}"));
+    kit::h_flex().gap(theme::S).children(counts).child(roll)
+}
+
+pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let (roll, counts) = death_parts(run, index, cx);
+    let counts = counts.map(|(label, stepper)| labelled(label).child(run_field(stepper)));
     // The panel names no creature of several targets.
     let title = match run.several() {
-        Some(_) => format!("Death saves: {}", p.shown_name()),
+        Some(_) => format!("Death saves: {}", run.rows()[index].shown_name()),
         None => "Death saves".to_owned(),
     };
     kit::v_flex()
@@ -412,7 +444,7 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
         .child(kit::group_heading(&title, 0, true))
         .children(counts)
         .child(kit::button::line([roll]))
-        .child(kit::help(help))
+        .child(kit::help(DEATH_HELP))
 }
 
 /// Words for one participant, with the button that takes them.
@@ -431,12 +463,13 @@ fn typed_row(run: &Run, p: &Participant, field: Field, cx: &mut Context<SplatRoo
             (set, blocked) = (Run::heal_in_setup, run.setup_heal(&p.key).err());
         }
         Field::Tag => {
-            (label, placeholder, name) = ("Tag", "Red base", format!("Tag for {who}"));
-            (width, focus, words) = (px(160.0), RowFocus::Tag, "Set tag");
-            (set, blocked) = (Run::set_tag, empty("Type a new tag first.", &p.tag));
+            (label, placeholder, name) =
+                ("Short note", "Red base", format!("Short note for {who}"));
+            (width, focus, words) = (px(160.0), RowFocus::Tag, "Set short note");
+            (set, blocked) = (Run::set_tag, empty("Type a new short note first.", &p.tag));
         }
         _ => {
-            (label, placeholder, name) = ("", "What happened", "DM note".to_owned());
+            (label, placeholder, name) = ("", "What happened", "Note".to_owned());
             (width, focus, words) = (px(0.0), RowFocus::Note, "Add note");
             (set, blocked) = (Run::add_note, empty("Type a note first.", ""));
         }

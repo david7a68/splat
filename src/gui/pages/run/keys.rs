@@ -155,12 +155,7 @@ fn take_key(
         return;
     }
     let free = matches!(place, Place::Roster | Place::Amount);
-    let once = match action {
-        RunKey::Next => true,
-        RunKey::Enter | RunKey::Half | RunKey::Failed => free,
-        _ => false,
-    };
-    if event.is_held && once {
+    if event.is_held && (action == RunKey::Next || action == RunKey::Enter && free) {
         return cx.stop_propagation();
     }
     if action == RunKey::AddToFight && run.takes_arrivals() {

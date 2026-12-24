@@ -1,4 +1,5 @@
-//! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
+//! Create a note or edit its header in place. Enter submits the fields. Escape keeps a new session
+//! as a draft, and discards an edit of the header, with Undo.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::FormField;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
@@ -52,6 +53,8 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
         let sessions = &mut root.app.sessions;
         if sessions.gv_templates_shown() {
             sessions.new_template = None;
+        } else if sessions.gv_editing_details() {
+            sessions.gv_form_cancel();
         } else {
             sessions.leave_form();
         }
@@ -84,7 +87,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .placeholder("3 January")
         .focus_selected(wanted == Some(FormField::Date));
     let discards = !old && form.changed();
-    let cancel = if discards { "Discard draft" } else { "Cancel" };
+    let cancel = if discards { "Discard" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)
         .when(old, |button| button.compact())
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel()));

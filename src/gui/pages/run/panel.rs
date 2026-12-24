@@ -2,7 +2,7 @@
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
 use crate::encounter_run::attack::Enter;
-use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
+use crate::encounter_run::{ON_RUN, Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
 use crate::gui::pages::party::sync_editor;
@@ -61,6 +61,8 @@ pub(super) fn render(
     let scroll = root.pages.run.panel_scroll(&id);
     let sync = run.syncs().get(&index);
     let sheet = run.sheet_for == Some(index) && run.sheet.is_some();
+    // In the fight the head has them, while it is about this creature alone.
+    let saves = p.shows_death_saves() && !(live && super::dock::head_has_saves(run));
 
     let mut top = kit::v_flex().flex_none();
     if live {
@@ -80,7 +82,7 @@ pub(super) fn render(
                 actions = reading.has_actions(content, chips);
                 // What needs the DM first stands over the stat block.
                 let first = sync.is_some_and(|sync| sync.state() == SyncState::Conflict)
-                    || p.shows_death_saves()
+                    || saves
                     || super::stat_block::adds_by_hand(p);
                 if new && !first {
                     reading.open_at_actions();
@@ -121,7 +123,7 @@ pub(super) fn render(
     if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
-    if !fight && panel != Panel::Record && p.shows_death_saves() {
+    if saves && !fight && panel != Panel::Record {
         body = body.child(correct::death_saves(run, index, cx));
     }
     if live
@@ -162,7 +164,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", ON_RUN, cx),
         _ => Vec::new(),
     };
     let row = if fight {
@@ -171,7 +173,7 @@ pub(super) fn render(
         "run-panel-tabs"
     };
     let body = if panel == Panel::Log {
-        log(&root.pages.run, run, Type::Small, cx)
+        super::log::render(&root.pages.run, run, Type::Small, cx)
     } else {
         let id = named(id.clone());
         kit::scroll_column(id, body)
@@ -269,7 +271,7 @@ pub(super) fn heading(panel: Panel, title: String, cx: &mut Context<SplatRoot>) 
         .child(close(fight_title(panel), cx))
 }
 
-pub(super) fn fight_tabs(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+pub(super) fn fight_tabs(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Segmented {
     let views = [(Panel::Log, "Log"), (Panel::Encounter, "Prep")];
     tabs(run, "run-panel-fight-tabs", views, cx)
 }
@@ -420,6 +422,9 @@ fn linked_sheet(
     kit::tabs::scope(kit::v_flex(), "run-sheet-pages")
         .gap(theme::XS)
         .w_full()
+        // First, so that they keep their place from one hero to the next.
+        .child(tabs)
+        .children((page != 2).then(kit::rule))
         .children(super::stat_block::changes(p, false))
         .child(
             kit::flex_row()
@@ -428,8 +433,6 @@ fn linked_sheet(
                 .children(art)
                 .child(facts),
         )
-        .child(tabs)
-        .children((page != 2).then(kit::rule))
         .child(page_body(root, record, page, Some(row), cx))
         .into_any_element()
 }
@@ -572,8 +575,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
         }
         return slot.children(feedback).child(line);
     }
-    let help =
-        "Choose an action, then click its target. Click an underlined number to roll only that.";
+    let help = "Choose an action, then click its target. Click a shaded number to roll only that.";
     slot.gap(theme::XS)
         .when(actions && !run.page.acted, |slot| {
             slot.child(kit::secondary_text(help).min_h(Type::Small.line_px() * 2.0))
@@ -640,7 +642,7 @@ pub(super) fn compact_actions(
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none();
-    if run.rows()[run.page.selected].shows_death_saves() {
+    if run.rows()[run.page.selected].shows_death_saves() && !super::dock::head_has_saves(run) {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
@@ -715,7 +717,7 @@ pub(super) fn reading_column(
         false => Type::Small,
     };
     let body = match panel {
-        Panel::Log => log(&root.pages.run, run, ty, cx),
+        Panel::Log => super::log::render(&root.pages.run, run, ty, cx),
         Panel::Encounter => {
             let prep = prep(root, run, &scroll, cx);
             kit::scroll_column(named(id), prep)
@@ -724,9 +726,7 @@ pub(super) fn reading_column(
         }
         _ => {
             let rows = window.viewport_size().height / ty.line_px() + 1.0;
-            let lines = run.state().log.iter().rev().take(rows as usize);
-            let lines = lines.map(|line| log_line(line, ty));
-            let lines = kit::v_flex().gap(px(2.0)).children(lines);
+            let lines = super::log::recent(&root.pages.run, run, rows as usize, ty);
             kit::scroll_column(named(id), lines)
                 .tracked(&scroll)
                 .into_any_element()
@@ -736,50 +736,6 @@ pub(super) fn reading_column(
         .child(top.pb(theme::S))
         .child(div().flex_1().min_h_0().child(body));
     kit::target(column, "Run reading column").into_any_element()
-}
-
-/// The Log, newest first, with only its rows in view built.
-pub(super) fn log(
-    page: &super::State,
-    run: &Run,
-    ty: Type,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    if run.state().log.is_empty() {
-        return kit::empty_state(
-            icons::SESSIONS,
-            "No log entries yet",
-            "Start round 1 or open Edit to add a note.",
-            None::<AnyElement>,
-        )
-        .into_any_element();
-    }
-    let rows = kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
-        let run = root.app.encounters.run()?;
-        if at > 0 {
-            let line = run.state().log.iter().rev().nth(at - 1)?;
-            return Some(log_line(line, ty).pt(px(2.0)).into_any_element());
-        }
-        let copy = root.pages.run.copy_button(run, super::CopyOf::Log, cx);
-        let copy = copy.hint("Copy the whole Log as text, oldest first.");
-        let sync = (!super::is_running(run)).then(|| sync_block(run, cx));
-        let top = kit::v_flex().children(sync.flatten());
-        Some(
-            top.child(kit::button::inset_toolbar(copy))
-                .into_any_element(),
-        )
-    });
-    let id = named(body_id(run, Panel::Log, 0));
-    let list = page.log_list(run);
-    kit::measured_column(id, &list, move |at, window, cx| {
-        let row = rows(at..at + 1, window, cx).pop();
-        row.unwrap_or_else(|| div().into_any_element())
-    })
-    .into_any_element()
-}
-
-fn log_line(line: &str, ty: Type) -> gpui::Div {
-    kit::text(ty, colors().text, line.to_owned())
 }
 
 pub(super) fn prep(

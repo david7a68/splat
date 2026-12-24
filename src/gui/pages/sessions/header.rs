@@ -67,7 +67,7 @@ fn action_menu(
         .item(
             kit::MenuItem::new("New session…")
                 .icon(icons::ADD)
-                .key("Ctrl+N")
+                .key(kit::new_key::CHORD.words())
                 .blocked(blocked)
                 .on_click(kit::clicked(cx, super::new_item)),
         )
@@ -94,6 +94,7 @@ fn action_menu(
     };
     let sessions = &mut root.app.sessions;
     let rename = kit::MenuItem::new("Rename…")
+        .key("F2")
         .icon(icons::EDIT)
         .rule_before()
         .blocked(blocked)
@@ -103,12 +104,8 @@ fn action_menu(
         menu = menu.item(
             kit::MenuItem::new("Switch play to this session")
                 .icon(icons::RUN)
-                .blocked(sessions.play_blocked(Some(id)))
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.sessions.switch_play(id) {
-                        planner::enter_screen(root, id, cx);
-                    }
-                })),
+                .blocked(sessions.resume_blocked(id))
+                .on_click(cx.listener(move |root, _, _, cx| planner::switch_play(root, id, cx))),
         );
     }
     menu.item(
@@ -158,6 +155,7 @@ pub(super) fn render(
                 kit::Button::secondary("template-new", "New template")
                     .opens_form()
                     .icon(icons::ADD)
+                    .hint(kit::new_key::hint("New template"))
                     .blocked(no_folder)
                     .on_click(kit::clicked(cx, super::new_item))
                     .into(),

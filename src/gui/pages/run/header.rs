@@ -1,5 +1,6 @@
-//! The live header: the turn, the round and the fight's actions; under them what needs the DM,
-//! the turn's reminders, who is next, Undo and Redo. The strip and Setup share its parts.
+//! The live header, two rows that keep their height: the turn, who is next, the round and
+//! `Next turn`; under them Undo and Redo, what the DM must hear now, and the fight's menu. The
+//! strip and Setup share its parts.
 use super::{measure, on_run};
 use crate::encounter_run::{Panel, Run};
 use crate::gui::kit::WithTooltip;
@@ -9,7 +10,7 @@ use gpui::{
     div, px,
 };
 use splat_party::combat_sync::SyncState;
-use theme::{Density, Type, TypeExt, colors};
+use theme::{Density, Type, TypeExt, TypeFace, colors};
 
 pub(crate) fn turn_reminder(
     id: impl Into<gpui::ElementId>,
@@ -29,6 +30,9 @@ pub(crate) fn turn_reminder(
     if trigger.width(window) > room {
         let many = if count == "1" { "" } else { "s" };
         trigger = button(format!("{count} reminder{many}"));
+    }
+    if trigger.width(window) > room {
+        trigger = button(count);
     }
     kit::MenuButton::popover(
         gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "details".into()),
@@ -79,6 +83,14 @@ pub(super) fn review_link(
     )
 }
 
+fn connect(cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.open_sign_in()
+        }))
+}
+
 pub(super) fn sync_alert(
     run: &Run,
     room: Pixels,
@@ -90,7 +102,11 @@ pub(super) fn sync_alert(
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let signed_out = run.sync_needs_sign_in() && !run.party_sync_off();
+    let signed_out = run.sync_waits_for_account();
+    // In the fight the rail says it, and the fight's menu connects.
+    if signed_out && !stopped && super::is_running(run) {
+        return None;
+    }
     let state = if run.first_sync_in(SyncState::Conflict).is_some() {
         None
     } else if stopped {
@@ -118,13 +134,7 @@ pub(super) fn sync_alert(
         .into_any_element(),
         None => review_link(run, "run-review-sync", room, window, cx)?,
     };
-    let connect = (stopped || signed_out).then(|| {
-        kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                root.app.open_sign_in()
-            }))
-    });
+    let connect = (stopped || signed_out).then(|| connect(cx));
     Some(
         kit::h_flex()
             .flex_wrap()
@@ -134,21 +144,30 @@ pub(super) fn sync_alert(
     )
 }
 
-pub(super) fn path(
-    run: &Run,
-    reader: Option<&splat_party::party_sync::Reader>,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let back = kit::Button::quiet("run-view-encounters", "View encounters")
-        .density(Density::Scan)
-        .hint("View encounters and keep this fight open")
-        .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
-            root.show_page(crate::Page::Encounters, cx);
-        }));
-    let name = kit::text::one_line(Type::Small, colors().muted, run.name.clone());
-    let rolls = reader
-        .filter(|reader| reader.signed_in())
-        .map(|reader| crate::gui::live_rolls::space(reader, cx));
+/// The page where the fight started. It stays open there.
+fn view_origin(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
+    let page = root.app.run_origin;
+    let words = match page {
+        crate::Page::Screen => "View DM screen".to_owned(),
+        page => format!("View {}", page.name().to_lowercase()),
+    };
+    kit::Button::quiet("run-view-origin", words)
+        .hint("This fight stays open")
+        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| root.show_page(page, cx)))
+}
+
+/// The fight and its session: `Bridge Ambush · Session 12`.
+fn fight_name(root: &SplatRoot, run: &Run) -> String {
+    let session = root.app.timeline.run_session(run.id());
+    let session = session.and_then(|id| root.app.sessions.gv_name_of(id));
+    let parts = [Some(run.name.clone()), session];
+    Vec::from_iter(parts.into_iter().flatten()).join(" · ")
+}
+
+pub(super) fn path(root: &SplatRoot, run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let back = view_origin(root, cx).density(Density::Scan);
+    let whole = fight_name(root, run);
+    let name = kit::text::one_line(Type::Small, colors().muted, whole.clone());
     kit::button::inset_toolbar(back)
         .flex_none()
         .flex_wrap()
@@ -156,22 +175,15 @@ pub(super) fn path(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(super::cut("run-encounter", name, run.name.clone())),
+                .child(super::cut("run-encounter", name, whole)),
         )
-        .children(rolls)
         .child(super::save_status(run))
         .child(super::panel::fight_tabs(run, cx))
 }
 
-pub(super) fn actions(
-    run: &Run,
-    end: Option<kit::Button>,
-    width: Pixels,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let short = width < px(500.0);
+pub(super) fn add_to_fight(run: &Run, short: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
     let label = if short { "Add" } else { "Add to fight" };
-    let add = kit::Button::quiet("run-add-to-fight", label)
+    kit::Button::quiet("run-add-to-fight", label)
         .name("Add to fight")
         .opens_form()
         .icon(icons::ADD)
@@ -180,107 +192,228 @@ pub(super) fn actions(
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
         .on_click(cx.listener(|root: &mut SplatRoot, _, window, cx| {
             super::arrivals::open(root, window, cx);
-        }));
-    kit::button::toolbar(super::footer::close_button(run, cx))
-        .flex_wrap()
-        .gap(theme::XS)
-        .children(end)
-        .child(add)
-        .children(super::footer::sync_party(run, cx))
+        }))
 }
 
+/// Below this width who is next stands under the turn, and `Log` and `Prep` are in the menu.
+const NARROW: Pixels = px(560.0);
+
+/// Two rows, whatever the fight needs. What waits for the DM stands below the roster.
 pub(super) fn live(
+    root: &SplatRoot,
     run: &Run,
-    reader: &splat_party::party_sync::Reader,
     width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let c = colors();
-    let no_turns = run.state().no_turns();
-    let scale = theme::RUN_REGULAR;
-    let round = format!("Round {}", run.state().round);
-    let size = px(scale.stat);
-    let mut next = kit::Button::primary("run-next-turn", "Next turn")
+    kit::v_flex()
+        .flex_none()
+        .child(turn_row(run, width, window, cx))
+        .child(kit::gap(px(2.0)))
+        .child(tools(root, run, width, window, cx))
+        .child(kit::gap(px(2.0)))
+        .child(kit::rule())
+}
+
+fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
+    let button = kit::Button::primary("run-next-turn", "Next turn")
         .icon(icons::NEXT)
         .density(Density::Glance)
-        .blocked(no_turns);
-    if !run.page.lookup_open && width >= px(theme::RUN_COMPACT.max_width) {
-        next = next.key("Ctrl+Enter");
-    }
-    let room = width
-        - next.width(window)
-        - measure::width_at(window, Type::Round, size, &round)
-        - theme::L * 2.0;
-    let turn = match run.current().and_then(|at| run.rows().get(at)) {
-        Some(p) => {
-            let name = p.shown_name();
-            let whole = format!("{name}\u{2019}s turn");
-            let fits = |at: &Pixels| measure::width_at(window, Type::Title, *at, &whole) <= room;
-            let whole_at = [px(scale.hp), size].into_iter().find(fits);
-            let size = whole_at.unwrap_or(size);
-            let cut = || measure::fit_name_at(window, Type::Title, size, &name, room);
-            let words = whole_at.map_or_else(cut, |_| whole.clone());
-            let heading = div()
-                .id("run-turn-name")
-                .flex_1()
-                .min_w_0()
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .ty(Type::Title)
-                .text_size(size)
-                .text_color(c.text)
-                .child(words.clone());
-            kit::target(heading, format!("Turn heading: {words}"))
-                .with_tooltip(whole)
-                .into_any_element()
-        }
-        None => div()
-            .flex_1()
-            .min_w_0()
-            .child(kit::body_text(
-                no_turns.unwrap_or("Choose Next turn to go on."),
-            ))
-            .into_any_element(),
-    };
-    let next = next.on_click(cx.listener(
-        |root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                if event.click_count() > 1 && run.page.started_by_click {
-                    return;
+        .blocked(run.state().no_turns())
+        .on_click(
+            cx.listener(|root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    if event.click_count() > 1 && run.page.started_by_click {
+                        return;
+                    }
+                    run.page.started_by_click = false;
+                    run.next_turn();
+                    cx.notify();
                 }
-                run.page.started_by_click = false;
-                run.next_turn();
-                cx.notify();
-            }
-        },
-    ));
-    let first = kit::h_flex()
+            }),
+        );
+    match key {
+        true => button.key("Ctrl+Enter"),
+        false => button,
+    }
+}
+
+/// Who acts and who is next are the large words. The key of `Next turn` goes before a word is
+/// cut, then the turn takes its smaller size, then both names are cut.
+fn turn_row(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let c = colors();
+    let narrow = width < NARROW;
+    let scale = theme::RUN_REGULAR;
+    let round = format!("Round {}", run.state().round);
+    let round_size = px(scale.stat);
+    let around = measure::width_at(window, Type::Round, round_size, &round) + theme::L * 2.0;
+    let (next_ty, next_size) = match narrow {
+        true => (Type::Body, Type::Body.size_px()),
+        false => (Type::Name, px(theme::RUN_COMPACT.name)),
+    };
+    // Why no turn comes is a long line. It stands below the roster.
+    let next = run
+        .next_words()
+        .filter(|_| run.state().no_turns().is_none());
+    let next_width = next.as_ref().map_or(px(0.0), |words| {
+        measure::width_at(window, next_ty, next_size, words) + theme::L
+    });
+    let beside = if narrow { px(0.0) } else { next_width };
+    let name = run.current().and_then(|at| run.rows().get(at));
+    let name = name.map(|p| p.shown_name()).unwrap_or_default();
+    let whole = format!("{name}\u{2019}s turn");
+    let title = |size| measure::width_at(window, Type::Title, size, &whole);
+    let (large, small) = (px(scale.hp), px(scale.name));
+    let mut tries = [(true, large), (false, large), (false, small)].into_iter();
+    let keyed = !run.page.lookup_open && !narrow;
+    let room = |key, cx: &mut _| width - around - next_turn(run, key, cx).width(window);
+    let fits = tries.find(|(key, size)| (keyed || !key) && title(*size) + beside <= room(*key, cx));
+    let (key, size) = fits.unwrap_or((false, small));
+    let room = room(key, cx);
+    let words = match fits {
+        Some(_) => whole.clone(),
+        None => {
+            let room = room - beside.min(room / 3.0);
+            measure::fit_name_at(window, Type::Title, size, &name, room)
+        }
+    };
+    let heading = if run.current().is_some() {
+        let heading = div()
+            .id("run-turn-name")
+            .flex_none()
+            .whitespace_nowrap()
+            .ty(Type::Title)
+            .text_size(size)
+            .text_color(c.text)
+            .child(words.clone());
+        kit::target(heading, format!("Turn heading: {words}"))
+            .with_tooltip(whole)
+            .into_any_element()
+    } else {
+        let stops = run.state().no_turns();
+        kit::body_text(stops.unwrap_or("Choose Next turn to go on.")).into_any_element()
+    };
+    let next = next.map(|words| {
+        let line = kit::text::one_line(next_ty, next_ink(run), words.clone());
+        let line = super::cut("run-next-up", line.text_size(next_size), words);
+        // On the baseline of the turn.
+        let down = measure::baseline_at(window, Type::Title, size)
+            - measure::baseline_at(window, next_ty, next_size);
+        line.relative().top(if narrow { px(0.0) } else { down })
+    });
+    let names = match narrow {
+        true => kit::v_flex(),
+        false => kit::h_flex().gap(theme::L),
+    };
+    kit::h_flex()
         .gap(theme::L)
-        .min_h(px((scale.hp * 1.6).max(36.0)))
-        .child(turn)
+        .min_h(px(44.0))
+        .child(names.flex_1().min_w_0().child(heading).children(next))
         .child(
             div()
                 .flex_none()
                 .ty(Type::Round)
-                .text_size(size)
-                .line_height(size * 1.25)
+                .text_size(round_size)
+                .line_height(round_size * 1.25)
                 .text_color(c.text)
                 .child(round),
         )
-        .child(next);
-    let end = kit::Button::quiet("run-end", "End fight…")
-        .density(Density::Read)
-        .on_click(on_run(cx, Run::ask_end));
-    kit::v_flex()
-        .flex_none()
-        .child(path(run, Some(reader), cx))
-        .child(first)
-        .child(kit::gap(px(2.0)))
-        .child(actions(run, Some(end), width, cx))
-        .child(notices(run, width, window, cx))
-        .child(kit::gap(px(2.0)))
-        .child(kit::rule())
+        .child(next_turn(run, key, cx))
+}
+
+fn tools(
+    root: &SplatRoot,
+    run: &Run,
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let narrow = width < NARROW;
+    let undo = (width * 0.42).clamp(px(180.0), px(300.0));
+    let add = add_to_fight(run, false, cx);
+    let add = match width < px(theme::RUN_REGULAR.max_width) {
+        true => add.glyph(icons::ADD),
+        false => add,
+    };
+    let fight = kit::Button::quiet("run-fight", "Fight")
+        .name("Fight menu")
+        .icon_after(icons::DOWN)
+        .density(Density::Read);
+    let tabs = (!narrow).then(|| super::panel::fight_tabs(run, cx));
+    let tabs_width = tabs.as_ref().map_or(px(0.0), |tabs| tabs.width(window));
+    let taken = undo + kit::IconButton::SIZE + add.width(window) + fight.width(window);
+    let slot = (width - taken - tabs_width - theme::S * 5.0).max(px(0.0));
+
+    // The slot has what the DM must hear now, else the names.
+    let reader = &root.app.party.reader;
+    let roll = crate::gui::live_rolls::latest(reader, cx);
+    let wide = slot >= px(360.0);
+    let reminder = run.turn_reminders().map(|words| {
+        let room = match (&roll, wide) {
+            (None, _) => slot,
+            (_, true) => slot / 2.0,
+            (_, false) => px(0.0),
+        };
+        div()
+            .flex_none()
+            .child(turn_reminder("run-turn-reminders", words, room, window))
+    });
+    let named = wide || (reminder.is_none() && roll.is_none());
+    let named = named.then(|| {
+        let whole = fight_name(root, run);
+        let words = kit::text::one_line(Type::Small, colors().muted, whole.clone());
+        super::cut("run-encounter", words, whole).flex_1()
+    });
+    let slot = kit::h_flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .gap(theme::S)
+        .children(reminder)
+        .children(roll)
+        .children(named);
+    kit::h_flex()
+        .gap(theme::S)
+        .min_h(Density::Read.control())
+        .child(history(run, Density::Read, Some((undo, window)), cx).flex_none())
+        .child(slot)
+        .child(add)
+        .child(fight_menu(root, run, fight, narrow, cx))
+        .children(tabs)
+}
+
+/// The acts of the whole fight, and the way out that keeps it open.
+fn fight_menu(
+    root: &SplatRoot,
+    run: &Run,
+    button: kit::Button,
+    narrow: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
+    let mut about = vec![fight_name(root, run)];
+    about.extend(run.copy_label.clone());
+    let mut menu = kit::MenuButton::new("run-fight-menu", button)
+        .heading(about.join(" · "))
+        .item(view_origin(root, cx).into());
+    for panel in [Panel::Log, Panel::Encounter]
+        .into_iter()
+        .filter(|_| narrow)
+    {
+        let shown = run.page.panel == panel && !run.page.hide_panel;
+        let item = kit::MenuItem::new(super::panel::fight_title(panel)).checked(shown);
+        menu = menu.item(item.on_click(on_run(cx, move |run| {
+            run.page.show(panel);
+            run.page.make_room();
+        })));
+    }
+    let sync = super::footer::sync_party(run, cx);
+    let connect = run.sync_waits_for_account().then(|| connect(cx));
+    for act in [sync, connect].into_iter().flatten() {
+        menu = menu.item(act.into());
+    }
+    let end = kit::MenuItem::new("End fight…").on_click(on_run(cx, Run::ask_end));
+    let pause: kit::MenuItem = super::footer::close_button(run, cx).into();
+    menu.item(pause.rule_before()).item(end)
 }
 
 /// The colour of `Run::next_words`: only a turn that comes has the turn's.
@@ -292,70 +425,28 @@ pub(super) fn next_ink(run: &Run) -> gpui::Hsla {
     }
 }
 
-/// Undo keeps this place and width, whatever stands beside it.
-const UNDO: Pixels = px(300.0);
-
-fn notices(
+/// What waits for the DM, below the roster: why no turn comes, the recording, and the sync.
+pub(super) fn alerts(
     run: &Run,
     width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
-    let c = colors();
-    let undo = UNDO.min(width * 0.6);
-    let room = width - undo - kit::IconButton::SIZE - theme::S - theme::L;
-    let reminder = run
-        .turn_reminders()
-        .map(|words| turn_reminder("run-turn-reminders", words, room, window));
-    let stops = run.state().no_turns();
-    let ty = match width >= px(super::roster::WIDE) {
-        true => Type::Body,
-        false => Type::Small,
-    };
-    // With no current turn, the heading says why.
-    let next = run
-        .next_words()
-        .filter(|_| run.current().is_some() || stops.is_none());
-    // Why no turn comes is a long line. It stands with the notices.
-    let (next, reason) = match stops {
-        Some(_) => (None, next),
-        None => (next, None),
-    };
-    let next = next.map(|words| {
-        let line = kit::text::one_line(ty, next_ink(run), words.clone());
-        super::cut("run-next-up", line, words)
-    });
+) -> Vec<AnyElement> {
+    let reason = run.state().no_turns().filter(|_| run.current().is_some());
     let reason = reason.map(|words| {
-        let whole = kit::text(Type::Small, next_ink(run), words.clone()).min_w_0();
-        kit::target(whole, words)
+        let whole = kit::text(Type::Small, next_ink(run), words).min_w_0();
+        kit::target(whole, words).into_any_element()
     });
-    let left = kit::h_flex()
-        .flex_wrap()
-        .gap_x(theme::S)
-        .flex_1()
-        .min_w_0()
-        .min_h(Density::Read.control())
-        .children(reminder)
-        .children(next);
-    let steps = kit::h_flex()
-        .items_start()
-        .gap(theme::L)
-        .child(left)
-        .child(history(run, Density::Read, Some((undo, window)), cx).flex_none());
     let recording = run.recording_notice.map(|whole| {
-        let status = kit::Status::new(icons::WARN, "Recording silence", c.result.warning);
+        let status = kit::Status::new(icons::WARN, "Recording silence", colors().result.warning);
         let status = div()
             .id("run-recording-silence")
-            .flex_none()
             .child(kit::status(&status));
-        status.with_tooltip(whole)
+        status.with_tooltip(whole).into_any_element()
     });
     let alert = sync_alert(run, width - theme::ICON_SLOT - theme::XL, window, cx);
-    let alerts = (recording.is_some() || alert.is_some()).then(|| {
-        let line = kit::h_flex().flex_wrap().gap_x(theme::S);
-        line.children(recording).children(alert)
-    });
-    kit::v_flex().child(steps).children(reason).children(alerts)
+    let alert = alert.map(IntoElement::into_any_element);
+    [reason, recording, alert].into_iter().flatten().collect()
 }
 
 /// Undo and Redo. With a width, Undo keeps it, and cuts its words before the creature.

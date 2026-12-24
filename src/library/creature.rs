@@ -259,6 +259,14 @@ pub fn skills_markdown(text: &str) -> Option<String> {
     Some(markdown)
 }
 
+/// The core numbers that the stat block does not have.
+pub fn empty_vitals(entry: &Entry) -> impl Iterator<Item = &'static str> + use<> {
+    let rows = vital_rows(entry);
+    let core = has_stats(entry).then_some(["ARMOR CLASS", "HIT POINTS"]);
+    let core = core.into_iter().flatten();
+    core.filter(move |label| rows.iter().all(|(key, _)| key != label))
+}
+
 pub fn vital_rows(entry: &Entry) -> Vec<(&'static str, String)> {
     let unread = |key| splat::content::stat_blocks::invalid_vital(entry, key);
     // The printed words count only while they start with the number of the stat block.
@@ -402,6 +410,7 @@ mod tests {
                 ("HIT POINTS", "52".to_string())
             ]
         );
+        assert_eq!(empty_vitals(&entry).count(), 0);
     }
 
     #[test]

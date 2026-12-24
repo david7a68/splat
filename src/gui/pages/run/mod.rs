@@ -11,6 +11,7 @@ mod footer;
 mod header;
 mod keys;
 mod live;
+mod log;
 mod measure;
 mod panel;
 mod roster;
@@ -32,6 +33,7 @@ use gpui::{
 
 pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener};
+pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {
@@ -65,9 +67,10 @@ pub struct State {
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
-    log: std::cell::RefCell<Option<(uuid::Uuid, gpui::ListState)>>,
+    log: std::cell::RefCell<log::Shown>,
     roster_room: f32,
     side_open: bool,
+    beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
 }
@@ -81,20 +84,6 @@ impl State {
     fn panel_scroll(&self, id: &str) -> gpui::ScrollHandle {
         let mut scrolls = self.panel_scrolls.borrow_mut();
         scrolls.entry(id.to_owned()).or_default().clone()
-    }
-
-    /// The Log's list: one row above the lines, and the newest line first.
-    fn log_list(&self, run: &Run) -> gpui::ListState {
-        let mut kept = self.log.borrow_mut();
-        kept.take_if(|(id, _)| *id != run.id());
-        let new = || gpui::ListState::new(1, gpui::ListAlignment::Top, px(400.0));
-        let (_, list) = kept.get_or_insert_with(|| (run.id(), new()));
-        let (had, count) = (list.item_count(), run.state().log.len() + 1);
-        if had != count {
-            let gone = had.saturating_sub(count);
-            list.splice(1..1 + gone, count.saturating_sub(had));
-        }
-        list.clone()
     }
 
     fn copy_button(&self, run: &Run, what: CopyOf, cx: &mut Context<SplatRoot>) -> kit::Button {
@@ -231,9 +220,6 @@ pub(crate) fn render(
         setup::render(root, room, reading, window, cx)
     };
     let dialog = footer::dialog(root, window, cx);
-    if let Some(run) = root.app.encounters.run_mut() {
-        run.page.focus = None;
-    }
     div()
         .id("run-page")
         .flex()
@@ -243,6 +229,15 @@ pub(crate) fn render(
         .child(body)
         .children(dialog)
         .into_any_element()
+}
+
+/// The page is drawn, and the head beside Lookup or Notes too: what asked for the keyboard has it.
+pub(crate) fn end_draw(root: &mut SplatRoot) {
+    if root.app.page == crate::Page::Run
+        && let Some(run) = root.app.encounters.run_mut()
+    {
+        run.page.focus = None;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

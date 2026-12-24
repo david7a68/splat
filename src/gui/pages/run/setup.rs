@@ -3,6 +3,7 @@ use super::{
     Side, arrivals, header, named, on_command, on_run, on_run_plain, on_value, roster, run_field,
 };
 use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run, start, view};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
@@ -66,7 +67,7 @@ pub(super) fn render(
         .w(width)
         .flex_none()
         .child(kit::layer::scroll_room_start(px(0.)))
-        .child(top(run, begin, width, window, cx))
+        .child(top(root, run, begin, width, window, cx))
         .child(kit::rule())
         .children(faults)
         .child(list)
@@ -76,6 +77,7 @@ pub(super) fn render(
 }
 
 fn top(
+    root: &SplatRoot,
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
     width: Pixels,
@@ -133,6 +135,18 @@ fn top(
         let (first, ties) = (first.unwrap_or_default(), ties.unwrap_or_default());
         format!("Everyone is ready{first}{ties}")
     });
+    // The rows keep their places while the DM types. This says how the fight will go.
+    let order = ready.then(|| {
+        let rows = run.state().order.iter().map(|row| &run.rows()[*row]);
+        let rows = rows.filter(|p| p.starts(run.initiative())).enumerate();
+        let rows = rows.map(|(at, p)| format!("{}. {}", at + 1, p.shown_name()));
+        Vec::from_iter(rows).join("\n")
+    });
+    let words = kit::secondary_text(words).id("run-setup-ready").min_w_0();
+    let words = match order {
+        Some(order) => words.with_tooltip(format!("Turn order\n{order}")),
+        None => words,
+    };
     let ready = kit::flex_row()
         .justify_end()
         .items_start()
@@ -140,15 +154,20 @@ fn top(
         .when(ready, |line| {
             line.child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
         })
-        .child(kit::secondary_text(words).min_w_0());
+        .child(words);
     let history = header::history(run, Density::Read, None, cx).flex_1();
-    let actions = header::actions(run, None, width, cx).child(history.min_w(px(170.0)));
+    let actions = kit::button::toolbar(super::footer::close_button(run, cx))
+        .flex_wrap()
+        .gap(theme::XS)
+        .child(header::add_to_fight(run, width < px(500.0), cx))
+        .children(super::footer::sync_party(run, cx))
+        .child(history.min_w(px(170.0)));
     let close = run.close_block().map(kit::secondary_text);
     kit::v_flex()
         .flex_none()
         .gap(theme::XS)
         .pb(theme::XS)
-        .child(header::path(run, None, cx))
+        .child(header::path(root, run, cx))
         .child(first)
         .child(ready)
         .child(actions)
@@ -180,8 +199,9 @@ fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Di
     let mut shared = std::collections::HashMap::<&str, usize>::new();
     for (place, &index) in run.state().order.iter().enumerate() {
         if people[index].present {
-            rank += 1;
-            places[index] = (Some(place), everyone_set.then_some(rank));
+            let starts = people[index].starts(run.initiative());
+            rank += usize::from(starts);
+            places[index] = (Some(place), (starts && everyone_set).then_some(rank));
             if let Some(key) = &people[index].shared_roll {
                 *shared.entry(key).or_default() += 1;
             }
@@ -337,7 +357,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     let mut menu = kit::MenuButton::icon(row_menu_id(&p.key), more)
         .item(kit::MenuItem::new("Edit").on_click(correct(None, cx)))
         .item(kit::MenuItem::new("Heal").on_click(correct(Some(RowFocus::Heal), cx)))
-        .item(kit::MenuItem::new("Tag").on_click(correct(Some(RowFocus::Tag), cx)));
+        .item(kit::MenuItem::new("Short note").on_click(correct(Some(RowFocus::Tag), cx)));
     if p.npc {
         use start::{HpBy, InitiativeBy};
         let with = |words: &str, value: Option<String>| match value {
@@ -395,7 +415,7 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     let p = &run.rows()[index];
     let mut parts = Vec::new();
     let mut also = |on: bool, words: String| parts.extend(on.then_some((words, c.muted)));
-    also(!p.tag.is_empty(), format!("Tag: {}", p.tag));
+    also(!p.tag.is_empty(), format!("Note: {}", p.tag));
     let known = ["party", "enemies"].contains(&p.side.as_str());
     also(known, crate::design::reader::human_label(&p.side));
     let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));
@@ -447,15 +467,31 @@ fn ties_of(
     };
     let state = run.state();
     let p = &state.participants[index];
+    let who = p.shown_name();
     let move_to = |to: Option<usize>, icon, relation| {
-        let Some(to) = to else {
-            let blank = div().size(kit::IconButton::SIZE).flex_none();
-            return blank.into_any_element();
-        };
-        let other = &state.participants[state.order[to]].name;
         let id = named(format!("run-tie-{relation}-{}", p.key));
-        kit::IconButton::new(id, icon, format!("Move {} {relation} {other}", p.name))
-            .on_click(on_command(cx, Command::Move(position, to)))
+        let Some(to) = to else {
+            let name = format!("Move {who} {relation} the tie");
+            let end = kit::IconButton::new(id, icon, name);
+            return end
+                .blocked(Some("No row with this total is there."))
+                .into_any_element();
+        };
+        let other = state.participants[state.order[to]].shown_name();
+        kit::IconButton::new(id, icon, format!("Move {who} {relation} {other}"))
+            .on_click(cx.listener(move |root: &mut SplatRoot, event, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    run.run_command(Command::Move(position, to));
+                    // The arrow keeps the keyboard only while it can go on.
+                    let onward = run.setup_tie_directions_at(index, to);
+                    let onward = onward.map(|(_, up, down)| if to < position { up } else { down });
+                    let by_key = matches!(event, gpui::ClickEvent::Keyboard(_));
+                    if !(by_key && onward.flatten().is_some()) && run.setup_blocked().is_none() {
+                        run.page.focus = Some(FocusTarget::Begin);
+                    }
+                }
+                cx.notify();
+            }))
             .into_any_element()
     };
     vec![
