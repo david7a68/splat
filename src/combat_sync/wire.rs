@@ -234,6 +234,14 @@ impl Remote {
         .collect()
     }
 
+    /// The counts stay as the DM set them, against the limits of this read.
+    pub fn recount(&self, key: &str, counts: &mut BTreeMap<String, Count>) {
+        for (field, count) in counts {
+            let most = self.most(key, field);
+            *count = Count::of(count.spent(most), most);
+        }
+    }
+
     /// The count that Splat set, else the one of this value.
     pub fn count(&self, key: &str, field: &str, value: &Value, counts: &Counts) -> Count {
         let own = counts.get(key).and_then(|counts| counts.get(field));

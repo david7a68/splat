@@ -174,7 +174,7 @@ fn close_dialog(
     };
     let not_saved = run.save_problem();
     let loses_draft = super::loses_draft(root);
-    let stranded = run.stranded_names();
+    let stranded = run.unsent_names();
     let loss = run.sync_loss();
     let block = run.close_block();
     let conflict = run.sync_name(SyncState::Conflict).is_some();

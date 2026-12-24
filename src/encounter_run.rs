@@ -570,12 +570,12 @@ impl Run {
     }
 
     pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
-        use splat_campaign::file_batch::{Refusal, remove_read};
+        use splat_campaign::file_batch::{Refusal, remove_seen};
         if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.storage.as_ref()?;
-        match remove_read(&storage.path, storage.bytes()?) {
+        match remove_seen(&storage.path, storage.seen()?) {
             Ok(_) | Err(Refusal::Changed | Refusal::Exists) => None,
             Err(why) => Some(why.words(&storage.path)),
         }
@@ -3364,6 +3364,29 @@ mod tests {
             "a read-only sheet has no write to finish"
         );
         assert!(run.sync_loss().is_none() && run.closes_without_asking());
+        // Its HP waits for nothing after the sign-in is lost, so it does not hold the fight.
+        run.keep_party_synced();
+        offline_tick(&mut run);
+        assert_eq!(run.unsent_names(), [""; 0]);
+        assert!(run.closes_without_asking());
+
+        // A pause names each hurt player one time.
+        let mut run = started();
+        for (row, character) in [(0, 11), (1, 12)] {
+            linked(&mut run, row, &character.to_string());
+            let mut sync = CombatSync::default();
+            sync.enabled = true;
+            sync.simulate_read(character, run.row(row).max_hp.unwrap(), 0);
+            run.syncs.insert(row, sync);
+        }
+        run.keep_party_synced();
+        connected_tick(&mut run);
+        for row in [0, 1] {
+            run.play(Command::Damage(row, 3));
+        }
+        offline_tick(&mut run);
+        let names = [0, 1].map(|row| run.row(row).shown_name());
+        assert_eq!(run.unsent_names(), names);
     }
 
     fn conflicts(run: &Run) -> Vec<String> {
@@ -3440,6 +3463,11 @@ mod tests {
                         let expected = (hit > 0).then(|| name.clone());
                         let unsent = run.live_info().unwrap().unsent;
                         assert_eq!(unsent, Vec::from_iter(expected), "{case}");
+                        assert_eq!(
+                            run.closes_without_asking(),
+                            hit == 0,
+                            "{case}: a pause asks"
+                        );
                     }
                     if hit > 0 && !matches!(way, Restarted | BeforeTheFirstRead) {
                         assert_eq!(run.stranded_names(), [name], "{case}");
@@ -3468,6 +3496,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The sheet has another maximum than the fight. The missing HP is what the DM saw.
+    #[test]
+    fn a_held_change_counts_from_the_maximum_of_the_fight() {
+        let (mut run, _, max) = matched_with_sheet(5);
+        offline_tick(&mut run);
+        run.play(Command::Damage(0, 4));
+        first_sync(&mut run, max + 10, 5);
+        assert_eq!(conflicts(&run), ["hp"]);
+        assert_eq!(run.syncs()[&0].values()["hp"]["removedHitPoints"], 9);
     }
 
     #[test]
@@ -4472,8 +4511,17 @@ mod tests {
         run.spent_inspiration.insert(run.row(0).key.clone());
         assert!(!run.untouched_setup(false), "it waits for the sheet too");
         run.spent_inspiration.clear();
-        assert_eq!(run.remove_untouched_setup(false), None);
-        assert!(!run.path().unwrap().exists());
+        // A file with a change from outside stays. Other line endings are no change.
+        let path = run.path().unwrap().to_owned();
+        let words = fs::read_to_string(&path).unwrap();
+        for (outside, stays) in [
+            (format!("{words}\n# Mine\n"), true),
+            (words.replace('\n', "\r\n"), false),
+        ] {
+            fs::write(&path, outside).unwrap();
+            assert_eq!(run.remove_untouched_setup(false), None);
+            assert_eq!(path.exists(), stays);
+        }
     }
 
     #[test]
