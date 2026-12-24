@@ -255,6 +255,8 @@ pub enum Reveal {
     Run(PathBuf, EncounterSection),
     /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
+    /// The fight on screen ended and closed: no row is chosen until the DM moves.
+    NoRow,
 }
 
 #[derive(Clone)]

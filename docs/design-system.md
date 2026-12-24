@@ -3438,7 +3438,7 @@ would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
-go on is the selected row, so Enter resumes it.
+go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
