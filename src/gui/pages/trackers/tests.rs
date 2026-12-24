@@ -1112,8 +1112,9 @@ fn a_notice_from_its_mark_to_done() {
         ));
     }
     let in_view = |shell: &mut Shell, words: &str| {
+        use crate::gui::theme::{Type, TypeFace as _};
         let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
-        let line = crate::gui::theme::Type::Body.line_px();
+        let line = Type::Body.line_px();
         let at = shell.text_bounds(|text| text.contains(words));
         at.is_some_and(|at| view.contains(&at.origin) && at.top() + line <= view.bottom())
     };
