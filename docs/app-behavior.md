@@ -218,7 +218,8 @@ This reference describes how Splat behaves across pages. The
   the same write. The title of a day that has no `%% splat … %%` line stays,
   and the result says so.
 - **Rename the note to** the file's name does not change links by the old name.
-  When other notes name the note, the result says so.
+  When notes use that name without a link, it stays as an alias. The result
+  says so, or says that links were not changed.
 - Before a World group change, Splat checks **Part of** (**Member of** on an
   NPC) on disk. If the field is unreadable, it shows the source line. Saving
   other fields keeps that group text intact.

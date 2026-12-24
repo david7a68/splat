@@ -3041,6 +3041,7 @@ fn world_note_renamed_takes_the_file_name() {
     let links = "See [[Rook Vale]], [[NPCs/Rook Vale#Past|the rook]] and ![[rook vale]].\n";
     std::fs::write(root_path.join("Harbor.md"), format!("# Harbor\n\n{links}")).unwrap();
     std::fs::write(root_path.join("Quay.md"), "# Quay\n\n[[Rook]] waits.\n").unwrap();
+    std::fs::write(root_path.join("Tower.md"), "Rook Ambry waits.\n").unwrap();
     shell.open_note(rook);
     assert!(shell.has_target("Rename the file to Rook Ambry.md"));
     let harbor = || read_note(root_path.join("Harbor.md"));
@@ -3061,7 +3062,17 @@ fn world_note_renamed_takes_the_file_name() {
     shell.click("Rename the note to Rook Vale");
     let text = read_note(root_path.join("NPCs/Rook Vale.md"));
     assert!(text.contains("splat_name: Rook Vale"), "{text}");
+    // Tower uses the old name without a link.
+    shell.expect_words("Name changed to Rook Vale. “Rook Ambry” stays as an alias.");
     shell.reload_index(None);
+    let tower = note_id(&mut shell, "Tower");
+    let leads = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        index
+            .mentions_of(rook)
+            .contains(&index.position(tower).unwrap())
+    });
+    assert!(leads, "Tower still leads to the note");
 }
 
 #[test]
@@ -5837,34 +5848,43 @@ fn world_file_commands() {
     assert_eq!(shell.selected_world_note(), Some(ash));
     // Words with the name and no link need the alias, so Enter keeps it.
     let watch = root.join("Watch.md");
-    for (words, line, kept) in [
-        ("Odd waits.\n\nOdd left.", true, true),
-        ("[[Odd]] waits.", false, false),
+    // The Library has an Aboleth too, but words without a link lead only to World notes.
+    let plain = "Odd waits.\n\nOdd left.";
+    for (name, words, twin, to, kept) in [
+        ("Odd", plain, false, "Ode", true),
+        ("Aboleth", "The Aboleth waits.", false, "Ode", true),
+        ("Odd", "[[Odd]] waits.", false, "Ode", false),
+        ("Odd", plain, true, "Ode", false),
+        ("Odd", plain, false, "odd", false),
     ] {
-        let odd = shell.flat_note("NPCs/Odd.md", "splat_type: npc", "Waits.\n");
+        let odd = shell.flat_note(&format!("NPCs/{name}.md"), "splat_type: npc", "Waits.\n");
+        let other = twin.then(|| shell.flat_note("Far/Odd.md", "splat_type: npc", "Rides.\n"));
         std::fs::write(&watch, words).unwrap();
         shell.reload_index(None);
         shell.open_note(odd);
-        shell.choose_menu("More actions for Odd", "Rename…");
-        let said = "1 note uses “Odd” without a link. An alias keeps them connected.";
-        assert_eq!(shell.has_text(|text| text == said), line, "{words}");
-        if line {
+        shell.choose_menu(&format!("More actions for {name}"), "Rename…");
+        shell.replace_in("New name", to);
+        let said = format!("1 note uses “{name}” without a link. An alias keeps it connected.");
+        assert_eq!(shell.has_text(|text| text == said), kept, "{words} {to}");
+        if kept && name == "Odd" {
             for (width, height) in [(1920., 1080.), (960., 640.)] {
                 shell.resize(width, height);
                 shell.expect_unclipped("Rename and keep alias");
                 shell.capture_step("world-rename-unlinked");
             }
         }
-        shell.replace_in("New name", "Ode");
         shell.press("enter");
         let aliases = shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
             let item = &index.items[index.position(odd).unwrap()];
             let aliases = crate::world::aliases(&item.entry);
-            (aliases.contains(&"Odd"), index.mentions_of(odd).len())
+            (aliases.contains(&name), index.mentions_of(odd).len())
         });
-        assert_eq!(aliases, (kept, 1), "{words}");
-        std::fs::remove_file(root.join("NPCs/Ode.md")).unwrap();
+        assert_eq!(aliases, (kept, usize::from(!twin)), "{words} {to}");
+        std::fs::remove_file(root.join(format!("NPCs/{to}.md"))).unwrap();
+        if other.is_some() {
+            std::fs::remove_file(root.join("Far/Odd.md")).unwrap();
+        }
         std::fs::remove_file(&watch).unwrap();
         shell.reload_index(None);
     }

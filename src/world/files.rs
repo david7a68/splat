@@ -404,8 +404,10 @@ pub struct Rename {
 
 impl Rename {
     pub fn new(note: Note, index: &ContentIndex) -> Self {
-        let item = index.at_file(note.id, &note.path);
-        let unlinked = item.map_or(0, |at| {
+        // A name that leads to two notes stays with the other one.
+        let at = index.at_file(note.id, &note.path);
+        let at = at.filter(|at| index.names_only(&note.name, *at));
+        let unlinked = at.map_or(0, |at| {
             super::related::named_without_link(&index.items[at], index)
         });
         let words = note.name.clone();
@@ -416,9 +418,9 @@ impl Rename {
         }
     }
 
-    /// Enter keeps the old name as an alias when notes need it to lead here.
+    /// The old name stays as an alias when notes need it to lead here. Capitals make no other name.
     pub fn keeps_name(&self) -> bool {
-        self.unlinked > 0
+        self.unlinked > 0 && !same_name(self.words.trim(), &self.note.name)
     }
 
     pub fn path(&self, index: &ContentIndex) -> Result<String, String> {

@@ -1,7 +1,7 @@
 //! One reader of World notes: the note it shows, its open fields and Log lines, and each act on
 //! the note. The World page, Lookup and a canvas have one each.
 use super::{
-    files::{Target, Watch},
+    files::{Note, Rename, Target, Watch},
     *,
 };
 use crate::requests::Ask;
@@ -841,21 +841,27 @@ impl Reader {
             return;
         };
         let item = &index.items[at];
-        let links = if index.mentions_of(item.entry.id).is_empty() {
-            ""
-        } else {
-            " Links that use the old name were not changed."
+        let old = &item.entry.name;
+        let keeps_name = Note::of(&index, item.entry.id).is_some_and(|note| {
+            let mut rename = Rename::new(note, &index);
+            stem.clone_into(&mut rename.words);
+            rename.keeps_name()
+        });
+        let rest = match keeps_name {
+            true => format!(" “{old}” stays as an alias."),
+            false if index.mentions_of(item.entry.id).is_empty() => String::new(),
+            false => " Links that use the old name were not changed.".into(),
         };
-        let word = format!("Name changed to {stem}.{links}");
+        let word = format!("Name changed to {stem}.{rest}");
         let labels = (word, "Undo change to Name".to_owned());
         self.write((&campaign, item), labels, |before| {
             let name = [("splat_name", Some(stem.to_owned().into()))];
             let after = crate::content_workspace::patch_fields(before, &name)?;
-            Ok(crate::content_workspace::rename_first_heading(
-                after,
-                &item.entry.name,
-                stem,
-            ))
+            let after = crate::content_workspace::rename_first_heading(after, old, stem);
+            match keeps_name {
+                true => fields::keep_alias(&after, old),
+                false => Ok(after),
+            }
         });
     }
 

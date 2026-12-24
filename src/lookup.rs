@@ -207,10 +207,8 @@ impl MentionMatcher {
     fn new(index: &ContentIndex) -> Self {
         let mut names: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (at, item) in index.items.iter().enumerate() {
-            if item.entry.kind == "world" {
-                for name in ContentIndex::location_names(&item.entry) {
-                    names.entry(name.to_lowercase()).or_default().push(at);
-                }
+            for name in ContentIndex::plain_names(&item.entry) {
+                names.entry(name).or_default().push(at);
             }
         }
         names.remove("");
@@ -1772,9 +1770,17 @@ impl ContentIndex {
         pages
     }
 
+    /// The names that lead to an entry from words without a link, in lower case.
+    fn plain_names(entry: &Entry) -> impl Iterator<Item = String> {
+        let names = (entry.kind == "world").then(|| Self::location_names(entry));
+        names.into_iter().flatten().map(str::to_lowercase)
+    }
+
+    /// Words with this name and no link lead to no other item.
     pub fn names_only(&self, name: &str, at: usize) -> bool {
-        let name = name.trim().to_lowercase();
-        self.named_items(&name).all(|other| other == at)
+        let lower = name.trim().to_lowercase();
+        let mut others = self.named_items(&lower).filter(|&other| other != at);
+        others.all(|other| Self::plain_names(&self.items[other].entry).all(|name| name != lower))
     }
 
     pub fn world_changes(&self, session_note: &std::path::Path) -> Vec<(usize, &Line)> {
