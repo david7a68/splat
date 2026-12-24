@@ -152,18 +152,17 @@ pub(super) fn any(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bo
         || has_threads(root, item, index)
 }
 
-fn heading(first: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let hide = kit::Button::quiet("world-hide-connections", "Hide")
-        .name("Hide connections")
-        .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, |root| {
-            root.pages.world.hide_connections = true
-        }));
-    kit::h_flex()
-        .gap(theme::S)
+fn heading(first: bool, open: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let words = kit::heading(theme::Type::Heading, "Connections", true).pb(px(0.0));
+    let fold = kit::FoldHeading::new("world-fold-connections", "Connections", open)
+        .on_toggle(cx.listener(|root: &mut SplatRoot, open: &bool, _, cx| {
+            root.pages.world.hide_connections = !open;
+            cx.notify();
+        }))
+        .child(words);
+    kit::v_flex()
         .when(!first, |row| row.pt(theme::L))
-        .child(kit::heading(theme::Type::Heading, "Connections", true).pb(px(0.0)))
-        .child(hide)
+        .child(fold)
 }
 
 pub(crate) fn connections(
@@ -175,7 +174,7 @@ pub(crate) fn connections(
     kit::v_flex()
         .w_full()
         .max_w(theme::READER_MEASURE)
-        .child(heading(true, cx))
+        .child(heading(true, true, cx))
         .child(kit::rule())
         .child(related(root, Host::World, item, index, cx))
         .into_any_element()
@@ -255,7 +254,11 @@ pub(super) fn related(
     let title = |words: &str| kit::group_heading(words, 0, false);
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
     if host == Host::World && !root.pages.world.separate_connections && any(root, item, index) {
-        column = column.child(heading(false, cx));
+        let open = !root.pages.world.hide_connections;
+        column = column.child(heading(false, open, cx));
+        if !open {
+            return column.into_any_element();
+        }
     }
     for (name, group, pages) in [
         ("Relationships", "world-relationship", &facts.relationships),

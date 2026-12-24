@@ -137,6 +137,7 @@ pub struct Options {
     sections: Option<bool>,
     measure: Option<Pixels>,
     wide_tables: bool,
+    fill_tables: bool,
     in_row: bool,
     keeps_ctrl: bool,
     still: bool,
@@ -388,6 +389,12 @@ impl Markdown {
     pub(super) fn prose_width(mut self, width: Pixels) -> Self {
         self.measure = Some(width);
         self
+    }
+
+    /// The headings, their lines and the tables all have this one width.
+    pub fn one_width(mut self, width: Pixels) -> Self {
+        self.fill_tables = true;
+        self.prose_width(width)
     }
 
     pub fn full_width(mut self) -> Self {

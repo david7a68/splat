@@ -478,7 +478,7 @@ impl<'a> Member<'a> {
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp))
             .children((g.temp > 0).then(|| kit::hp::temp(g.temp, room >= px(230.))));
-        let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
+        let named = (g.temp == 0 && room >= px(156.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {
                 small(color, word.to_owned())
@@ -490,9 +490,9 @@ impl<'a> Member<'a> {
         kit::h_flex()
             .w_full()
             .gap(XS)
-            .justify_between()
             .child(kit::target(hp, self.part("HP")))
             .children(state)
+            .child(div().flex_1())
             .child(kit::target(ac, self.part("AC")))
     }
 
@@ -511,6 +511,12 @@ impl<'a> Member<'a> {
     fn numbers(&self, room: Pixels) -> gpui::Div {
         let c = colors();
         let g = self.glance;
+        let known_now = [g.hp, g.max_hp, g.ac, g.perception, g.insight, g.spell_dc];
+        if !g.by_hand && known_now.iter().all(Option::is_none) {
+            // The line under the name says `Not read yet`. The name keeps its place.
+            let lines = Type::Numeral.line_px() + Type::Small.line_px();
+            return div().h(lines + kit::hp::BAR_HEIGHT);
+        }
         let stats = [("PP", g.perception), ("Ins", g.insight), ("DC", g.spell_dc)];
         let stats = stats.map(|(word, value)| {
             let words = format!("{word} {}", known(value));
@@ -571,7 +577,9 @@ impl<'a> Member<'a> {
         let room = (width - S * 2. - menu).max(Pixels::ZERO);
         let column = kit::v_flex().w_full().child(self.who(room));
         let column = column.child(self.numbers(room));
-        let button = self.button(height, at, cx).child(column);
+        // A card without the menu button needs no room for it.
+        let button = self.button(height, at, cx).only_words(!self.glance.by_hand);
+        let button = button.child(column);
         let edge = div()
             .absolute()
             .right_0()

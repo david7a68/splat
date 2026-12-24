@@ -656,6 +656,10 @@ fn encounter_list() {
         shell.click("Search encounters, groups and fights by name");
         shell.press("down");
         assert!(shown(&mut shell, notes) && !shown(&mut shell, paused_notes));
+        // The heading of the characters says once that these are maximums.
+        assert!(shell.has_text(|text| text.replace('\u{200a}', "") == "MAX HP"));
+        shell.expect_words("62");
+        assert!(!shell.shows_text("62 max"));
         shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
         shell.click_starting("id:details-menu:Encounters/Shrine of Cinders");
         shell.expect_unclipped("Duplicate");
