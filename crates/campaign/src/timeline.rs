@@ -190,22 +190,26 @@ impl Event {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartyState {
     pub rest_order: u64,
-    pub rested: bool,
+    /// The event of the last long rest that counts for HP.
+    pub rest: Option<String>,
+    /// The fights since then, in play order.
     pub fights: Vec<(Uuid, String)>,
 }
 
-/// `played`: the events of one session, each with its day.
+/// `played`: the events of one session or of the campaign, each with its day.
 pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyState {
     let mut state = PartyState::default();
+    let rests = |event: &Event| event.kind == Kind::LongRest && event.restores;
+    let played = played.filter(|(event, _)| event.run.is_some() || rests(event));
     let mut played: Vec<_> = played.collect();
     played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
         if let Some(run) = event.run {
             state.fights.push((run, event.label(day)));
-        } else if event.kind == Kind::LongRest && event.restores {
+        } else {
             state = PartyState {
                 rest_order: event.starting_hp_order(),
-                rested: true,
+                rest: Some(event.id.clone()),
                 fights: Vec::new(),
             };
         }

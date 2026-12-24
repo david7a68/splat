@@ -126,8 +126,9 @@ first. In the Session party bar, select a name to open that character. If the ba
    under them says whether the HP is from the open fight or from the sheet, and when Splat last
    read the sheet. **Open in Party** goes to the character.
    To write about a character, such as a secret or what the player wants, select **Add notes**
-   beside its name. Splat makes the World note “*name* notes” and opens it in Lookup. The same
-   place then opens it again as **Notes**.
+   beside its name. Splat makes the World note “*name* notes” and opens it in Lookup. When
+   another note has that title, the new one gets a number. The same place then opens it again
+   as **Notes**, also after you give the note another title.
 3. Select **Refresh party** for the latest sheets. If you are signed out, the same place
    offers **Connect D&D Beyond**.
 

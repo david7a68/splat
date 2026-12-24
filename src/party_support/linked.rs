@@ -1,6 +1,6 @@
 //! The combat sync of each linked sheet. Selection decides which editor shows, never which
 //! sheet gets a reply.
-use super::{Health, Own, Party};
+use super::{Health, HpEvent, Own, Party};
 use crate::auth::Session;
 use crate::combat_sync::editor::{Field, SheetValue, Step};
 use crate::combat_sync::{CombatSync, KEPT_BY_THE_RUN, SheetEdits, SyncState, UNREAD, unfinished};
@@ -118,6 +118,8 @@ struct Change {
     place: Place,
     was: At,
     now: At,
+    /// What gave the member HP last, for a value that Splat has: a later event ends the act.
+    after: Option<HpEvent>,
 }
 
 impl Place {
@@ -362,7 +364,7 @@ impl Party {
         let record = self.sheet(&owner.character.to_string());
         let stamped = record.filter(|record| {
             let member = record.definition.splat_id;
-            self.stamp(member).is_some() || self.splat_only(member)
+            self.held(member) || self.splat_only(member)
         });
         if let Some(now) = stamped.map(|record| self.sheet_hp(&BTreeMap::new(), record)) {
             for step in &mut steps {
@@ -390,11 +392,9 @@ impl Party {
             return;
         }
         let member = health(field).and_then(|_| self.member(owner));
-        let after = member.and_then(|member| self.stamp(member));
-        let sheet = after.map(|after| Own::new(Some(after), None));
         let to = At {
             value: to,
-            ..At::own(sheet)
+            ..At::own(member.and_then(|member| self.from_sheet(member)))
         };
         self.change(Place::Sheet(owner, field.clone()), to);
     }
@@ -403,8 +403,9 @@ impl Party {
     pub fn send_own(&mut self, owner: SheetOwner) {
         for step in self.steps(owner, &SheetValue::Life) {
             let field = Field::Number(step.clone());
-            let own = self.at(&Place::Sheet(owner, field.clone()));
-            if own.is_some_and(|at| at.source.is_some_and(|own| own.value.is_some())) {
+            let of = health(&field).zip(self.member(owner));
+            let own = of.and_then(|(value, member)| self.own(member, value));
+            if own.is_some_and(|own| own.value.is_some()) {
                 self.set_value(owner, &field, step.value);
             }
         }
@@ -419,8 +420,7 @@ impl Party {
         let layer = place.layer();
         // A value that changed outside this layer is not the DM's to take back, so it ends the act.
         let same = self.editing.as_ref().is_some_and(|last| {
-            let stands = |one: &Change| self.at(&one.place) == Some(one.now);
-            last.layer == layer && last.changes.iter().all(stands)
+            last.layer == layer && last.changes.iter().all(|one| self.stands(one))
         });
         self.put(&place, to);
         let now = self.at(&place).unwrap_or(was);
@@ -445,7 +445,12 @@ impl Party {
         let was = At { source, ..was };
         match changes.iter_mut().find(|one| one.place.id() == place.id()) {
             Some(one) => one.now = now,
-            None => changes.push(Change { place, was, now }),
+            None => changes.push(Change {
+                after: self.event_of(&place),
+                place,
+                was,
+                now,
+            }),
         }
         changes.retain(|one| one.was != one.now);
         if !changes.is_empty() {
@@ -485,13 +490,28 @@ impl Party {
         }
     }
 
+    fn event_of(&self, place: &Place) -> Option<HpEvent> {
+        match place {
+            Place::Sheet(..) => None,
+            Place::Own(member, _) => self.last_event(*member),
+        }
+    }
+
+    /// Nothing changed the value since the DM did.
+    fn stands(&self, one: &Change) -> bool {
+        self.at(&one.place) == Some(one.now) && self.event_of(&one.place) == one.after
+    }
+
+    /// The source is what the DM set, also when it does not count now: an Undo puts it back.
     fn at(&self, place: &Place) -> Option<At> {
         let (owner, field) = match place {
             Place::Sheet(owner, field) => (*owner, field),
-            Place::Own(member, value) => return Some(At::own(self.own(*member, *value))),
+            Place::Own(member, value) => {
+                return Some(At::own(self.own_record(*member, *value)));
+            }
         };
         let value = self.linked.get(&owner)?.sync.value(field)?;
-        let source = health(field).and_then(|health| self.own(self.member(owner)?, health));
+        let source = health(field).and_then(|health| self.own_record(self.member(owner)?, health));
         Some(At {
             value,
             limit: self.linked.get(&owner)?.sync.limit(field),
@@ -535,7 +555,8 @@ impl Party {
 
     /// An Undo or Redo of `change`: each place gets its other value, and the page its source.
     fn swap_values(&mut self, changes: &[Change]) -> Result<(), String> {
-        for Change { place, now, .. } in changes {
+        for one in changes {
+            let Change { place, now, .. } = one;
             let ((_, name), what) = (self.object_of(place), place.name());
             let hold = match place {
                 Place::Sheet(owner, field) => self.hold(*owner, field.key()),
@@ -547,7 +568,7 @@ impl Party {
             }
             let same = |at: &At| match place {
                 Place::Sheet(..) => at.value == now.value,
-                Place::Own(..) => at == now,
+                Place::Own(..) => self.stands(one),
             };
             let Some(at) = self.at(place).filter(same) else {
                 return Err(format!("{name}’s {what} changed since then."));
@@ -842,6 +863,14 @@ impl Party {
             party.values_moved();
             Ok(())
         });
+    }
+
+    /// D&D Beyond refuses what the current sheet sends.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_send_error(&mut self, error: &str) {
+        let owner = self.selected_owner().expect("a selected character");
+        let linked = self.linked.get_mut(&owner).expect("its sheet");
+        linked.sync.simulate_failure(error);
     }
 
     #[cfg(any(test, feature = "test-support"))]

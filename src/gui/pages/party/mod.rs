@@ -509,10 +509,10 @@ pub(crate) fn render(
 }
 
 /// The DM's own World note about a character, beside the page. The first press makes it.
-fn notes(root: &SplatRoot, name: &str, cx: &Context<SplatRoot>) -> kit::Link {
-    let there = root.app.lookup.member_note(name).is_some();
+fn notes(root: &SplatRoot, member: Uuid, name: &str, cx: &Context<SplatRoot>) -> kit::Link {
+    let there = root.app.lookup.member_note(member).is_some();
     let words = if there { "Notes" } else { "Add notes" };
-    let member = name.to_owned();
+    let title = name.to_owned();
     kit::Link::new("party-notes", words)
         .name(format!("{words} about {name}"))
         .small()
@@ -521,7 +521,7 @@ fn notes(root: &SplatRoot, name: &str, cx: &Context<SplatRoot>) -> kit::Link {
             let app = &mut root.app;
             app.notes_give_way();
             app.lookup
-                .open_member_note(&member, &mut app.world_page.files);
+                .open_member_note(member, &title, &mut app.world_page.files);
         }))
 }
 

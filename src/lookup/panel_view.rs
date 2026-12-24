@@ -1340,9 +1340,13 @@ impl Lookup {
     }
 }
 
-fn member_note_title(member: &str) -> String {
-    format!("{member} notes")
+/// The World note about a party member has an id made from the member's. A new title of the note
+/// keeps it, and another note or member of the same name is not it.
+fn member_note_id(member: Uuid) -> Uuid {
+    splat::character::stable_id(&format!("splat:notes-about:{member}"))
 }
+
+const MEMBER_NOTE: &str = "player character";
 
 /// New notes from the search's words, about a party member, and the generated NPC.
 impl Lookup {
@@ -1360,24 +1364,37 @@ impl Lookup {
         }
     }
 
-    /// The DM's own words about a party member: the World note with this title.
-    pub fn member_note(&self, member: &str) -> Option<card::Destination> {
+    /// The DM's own words about a party member.
+    pub fn member_note(&self, member: Uuid) -> Option<card::Destination> {
         let index = self.index.as_ref()?;
-        let title = member_note_title(member).to_lowercase();
-        let mut notes = index.titled(&title);
-        let at = notes.find(|&at| index.items[at].in_world())?;
+        let at = index.position(member_note_id(member))?;
         Some(index.object_at(at, None))
     }
 
-    /// Opens that note. The first time it makes the note, which names the member.
-    pub fn open_member_note(&mut self, member: &str, files: &mut world::files::Files) {
+    /// Opens that note. The first time it makes the note, which links to the member. A title that
+    /// another note has gets a number.
+    pub fn open_member_note(&mut self, member: Uuid, name: &str, files: &mut world::files::Files) {
         if let Some(note) = self.member_note(member) {
             self.open_destination(&note);
-        } else if self.index.is_some() {
-            self.show();
-            let (title, about) = (member_note_title(member), format!("About [[{member}]].\n"));
-            self.create((&title, &WorldType::NONE, &about), None, false, files);
+            return;
         }
+        let (Some(index), Some(campaign)) = (self.index.as_deref(), &self.campaign) else {
+            return;
+        };
+        let title = format!("{name} notes");
+        let numbered = (2..).map(|number| format!("{title} {number}"));
+        let free = |title: &String| index.titled(&title.to_lowercase()).next().is_none();
+        let mut titles = std::iter::once(title.clone()).chain(numbered);
+        let Some(title) = titles.find(free) else {
+            return;
+        };
+        let link = index.position(member).map(|at| index.link_to(at));
+        let link = link.unwrap_or_else(|| format!("[[{name}]]"));
+        let about = format!("About {link}.\n");
+        let (id, kind) = (member_note_id(member), WorldType::from_words(MEMBER_NOTE));
+        let made = world::create_known(campaign, Some(index), id, &title, &kind, &about);
+        self.show();
+        self.open_made(made, false, files);
     }
 
     pub fn save_generated(&mut self, files: &mut world::files::Files) {
@@ -1399,7 +1416,20 @@ impl Lookup {
             return;
         };
         let index = self.index.as_deref();
-        match world::create_placed(campaign, index, place, name, kind, details) {
+        let made = world::create_placed(campaign, index, place, name, kind, details);
+        self.open_made(made, npc, files);
+    }
+
+    fn open_made(
+        &mut self,
+        made: Result<world::MadeNote, String>,
+        npc: bool,
+        files: &mut world::files::Files,
+    ) {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        match made {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
                 let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);

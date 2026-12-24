@@ -26,29 +26,66 @@ mod linked;
 #[path = "own.rs"]
 mod own;
 pub use linked::{Hold, PendingSheet, SheetOwner, Wait};
-pub use own::{Health, Own, OwnValues};
+pub use own::{Health, HpEvent, Own, OwnValues};
 
+/// What gave the party HP: the last long rest that counts, and each member's last fight since.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
     rest_order: u64,
-    pub full: bool,
+    rest: Option<Uuid>,
     pub missing: Vec<String>,
-    fights: BTreeMap<Uuid, (Uuid, String, (i64, i64))>,
+    fights: BTreeMap<Uuid, Fight>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Fight {
+    run: Uuid,
+    name: String,
+    hp: (i64, i64),
+    played: Option<usize>,
 }
 
 impl Tonight {
-    pub fn new(rest_order: u64, full: bool) -> Self {
+    pub fn new(rest_order: u64, rest: Option<Uuid>) -> Self {
         Self {
             rest_order,
-            full,
+            rest,
             missing: Vec::new(),
             fights: BTreeMap::new(),
         }
     }
 
-    pub fn after_fight(&mut self, run: Uuid, name: &str, values: BTreeMap<Uuid, (i64, i64)>) {
-        let fight = |(id, values)| (id, (run, name.to_owned(), values));
-        self.fights.extend(values.into_iter().map(fight));
+    pub fn after_fight(
+        &mut self,
+        run: Uuid,
+        name: &str,
+        played: Option<usize>,
+        values: &BTreeMap<Uuid, (i64, i64)>,
+    ) {
+        for (member, hp) in values {
+            let fight = Fight {
+                run,
+                name: name.to_owned(),
+                hp: *hp,
+                played,
+            };
+            self.fights.insert(*member, fight);
+        }
+    }
+
+    /// What gave this member HP last.
+    fn event(&self, member: Uuid) -> Option<HpEvent> {
+        let fight = self.fights.get(&member).map(|fight| HpEvent {
+            id: fight.run,
+            played: fight.played,
+            hp: Some(fight.hp),
+        });
+        let rest = self.rest.map(|id| HpEvent {
+            id,
+            played: None,
+            hp: None,
+        });
+        fight.or(rest)
     }
 
     pub fn has_fights(&self) -> bool {
@@ -59,14 +96,14 @@ impl Tonight {
         let mut fights = self.fights.values();
         let from = match fights.next() {
             None => "the long rest",
-            Some((run, ..)) if fights.any(|other| other.0 != *run) => "several fights",
-            Some((_, name, _)) => name,
+            Some(one) if fights.any(|other| other.run != one.run) => "several fights",
+            Some(one) => &one.name,
         };
         Carry {
             rest_order: self.rest_order,
             from: from.to_owned(),
-            full: self.full,
-            values: self.fights.iter().map(|(id, f)| (*id, f.2)).collect(),
+            full: self.rest.is_some(),
+            values: self.fights.iter().map(|(id, f)| (*id, f.hp)).collect(),
             missing: self.missing.clone(),
         }
     }
@@ -76,6 +113,8 @@ impl Tonight {
 pub struct Party {
     draft_editor: splat_content::recovery::Editor,
     tonight: memo::Revised<Option<Tonight>>,
+    /// The same for the whole campaign.
+    history: Option<Tonight>,
     pub reader: Reader,
     linked: BTreeMap<SheetOwner, linked::Linked>,
     connected: bool,
@@ -91,7 +130,7 @@ pub struct Party {
     rested: BTreeMap<Uuid, Uuid>,
     /// The members in the open fight, which holds their HP, death saves and conditions.
     in_fight: BTreeSet<Uuid>,
-    /// What the DM set on this page after the last fight or rest of a member.
+    /// What the DM set on this page. `own` says which of it counts.
     pub own: OwnValues,
     editing: Option<linked::Editing>,
     /// The HP that the next fight starts with changed.
@@ -99,9 +138,6 @@ pub struct Party {
     /// Each member's place and id, by the id of its note.
     places: RefCell<memo::Memo<(memo::Revision, memo::Revision), Places>>,
 }
-
-/// The rest and the fight that a member's HP comes from.
-type Stamp = (u64, Option<Uuid>);
 
 type Places = HashMap<Uuid, (usize, String)>;
 
@@ -179,6 +215,7 @@ impl Party {
             self.stopping = None;
             self.sync_stopped = false;
             self.row = 0;
+            self.carry_old = true;
         }
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
@@ -212,9 +249,15 @@ impl Party {
     }
 
     pub fn long_rest_taken(&mut self, id: &str) {
-        let member = self.sheet(id).map(|record| record.definition.splat_id);
-        let fight = member.and_then(|id| Some((id, self.tonight()?.fights.get(&id)?.0)));
+        let Some(member) = self.sheet(id).map(|record| record.definition.splat_id) else {
+            return;
+        };
+        let fight = self.tonight().and_then(|t| t.fights.get(&member));
+        let fight = fight.map(|fight| (member, fight.run));
         self.rested.extend(fight);
+        for value in Health::ALL {
+            self.write_own(member, value, None);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -225,10 +268,9 @@ impl Party {
     pub fn set_tonight(&mut self, mut tonight: Option<Tonight>) -> Option<Carry> {
         if let Some(session) = &mut tonight {
             let fights = &mut session.fights;
-            fights.retain(|id, fight| self.rested.get(id) != Some(&fight.0));
+            fights.retain(|id, fight| self.rested.get(id) != Some(&fight.run));
         }
         self.tonight.set(tonight);
-        self.end_own();
         let own = self.own_hp();
         let carry = self.tonight().map(Tonight::carry);
         let from_here = || Carry {
@@ -243,18 +285,21 @@ impl Party {
         Some(carry)
     }
 
+    /// Which of the HP that the DM set counts goes by this. Set it before `set_tonight`.
+    pub fn set_history(&mut self, history: Option<Tonight>) {
+        if self.history != history {
+            self.history = history;
+            if !self.own.is_empty() {
+                self.reader.glances_changed();
+            }
+        }
+    }
+
     /// Tells the party who is in the open fight.
     pub fn follow_fight(&mut self, run: &BTreeMap<Uuid, FightRow>) {
         if !self.in_fight.iter().eq(run.keys()) {
             self.in_fight = run.keys().copied().collect();
         }
-    }
-
-    /// What holds this member's HP tonight in place of the sheet.
-    fn stamp(&self, member: Uuid) -> Option<Stamp> {
-        let tonight = self.tonight()?;
-        let fight = tonight.fights.get(&member).map(|fight| fight.0);
-        (fight.is_some() || tonight.full).then_some((tonight.rest_order, fight))
     }
 
     pub fn tonight(&self) -> Option<&Tonight> {
@@ -283,9 +328,10 @@ impl Party {
         let sheet = (hp, temp);
         let (mut hp, max, mut temp, mut from) = if let Some(row) = run.get(&id) {
             (row.hp, row.max_hp.or(max), row.temporary_hp, HpFrom::Fight)
-        } else if let Some((_, name, now)) = tonight.and_then(|t| t.fights.get(&id)) {
-            (Some(now.0), max, now.1, HpFrom::Tonight(name.clone()))
-        } else if max.is_some() && tonight.is_some_and(|tonight| tonight.full) {
+        } else if let Some(fight) = tonight.and_then(|t| t.fights.get(&id)) {
+            let from = HpFrom::Tonight(fight.name.clone());
+            (Some(fight.hp.0), max, fight.hp.1, from)
+        } else if max.is_some() && tonight.is_some_and(|tonight| tonight.rest.is_some()) {
             (max, max, 0, HpFrom::LongRest)
         } else {
             (hp, max, temp, HpFrom::Sheet)
@@ -311,6 +357,28 @@ impl Party {
         let (id, hp) = (record.definition.splat_id, record.initial.hp);
         let (max, temp) = (record.stat("max_hp"), record.initial.temporary_hp);
         self.current_hp(run, id, max, Some(hp), temp)
+    }
+
+    /// The member's numbers in one line, with the HP that `next_fight` adds up.
+    pub fn sheet_line(&self, record: &EntitySnapshot) -> String {
+        let now = self.sheet_hp(&BTreeMap::new(), record);
+        let hp = now.hp.unwrap_or(record.initial.hp);
+        let max = now.max.unwrap_or(hp);
+        let mut parts = vec![format!("HP {}", fraction(hp, max))];
+        match design::hp_state(Some(hp), Some(max)) {
+            design::HpState::Zero => parts.push("0 HP".to_owned()),
+            design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
+            _ => {}
+        }
+        parts.extend((now.temp > 0).then(|| format!("Temp {}", now.temp)));
+        parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
+        parts.extend(sheet_conditions(record));
+        let slots = sheet_slots(record).into_iter();
+        let slots: Vec<_> = slots
+            .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
+            .collect();
+        parts.extend((!slots.is_empty()).then(|| format!("Slots {}", slots.join(", "))));
+        parts.join(" · ")
     }
 
     /// What the next fight starts with: the HP of tonight, or of the sheets.
@@ -620,11 +688,6 @@ pub struct LiveValues {
     pub death_saves: Option<(u64, u64)>,
 }
 
-fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
-    let hp = record.initial.hp;
-    (hp, record.stat("max_hp").unwrap_or(hp))
-}
-
 /// The Hit Dice that are left, of the character's level.
 pub fn hit_dice(record: &EntitySnapshot) -> Option<(i64, i64)> {
     let (level, spent) = (record.character.level, &record.initial.hit_dice_spent);
@@ -645,26 +708,6 @@ pub fn sheet_slots(record: &EntitySnapshot) -> Vec<(i64, i64, i64)> {
     let mut slots: Vec<_> = slots.collect();
     slots.sort_unstable();
     slots
-}
-
-pub fn sheet_line(record: &EntitySnapshot) -> String {
-    let (hp, max) = sheet_hp(record);
-    let mut parts = vec![format!("HP {}", fraction(hp, max))];
-    match design::hp_state(Some(hp), Some(max)) {
-        design::HpState::Zero => parts.push("0 HP".to_owned()),
-        design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
-        _ => {}
-    }
-    let temp = record.initial.temporary_hp;
-    parts.extend((temp > 0).then(|| format!("Temp {temp}")));
-    parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
-    parts.extend(sheet_conditions(record));
-    let slots = sheet_slots(record).into_iter();
-    let slots: Vec<_> = slots
-        .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
-        .collect();
-    parts.extend((!slots.is_empty()).then(|| format!("Slots {}", slots.join(", "))));
-    parts.join(" · ")
 }
 
 fn party_line(sheets: &[&EntitySnapshot], now: &[CurrentHp], connected: bool) -> Option<String> {
@@ -1228,7 +1271,7 @@ pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence)
 
 #[cfg(test)]
 mod sheet_now_tests {
-    use super::{EntitySnapshot, sheet_line};
+    use super::EntitySnapshot;
     use serde_json::json;
 
     #[test]
@@ -1449,8 +1492,9 @@ mod sheet_now_tests {
     fn a_long_rest_in_splat_says_what_the_sheet_still_holds() {
         let no_fight = std::collections::BTreeMap::new();
         let mut party = super::Party::default();
-        let mut note = |full, hp, slots: i64, dice| {
-            party.set_tonight(Some(super::Tonight::new(0, full)));
+        let mut note = |full: bool, hp, slots: i64, dice| {
+            let rest = full.then_some(super::Uuid::nil());
+            party.set_tonight(Some(super::Tonight::new(0, rest)));
             let mut record = wizard(10);
             record.initial.hp = hp;
             record.initial.hit_dice_spent.insert("8".into(), dice);
@@ -1473,15 +1517,16 @@ mod sheet_now_tests {
     #[test]
     fn a_sheet_says_what_is_left_and_the_party_line_adds_it_up() {
         let record = wizard(10);
+        let mut party = super::Party::default();
         assert_eq!(
-            sheet_line(&record),
+            party.sheet_line(&record),
             "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
         );
         let mut hurt = wizard(10);
         hurt.initial.hp = 9;
-        assert!(sheet_line(&hurt).starts_with("HP 9/25 · Bloodied"));
+        let line = party.sheet_line(&hurt);
+        assert!(line.starts_with("HP 9/25 · Bloodied"));
         let older = wizard(5);
-        let mut party = super::Party::default();
         let sheets = [&record, &older];
         for (rest, starts) in [
             (false, "Saved sheets · HP 34/50 · Slots 2/4 · Not connected"),
@@ -1490,9 +1535,17 @@ mod sheet_now_tests {
                 "Party · HP 50/50 after the long rest · Slots 2/4 before the rest · Not connected",
             ),
         ] {
+            let rest = rest.then_some(super::Uuid::nil());
             party.set_tonight(Some(super::Tonight::new(0, rest)));
             let line = party.next_fight(&sheets).unwrap();
             assert!(line.starts_with(starts), "{line}");
+            // Each row has the HP that the line adds up.
+            let row = if rest.is_some() {
+                "HP 25/25 · AC 19"
+            } else {
+                "HP 17/25 · Temp 4"
+            };
+            assert!(party.sheet_line(&record).starts_with(row));
         }
         assert_eq!(party.next_fight(&[]), None);
     }
@@ -1530,12 +1583,9 @@ mod tests {
     fn a_rest_on_one_sheet_replaces_its_fight_value_until_a_later_fight() {
         let (mira, ash) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let (bridge, shrine) = (Uuid::from_u128(10), Uuid::from_u128(20));
-        let mut tonight = Tonight::new(0, false);
-        tonight.after_fight(
-            bridge,
-            "Bridge",
-            BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]),
-        );
+        let mut tonight = Tonight::new(0, None);
+        let after = BTreeMap::from([(mira, (5, 0)), (ash, (9, 0))]);
+        tonight.after_fight(bridge, "Bridge", None, &after);
         let mut party = Party::default();
         // Mira took a long rest on her sheet after the bridge fight.
         party.rested.insert(mira, bridge);
@@ -1546,7 +1596,7 @@ mod tests {
             "the sheet gives Mira's HP"
         );
         // The shrine fight gives her a value, the same one by chance: it counts.
-        tonight.after_fight(shrine, "Shrine", BTreeMap::from([(mira, (5, 0))]));
+        tonight.after_fight(shrine, "Shrine", None, &BTreeMap::from([(mira, (5, 0))]));
         let carry = party.set_tonight(Some(tonight)).unwrap();
         assert_eq!(carry.from, "several fights");
         let from = |id, max| party.current_hp(&BTreeMap::new(), id, max, None, 0).from;
@@ -1560,33 +1610,114 @@ mod tests {
         );
     }
 
-    /// The HP that the DM set before a fight is over after it, also in the next session, which
-    /// starts with no fight.
+    /// The HP that the DM set counts while nothing newer gave the member HP in that campaign. It is
+    /// a question of the newest event, so an Undo of the event brings the HP back.
     #[test]
-    fn a_later_fight_ends_the_hp_that_the_dm_set() {
-        let (mira, bridge) = (Uuid::from_u128(1), Uuid::from_u128(10));
-        let mut tonight = Tonight::new(0, false);
-        tonight.after_fight(bridge, "Bridge", BTreeMap::from([(mira, (5, 0))]));
+    fn the_hp_that_the_dm_set_counts_until_something_newer() {
+        let (mira, bridge, rest) = (Uuid::from_u128(1), Uuid::from_u128(10), Uuid::from_u128(20));
         let mut party = Party::default();
         let hp = |party: &Party| {
-            let now = party.current_hp(&BTreeMap::new(), mira, Some(30), Some(30), 0);
+            let sheet = (Some(30), Some(30));
+            let now = party.current_hp(&BTreeMap::new(), mira, sheet.0, sheet.1, 0);
             now.hp
         };
-        party.write_own(mira, Health::Hp, Some(Own::new(None, Some(20))));
-        party.set_tonight(None);
+        // What the campaign has, and what of it is in the session that the DM plays.
+        let happened = |party: &mut Party, history: Option<&Tonight>, now: bool| {
+            party.set_history(history.cloned());
+            party.set_tonight(history.filter(|_| now).cloned());
+        };
+        let fight = |played, hp| {
+            let mut fights = Tonight::new(0, None);
+            fights.after_fight(bridge, "Bridge", played, &BTreeMap::from([(mira, (hp, 0))]));
+            fights
+        };
+        let rested = Tonight::new(1, Some(rest));
+        let [first, second] = [100, 200].map(|id| Some(Uuid::from_u128(id)));
+
+        // One campaign has the 20 HP. The long rest of another campaign is not this one's.
+        party.campaign = first;
+        party.set_own(mira, Health::Hp, 20);
         assert_eq!(hp(&party), Some(20));
-        party.set_tonight(Some(tonight.clone()));
+        party.campaign = second;
+        happened(&mut party, Some(&rested), true);
+        assert_eq!(hp(&party), Some(30));
+        party.campaign = first;
+        happened(&mut party, None, true);
+        assert_eq!(hp(&party), Some(20), "back in the first campaign");
+
+        // The first long rest, then its Undo.
+        happened(&mut party, Some(&rested), true);
+        assert_eq!(hp(&party), Some(30));
+        happened(&mut party, None, true);
+        assert_eq!(hp(&party), Some(20), "Undo of the rest");
+
+        // A fight is newer, also in the next session, which has no fight.
+        happened(&mut party, Some(&fight(None, 5)), true);
         assert_eq!(hp(&party), Some(5));
-        party.set_tonight(None);
+        happened(&mut party, Some(&fight(None, 5)), false);
         assert_eq!(
             hp(&party),
             Some(30),
             "the number of before the fight is over"
         );
-        party.set_tonight(Some(tonight));
-        let after = party.stamp(mira);
-        party.write_own(mira, Health::Hp, Some(Own::new(after, Some(12))));
-        party.set_tonight(None);
+        party.set_own(mira, Health::Hp, 12);
         assert_eq!(hp(&party), Some(12), "the last thing that happened");
+        happened(&mut party, Some(&fight(None, 5)), true);
+        assert_eq!(hp(&party), Some(12));
+
+        // A paused fight goes on. Its new HP is newer, also when the number is the same.
+        happened(&mut party, Some(&fight(Some(4), 8)), true);
+        assert_eq!(hp(&party), Some(8));
+        party.set_own(mira, Health::Hp, 20);
+        assert_eq!(hp(&party), Some(20));
+        for (played, after) in [(Some(6), 8), (None, 8), (None, 5)] {
+            happened(&mut party, Some(&fight(played, after)), true);
+            assert_eq!(hp(&party), Some(after), "{played:?}");
+        }
+        happened(&mut party, Some(&fight(Some(4), 8)), true);
+        assert_eq!(hp(&party), Some(20), "nothing happened since");
+    }
+
+    /// Ctrl+Z goes back over a long rest, one step at a time.
+    #[test]
+    fn undo_goes_back_over_a_rest_to_the_hp_from_before() {
+        let mira = Uuid::from_u128(1);
+        let rested = Tonight::new(1, Some(Uuid::from_u128(20)));
+        let mut party = Party {
+            campaign: Some(Uuid::from_u128(100)),
+            ..Party::default()
+        };
+        let set = |party: &mut Party, to| {
+            party.set_own(mira, Health::Hp, to);
+            party.end_edit();
+        };
+        let hp = |party: &Party| {
+            let now = party.current_hp(&BTreeMap::new(), mira, Some(30), Some(30), 0);
+            now.hp
+        };
+        let undo = |party: &mut Party| {
+            let last = party.acts.next(false).expect("an act").id;
+            design::acts::undo(party, |party| &mut party.acts, last)
+        };
+        let rests = |party: &mut Party, rest: Option<&Tonight>| {
+            party.set_history(rest.cloned());
+            party.set_tonight(rest.cloned());
+        };
+        set(&mut party, 20);
+        rests(&mut party, Some(&rested));
+        assert_eq!(hp(&party), Some(30));
+        set(&mut party, 25);
+        assert_eq!(hp(&party), Some(25));
+        assert_eq!(undo(&mut party), None);
+        assert_eq!(hp(&party), Some(30));
+        rests(&mut party, None);
+        assert_eq!(hp(&party), Some(20), "the Undo of the rest");
+        assert_eq!(undo(&mut party), None);
+        assert_eq!(hp(&party), Some(30), "the sheet has it again");
+
+        set(&mut party, 20);
+        rests(&mut party, Some(&rested));
+        let why = undo(&mut party).expect("the rest is newer");
+        assert!(why.ends_with("Current HP changed since then."), "{why}");
     }
 }

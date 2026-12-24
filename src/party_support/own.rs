@@ -1,7 +1,7 @@
 //! What the DM set on the Party page for a member's HP: Splat's own number, or a number that the
-//! sheet has. It holds until the member's next fight or rest.
+//! sheet has. It counts while nothing newer gave the member HP in this campaign.
 use super::linked::{At, Place};
-use super::{CurrentHp, Party, Stamp};
+use super::{CurrentHp, Party};
 use serde::{Deserialize, Serialize};
 use splat_campaign::encounter_run::FightRow;
 use std::collections::BTreeMap;
@@ -15,30 +15,30 @@ pub enum Health {
     Death,
 }
 
+/// A fight or a long rest that gave a member HP, as far as it was played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HpEvent {
+    pub(super) id: Uuid,
+    /// `SavedParty::played` of a fight.
+    pub(super) played: Option<usize>,
+    /// The member's HP and temporary HP in the fight.
+    pub(super) hp: Option<(i64, i64)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Own {
-    /// The rest and the fight that it came after.
-    pub(super) after: Option<Stamp>,
+    /// The newest event of the member when the DM set it. It counts while this is the newest.
+    pub(super) after: Option<HpEvent>,
     /// Splat's own number. None when the sheet has the value.
     pub value: Option<i64>,
-    /// A later fight or rest took its place. It stays over in the next session, which has none.
-    #[serde(default)]
-    over: bool,
 }
 
-impl Own {
-    pub(super) fn new(after: Option<Stamp>, value: Option<i64>) -> Self {
-        Self {
-            after,
-            value,
-            over: false,
-        }
-    }
-}
-
-pub type OwnValues = BTreeMap<Uuid, BTreeMap<Health, Own>>;
+/// By campaign and member.
+pub type OwnValues = BTreeMap<Uuid, BTreeMap<Uuid, BTreeMap<Health, Own>>>;
 
 impl Health {
+    pub(super) const ALL: [Self; 3] = [Self::Hp, Self::Temp, Self::Death];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Hp => "Current HP",
@@ -49,22 +49,36 @@ impl Health {
 }
 
 impl Party {
+    /// What the DM set for this value, while no fight or rest came later.
     pub(super) fn own(&self, member: Uuid, value: Health) -> Option<Own> {
-        let own = self.own.get(&member)?.get(&value).copied()?;
-        (!own.over).then_some(own)
+        let own = self.own_record(member, value)?;
+        (own.after == self.last_event(member)).then_some(own)
     }
 
-    /// A fight or a rest that came later takes the place of what the DM set.
-    pub(super) fn end_own(&mut self) {
-        let members: Vec<_> = self.own.keys().copied().collect();
-        for member in members {
-            let Some(now) = self.stamp(member) else {
-                continue;
-            };
-            for own in self.own.get_mut(&member).into_iter().flatten() {
-                own.1.over = own.1.after != Some(now);
-            }
-        }
+    /// The same, also after a later event. An Undo of that event brings it back.
+    pub(super) fn own_record(&self, member: Uuid, value: Health) -> Option<Own> {
+        let members = self.own.get(&self.campaign?)?;
+        members.get(&member)?.get(&value).copied()
+    }
+
+    /// What gave this member HP last: a fight or rest of tonight, else of the campaign.
+    pub(super) fn last_event(&self, member: Uuid) -> Option<HpEvent> {
+        let tonight = self.tonight().and_then(|tonight| tonight.event(member));
+        tonight.or_else(|| self.history.as_ref()?.event(member))
+    }
+
+    /// Tonight's fight or rest holds this member's HP in place of the sheet.
+    pub(super) fn held(&self, member: Uuid) -> bool {
+        let tonight = self.tonight();
+        tonight.is_some_and(|tonight| tonight.event(member).is_some())
+    }
+
+    /// The sheet speaks for a value that tonight's fight or rest holds.
+    pub(super) fn from_sheet(&self, member: Uuid) -> Option<Own> {
+        self.held(member).then(|| Own {
+            after: self.last_event(member),
+            value: None,
+        })
     }
 
     /// Splat has a number of its own beside the sheet's.
@@ -83,12 +97,14 @@ impl Party {
         value: Health,
         to: Option<Own>,
     ) -> Option<Own> {
-        let own = self.own.entry(member).or_default();
+        let members = self.own.entry(self.campaign?).or_default();
+        let own = members.entry(member).or_default();
         let was = match to {
             Some(to) => own.insert(value, to),
             None => own.remove(&value),
         };
-        self.own.retain(|_, own| !own.is_empty());
+        members.retain(|_, own| !own.is_empty());
+        self.own.retain(|_, members| !members.is_empty());
         was
     }
 
@@ -112,7 +128,7 @@ impl Party {
         let set = |member| {
             let own = [Health::Hp, Health::Temp].map(|value| self.own(member, value));
             let mut own = own.into_iter().flatten();
-            own.any(|own| own.value.is_some() || self.stamp(member).is_some())
+            own.any(|own| own.value.is_some() || self.held(member))
         };
         let all = sheets.chain(by_hand).filter(|(member, _)| set(*member));
         all.filter_map(|(member, now)| Some((member, (now.hp?, now.temp))))
@@ -126,14 +142,17 @@ impl Party {
     /// The DM sets a number that Splat holds itself. The next fight starts with it.
     pub fn set_own(&mut self, member: Uuid, value: Health, to: i64) {
         if !self.in_fight(member) {
-            let own = Own::new(self.stamp(member), Some(to));
+            let own = Own {
+                after: self.last_event(member),
+                value: Some(to),
+            };
             self.change(Place::Own(member, value), At::own(Some(own)));
         }
     }
 
     /// The sheet's HP takes the place of Splat's own.
     pub fn drop_own(&mut self, member: Uuid) {
-        let sheet = self.stamp(member).map(|after| Own::new(Some(after), None));
+        let sheet = self.from_sheet(member);
         for value in [Health::Hp, Health::Temp] {
             let own = self.own(member, value).and_then(|own| own.value);
             if own.is_some() && !self.in_fight(member) {

@@ -7,6 +7,7 @@ use crate::encounter_run::{
 };
 use snapshot::Again;
 use splat::content::list_formats;
+use splat_session_records::saved_runs::SavedParty;
 
 pub const START_FIGHT: &str = "Start fight";
 pub const RESUME_FIGHT: &str = "Resume fight";
@@ -125,7 +126,7 @@ impl Encounters {
         snapshot.map_or(SavedRuns::none(), |snapshot| &snapshot.runs.rows)
     }
 
-    pub fn saved_party(&self, run: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+    pub fn saved_party(&self, run: Uuid) -> Option<&SavedParty> {
         self.snapshot.as_ref()?.runs.rows.party(run)
     }
 

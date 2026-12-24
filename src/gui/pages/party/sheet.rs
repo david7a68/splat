@@ -442,7 +442,12 @@ fn identity(
         .pr(S)
         .children(name)
         .child(div().flex_1().min_w_0().child(summary))
-        .child(super::notes(root, &record.definition.splat_name, cx))
+        .child(super::notes(
+            root,
+            record.definition.splat_id,
+            &record.definition.splat_name,
+            cx,
+        ))
         .child(site)
 }
 

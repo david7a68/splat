@@ -116,7 +116,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
                 .gap(M)
                 .children(hp)
                 .child(kit::secondary_text("Made by hand"))
-                .children(member.map(|member| super::notes(root, &member.facts.name, cx))),
+                .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
         )
         .children(conditions.into_iter().flatten().map(kit::secondary_text));
     let delete = draft.id().map(|id| {

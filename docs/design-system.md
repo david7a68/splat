@@ -4076,7 +4076,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The seven common actions stand as links at the foot of Actions. A press shows the rule under them, and the page
   stands still. An action with no rule in the library opens Lookup's search (`ContentIndex::action_rule`).
 - `Notes` in a character's heading opens the DM's own World note about them, `<name> notes`, in Lookup. While there
-  is none it says `Add notes`, and the press makes the note with a link to the character (`Lookup::member_note`).
+  is none it says `Add notes`, and the press makes the note with a link to the character. The note's id comes from
+  the character's (`Lookup::member_note`), so a new title keeps it. Another note or character of the same name is
+  not it, and a taken title gets a number.
 - The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters**
   chooses `Prepared`, `Ritual`, `Concentration` or another state of a spell. The words `Ritual: fire` do the same
   from the field.
@@ -4130,9 +4132,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `Connect D&D Beyond`). Such a value keeps its underline, because its press gives the reason.
 - Splat keeps the HP and temporary HP that no sheet can have now: those of a linked character without a
   connection or with sync off, and those of a character made by hand (`Party::set_own`). The page shows them
-  as `From the Party page`, this computer keeps them, and the next fight starts with them. A fight or a long
-  rest ends them. When the sheet can change again, the layer shows both numbers with `Send Splat’s value` and
-  `Use D&D Beyond’s value`.
+  as `From the Party page`, this computer keeps them, and the next fight starts with them. They count while
+  they are the newest: a fight, a paused fight that goes on, or a long rest of the same campaign takes their place,
+  and its Undo gives them back (`Party::last_event`). When the sheet can change again, the layer shows both
+  numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
 - In a number that counts from 0, `−9` and `+5` change it by that much, up to its limits (`Stepper::amounts`).
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.
