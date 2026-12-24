@@ -426,7 +426,8 @@ fn the_first_campaign_from_its_page() {
     assert_eq!(shell.expect_unclipped("Open campaign").top(), create.top());
     shell.release(low);
     assert!(shell.read_app(|app| app.campaigns.all().is_empty()));
-    // A folder with a campaign opens after one choice.
+    // A folder with a campaign opens after one choice, also when Splat has not read it.
+    shell.update_app(|app| app.campaigns.set_form_path(""));
     crate::hermetic::closed::next_folder(added.path.clone());
     shell.click("Open an existing folder");
     assert_eq!(shell.campaign().id, added.id);
