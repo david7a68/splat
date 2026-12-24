@@ -18,12 +18,15 @@ members = [
     "crates/campaign",
     "crates/character",
     "crates/cli",
+    "crates/combat",
     "crates/content",
     "src/campaign_packages",
+    "src/canvas",
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
     "src/library_page",
+    "src/note_editor",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -37,12 +40,15 @@ default-members = [
     "crates/campaign",
     "crates/character",
     "crates/cli",
+    "crates/combat",
     "crates/content",
     "src/campaign_packages",
+    "src/canvas",
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
     "src/library_page",
+    "src/note_editor",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -59,6 +65,8 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 gpui = { path = ".devenv/gpui" }
 
 [dependencies]
+splat-canvas = { path = "src/canvas" }
+splat-note-editor = { path = "src/note_editor" }
 splat-party = { path = "src/party_support" }
 splat-party-page = { path = "src/party_page" }
 splat-library-page = { path = "src/library_page" }
@@ -70,6 +78,7 @@ splat-content-ui = { path = "src/content_ui" }
 splat-assets = { path = "crates/assets" }
 splat-campaign = { path = "crates/campaign" }
 splat-character = { path = "crates/character" }
+splat-combat = { path = "crates/combat" }
 splat-content = { path = "crates/content" }
 splat-design = { path = "src/design" }
 splat-trackers = { path = "src/trackers" }
@@ -83,7 +92,7 @@ tempfile = "3"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
-pulldown-cmark = "0.13"
+pulldown-cmark = "0.13.6"
 htmd = "0.7"
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 base64 = "0.22"
@@ -128,6 +137,7 @@ splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] 
 splat-content-ui = { path = "src/content_ui", features = ["test-support"] }
 rayon = "1.11"
 splat-campaign = { path = "crates/campaign", features = ["test-support"] }
+splat-combat = { path = "crates/combat", features = ["test-support"] }
 splat-content = { path = "crates/content", features = ["test-support"] }
 splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }
@@ -142,6 +152,12 @@ tikv-jemallocator = "0.7.0"
 # Minimize code pages for the desktop shell and catalogue. Parsers and the renderer
 # keep their regular release settings.
 [profile.release.package.splat]
+opt-level = "s"
+
+[profile.release.package.splat-canvas]
+opt-level = "s"
+
+[profile.release.package.splat-note-editor]
 opt-level = "s"
 
 [profile.release.package.splat-content-ui]
@@ -181,6 +197,12 @@ incremental = true
 opt-level = 2
 
 [profile.test.package.splat-character]
+opt-level = 2
+
+[profile.test.package.splat-canvas]
+opt-level = 2
+
+[profile.test.package.splat-note-editor]
 opt-level = 2
 
 [profile.test.package.splat-content-ui]

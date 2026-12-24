@@ -671,7 +671,7 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })
@@ -903,16 +903,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let Some(note) = root.app.lookup.written_at(at) else {
         return div().into_any_element();
     };
-    let session = match note.place {
-        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id),
-        WrittenIn::Event(_) => None,
+    let session = matches!(note.place, WrittenIn::Session(_));
+    let file = match note.place {
+        WrittenIn::Session(id) => root.app.sessions.gv_note_of(id).map(|note| &*note.path),
+        WrittenIn::Event(_) => root.app.timeline.path(),
     };
-    let document = session
+    let document = file
         .zip(root.app.lookup.campaign())
-        .map(|(note, campaign)| {
-            let path = crate::world::indexed_path(&campaign.path, &note.path);
-            NoteFile::new(crate::world::note_id(&path), &path)
-        });
+        .map(|(file, campaign)| NoteFile::session(&campaign.path, file));
     let copy = match &note.place {
         WrittenIn::Session(_) => None,
         WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
@@ -931,17 +929,16 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     };
     let find = root.pages.lookup.jump.find.clone();
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
-    if let Some(document) = document.as_ref().filter(|_| jump) {
+    if let Some(document) = document.as_ref().filter(|_| jump && session) {
         let first = view.first.clone();
-        view.excerpt =
-            first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll));
+        view.excerpt = first
+            .map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());
     }
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
         .relative()
         .child(kit::markdown::select::entry(owner, None))
         .gap(XS)
-        .child(kit::text(Type::Display, colors().text, note.title.clone()))
         .child(kit::secondary_text(note.detail.clone()))
         .children(copy)
         .child(kit::gap(L));
@@ -957,7 +954,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         }
         column = column.child(kit::rule());
     }
-    let session = matches!(note.place, WrittenIn::Session(_));
+    let name = crate::gui::pages::reader::entry::name_line(&note.title, None);
     let text = SharedString::from(note.text.clone());
     let text = kit::markdown::Markdown::new(("lookup-written-text", at), text)
         .document(document)
@@ -971,6 +968,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
+        .header(name)
         .child(column)
         .into_any_element()
 }

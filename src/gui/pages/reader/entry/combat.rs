@@ -32,6 +32,8 @@ struct Position {
     anchors: Vec<(&'static str, Pixels)>,
     open: Option<String>,
     reveal: Option<String>,
+    /// The card opens at its actions, one time.
+    at_actions: bool,
 }
 
 pub(crate) struct Change {
@@ -56,6 +58,10 @@ impl Reading {
             self.state = Rc::default();
         }
         self.revision = Some(revision);
+    }
+
+    pub(crate) fn open_at_actions(&self) {
+        self.state.borrow_mut().at_actions = true;
     }
 
     pub(crate) fn has_actions(
@@ -137,6 +143,7 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
     }
     card.sections.push(name);
     let state = card.state.clone();
+    let opens = name == "Actions" && std::mem::take(&mut state.borrow_mut().at_actions);
     let measure = move |bounds: gpui::Bounds<Pixels>, window: &mut Window, _: &mut App| {
         let top = bounds.top() - scroll.bounds().top() - scroll.offset().y;
         let anchors = &mut state.borrow_mut().anchors;
@@ -147,7 +154,8 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
         }
         kit::refresh_next_frame(window);
     };
-    out.push(gpui::canvas(measure, |_, (), _, _| {}).h(px(0.)).w_full());
+    let place = gpui::canvas(measure, |_, (), _, _| {}).h(px(0.)).w_full();
+    out.push(kit::reveal::revealed(place, opens.then_some(Align::Top)));
 }
 
 fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> gpui::Stateful<gpui::Div> {
@@ -163,40 +171,14 @@ fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> gpui::Stateful<
 }
 
 pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
-    let c = colors();
     let Some(values) = &out.view.values else {
         return;
     };
-    let ac = values.armor_class.map_or("—".into(), |n| n.to_string());
-    let mut summary = kit::h_flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x(S)
-        .child(kit::text(Type::Strong, c.text, format!("AC {ac}")));
-    if let Some(bonus) = values.initiative {
+    let initiative = values.initiative.map(|bonus| {
         let link = RollLink::d20(D20::Check, bonus, "Initiative");
         let label = format!("Init {}", signed(bonus));
-        summary = summary.child(roll(out, "run-init-roll", &label, link));
-    }
-    let color = if values.speed.is_some() {
-        c.participant.changed
-    } else {
-        c.text
-    };
-    let speed = values.speed.clone();
-    if let Some(speed) = speed.or_else(|| creature::detail(entry, "movement_text")) {
-        let parts = speed.split(',').map(|part| {
-            let words = part.trim().replace(' ', "\u{a0}");
-            kit::text(Type::Strong, color, words)
-        });
-        summary = summary.child(
-            kit::h_flex()
-                .flex_wrap()
-                .gap_x(XS)
-                .child(kit::secondary_text("Speed"))
-                .children(parts),
-        );
-    }
+        kit::h_flex().child(roll(out, "run-init-roll", &label, link))
+    });
     let printed: Vec<_> = creature::vital_rows(entry)
         .into_iter()
         .map(|(label, value)| match label {
@@ -205,10 +187,10 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
             _ => format!("Init {value}"),
         })
         .collect();
-    out.push(summary);
     out.items.extend(stat_block::abilities(out, entry));
     let details = kit::v_flex()
         .gap(XS)
+        .children(initiative)
         .children(stat_block::detail_rows(out, entry, false))
         .when(!printed.is_empty(), |details| {
             details.child(kit::fact::secondary_line("Printed", printed))

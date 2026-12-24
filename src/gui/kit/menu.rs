@@ -720,6 +720,13 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     elements
 }
 
+const ROW: &str = "row-actions";
+
+/// Marks a row whose buttons can wait for the pointer ([`super::IconButton::on_row_hover`]).
+pub fn shows_on_hover<E: InteractiveElement>(row: E) -> E {
+    row.group(ROW)
+}
+
 impl super::IconButton {
     pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self::new(id, icons::EXPAND, name)
@@ -733,6 +740,12 @@ impl super::IconButton {
 
     pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
         self.expanded(is_open(menu, window, cx)).row_shortcut()
+    }
+
+    /// Shows only under the pointer on its row ([`shows_on_hover`]), and is no Tab stop.
+    pub fn on_row_hover(self) -> Div {
+        let slot = div().child(self.listed()).invisible();
+        slot.group_hover(ROW, |slot| slot.visible())
     }
 
     pub fn row_shortcut(self) -> Self {
@@ -1193,19 +1206,31 @@ impl<K: PartialEq + Debug + 'static> RenderOnce for Dropdown<K> {
                 })
             })
             .collect();
-        if blocked.is_some() {
-            // The commands end the block; the choices only show.
+        let (mut above, mut below) = (blocked, None);
+        if above.is_some() {
             choices.iter_mut().for_each(|item| item.held = true);
-            choices.splice(0..0, self.extra);
-        } else {
-            choices.extend(self.extra);
+        }
+        if !self.extra.is_empty() {
+            // The choices keep their place when a lock comes or goes: its reason, and the commands
+            // that end it, follow them.
+            below = above.take();
+            let (held, mut free): (Vec<_>, Vec<_>) =
+                self.extra.into_iter().partition(|item| item.held);
+            if let Some(first) = free.first_mut()
+                && let Some(reason) = below.take()
+            {
+                first.rule_before = true;
+                first.heading_before = Some(reason);
+            }
+            choices.extend(held.into_iter().chain(free));
         }
         for item in &mut choices {
             item.small = small;
         }
         let list = super::v_flex()
-            .children(blocked.map(blocked_reason))
-            .child(items(&id, choices, window, cx));
+            .children(above.map(blocked_reason))
+            .child(items(&id, choices, window, cx))
+            .children(below.map(blocked_reason));
         open_from(column, &id, true, list, window, cx)
     }
 }

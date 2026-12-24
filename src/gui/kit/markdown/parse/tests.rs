@@ -495,6 +495,19 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     let fireball = || Lookup("Fireball".into());
     let ball = || Note("Fireball".into());
     let web = |url: &str| Url(url.into());
+    for note in [
+        "Cast [[Fireball|]] ^cast",
+        "Cast [ ](https://a.example) ^cast",
+    ] {
+        for blocks in [indexed(note), read(note, of(Source::Note)).blocks] {
+            let [Block::Anchor(id), Block::Paragraph(line)] = &blocks[..] else {
+                panic!("{note}: {blocks:?}");
+            };
+            assert_eq!(id, "cast");
+            assert_eq!(line.words.text, "Cast", "{note}");
+            assert!(line.links.is_empty(), "{note}: {:?}", line.links);
+        }
+    }
     for (note, expected, targets) in [
         ("Cast **Fireball**.", "Cast <Fireball>.", vec![fireball()]),
         ("Cast ***Fireball***.", "Cast <Fireball>.", vec![fireball()]),
@@ -514,12 +527,12 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         ),
         (
             "**[it](splat-note:Docket)**",
-            &format!("{} <it>", icons::WARN),
+            "<it>",
             vec![Missing("Docket".into())],
         ),
         (
             "[**it**](splat-note:Docket)",
-            &format!("{} <it>", icons::WARN),
+            "<it>",
             vec![Missing("Docket".into())],
         ),
         (
@@ -530,7 +543,7 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         // A relative link to a note is a note link. A picture and a web page are not notes.
         (
             "[it](Fireball.md), [this](../spells/Fire%20Wall.md#Damage), [map](map.png).",
-            &format!("<it>, {} <this>, map.", icons::WARN),
+            "<it>, <this>, map.",
             vec![ball(), Missing("../spells/Fire Wall#Damage".into())],
         ),
         // A group can store a creature by its id alone.
@@ -575,17 +588,16 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         let ford = Relative("./Ferry%20Landing.md".into());
         assert_eq!(links(&waiting), [Note("Verori".into()), ford]);
     }
-    // A roll and a missing link keep their targets, and a missing link warns.
+    // A roll and a missing link keep their targets, and a missing link has its own look.
     use crate::content::dice_text::{D20, RollLink};
     let roll = RollLink::d20(D20::Check, 6, "Strength");
     let blocks = reader(&format!(
         "Roll {} or [Gone](splat-missing:Gone).",
         roll.markdown("+6")
     ));
-    assert_eq!(
-        shown(&blocks),
-        [format!("Roll <+6> or {} <Gone>.", icons::WARN)]
-    );
+    assert_eq!(shown(&blocks), ["Roll <+6> or <Gone>."]);
+    let gone = look(&blocks, "Gone");
+    assert!(gone.missing && !gone.underline && !look(&blocks, "+6").missing);
     let number = look(&blocks, "+6");
     assert_eq!((number.color, number.underline), (colors().text, false));
     assert!(number.fill.is_some(), "a roll has its own look");
@@ -618,6 +630,13 @@ fn words_keep_their_marks_and_figures_their_captions() {
     assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
     let link = look(&blocks, "it");
     assert_eq!((link.color, link.underline), (c.accent, true));
+    let blocks = reader("Take ==the **left** door== now, not `==a==`.");
+    assert_eq!(shown(&blocks), ["Take ==the left door== now, not ==a==."]);
+    for words in ["the ", "left", " door"] {
+        assert_eq!(look(&blocks, words).fill, Some(c.highlight), "{words}");
+    }
+    assert_eq!(look(&blocks, "==").color, c.faint);
+    assert!(look(&blocks, "Take ").fill.is_none() && look(&blocks, "==a==").color != c.faint);
     // A name in a table is plain: its line shows on hover and focus.
     let blocks = reader("| Post |\n| --- |\n| [Gate](https://a.example) |");
     let [Block::Table(table)] = &blocks[..] else {

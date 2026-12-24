@@ -11,6 +11,7 @@ test-support = ["splat-content-ui/test-support"]
 [dependencies]
 imbl = "7.0.2"
 splat-campaign = { path = "../../crates/campaign" }
+splat-combat = { path = "../../crates/combat" }
 splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }

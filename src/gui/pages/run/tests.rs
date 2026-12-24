@@ -8,8 +8,8 @@ use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
 use gpui::{Modifiers, Window};
-use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
+use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use std::fs;
 use std::path::PathBuf;
 
@@ -307,13 +307,94 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         aim(&mut shell),
     );
     let marked = "Deafened · Prone · Paralyzed · Restrained".to_owned();
-    assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
-    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
+    assert_eq!(
+        after,
+        (marked, Panel::Reference, held.clone()),
+        "conditions by key"
+    );
+    // They go to each target, as the damage does. The one that has it keeps it, and one Undo takes
+    // back what the act gave.
+    let both = |shell: &mut Shell| [&*name, CASTER].map(|name| states(shell, name));
+    let before = both(&mut shell);
+    assert_eq!(before[0], before[1]);
+    give(&mut shell, CASTER, "Frightened");
+    let one = both(&mut shell);
+    shell.press("c");
+    whole(
+        &mut shell,
+        &["Selected: 2 targets", "Conditions for 2 targets"],
+    );
+    shell.expect_words("1 of 2 targets");
+    shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
+    shell.press("f enter e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for states in both(&mut shell) {
+        assert!(
+            states.contains("Frightened") && states.contains("Bless 10"),
+            "{states}"
+        );
+    }
+    on_run(&mut shell, |run| {
+        run.undo();
+        run.undo();
+    });
+    assert_eq!((both(&mut shell), aim(&mut shell)), (one, held));
+    // With a time it is the same: the target that has it keeps its own time.
+    let clocks = |shell: &mut Shell| {
+        [&*name, CASTER].map(|name| {
+            let mut all = row(shell, name).conditions;
+            all.retain(|condition| condition.named("Frightened"));
+            all
+        })
+    };
+    for turn in ["", ", end of Ember Cultist's turn"] {
+        give(&mut shell, CASTER, "Frightened 2 rounds, start of turn");
+        let before = clocks(&mut shell);
+        assert_eq!((before[0].len(), before[1].len()), (0, 1));
+        shell.press("e");
+        shell.type_text(&format!("Frightened 10 rounds{turn}"));
+        shell.press("enter");
+        let after = clocks(&mut shell);
+        assert!(after[0][0].words().contains("10"), "{after:?}");
+        assert_eq!(after[0][0].clock().is_some(), !turn.is_empty());
+        assert_eq!(after[1], before[1], "its own time stays");
+        shell.type_text(&format!("Frightened 3 rounds{turn}"));
+        shell.press("enter");
+        shell.expect_words("Each target has Frightened. Choose one creature to change it.");
+        assert_eq!(clocks(&mut shell), after);
+        shell.press("ctrl-a backspace enter");
+        on_run(&mut shell, Run::undo);
+        assert_eq!(clocks(&mut shell), before);
+        on_run(&mut shell, Run::undo);
+    }
+    // Concentration is for one creature: by key as with the button.
+    shell.press("alt-c");
+    let refused = shell.read_run(|run| run.error.clone());
+    assert_eq!(refused.as_deref(), Some("Choose one creature first."));
+    let marks = ["alt-a", "alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
         shell.press(keys);
         let p = row(&mut shell, &name);
         (p.concentrates(), p.present, p.temporary_hp == 4)
     });
-    assert_eq!(marks, [(true, false, false), (false, true, true)]);
+    assert_eq!(marks, [(false, false, false), (false, true, true)]);
+
+    // Edit stays on its creature, by name, and a second target is one for the whole panel.
+    shell.click(CASTER);
+    shell.press("alt-c");
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.click("Edit");
+    ctrl_click(&mut shell, WOLF);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.expect_words("Edit Ember Cultist");
+    shell.press("e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for name in [CASTER, WOLF] {
+        assert!(states(&mut shell, name).contains("Bless 10"), "{name}");
+    }
+    shell.click("id:run-edit");
+    assert_eq!(panel(&mut shell), Panel::Reference);
 }
 
 /// The DM looks at the table: a number that is not applied waits on its creature, says so, and
@@ -664,7 +745,15 @@ fn unsent_words_stay_with_their_row() {
     shell.type_in("Amount", "7");
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    open_saved(&mut shell, RUN);
+    // The rail keeps one line for the paused fight. It leads to the fight, also with another
+    // encounter open for editing.
+    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Ashfall Crossing");
+    shell.show_page(Page::Timeline);
+    shell.click("2 drafts");
+    shell.click_starting("Fight · ");
+    shell.click(&format!("id:resume:{}", fight.display()));
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
     assert_eq!(turn(&mut shell), now, "the saved turn comes back");
@@ -711,7 +800,7 @@ fn unsent_words_stay_with_their_row() {
 fn correct_makes_one_step_of_one_typed_value() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click_through(&[CASTER, "Correct"]);
+    shell.click_through(&[CASTER, "Edit"]);
     assert_eq!(panel(&mut shell), Panel::Record);
     let counts = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.log_len()));
     let (steps, lines) = counts(&mut shell);
@@ -754,7 +843,7 @@ fn correct_makes_one_step_of_one_typed_value() {
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
 
     // Death saves act on their row on any turn.
-    shell.click("Close Correct");
+    shell.click("Close Edit");
     enter(&mut shell, PLAYER, "=0");
     let saves = |shell: &mut Shell| {
         let p = row(shell, PLAYER);
@@ -777,6 +866,19 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (3, 1));
     shell.click("id:run-undo");
     assert_eq!(saves(&mut shell), (1, 1));
+
+    // With a second target the counts say whose they are.
+    enter(&mut shell, SABLE, "=0");
+    shell.click(PLAYER);
+    shell.expect_words("Death saves");
+    ctrl_click(&mut shell, SABLE);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.scroll_into_view("Increase Successes");
+    let owner = shell.expect_text(Query::from("Death saves: Iselle Marrowind"));
+    let counts = shell.expect_unclipped("Increase Successes");
+    assert!(owner.bottom() <= counts.top());
+    shell.click("Increase Successes");
+    assert_eq!(saves(&mut shell), (2, 1));
 }
 
 #[test]
@@ -908,9 +1010,18 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.click("id:run-strip-back");
     play(&mut shell, Command::Note(0, "Redo after Begin".into()));
     let fought = state(&mut shell);
+    let [one, two, other] = [PLAYER, &*npc, SABLE].map(|name| index(&mut shell, name));
+    on_run(&mut shell, |run| {
+        run.select(one);
+        run.toggle_target(two);
+    });
+    assert_eq!(shell.read_run(Run::subjects).len(), 2);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-z ctrl-z");
     assert_eq!(phase(&mut shell), Phase::Setup);
+    shell.click(&format!("Detail of {SABLE}"));
+    let subjects = shell.read_run(Run::subjects);
+    assert_eq!(subjects, [other], "Setup has no second target");
     shell.press("ctrl-shift-z ctrl-shift-z");
     assert_eq!(state(&mut shell), fought);
     let events = fights(&mut shell);
@@ -1022,6 +1133,12 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Day 1”. Press again to redo.");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-shift-z");
     shell.expect_contains("next turn");
     assert_eq!(turn(&mut shell).unwrap(), current);
@@ -1269,7 +1386,7 @@ fn a_linked_player_plays_from_the_sheet() {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
     });
-    shell.click_through(&[PLAYER, "Correct"]);
+    shell.click_through(&[PLAYER, "Edit"]);
     let before = hp(&mut shell, PLAYER);
     let at = shell.expect_unclipped("Decrease Current HP");
     let finish = on_run(&mut shell, |run| {
@@ -1293,7 +1410,7 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
 
     // The death saves are the fight's. At 0 HP they show once, above the sheet.
-    shell.click("Close Correct");
+    shell.click("Close Edit");
     on_run(&mut shell, |run| {
         let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
         sheet.initial.death_saves = splat::character::DeathSaves {
@@ -1341,6 +1458,8 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.click("Fire Bolt");
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
+    // Undo keeps the creature, and never shows a part of a number.
+    shell.expect_unclipped("Undo: HP set to… on Iselle Marrowind");
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
@@ -1353,7 +1472,7 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.press("escape");
 
     // A rest waits for its reply: a close and a stop both name it.
-    shell.click("Correct");
+    shell.click("Edit");
     shell.update_app(|app| {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
@@ -1530,7 +1649,7 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert_eq!(count(&mut shell), before);
     shell.press("backspace");
     shell.click("Add Ghost of the Mill");
-    shell.expect_contains("Ghost of the Mill joined");
+    shell.expect_contains("Ghost of the Mill joins. ");
     let ghost = row(&mut shell, "Ghost of the Mill");
     assert_eq!(
         (ghost.hp(), ghost.armor_class, ghost.initiative),
@@ -1672,7 +1791,7 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.expect_contains(&format!("goes down at the end of {CASTER}’s turn"));
 
     // A rule opens beside the fight and gives the hit back; Cast marks the caster.
-    give(&mut shell, CASTER, "Blinded");
+    give(&mut shell, WOLF, "Blinded");
     shell.type_in(HERO, "9");
     let held = aim(&mut shell);
     shell.click("Rule: Blinded");
@@ -1732,7 +1851,7 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     shell.click(HERO);
     assert_eq!(total(&mut shell), was);
     shell.right_click(CASTER);
-    shell.click(Query::menu("Correct"));
+    shell.click(Query::menu("Edit"));
     let current = turn(&mut shell);
     enter(&mut shell, &format!("Initiative for {CASTER}"), "30");
     assert_eq!(row(&mut shell, CASTER).initiative, Some(30));

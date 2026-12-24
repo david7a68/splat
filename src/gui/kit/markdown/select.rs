@@ -3,7 +3,7 @@
 use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, found, source};
-use crate::gui::kit::{self, find, layer, spelling};
+use crate::gui::kit::{self, find, layer};
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, XS};
 use crate::lookup::NoteFile;
 use gpui::{
@@ -420,13 +420,13 @@ pub(crate) struct Label {
     text: StyledText,
     /// Its block and line in the document.
     position: Option<(usize, usize)>,
-    /// Check its spelling, except in these bytes.
-    pub(super) spelling: Option<Vec<Range<usize>>>,
     pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
 }
 
 pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
@@ -456,11 +456,11 @@ impl Label {
             words,
             text,
             position,
-            spelling: None,
             source: None,
             links: Vec::new(),
             found: None,
             fills: Default::default(),
+            missing: Vec::new(),
         }
     }
 
@@ -657,18 +657,13 @@ impl Element for Label {
         if let Some(marks) = self.found.as_ref().and_then(|found| found.marks()) {
             find::tint(self.matches(&marks).into_iter(), window);
         }
-        let text = self.text.layout();
         #[cfg(test)]
         if self.position.is_none() {
-            kit::probe::layout::label(text, window);
-        }
-        if let Some(skip) = &self.spelling {
-            let skip = |word: &Range<usize>| spelling::skipped(skip, word);
-            let draw = |_, bounds, window: &mut Window| spelling::underline(bounds, window);
-            source::misspelled(text, &self.words, bounds, skip, window, cx, draw);
+            kit::probe::layout::label(self.text.layout(), window);
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        draw::missing_marks(self.text.layout(), &self.missing, window);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }

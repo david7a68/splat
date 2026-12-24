@@ -9,7 +9,6 @@ use gpui::{Context, KeyDownEvent, Window};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Tile,
-    WriteNotes,
     Section(Step),
     NextGrid,
     PreviousGrid,
@@ -21,11 +20,6 @@ pub(crate) enum Act {
 }
 
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
-    KeyRow::new(
-        Act::WriteNotes,
-        &[Chord::CtrlShift("j")],
-        "Write at the end of What happened",
-    ),
     KeyRow::new(
         Act::Section(Step::Previous),
         &[Chord::CtrlShift("pageup")],
@@ -146,9 +140,6 @@ pub(crate) fn key_down(
     let act = find(KEYS).or_else(|| find(ARRANGE_KEYS).filter(|_| arranging));
     let number = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
     let took = match act.filter(|_| !m.function) {
-        Some(Act::WriteNotes) => {
-            !arranging && tiles::section::write_notes(root, &shown, window, cx)
-        }
         Some(Act::Section(step)) => {
             if !arranging {
                 tiles::current::step(root, &shown, step, window, cx);

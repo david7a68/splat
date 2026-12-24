@@ -137,7 +137,7 @@ pub struct Item {
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
-    session_links: Option<String>,
+    pub(crate) session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     mention_end: usize,
@@ -1054,7 +1054,7 @@ impl ContentIndex {
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
         let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_campaign::encounter_run::effect::CONDITIONS
+        if !splat_content::combat::CONDITIONS
             .iter()
             .any(|(_, official)| official.eq_ignore_ascii_case(&name))
         {

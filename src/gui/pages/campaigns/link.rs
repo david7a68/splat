@@ -61,7 +61,7 @@ pub(crate) fn render(
     };
     let details = kit::QuietSection::new("link-technical", "Technical details")
         .child(kit::body_text(format!("ID: {}", campaign.id)))
-        .child(kit::help("Settings are stored in the campaign manifest."));
+        .child(kit::help("Splat keeps these settings in Campaign.md."));
     let overview = kit::v_flex()
         .child(identity)
         .child(dndbeyond(root, &campaign, lock, cx))
@@ -126,16 +126,16 @@ fn folder(
     };
     let help = match kind {
         None => {
-            "Use a folder inside the campaign or an absolute path for notes, Timeline.md, Templates and Recordings."
+            "Holds the session notes, Timeline.md, Templates and Recordings. Use a folder in the campaign, or a full path."
         }
         Some(CombatFolder::Runs) => {
-            "Use a folder inside the campaign or an absolute path for saved fights."
+            "Holds the saved fights. Use a folder in the campaign, or a full path."
         }
         Some(CombatFolder::Encounters) => {
-            "Use a folder inside the campaign, outside Campaign Package. If you move existing encounters, update their path links."
+            "Holds the encounters. Use a folder in the campaign, outside Campaign Package. Splat moves no files. After you move encounters yourself, update the path links to them."
         }
         Some(CombatFolder::Groups) => {
-            "Use a folder inside the campaign, outside Campaign Package. Existing groups stay in place."
+            "Holds the encounter groups. Use a folder in the campaign, outside Campaign Package. The groups that you have stay where they are."
         }
     };
     let edit = move |r: &mut SplatRoot, words: &str| match kind {

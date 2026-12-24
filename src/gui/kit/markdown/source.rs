@@ -1,5 +1,5 @@
 //! Where the drawn words come from in the source, and where the last frame drew them.
-use super::found::{Match, Place, exact_source};
+use super::found::{Match, Place};
 use super::placed::{Heights, Layout};
 use super::rows::{self, Row};
 use super::{Block, DrawnRow, words::Line};
@@ -9,7 +9,7 @@ use gpui::{
     App, Bounds, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, SharedString, Styled,
     TextLayout, Window, point, px, size,
 };
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::{self, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -72,11 +72,18 @@ impl Map {
         })
     }
 
-    /// Where the words from shown byte `at` start in the source. A name that the note does not hold,
-    /// such as the label of a link to a session, starts where its link starts.
-    pub fn start(&self, at: usize) -> Option<usize> {
-        let (stretch, offset) = self.stretch(at, false)?;
-        Some(stretch.source.start + if stretch.exact { offset } else { 0 })
+    /// The source of drawn words, with the marks between them. A name that the note does not hold,
+    /// such as the label of a link to a session, counts as its whole link.
+    pub fn under(&self, shown: Range<usize>) -> Option<Range<usize>> {
+        let (first, from) = self.stretch(shown.start, false)?;
+        let (last, to) = self.stretch(shown.end, true)?;
+        let start = first.source.start + if first.exact { from } else { 0 };
+        let end = if last.exact {
+            last.source.start + to
+        } else {
+            last.source.end
+        };
+        Some(start..end.max(start))
     }
 
     fn stretch(&self, at: usize, left: bool) -> Option<(&Stretch, usize)> {
@@ -393,11 +400,6 @@ impl Presses {
         links.iter().find(hit).map(|(bounds, at, _)| (*at, *bounds))
     }
 
-    pub fn on_cell_row(&self, position: Point<Pixels>) -> bool {
-        let line = self.source_at_point(position);
-        line.is_some_and(|line| self.editable.borrow().iter().any(|cell| cell.line == line))
-    }
-
     pub fn cell_at(&self, position: Point<Pixels>) -> Option<(Cell, usize, Point<Pixels>)> {
         let cells = self.editable.borrow();
         let hit = cells.iter().find(|hit| hit.visible.contains(&position))?;
@@ -405,6 +407,35 @@ impl Presses {
         let at = hit.map.at(shown, left).unwrap_or(hit.start);
         let caret = hit.layout.position_for_index(shown);
         Some((hit.cell, at, caret.unwrap_or(hit.layout.bounds().origin)))
+    }
+
+    /// The place in the nearest cell of the table row at this height. `open` is the open cell of the
+    /// row.
+    pub fn in_cell(
+        &self,
+        position: Point<Pixels>,
+        open: Option<Bounds<Pixels>>,
+    ) -> Option<Point<Pixels>> {
+        let hits = self.hits.borrow();
+        let line = hits.iter().find_map(|hit| match &hit.kind {
+            Kind::Row(row, Look::Table(_))
+                if (hit.bounds.top()..hit.bounds.bottom()).contains(&position.y) =>
+            {
+                Some(row.start)
+            }
+            _ => None,
+        })?;
+        let away = |bounds: &Bounds<Pixels>| {
+            let (left, right) = (bounds.left() - position.x, position.x - bounds.right());
+            f32::from(left.max(right).max(px(0.0)))
+        };
+        let cells = self.editable.borrow();
+        let row = cells.iter().filter(|hit| hit.line == line);
+        let row = row.map(|hit| hit.visible).chain(open);
+        let row = row.filter(|bounds| !bounds.is_empty());
+        let near = row.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let last = near.bottom_right() - point(px(0.5), px(0.5));
+        Some(position.max(&near.origin).min(&last))
     }
 
     pub fn excerpt_top(&self, at: usize) -> Option<Pixels> {
@@ -462,6 +493,15 @@ impl Presses {
         let placement = self.placement.borrow();
         let placement = placement.as_ref()?;
         Some((placement.top, placement.bottom))
+    }
+
+    /// The heights of the drawn rows. The strip that adds a row to a table is no row.
+    pub fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
+        let hits = self.hits.borrow();
+        let rows = hits
+            .iter()
+            .map(|hit| (hit.bounds.top(), hit.bounds.bottom()));
+        rows.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     /// Where the row of the open block is.
@@ -574,7 +614,10 @@ impl Presses {
 
     pub fn source_at_point(&self, position: Point<Pixels>) -> Option<usize> {
         if let Some(placement) = self.placement.borrow().as_ref() {
-            let y = position.y.clamp(placement.top, placement.bottom - px(0.5));
+            let y = position
+                .y
+                .min(placement.bottom - px(0.5))
+                .max(placement.top);
             if !placement.built.iter().any(|row| row.contains(&y)) {
                 return None;
             }
@@ -724,6 +767,11 @@ impl Presses {
             misspelled(layout, text, hit.visible, skip, window, cx, draw);
         }
     }
+}
+
+fn exact_source(map: &Map, words: &str, shown: Range<usize>, source: &str) -> Option<Range<usize>> {
+    let bytes = map.at(shown.start, false)?..map.at(shown.end, true)?;
+    (source.get(bytes.clone())? == words.get(shown)?).then_some(bytes)
 }
 
 pub(super) fn misspelled(

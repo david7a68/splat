@@ -47,7 +47,7 @@ fn matches_keep_whole_characters_and_words() {
 fn part(id: &'static str, places: &[usize]) -> Part {
     let found = places
         .iter()
-        .map(|at| Match::new(*at, Place::Words(*at..at + 3), *at, None));
+        .map(|at| Match::new(*at, Place::Words(*at..at + 3), *at..at + 3, false));
     Part {
         id: ElementId::Name(id.into()),
         folds: Vec::new(),
