@@ -155,6 +155,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+impl Snapshot {
+    /// The saved encounter as a row, before the campaign is read again.
+    pub(super) fn put_saved(&mut self, saved: &Encounter) -> Result<(), String> {
+        let row = self.template(saved.entry()?, Some(&saved.source));
+        self.templates.put(row);
+        self.revision = Revised::new(()).revision();
+        Ok(())
+    }
+}
+
 impl Encounters {
     /// Read the campaign again before a write. Nothing changes when the files are as shown.
     pub(super) fn read_now(&mut self) -> Result<(Campaign, Arc<Catalogue>), String> {
@@ -229,10 +239,8 @@ impl Encounters {
         if draft.target().is_none() {
             draft.add_to = None;
         }
+        snapshot.put_saved(draft)?;
         let entry = draft.entry()?;
-        let row = snapshot.template(entry, Some(&draft.source));
-        snapshot.templates.put(row);
-        snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run
             && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
         {

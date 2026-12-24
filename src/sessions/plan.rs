@@ -4,11 +4,10 @@ use super::{
     OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
-#[cfg(test)]
-use crate::encounters::PlanFight;
 use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -20,9 +19,10 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::same_name;
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
+use splat_session_records::difficulty::{Difficulty, Summary};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -61,10 +61,11 @@ pub struct AddFile {
     pub path: Arc<str>,
 }
 
-/// The fights and the groups that the Add menus list.
+/// The fights and the groups that the Add menus list, and what the DM chooses each by.
 pub struct AddNames {
     pub revision: Revision,
     pub lists: [ChoiceList<AddFile>; 2],
+    about: [Vec<String>; 2],
 }
 
 impl AddNames {
@@ -78,11 +79,27 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
+        let fight = |fight: &PlanFight| about_fight("", &fight.difficulty, &fight.summary);
+        let about = [
+            plan.fights.iter().map(fight).collect(),
+            plan.groups.iter().map(|group| group.summary()).collect(),
+        ];
         Self {
             revision: plan.fights_revision,
             lists: [ChoiceList::new(fights), ChoiceList::new(groups)],
+            about,
         }
     }
+}
+
+/// What the DM chooses a fight by. The menu is narrow, so the rating leaves out its limit and the
+/// creatures have the room.
+fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
+    let rating = difficulty.rating.as_ref();
+    let rating = rating.map(|rating| rating.form(false));
+    let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
 }
 
 /// The link to the picked file, if a reader of the plan would find that file by it.
@@ -1086,6 +1103,32 @@ impl Sessions {
     pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
         let names = self.add_names.as_ref()?;
         Some((names.revision, &names.lists[list]))
+    }
+
+    /// Row `at` of the list of an open Add menu, with its facts: whether the open plan has it, and
+    /// its creatures. A draft of the fight gives the facts, as it does in the plan.
+    pub fn name_to_add(
+        &self,
+        list: usize,
+        at: usize,
+        draft: impl Fn(Uuid) -> Option<DraftFight>,
+    ) -> Option<(ChoiceRow<AddFile>, String)> {
+        let names = self.add_names.as_ref()?;
+        let row = names.lists[list].get(names.lists[list].key_at(at)?)?;
+        let is_it = |row: &Row| match (&row.what, list) {
+            (What::Fight(fight, _), 0) => *fight == at,
+            (What::Group(group), 1) => *group == at,
+            _ => false,
+        };
+        let rows = self.selected.and_then(|open| self.reads.rows.get(&open));
+        let planned = rows.is_some_and(|(_, rows)| rows.list.iter().any(is_it));
+        let draft = (list == 0).then(|| draft(row.key.id)).flatten();
+        let draft = draft.map(|draft| about_fight("Draft", &draft.difficulty, &draft.summary));
+        let about = draft.as_ref().unwrap_or(&names.about[list][at]);
+        let parts = [planned.then_some("In the plan"), Some(about.as_str())];
+        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
+        let words = parts.collect::<Vec<_>>().join(" · ");
+        Some((row, words))
     }
 
     pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {

@@ -4296,7 +4296,7 @@ fn list_formats_group() {
         list_capture(shell, size, "06-flagged-group");
         crate::gui::pages::sessions::tests::new_session_on_page(shell, "The crossing");
         shell.click_through(&["Events", "id:plan-add-group-button"]);
-        shell.click("Bridge guards");
+        shell.click_starting("Bridge guards");
         shell.expect_contains("HP lots");
         list_capture(shell, size, "07-group-in-plan");
         crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);

@@ -1872,7 +1872,7 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     shell.press("ctrl-end");
     shell.type_text(" Ask [[Nerava");
     shell.expect_unclipped("Create by type…");
-    shell.press("down enter");
+    shell.press("down down down enter");
     shell.expect_unclipped("Find a type");
     shell.expect_unclipped("Place for new note");
     shell.type_text("npc");
