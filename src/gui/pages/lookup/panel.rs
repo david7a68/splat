@@ -1209,7 +1209,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     };
     let find = root.pages.lookup.jump.find.clone();
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
-    if let Some(document) = document.as_ref().filter(|_| jump && session) {
+    if let Some(document) = document.as_ref().filter(|_| jump) {
         let first = view.first.clone();
         view.excerpt = first
             .map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());

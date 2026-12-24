@@ -807,7 +807,7 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ),
         (
             "Gate.md",
-            "# Gate\n\n## Room #3\n\nA.\n\n## Twice\n\nB.\n\n## Twice\n\nC.\n",
+            "# Gate\n\n## Room #3\n\nA.\n\n## Twice\n\nB.\n\n## Twice\n\n![image](map.png)\n\nC.\n",
         ),
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
         (
@@ -1041,6 +1041,8 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("Powers/Verori.md", headings),
         ("A/Twin.md", "One\n"),
         ("B/Twin.md", "Two\n"),
+        ("Barge.md", "Top\n"),
+        ("Boats/Barge.md", "Low\n"),
         ("NPCs/Rook.md", "Upper\n"),
         ("NPCs/rook.md", "Lower\n"),
         ("Room.md", "A room.\n\n## 3\n"),
@@ -1102,6 +1104,27 @@ fn a_link_leads_to_the_one_note_that_it_names() {
             );
         }
     }
+    // A path names one file, also when two notes have its name.
+    let by_path = |target: &str, from: &NoteFile| {
+        let link = card::PendingLink {
+            target: target.into(),
+            relative: true,
+            from: Some(from.clone()),
+        };
+        match link.resolve(&index) {
+            card::Destination::Object { path, .. } => path,
+            other => format!("{other:?}"),
+        }
+    };
+    assert_eq!(by_path("../Barge.md", &from), "Barge.md");
+    // The folder of the sessions is beside the campaign.
+    let root = dir.path();
+    let session = NoteFile::session(root, &root.with_file_name("Played/1.md"));
+    let up = format!("../{}/A/Twin", root.file_name().unwrap().to_str().unwrap());
+    assert_eq!(by_path(&format!("{up}.md"), &session), "A/Twin.md");
+    assert_eq!(leads(&index, &up, Some(&session)), "A/Twin.md");
+    let gone = "../Played/A/Twin";
+    assert_eq!(leads(&index, gone, Some(&session)), format!("no {gone}"));
     // Bold words are a whole name. With two notes of that name they are a search.
     let mut lookup = lookup_in(index.clone(), &campaign);
     lookup.open_words("Room #3");

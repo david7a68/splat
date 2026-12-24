@@ -1,5 +1,5 @@
 use super::*;
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, NoteFile};
 use crate::markdown_view::LinkTarget::{Lookup, Missing, Note, Relative, Url};
 use crate::world::Go;
 
@@ -525,6 +525,7 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         ("`**Fireball**`", "**Fireball**", vec![]),
         ("**`Fireball`**", "Fireball", vec![]),
         ("Cast [[Fireball]].", "Cast <Fireball>.", vec![ball()]),
+        ("See [[#Later]].", "See [[#Later]].", vec![]),
         (
             "Cast [[Fireball|the\nblast]].",
             "Cast [[Fireball|the blast]].",
@@ -613,6 +614,17 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         links(&blocks),
         [LinkTarget::Roll(roll), Missing("Gone".into())]
     );
+    // The notes of an event have no headings, and a session note has.
+    for (path, leads) in [("Sessions/Timeline.md", false), ("Sessions/12.md", true)] {
+        let from = NoteFile::new(uuid::Uuid::from_u128(12), path);
+        let inputs = Inputs {
+            index: Some(&index),
+            from: Some(&from),
+            ..Inputs::default()
+        };
+        let blocks = read("See [[#Later]].", inputs).blocks;
+        assert_eq!(!links(&blocks).is_empty(), leads, "{path}: {blocks:?}");
+    }
     // A table rolls from its own columns. Its linked first cell keeps its link.
     let blocks = indexed(
         "| [d4](https://a.example) | Result |\n|---|---|\n| 1-2 | A [[Pack|pack]] |\n| 3-4 | Rain |\n",

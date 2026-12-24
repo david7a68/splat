@@ -181,9 +181,14 @@ impl<'a> Events<'a, '_> {
 
     fn wiki(&mut self, range: Range<usize>, target: &str, embed: bool, pothole: bool) -> Wiki {
         let one_line = !self.note[range.clone()].contains('\n');
-        let index = self.inputs.index.filter(|_| one_line);
+        // The notes of an event hold no heading, and no page shows the Timeline as one note.
+        let event = |from: &NoteFile| {
+            std::path::Path::new(from.path()).ends_with(splat_campaign::timeline::FILE)
+        };
+        let nowhere = target.trim_start().starts_with('#') && self.inputs.from.is_none_or(event);
+        let index = self.inputs.index.filter(|_| one_line && !nowhere);
         match index.map(|index| index.wiki_link(target, embed, self.inputs.from)) {
-            None if one_line && self.inputs.source != Source::Tracked => {
+            None if one_line && !nowhere && self.inputs.source != Source::Tracked => {
                 // The links work while Lookup reads the campaign.
                 if embed {
                     return Wiki::Label;

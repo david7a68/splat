@@ -641,6 +641,22 @@ fn a_long_list_keeps_its_choice_and_its_place() {
         editor.read(cx).words.to_string()
     });
     assert!(shown.contains("The wheel turns."), "{shown}");
+    // An event opens at the words that found it, as a note does.
+    shell.update_app(|app| {
+        let event = app.timeline.events_mut().last_mut().unwrap();
+        event.notes = "A quiet mile.\n\n".repeat(60) + "The tollkeeper left.\n";
+        app.timeline.touch();
+    });
+    shell.press("ctrl-k ctrl-a");
+    shell.type_text("tollkeeper");
+    shell.press("enter");
+    let showing = shell.read_app(|app| app.lookup.showing());
+    assert!(matches!(showing, Showing::Written(_)));
+    let scrolled = shell.update(|root, _, _| {
+        let view = root.pages.lookup.written.as_ref();
+        view.expect("the open event").scroll.offset().y
+    });
+    assert!(scrolled < gpui::px(0.), "{scrolled:?}");
 }
 
 /// Only Save, Discard or a new roll ends the unsaved NPC, and each has its way back.

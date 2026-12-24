@@ -1,5 +1,6 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
 use super::each_link;
+use crate::note_draft::headings::{block_id_start, heading_of};
 use splat::content::written::{self, Fenced};
 use std::collections::HashMap;
 
@@ -289,12 +290,6 @@ pub(super) fn item_words(line: &str) -> Option<usize> {
     list_marker(past_quotes(line)).map(|rest| line.len() - rest.len())
 }
 
-fn heading_words(line: &str) -> Option<(usize, &str)> {
-    let hashes = line.chars().take_while(|c| *c == '#').count();
-    ((1..=6).contains(&hashes) && line[hashes..].starts_with(' '))
-        .then(|| (hashes, line[hashes..].trim().trim_end_matches('#').trim()))
-}
-
 fn separator_row(line: &str) -> bool {
     line.contains('-')
         && line
@@ -313,17 +308,18 @@ fn said(words: &str) -> &str {
 fn link_words(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        if let Some(close) = after.find("](")
-            && !after[..close].contains(['[', '\n'])
-            && let Some(end) = after[close + 2..].find(')')
-        {
-            output.push_str(&rest[..open]);
-            output.push_str(said(&after[..close]));
-            rest = &after[close + 2 + end + 1..];
+    while let Some(close) = rest.find("](") {
+        let (before, after) = (&rest[..close], &rest[close + 2..]);
+        let open = before
+            .rfind(['[', '\n'])
+            .filter(|at| before[*at..].starts_with('['));
+        if let Some(open) = open {
+            let Some(end) = after.find(')') else { break };
+            output.push_str(&before[..open]);
+            output.push_str(said(&before[open + 1..]));
+            rest = &after[end + 1..];
         } else {
-            output.push_str(&rest[..=open]);
+            output.push_str(&rest[..close + 2]);
             rest = after;
         }
     }
@@ -336,6 +332,14 @@ pub(crate) fn plain(raw: &str) -> String {
 }
 
 fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
+    let mut words = without_marks(raw, names);
+    if let Some(at) = block_id_start(&words) {
+        words.truncate(at);
+    }
+    words.trim_end().to_owned()
+}
+
+fn without_marks(raw: &str, names: &HashMap<String, String>) -> String {
     let text = written::shown(raw);
     let mut linked = String::with_capacity(text.len());
     let mut copied = 0;
@@ -364,9 +368,6 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
             _ => output.push(c),
         }
     }
-    if let Some(at) = crate::note_draft::headings::block_id_start(&output) {
-        output.truncate(at);
-    }
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -375,7 +376,8 @@ fn row_words(raw: &str, names: &HashMap<String, String>) -> String {
     cells
         .trim_matches('|')
         .split('|')
-        .map(|cell| plain_named(&cell.replace('\u{1}', "|"), names))
+        // An id ends a line, and a bar ends a cell: `^2` in a cell is words.
+        .map(|cell| without_marks(&cell.replace('\u{1}', "|"), names))
         .filter(|cell| !cell.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
@@ -398,7 +400,7 @@ pub(crate) fn plain_lines(body: &str) -> String {
         }
         let item =
             |rest: &str| plain(task_prefix(rest.trim_start()).map_or(rest, |(_, rest)| rest));
-        let heading = heading_words(text).map(|(_, words)| plain(words));
+        let heading = heading_of(text).map(|(_, words)| plain(words));
         heading
             .or_else(|| bullet(text).map(item))
             .unwrap_or_else(|| plain(text))
@@ -486,9 +488,6 @@ fn line(
     } else {
         plain_named(rest, names)
     };
-    if text.is_empty() && label.is_none() {
-        return None;
-    }
     let mut links = Vec::new();
     let mut targets = Vec::new();
     for (_, embed, target) in super::visible_links(raw) {
@@ -500,6 +499,10 @@ fn line(
                 targets.push(target);
             }
         }
+    }
+    // A link can be an id, which has no words to show.
+    if text.is_empty() && label.is_none() && (targets.is_empty() || task.is_some()) {
+        return None;
     }
     let lower = match &label {
         Some(label) => format!("{label}: {text}").to_lowercase(),
@@ -616,7 +619,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             header_row = false;
             continue;
         }
-        if let Some((level, words)) = heading_words(text) {
+        if let Some((level, words)) = heading_of(text) {
             close(&mut found, &mut open, &heading, names);
             let name = plain(words);
             let is_title = name.eq_ignore_ascii_case(title.trim())
@@ -735,7 +738,7 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
         let text = line.trim();
         let lead = line.len() - line.trim_start().len();
         if !code.holds(at - front.len() + lead)
-            && let Some((level, heading)) = heading_words(text)
+            && let Some((level, heading)) = heading_of(text)
         {
             if log.is_some_and(|(log, _)| level <= log) && end == file.len() {
                 end = at;
@@ -769,7 +772,7 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
             let gap = if kept
                 .lines()
                 .last()
-                .is_some_and(|l| heading_words(l.trim()).is_some())
+                .is_some_and(|l| heading_of(l.trim()).is_some())
             {
                 "\n\n"
             } else {
@@ -788,7 +791,7 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
 pub fn summary(lines: &[Line]) -> &str {
     lines
         .iter()
-        .find(|line| line.kind != Kind::Heading)
+        .find(|line| line.kind != Kind::Heading && !line.words().is_empty())
         .filter(|line| line.kind == Kind::Paragraph && line.heading.is_none())
         .map_or("", |line| line.text.as_str())
 }
@@ -864,6 +867,12 @@ mod tests {
             ["Ira"],
             "only visible links connect notes"
         );
+        let id = "00000000-0000-0000-0000-000000000007";
+        let only = lines(&format!("[[{id}]]\n\nA smith.\n"), "");
+        assert_eq!(only[0].link_targets(), [id], "a link with no words");
+        assert_eq!(summary(&only), "A smith.");
+        assert_eq!(plain_lines("| 3 | x ^2 |\nRain. ^r-1"), "3 · x ^2\nRain.");
+        assert_eq!(plain_lines("## Song in C#\n## Rain ##"), "Song in C#\nRain");
         let task = "- [ ] Ask [[Ira]]. %% keep me %%";
         let body = format!("%% Private\n\n- [ ] Ask [[Spy]].\n\n## Log\n%%\n\n{task}\n");
         let visible = lines(&body, "");

@@ -78,6 +78,7 @@ impl TileProse {
         let prefix = super::card::prefix(words, width, height);
         let lines = lines(prefix, "", &Default::default()).into_iter();
         let mut column = kit::v_flex().w_full().gap(XS);
+        let lines = lines.filter(|line| !line.words().is_empty());
         for line in lines.take((height / Type::Prose.line_px()).ceil() as usize) {
             let label = line.label.map(|label| format!("{label} · "));
             let heading = line.kind == Kind::Heading;

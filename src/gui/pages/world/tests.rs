@@ -694,7 +694,7 @@ fn list_tools(mut shell: Shell) {
     );
     let cellar = shell.flat_note(
         "Places/Cellar.md",
-        "splat_type: location\nsplat_in: Nowhere",
+        "splat_type: location\nsplat_in: '[[Nowhere]]'",
         "Crates rot in the cellar.\n",
     );
     shell.flat_note(
