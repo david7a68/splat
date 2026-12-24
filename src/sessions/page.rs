@@ -257,6 +257,8 @@ pub struct Sessions {
     pub ended: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
     /// Those that ended while Splat was open.
     ended_now: HashSet<Uuid>,
+    /// The session whose play started, until its rests have their order.
+    pub started: Option<Uuid>,
     /// The World notes from before the last play that began, for what the evening made.
     before_play: Option<Rc<evening::Before>>,
     /// The notes that Splat moved: the id and the file before, and those after.
@@ -1162,13 +1164,12 @@ mod tests {
         let waits = waits.map(|id| sessions.is_to_come(Some(id), &book));
         assert_eq!(waits, [false, false, true, true, true, true]);
         // The play of a newer session ends the wait of an older one that has no date to come.
-        let ordered = |plays| {
+        let ordered = |starts| {
             let all = [newest, later, skipped, today, linked, newest];
-            sessions.ordered_with(&all, plays, &book)
+            sessions.ordered_by(&all, starts, &book)
         };
-        assert_eq!(ordered(None), [linked]);
-        assert_eq!(ordered(Some(newest)), [linked, skipped, newest]);
-        assert_eq!(ordered(Some(later)), [linked, later]);
+        assert_eq!(ordered(newest), [skipped, newest]);
+        assert_eq!(ordered(later), [later]);
         let next = |sessions: &mut Sessions, book: &Book| -> Vec<Uuid> {
             let near = sessions.next_sessions(book);
             near.iter().map(|next| next.id).collect()

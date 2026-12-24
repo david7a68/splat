@@ -52,6 +52,8 @@ struct Did {
     what: What,
     /// Deleted, or a rest that no longer counts.
     out: bool,
+    /// A rest of a session that was over. It has no order: it ends no number of the DM.
+    by_hand: bool,
 }
 
 impl Did {
@@ -62,11 +64,13 @@ impl Did {
             sessions: vec![session],
             what,
             out: false,
+            by_hand: false,
         }
     }
 
     fn gives(&self, hero: usize) -> bool {
-        matches!(&self.what, Rest) || matches!(&self.what, Fight(_, hp) if hp[hero].is_some())
+        self.what == Rest && !self.by_hand
+            || matches!(&self.what, Fight(_, hp) if hp[hero].is_some())
     }
 
     fn sets(&self, at: Where, hero: usize) -> Option<&Number> {
@@ -126,8 +130,10 @@ impl Model {
         for did in self.view(page) {
             if let Some(number) = did.sets(Where::Party, hero).filter(|number| !number.over) {
                 own = Some((number.to, did.time));
-            } else if did.gives(hero) {
-                own = None;
+            } else if did.gives(hero) || did.by_hand {
+                if !did.by_hand {
+                    own = None;
+                }
                 if did.sessions.contains(&page) {
                     given = match did.what {
                         Fight(_, hp) => hp[hero],
@@ -174,11 +180,48 @@ impl Model {
         self.played = Some(session);
     }
 
+    fn by_hand(&self) -> Option<&Did> {
+        self.list.iter().find(|did| did.by_hand && !did.out)
+    }
+
+    /// The rest by hand of this session takes an order when the DM plays the session. A fight there
+    /// comes after the rest, so then it takes none.
+    fn orders_by_hand(&self, page: usize) -> Option<Uuid> {
+        let fight = |did: &Did| !did.out && matches!(did.what, Fight(..));
+        let mut list = self.list.iter();
+        let fought = list.any(|did| fight(did) && did.sessions.contains(&page));
+        let rest = self.by_hand().filter(|_| !fought)?;
+        (rest.sessions == [page]).then(|| id(page))
+    }
+
+    fn takes_order(&mut self, event: &str) {
+        let at = self.list.iter().position(|did| did.event == event).unwrap();
+        let rest = self.list.remove(at);
+        self.list.push(Did {
+            by_hand: false,
+            ..rest
+        });
+    }
+
     /// Makes a place for a number: after the last act that gave the hero HP. Its time is the key.
     fn place(&mut self, page: usize, own: Where, hero: usize) -> usize {
         let last = self.view(page).into_iter().rfind(|did| did.gives(hero));
         let first = self.own(page, own, hero);
         let before = first.map_or(self.party(page, hero).0, |first| first.before);
+        let waits = |did: &Did| self.waiting.iter().any(|rest| rest.event == did.event);
+        if let Some(rest) = self.by_hand()
+            && !last.as_ref().is_some_and(waits)
+        {
+            // The number is newer than all that happened, and than this rest.
+            let (rest, mut list) = (rest.event.clone(), self.list.iter());
+            let last = list.rfind(|did| !did.out && !did.by_hand && !matches!(did.what, Set(..)));
+            let time = self.place_after(last.cloned(), own, hero, before);
+            let mut list = self.list.iter_mut();
+            if let Set(.., number) = &mut list.find(|did| did.time == time).unwrap().what {
+                number.rest = Some(rest);
+            }
+            return time;
+        }
         self.place_after(last, own, hero, before)
     }
 
@@ -303,23 +346,26 @@ impl Desk {
         self.below(1_000_000) as i64 + 1
     }
 
-    fn story(&mut self, page: usize) -> Story {
+    /// The sessions whose rests take their order when the DM plays `page`.
+    fn plays(&self, page: usize) -> Vec<Uuid> {
         let mut plays = self.model.waits(page);
         plays.dedup_by_key(|rest| rest.sessions[0]);
-        let plays = plays.iter().map(|rest| id(rest.sessions[0])).collect();
-        let played: Vec<_> = (0..self.model.played.map_or(0, |at| at + 1))
-            .map(id)
-            .collect();
+        plays.iter().map(|rest| id(rest.sessions[0])).collect()
+    }
+
+    fn story(&mut self, page: usize) -> Story {
+        let plays = self.plays(page);
         let own = self.own.iter().flatten().map(Own::order);
         let heroes = self
             .setups
             .iter()
             .flat_map(|setup| setup.heroes.iter().flatten());
         let marks = heroes.map(|(_, mark)| mark.order());
-        let remembered = own.chain(marks).max().unwrap_or(0);
+        self.book.remembered_order = own.chain(marks).max().unwrap_or(0);
         let saved = |run| self.files.get(&run).map(|(played, party)| (*played, party));
-        self.book
-            .play_story(Some(id(page)), (&played, plays), remembered, rest_id, saved)
+        let over = self.model.by_hand().map(|rest| id(rest.sessions[0]));
+        let plays = (over.into_iter().collect(), plays);
+        self.book.play_story(Some(id(page)), plays, rest_id, saved)
     }
 
     fn sheet(&self, hero: usize) -> Sheet {
@@ -385,7 +431,7 @@ impl Desk {
         let event = rest.as_ref().map(|rest| &rest.event);
         // The order of a rest that waits can still grow.
         let mut waiting = self.model.waiting.iter();
-        if waiting.any(|rest| Some(&rest.event) == event) {
+        if self.model.by_hand().is_some() || waiting.any(|rest| Some(&rest.event) == event) {
             return false;
         }
         let order = event.map_or(0, |event| {
@@ -518,6 +564,27 @@ impl Desk {
         list.push(fight);
     }
 
+    /// The DM writes a rest in the file of the Timeline, in a session that is over.
+    fn rest_by_hand(&mut self, page: usize) -> String {
+        let model = &self.model;
+        let mut all = model.waiting.iter().chain(&model.list);
+        let has = |did: &Did| matches!(did.what, Rest | Fight(..)) && did.sessions.contains(&page);
+        if model.played.is_none_or(|played| page > played)
+            || model.by_hand().is_some()
+            || all.any(has)
+        {
+            return "nothing".to_owned();
+        }
+        let event = self.book.add(Kind::LongRest, Some(id(page)));
+        self.book.edit_event(&event, |event| event.restores = true);
+        let rest = Did {
+            by_hand: true,
+            ..Did::new(event, page, Rest)
+        };
+        self.model.list.insert(0, rest);
+        "a rest by hand".to_owned()
+    }
+
     /// The first press counts the rest of the session, and the next one takes that back.
     fn rest(&mut self, page: usize) {
         let to_come = self.model.played.is_none_or(|played| page > played);
@@ -537,6 +604,9 @@ impl Desk {
         };
         let counts = !self.book.events[self.book.position(&event).unwrap()].restores;
         self.book.set_restores(&event, counts, to_come);
+        if counts && self.model.by_hand().is_some_and(|rest| rest.event == event) {
+            self.model.takes_order(&event);
+        }
         if !to_come {
             // It takes its first order now.
             self.model.play(0);
@@ -554,7 +624,7 @@ impl Desk {
         });
         let fights: Vec<_> = fights.collect();
         let old = (!fights.is_empty()).then(|| fights[self.below(fights.len())]);
-        let words = match (self.below(15), old) {
+        let words = match (self.below(16), old) {
             (0, _) => {
                 self.close(page);
                 self.fight(page, 100 + self.files.len());
@@ -597,9 +667,17 @@ impl Desk {
                 None => self.open(page),
             },
             (5, _) => {
+                let by_hand = self.model.orders_by_hand(page);
+                let plays = self.plays(page).into_iter().chain(by_hand);
+                assert!(self.book.play(&plays.collect::<Vec<_>>()));
                 self.model.play(page);
+                if by_hand.is_some() {
+                    let rest = self.model.by_hand().unwrap().event.clone();
+                    self.model.takes_order(&rest);
+                }
                 "Play".to_owned()
             }
+            (15, _) => self.rest_by_hand(page),
             _ => {
                 self.rest(page);
                 "the tick of the rest".to_owned()

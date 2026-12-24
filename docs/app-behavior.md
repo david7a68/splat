@@ -131,6 +131,9 @@ This reference describes how Splat behaves across pages. The
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.
+- A long rest in a session to come waits until you start play in that session. In the session in
+  play it counts at once. A rest that you write by hand in a session that is over does not replace
+  HP that you set, unless you play that session again.
 - After a long rest, saved fights past Setup keep their HP. A Setup has the HP
   that Party shows, also when you open it again after a rest, a fight or a
   change on Party. Starting HP that the encounter sets does not change. HP that

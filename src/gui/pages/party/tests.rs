@@ -2508,9 +2508,14 @@ impl Hero {
         rests(&mut self.shell, session)
     }
 
-    /// A fight of `session` leaves the hero at `hp`.
+    /// A fight of `session` leaves the hero at `hp`, and the session is on the page.
     #[track_caller]
     fn fights(&mut self, session: uuid::Uuid, hp: i64) {
+        self.fight(session, hp);
+        assert_eq!(self.hp(), hp, "the last fight's HP");
+    }
+
+    fn fight(&mut self, session: uuid::Uuid, hp: i64) {
         let run = uuid::Uuid::from_u128(hp.unsigned_abs().into());
         self.shell.update_app(|app| {
             let campaign = app.campaigns.active_campaign().unwrap();
@@ -2543,7 +2548,38 @@ impl Hero {
             app.timeline.save();
         });
         self.shell.settle();
-        assert_eq!(self.hp(), hp, "the last fight's HP");
+    }
+
+    /// Something else writes this file.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an editor or a sync writes the file in the test"
+    )]
+    fn outside(&mut self, path: &std::path::Path, change: impl FnOnce(&str) -> Vec<u8>) {
+        let old = std::fs::read(path).unwrap();
+        let changed = change(&String::from_utf8_lossy(&old));
+        assert_ne!(changed, old, "a change of {}", path.display());
+        std::fs::write(path, changed).unwrap();
+        self.shell.update_app(|app| {
+            app.sessions.refresh();
+            app.timeline.read_if_changed();
+        });
+        self.shell.settle();
+    }
+
+    /// The file and the date of a session.
+    fn note_of(&mut self, session: uuid::Uuid) -> (std::path::PathBuf, String) {
+        self.shell.update_app(|app| {
+            let note = app.sessions.gv_note_of(session).unwrap();
+            (note.path.clone(), note.date.clone())
+        })
+    }
+
+    fn date(&mut self, session: uuid::Uuid, date: &str) {
+        let (path, was) = self.note_of(session);
+        if was != date {
+            self.outside(&path, |text| text.replacen(&was, date, 1).into_bytes());
+        }
     }
 }
 
@@ -2631,6 +2667,262 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
         .update_app(crate::gui::pages::sessions::tests::play_new_session);
     hero.shell.settle();
     assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
+}
+
+/// What happens in a session of today, after an older session with a fight and the DM's 12 HP.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// Party and a new fight have this HP. 0 is full.
+    Is(i64),
+    Rest,
+    RestByHand,
+    /// A rest from a session to come goes to this one.
+    RestMoves,
+    /// A sync brings the Timeline of an earlier Splat, without an order.
+    OrderGoes,
+    Untick,
+    Delete,
+    UndoDelete,
+    Words,
+    Date(&'static str),
+    Play,
+    EndPlay,
+    /// The DM plays a newer session of today.
+    Newer,
+    /// The older session has one more fight.
+    OldFight(i64),
+    Fight(i64),
+    Sets(i64),
+    Restart,
+    /// Splat cannot read the Timeline.
+    Breaks,
+    Mended,
+    /// Another program writes the Timeline while an edit is not saved.
+    Conflict,
+    UseDisk,
+}
+
+/// The session in play orders its rests, in each way that it came into play. Another session that
+/// is over does not, and a rest without an order ends no number of the DM and brings none back.
+#[test]
+fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
+    use Step::*;
+    const TODAY: &str = "2026-01-01";
+    const PAST: &str = "2025-10-01";
+    const LATER: &str = "2026-02-01";
+    let cases: &[(&str, &[Step])] = &[
+        ("planned", &[Rest, Is(0), Play, Is(0)]),
+        ("words before play", &[Rest, Words, Is(0), Play, Is(0)]),
+        (
+            "a past date of the newest session",
+            &[Rest, Date(PAST), Is(0), Play, Is(0)],
+        ),
+        (
+            "a wrong past date",
+            &[
+                Rest,
+                Date(LATER),
+                Newer,
+                Is(12),
+                Date(PAST),
+                Is(12),
+                Date(LATER),
+                Is(12),
+                Play,
+                Is(0),
+            ],
+        ),
+        ("made in play", &[Play, Rest, Is(0)]),
+        ("made after play", &[Play, EndPlay, Rest, Is(0)]),
+        ("moved in play", &[Play, RestMoves, Is(0)]),
+        ("moved after play", &[Play, EndPlay, RestMoves, Is(0)]),
+        ("by hand after play", &[Play, EndPlay, RestByHand, Is(12)]),
+        (
+            "by hand after play and a restart",
+            &[Play, EndPlay, Restart, RestByHand, Is(12)],
+        ),
+        (
+            "by hand after play, played again",
+            &[Play, EndPlay, RestByHand, Play, Is(0)],
+        ),
+        ("by hand in play", &[Play, RestByHand, Is(0)]),
+        ("sync in play", &[Rest, Play, Is(0), OrderGoes, Is(0)]),
+        (
+            "deleted before play",
+            &[Rest, Delete, Play, Is(12), UndoDelete, Is(0)],
+        ),
+        ("a restart", &[Rest, Play, Restart, Play, Is(0)]),
+        (
+            "a file that Splat cannot read",
+            &[Rest, Breaks, Play, Mended, Is(0)],
+        ),
+        (
+            "a restart with that file",
+            &[Rest, Breaks, Play, Restart, Mended, Play, Is(0)],
+        ),
+        (
+            "a conflict",
+            &[Rest, Conflict, Play, Is(0), Words, Is(0), UseDisk, Is(0)],
+        ),
+        (
+            "by hand after a fight",
+            &[Play, Fight(7), RestByHand, Is(7)],
+        ),
+        (
+            "by hand, with a fight after the number",
+            &[Play, EndPlay, OldFight(7), RestByHand, Is(0)],
+        ),
+        (
+            "a number after a rest without an order, and its delete",
+            &[Play, EndPlay, RestByHand, Sets(13), Is(13), Delete, Is(13)],
+        ),
+        (
+            "the same without its tick",
+            &[Play, EndPlay, RestByHand, Sets(13), Untick, Is(13)],
+        ),
+        (
+            "a number on a wrong date",
+            &[
+                Rest,
+                Date(PAST),
+                Sets(13),
+                Date(TODAY),
+                Is(13),
+                Play,
+                Is(13),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (at, (case, steps)) in cases.iter().enumerate() {
+        let name = format!("party-hp-each-rest-{at}");
+        let (mut hero, old) = Hero::in_play(&name);
+        hero.fights(old, 9);
+        hero.dm_sets(12);
+        let ends = |hero: &mut Hero| {
+            hero.shell
+                .update_app(|app| assert!(app.sessions.gv_end_play()));
+            hero.shell.settle();
+        };
+        ends(&mut hero);
+        hero.date(old, "2025-12-01");
+        let tonight = hero.makes_session();
+        hero.date(tonight, TODAY);
+        let timeline = hero
+            .shell
+            .read_app(|app| app.timeline.path().unwrap().to_owned());
+        let (mut rest, mut whole) = (String::new(), String::new());
+        for (nth, step) in steps.iter().enumerate() {
+            match *step {
+                Is(hp) => {
+                    let hp = if hp == 0 { hero.max } else { hp };
+                    let party = hero.hp();
+                    let member = hero.member;
+                    let fight = hero
+                        .shell
+                        .read_app(|app| app.encounters.carry.hp(member, None));
+                    let shown = (Some(party), fight.and_then(|([hp, _], _)| hp));
+                    if shown != (Some(hp), Some(hp)) {
+                        wrong.push((*case, nth, hp, shown));
+                    }
+                }
+                Rest => rest = hero.rests(tonight),
+                RestByHand | RestMoves => {
+                    let from = match step {
+                        RestMoves => {
+                            let next = hero.makes_session();
+                            hero.date(next, LATER);
+                            next
+                        }
+                        _ => tonight,
+                    };
+                    let kind = crate::timeline::Kind::LongRest;
+                    rest = (hero.shell).update_app(|app| app.timeline.add(kind, Some(from)));
+                    hero.shell.update_app(|app| {
+                        let (sessions, book) = (&app.sessions, &mut app.timeline);
+                        if from == tonight {
+                            book.edit_event(&rest, |event| event.restores = true);
+                        } else {
+                            book.set_restores(&rest, true, true);
+                            let to_come = sessions.is_to_come(Some(tonight), book);
+                            book.set_session(&rest, Some(tonight), to_come);
+                        }
+                        book.save();
+                    });
+                }
+                OrderGoes => hero.outside(&timeline, |text| {
+                    let (before, after) = text.split_once(" hp_order=").unwrap();
+                    let after = after.trim_start_matches(|c: char| c.is_ascii_digit());
+                    format!("{before}{after}").into_bytes()
+                }),
+                Untick => hero
+                    .shell
+                    .update_app(|app| app.timeline.set_restores(&rest, false, false)),
+                Delete => hero
+                    .shell
+                    .update_app(|app| assert!(app.timeline.remove(&rest, &[]))),
+                UndoDelete => hero.shell.update_app(|app| {
+                    let act = app.timeline.acts.of(&rest).unwrap().id;
+                    assert!(app.timeline.undo(act));
+                }),
+                Words => {
+                    let (path, _) = hero.note_of(tonight);
+                    hero.outside(&path, |text| {
+                        let title = "## What happened\n";
+                        let words = format!("{title}\nThey met at dawn.\n");
+                        text.replacen(title, &words, 1).into_bytes()
+                    });
+                }
+                Date(date) => hero.date(tonight, date),
+                Play => hero
+                    .shell
+                    .update_app(|app| assert!(app.sessions.play_shown(tonight).is_ok())),
+                EndPlay => ends(&mut hero),
+                Newer => {
+                    let next = hero.makes_session();
+                    hero.date(next, TODAY);
+                    (hero.shell).update_app(|app| assert!(app.sessions.play_shown(next).is_ok()));
+                }
+                OldFight(hp) => hero.fight(old, hp),
+                Fight(hp) => hero.fight(tonight, hp),
+                Sets(hp) => hero.dm_sets(hp),
+                Restart => {
+                    hero.shell = hero.shell.reopen(&name);
+                    hero.shell
+                        .wait_until("the linked members on restart", |root| {
+                            !root.app.party.reader.loading()
+                                && !root.app.party.reader.sheets.is_empty()
+                        });
+                }
+                Breaks => hero.outside(&timeline, |text| {
+                    whole = text.to_owned();
+                    [text.as_bytes(), &[0xff]].concat()
+                }),
+                Mended => hero.outside(&timeline, |_| whole.clone().into_bytes()),
+                Conflict => {
+                    (hero.shell).update_app(|app| {
+                        let edit = |event: &mut crate::timeline::Event| event.title = "Camp".into();
+                        app.timeline.edit_event(&rest, edit);
+                    });
+                    hero.outside(&timeline, |text| {
+                        text.replacen("Fight 9", "Ford", 1).into_bytes()
+                    });
+                    let conflict = |app: &mut crate::Splat| {
+                        app.timeline.save();
+                        assert!(app.timeline.conflict());
+                    };
+                    hero.shell.update_app(conflict);
+                }
+                UseDisk => hero.shell.update_app(|app| app.timeline.use_disk()),
+            }
+            hero.shell.settle();
+        }
+    }
+    assert_eq!(
+        wrong,
+        [],
+        "the case, the step, the HP, and Party with a fight"
+    );
 }
 
 /// A party with the member Nim Tansy, made by hand, and three sessions. The second one shows.
