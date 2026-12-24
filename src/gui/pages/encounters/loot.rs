@@ -1072,6 +1072,7 @@ fn tables(
         .fit()
         .on_click(list.press(cx, |root, list| {
             list.set_table_search(root, Some(String::new()));
+            list.state(root).focus_table.set(true);
         }));
     let clear = (!results.is_empty() || replaces || wrong.is_some()).then(|| {
         let clear = list.press(cx, |root, list| {
@@ -1217,12 +1218,13 @@ fn find_table(
     let ids: Vec<_> = rows.iter().map(|table| table.key.clone()).collect();
     let active = active_choice(root, &owner, &ids, true);
     let search = list.id("find-table");
+    let focus = list.state(root).focus_table.take();
     let none = rows
         .is_empty()
         .then(|| kit::NoMatches::new(search.clone(), "tables", &words));
     let field = kit::TextField::new(search, words)
         .search()
-        .focus(list.state(root).focus_table.take())
+        .focus(focus)
         .name("Find a roll table")
         .placeholder("Find a roll table…")
         .clearable(list.id("clear-table"), "Clear table search")
@@ -1236,6 +1238,7 @@ fn find_table(
         }
     };
     let field = picker_keys(field, owner, ids, true, pick, cx);
+    let field = kit::reveal::revealed(field, focus.then_some(kit::reveal::Align::Least));
     let panel = kit::v_flex().gap(XS).children(cancel).child(field);
     let panel = panel.children(none);
     let mut choices = kit::v_flex().gap(XS);

@@ -324,7 +324,7 @@ impl Encounters {
 
     /// The list has a row for what this editor holds: it has a file, or a draft that is kept.
     pub fn has_row(&self, id: Uuid) -> bool {
-        let filed = |open: &Open| open.file(id).is_some_and(|(_, path)| path.is_some());
+        let filed = |open: &Open| matches!(open.file(id), Some((false, Some(_))));
         self.editor(id)
             .is_some_and(|open| open.kept() || filed(open))
     }

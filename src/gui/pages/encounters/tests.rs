@@ -2363,6 +2363,22 @@ fn a_new_group_needs_a_creature() {
     on_groups(&mut shell, "Grey Pack");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
+    // After a search from another tab, the button leaves one visit to the list, also while the
+    // campaign is read. So one step back is the group.
+    shell.press("alt-left");
+    shell.click_starting("Ready to run ");
+    shell.type_in("Search encounters, groups and fights by name", "Grey Pack");
+    open_group(&mut shell, "Grey Pack");
+    shell.type_in("Find a creature", "wolf");
+    shell.press("enter");
+    shell.update_app(|app| app.encounters.hold_reads = true);
+    shell.press("ctrl-s");
+    shell.click("Back to encounters");
+    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+    shell.settle();
+    on_groups(&mut shell, "Grey Pack");
+    shell.press("alt-left");
+    assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
 
     // Another program writes the file: the next save of the group writes nothing.
     let file = shell.campaign().path.join("Encounter Groups/Grey Pack.md");
@@ -3801,7 +3817,7 @@ fn the_encounters_loot_list() {
     shell.resize(960., 640.);
     shell.press("ctrl-k");
     shell.click("Choose a different roll table");
-    shell.click("Find a roll table");
+    shell.expect_focus("Find a roll table");
     shell.press("shift-tab");
     shell.expect_focus("Cancel");
     shell.capture("run-loot__08-cancel__960x640");

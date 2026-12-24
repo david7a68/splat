@@ -544,10 +544,15 @@ impl Splat {
         true
     }
 
+    /// The list of Encounters shows this tab, also after the end of its search.
+    pub(crate) fn show_encounter_tab(&mut self, section: EncounterSection) {
+        (self.encounter_section, self.encounter_search_origin) = (section, None);
+    }
+
     /// A return to the list visits the tab that holds the requested row.
     pub(crate) fn reveal_encounter(&mut self) {
         if let Some(Reveal::Note(_, section) | Reveal::Run(_, section)) = self.encounters.reveal {
-            self.encounter_section = section;
+            self.show_encounter_tab(section);
         }
     }
 

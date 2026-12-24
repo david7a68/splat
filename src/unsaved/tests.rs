@@ -347,6 +347,19 @@ fn unfinished_work_follows_its_editor() {
     assert_eq!(shell.page(), Page::Encounters);
     shell.click("Back to encounters");
     shell.expect_unclipped("Show Ashfall Crossing");
+    // Drafts with an empty name have different words in the menu.
+    for (new, name) in [
+        ("New encounter", "Encounter name"),
+        ("New group", "Group name"),
+    ] {
+        shell.click(new);
+        shell.replace_in(name, "");
+        shell.press("alt-left");
+    }
+    let mut names = shell.read_app(|app| shown(app, |work| work.name));
+    names.retain(|name| name.starts_with("Untitled"));
+    names.sort();
+    assert_eq!(names, ["Untitled encounter", "Untitled group"]);
 }
 
 /// The words of a row, the field that shows its work, and the DM's words in it.

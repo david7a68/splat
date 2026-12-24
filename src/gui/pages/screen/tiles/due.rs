@@ -163,11 +163,13 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
     let id = due.notice.id.clone();
     let open: RowAct = Rc::new(move |root, _, _| trackers::show(root, Some(id.clone())));
     let link_room = match below {
-        true => free - button_width(window, label) - aside - XS,
+        // One gap is before the button, and one before the menu.
+        true => free - button_width(window, label) - aside - XS * 2.,
         false => free,
     };
-    let long = "Open in Trackers";
-    let long = kit::measure::width(window, Type::Body, long) <= link_room;
+    // The ring of a link that can be cut takes `XS` after its words.
+    let long = kit::measure::width(window, Type::Body, "Open in Trackers");
+    let long = long + XS <= link_room;
     let words = if long { "Open in Trackers" } else { "Open" };
     let mut link = controls.link(words, open.clone(), room);
     let under = link.take_if(|_| below);

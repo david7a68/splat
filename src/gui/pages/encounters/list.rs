@@ -949,8 +949,7 @@ pub(super) fn menu(
 }
 
 fn select(root: &mut SplatRoot, section: Section) {
-    root.app.encounter_search_origin = None;
-    root.app.encounter_section = section;
+    root.app.show_encounter_tab(section);
     root.pages.encounters.list.emptied = false;
     root.pages.encounters.list.keys.reset();
 }
