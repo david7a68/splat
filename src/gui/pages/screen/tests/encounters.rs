@@ -416,7 +416,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                 // The fight goes on in a second session: the bar and the tile both have it there.
                 pause(&mut shell);
                 shell.click("End play");
-                new_session_on_page(&mut shell, "The ford");
+                crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ford");
                 shell.click_through(&["Play session", "DM screen"]);
                 add_to_plan(&mut shell, &[RUN]);
                 let second = shell.explicit_play();
