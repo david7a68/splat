@@ -1739,7 +1739,8 @@ edit. The page then says what it is for and which actions need a campaign, and g
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
 count, also `(0)`, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the
-search and the open entry. In the interface say package, never module. The scope menu stands in the page
+search and the open entry. An entry that opens from elsewhere, or that an Undo brings back, leaves a list of
+`All kinds` as it is. A list of another kind goes to the kind of the entry. In the interface say package, never module. The scope menu stands in the page
 header, beside the count of the scope. At 900 px and more the sections have a column. In a narrower page they
 are a menu beside **Filter**, and the closed menu ends with the count of the list (`Creatures 344`). Hide the
 entry list when it would crowd the source editor. Each section has its count, and a heading has none. During a
@@ -2808,8 +2809,9 @@ one. When World has its own card, name both and say which one to save or discard
 
 ### Files and repairs
 
-The menu of a writable note has **Copy link**, **Open in Lookup**, `Rename…` (F2) and `Delete note` (Delete). An
-unsaved text or field blocks the last two with its reason.
+The menu of a writable note has **Copy link**, **Open in Lookup**, `Rename…` (F2) and `Delete note` (Delete).
+The last two first save the text that would save itself in a moment. Words that wait for the DM (a field, a
+failed save, two versions) block them with the reason.
 
 **Rename** asks for the name in a dialog, with the current name selected. It moves the file in its folder and
 updates the title, each link that leads to the note and the cards on every canvas in one act with one Undo. A
@@ -2824,8 +2826,9 @@ too, or when only the capitals change. A refusal shows beside the field and the 
 wait for unsaved words in each file that they write, and name that file. The Undo gives a file that holds the words
 of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
 links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
-before the rename keeps its links. Show each file that keeps the new name on the note that came back. When a
-property or a Timeline event uses the name as plain text, name that file and move nothing.
+before the rename keeps its links. Show each file that keeps the new name on the note that came back. Redo is a
+new rename to the same name: the words and links that came since the Undo stay and follow it. When a property or a
+Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
 first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last. Each

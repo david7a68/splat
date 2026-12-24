@@ -5752,9 +5752,25 @@ fn world_file_commands() {
         root.pages.world.jump.writing(window, cx)
     });
     assert_eq!(writes, Some((campaign, id)), "the keyboard is in the text");
+    // F2 saves the words just typed. When the save fails, they stay and nothing moves.
+    let path = shell.campaign().path.join("NPCs/Aryn.md");
+    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    texts.fail_writes(campaign, id, Some(28));
+    shell.type_text("Waits at the gate. ");
+    shell.press("f2");
+    shell.expect_no_target("New name", "the save failed");
+    shell.expect_words("Save or discard the unsaved changes first.");
+    texts.fail_writes(campaign, id, None);
+    shell.press("ctrl-s");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("Waits at the gate."), "{saved}");
+    shell.type_text("The bell rings. ");
+    assert!(shell.read_app(|app| app.world_note_unsaved(id)));
     shell.press("f2");
     shell.expect_contains("Rename “Aryn”");
     shell.press("escape");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("The bell rings."), "{saved}");
     shell.click(&row(id));
     shell.press("ctrl-k");
     let page = shell.update(|root, window, cx| root.focus.contains_focused(window, cx));
@@ -5763,7 +5779,6 @@ fn world_file_commands() {
     shell.expect_no_target("New name", "F2 in Lookup");
     shell.press("escape");
     let root = shell.campaign().path;
-    let path = root.join("NPCs/Aryn.md");
     let before = std::fs::read(&path).unwrap();
     shell.click("More actions for Aryn");
     shell.click("Copy link");
@@ -5792,6 +5807,11 @@ fn world_file_commands() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!new.exists());
     assert_eq!(note_id(shell, "Aryn"), id);
+    shell.press("ctrl-shift-z");
+    assert!(!path.exists() && new.exists(), "Redo gives the new name");
+    assert_eq!(note_id(shell, "Arin"), id);
+    shell.press("ctrl-z");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     shell.click(&row(id));
     shell.press("delete");
     assert!(!path.exists(), "Delete acts on the focused row");

@@ -764,7 +764,12 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
                     assert_eq!(bench.library.outside(), Some("Cedar"), "{case}");
                 }
                 _ => {
-                    assert_eq!(now.section, Section::Spells, "{case}");
+                    // A list of all kinds stays. A list of one kind goes to the kind of the entry.
+                    let kind = match view.section {
+                        Section::All => Section::All,
+                        _ => Section::Spells,
+                    };
+                    assert_eq!(now.section, kind, "{case}");
                     assert!(bench.library.selected_row().is_some(), "{case}");
                 }
             }
