@@ -464,12 +464,10 @@ fn new_button(
         }))
 }
 
-pub(super) fn render(
+pub(super) fn with_story<R>(
     root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    tell: impl FnOnce(&mut Encounters, &Story<'_>) -> R,
+) -> R {
     let next = root.app.sessions.next_sessions(&root.app.timeline);
     let sessions = &root.app.sessions;
     let (links, planned) = (|| sessions.links(), sessions.planned());
@@ -485,7 +483,16 @@ pub(super) fn render(
             planned.revision(),
         )),
     };
-    let body = root.app.encounters.list_body(&story);
+    tell(&mut root.app.encounters, &story)
+}
+
+pub(super) fn render(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
+    let body = with_story(root, |page, story| page.list_body(story));
     let reload = kit::title::reload(
         "encounters-reload",
         "Read encounters and fights from disk again",

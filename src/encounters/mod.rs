@@ -36,6 +36,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod add_to;
 mod changes;
 mod check;
 mod creature;
@@ -65,6 +66,7 @@ use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
 pub use crate::difficulty::{Rating, Word};
+pub use add_to::AddPlace;
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,

@@ -6,6 +6,7 @@ use super::{
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
+    encounters::add_to,
     reader::entry::{EntryLink, EntryText, EntryView, LibraryWidth, Source, title_with_art},
     screen::placement,
 };
@@ -132,9 +133,20 @@ fn tool(
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()
     });
+    let (button, extra) = match root
+        .app
+        .library
+        .open_note()
+        .and_then(|note| note.entry.as_ref())
+    {
+        Some(entry) if act == Act::Fight => {
+            add_to::counted(root, add_to::From::Library, entry.id, button, cx)
+        }
+        _ => (button, px(0.)),
+    };
     Tool {
         button,
-        width,
+        width: width + extra,
         item,
     }
 }

@@ -297,6 +297,13 @@ fn row(
             .blocked(missing.then_some("Set an initiative bonus, or type a total."))
             .on_click(on_command(cx, Command::RollInitiative(index)))
     });
+    let another = p.npc.then(|| {
+        kit::Button::quiet(id("another"), "+1")
+            .density(Density::Scan)
+            .name(format!("Add one more {name}"))
+            .blocked(run.add_to_fight_reason(&p.definition))
+            .on_click(on_run(cx, move |run| run.add_one_more(index)))
+    });
     let slot = |width: Pixels| div().w(width).flex_none();
     let here = kit::Checkbox::new(id("absent"), "Here", p.present)
         .name(format!("Here: {name}"))
@@ -307,6 +314,7 @@ fn row(
         .w_full()
         .pt(theme::XS)
         .child(label)
+        .children(another)
         .children(roll.map(|roll| slot(ROLL).child(roll)))
         .child(
             run_field(initiative(run, index, cx))
