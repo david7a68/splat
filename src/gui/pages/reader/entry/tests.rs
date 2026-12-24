@@ -129,12 +129,12 @@ fn creature_stat_block_and_its_dice() {
         .link
         .clone();
     for (name, roll) in [
-        ("Strength +6", "Strength check"),
-        ("Dexterity save +7", "Dexterity save"),
-        ("Rend", "Rend"),
-        ("Perception +11", "Perception"),
         ("Initiative +12", "Initiative check"),
         ("Hit Points 195 (17d12 + 85)", "Hit Points, 17d12+85"),
+        ("Strength +6", "Strength check"),
+        ("Dexterity save +7", "Dexterity save"),
+        ("Perception +11", "Perception"),
+        ("Rend", "Rend"),
     ] {
         if !name.starts_with("Hit") {
             shell.right_click(name);
@@ -357,7 +357,7 @@ fn printed_rules_roll_and_link() {
     scroll_to(&mut shell, &scroll, "8d6");
     shell.click("8d6");
     shell.expect_unclipped("Roll result");
-    shell.expect_words("Fireball · damage");
+    shell.expect_words("Fireball · 8d6");
     shell.capture("reader-rules__01-fireball__1200x800");
     let rules = ["glossary/unconscious_condition", "glossary/hazard"].map(builtin);
     show(&mut shell, READER, rules.to_vec());
@@ -373,6 +373,15 @@ fn printed_rules_roll_and_link() {
     shell.click("Prone");
     assert!(shell.lookup_open());
     shell.expect_words("Prone [Condition]");
+    let fireball = builtin("spells/fireball").id;
+    shell.update_app(|app| app.lookup.open_id(fireball));
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        shell.resize(width, height);
+        shell.settle();
+        shell.click("8d6");
+        shell.expect_unclipped("Roll result");
+        shell.capture(&format!("reader-rules__03-lookup__{width}x{height}"));
+    }
 }
 
 #[test]
