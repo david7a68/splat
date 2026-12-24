@@ -1349,8 +1349,12 @@ impl Catalogue {
         let catalogue = Arc::new(Self::build(modules, campaign, &folders)?);
         let mut built = built();
         built.retain(|(kept, _)| (&kept.0, &kept.1) != (&key.0, &key.1));
-        if built.len() >= 2 {
-            built.remove(0);
+        // One that a page holds stays, or its next save reads the whole campaign again.
+        let unheld = |(_, catalogue): &(Key, Arc<Self>)| Arc::strong_count(catalogue) == 1;
+        while built.len() >= 2
+            && let Some(oldest) = built.iter().position(unheld)
+        {
+            built.remove(oldest);
         }
         built.push((key, Arc::clone(&catalogue)));
         Ok(catalogue)

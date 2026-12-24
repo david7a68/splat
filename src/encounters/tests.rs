@@ -3280,11 +3280,17 @@ fn the_search_of_the_list_takes_in_only_the_changed_note() {
     assert_eq!(finds(&mut desk, "scout drawbridge"), ["Post 7"]);
     assert_eq!(finds(&mut desk, "tower 7x").len(), 3);
     assert_eq!(indexed(), read + 1, "one edited note");
+    // A read of other campaigns does not make the save read this one again.
+    for _ in 0..3 {
+        let (_dir, other) = temp_campaign(arena);
+        Catalogue::load(&[], Some(&other)).unwrap();
+    }
+    indexed();
     desk.open("Encounters/Post 8.md");
     let key = desk.draft().key;
     desk.page.edit_notes(key, body("A portcullis falls."));
     desk.saves();
-    assert_eq!(indexed(), read + 1, "one saved note");
+    assert_eq!(indexed(), 1, "one saved note");
     desk.read();
     desk.page.leave();
     assert_eq!(finds(&mut desk, "portcullis"), ["Post 8"]);
