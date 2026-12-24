@@ -20,6 +20,14 @@ pub const CONDITIONS: [(u64, &str); 15] = [
     (15, "Unconscious"),
 ];
 
+/// The level of exhaustion that a condition's name says. The bare word is level 1.
+pub fn exhaustion(condition: &str) -> Option<u8> {
+    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
+    let level = rest.trim().trim_start_matches('(').trim_end_matches(')');
+    word.eq_ignore_ascii_case("Exhaustion")
+        .then(|| level.trim().parse().unwrap_or(1))
+}
+
 pub const ABILITIES: [&str; 6] = [
     "strength",
     "dexterity",

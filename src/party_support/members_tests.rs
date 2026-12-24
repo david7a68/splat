@@ -14,8 +14,8 @@ fn form(name: &str, level: &str) -> Form {
         initiative: "+3".into(),
         perception: "13".into(),
         insight: "11".into(),
-        investigation: String::new(),
         guest: true,
+        ..Form::default()
     }
 }
 
@@ -59,6 +59,43 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
     assert_eq!(read_entry(&entry).unwrap().level, Some(4));
     assert_eq!(read_entry(&entry).unwrap().perception, None);
     assert_eq!(source(&entry, None), Some(Source::ByHand { guest: false }));
+
+    // The conditions are one list in the note, where a fight reads them. An older note has none.
+    let (old, mut now) = (Form::of(&entry), Form::of(&entry));
+    now.conditions = vec!["Poisoned".into(), "Exhaustion (2)".into()];
+    let tired = edited_note(&after, &old, &now).unwrap();
+    let rows = "splat_initial:\n>   conditions:\n>   - Poisoned\n>   - Exhaustion (2)\n";
+    assert!(tired.contains(rows), "{tired}");
+    let read = Form::of(&Entry::parse(&path, &tired).unwrap());
+    assert_eq!(read, now);
+    let none = edited_note(&tired, &read, &old).unwrap();
+    assert_eq!(Form::of(&Entry::parse(&path, &none).unwrap()), old);
+    // One name goes in an empty list, and in a list on one line.
+    let mut poisoned = now.clone();
+    poisoned.conditions.truncate(1);
+    let line = "splat_initial:\n>   conditions: [Prone]\n> splat_party:";
+    let written = after.replacen("splat_party:", line, 1);
+    for list in [none, written] {
+        let read = Form::of(&Entry::parse(&path, &list).unwrap());
+        let one = edited_note(&list, &read, &poisoned).unwrap();
+        let read = Form::of(&Entry::parse(&path, &one).unwrap());
+        assert_eq!(read, poisoned, "{one}");
+    }
+    // The DM's own words there stay.
+    for mine in [
+        "Poisoned # by the well",
+        "Poisoned\t# by the well",
+        "Poisoned\n>#  - Stunned",
+        "{name: Poisoned, from: the well}",
+    ] {
+        let mine = tired.replacen("Poisoned", mine, 1);
+        let read = Form::of(&Entry::parse(&path, &mine).unwrap());
+        assert!(edited_note(&mine, &read, &old).is_err(), "{mine}");
+    }
+    assert_eq!(
+        new_note(&now).map(|(_, text)| text.contains(rows)),
+        Ok(true)
+    );
 }
 
 /// A note the DM filled in by hand: a subclass, a second class, a stat's `unit` and
@@ -113,6 +150,11 @@ fn a_save_changes_only_what_the_dm_changed() {
     assert_eq!(
         edited_note(&rich, &saved, &passive).as_deref(),
         Ok(rich.replacen("value: 13 #", "value: 15 #", 1).as_str())
+    );
+    let tab = rich.replacen("value: 13 #", "value: 13\t#", 1);
+    assert_eq!(
+        edited_note(&tab, &saved, &passive).as_deref(),
+        Ok(tab.replacen("value: 13", "value: 15", 1).as_str())
     );
     // The closing line may lack its space. The DM's code block below is not data.
     for words in ["", "\n```\npassive_perception: mine\n```\n"] {
@@ -466,6 +508,31 @@ fn a_draft_survives_a_restart() {
     assert_eq!(typed(&party, Field::Name), "Cal");
     assert_eq!(typed(&party, Field::Level), "4x");
     assert!(!root.path().join("Characters/Cal.md").exists());
+
+    // A draft from before the form had conditions has those of its note.
+    party.cancel();
+    party.set_condition("Prone", true);
+    party.save();
+    party.edit(Field::Level, "4");
+    party.recover(&mut drafts);
+    let mut old = serde_json::to_value(&party.form).unwrap();
+    for half in ["saved", "form"] {
+        let half = old[half].as_object_mut().unwrap();
+        assert!(half.remove("conditions").is_some());
+    }
+    drafts.restart();
+    let editor = recovery::Editor::default();
+    let (claim, _) = drafts.claim::<Draft>(&editor, recovery::Kind::PARTY_CHARACTER);
+    claim.update(&mut drafts, old);
+    drafts.restart();
+    party = open(root.path());
+    party.recover(&mut drafts);
+    party.set_condition("Poisoned", true);
+    party.save();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    for words in ["level: 4\n", "- Prone\n", "- Poisoned\n"] {
+        assert!(saved.contains(words), "{words}: {saved}");
+    }
 }
 
 #[test]

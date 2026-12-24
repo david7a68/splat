@@ -517,6 +517,20 @@ pub(super) fn form(
 
 const INVENTORY: &str = "section-inventory";
 
+/// One width makes columns of them.
+pub(super) fn condition_boxes(boxes: Vec<Checkbox>, window: &Window) -> Div {
+    let widths = boxes.iter().map(|tick| tick.width(window));
+    let width = widths.fold(Pixels::ZERO, Pixels::max).ceil();
+    let boxes = boxes
+        .into_iter()
+        .map(|tick| div().w(width).flex_none().child(tick));
+    kit::flex_row()
+        .flex_wrap()
+        .gap_x(L)
+        .gap_y(XS)
+        .children(boxes)
+}
+
 pub(super) fn conditions(
     host: Host,
     sync: &CombatSync,
@@ -529,18 +543,7 @@ pub(super) fn conditions(
         let tick = host.tick(Field::Condition(*id, name), name, *on, cx);
         tick.blocked(blocked)
     });
-    // One width makes columns of them.
-    let boxes: Vec<_> = boxes.collect();
-    let widths = boxes.iter().map(|tick| tick.width(window));
-    let width = widths.fold(Pixels::ZERO, Pixels::max).ceil();
-    let boxes = boxes
-        .into_iter()
-        .map(|tick| div().w(width).flex_none().child(tick));
-    let boxes = kit::flex_row()
-        .flex_wrap()
-        .gap_x(L)
-        .gap_y(XS)
-        .children(boxes);
+    let boxes = condition_boxes(boxes.collect(), window);
     let columns = (LABEL, Pixels::ZERO);
     let exhaustion = editor.exhaustion.as_ref();
     let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));

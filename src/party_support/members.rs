@@ -7,6 +7,8 @@ use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
+use splat_content::combat::exhaustion;
+use splat_content::content::overrides::{condition_names, same_condition};
 use splat_content::recovery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -63,6 +65,7 @@ pub struct Facts {
     pub perception: Option<i64>,
     pub insight: Option<i64>,
     pub investigation: Option<i64>,
+    pub conditions: Vec<String>,
 }
 
 fn read_entry(entry: &Entry) -> Result<Facts, String> {
@@ -86,6 +89,9 @@ pub struct Form {
     pub insight: String,
     pub investigation: String,
     pub guest: bool,
+    /// Their names, in the order of the note. A fight starts with them.
+    #[serde(default)]
+    pub conditions: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +160,7 @@ impl Form {
             level: raw(sheet.and_then(|sheet| sheet.get("level"))),
             class: names.collect::<Vec<_>>().join(" / "),
             guest: party.is_some_and(|party| party["guest"] == true),
+            conditions: conditions(entry).map_or_else(Vec::new, condition_names),
             ..Self::default()
         };
         for (field, _, key, _) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
@@ -239,8 +246,14 @@ impl Form {
             perception: self.number(Field::Perception)?,
             insight: self.number(Field::Insight)?,
             investigation: self.number(Field::Investigation)?,
+            conditions: self.conditions.clone(),
         })
     }
+}
+
+/// Whether a condition of a note has this name. Exhaustion can have its level after it.
+pub fn is_condition(held: &str, name: &str) -> bool {
+    same_condition(held, name) || exhaustion(held).is_some() && exhaustion(name).is_some()
 }
 
 fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
@@ -293,9 +306,13 @@ pub fn new_note(form: &Form) -> Result<(String, String), String> {
         ("splat_party", map([("guest", form.guest.into())])),
     ]);
     let path = character_path(&facts.name);
-    let Value::Mapping(note) = note else {
+    let Value::Mapping(mut note) = note else {
         unreachable!("a map of fields")
     };
+    if !facts.conditions.is_empty() {
+        let initial = map([("conditions", facts.conditions.into())]);
+        note.insert("splat_initial".into(), initial);
+    }
     let text = formats::write(&path, &note, "")?;
     Ok((path, text))
 }
@@ -314,6 +331,10 @@ fn classes(entry: &Entry) -> &[Value] {
     let sheet = entry.fields.get("splat_character");
     let classes = sheet.and_then(|sheet| sheet.get("classes")?.as_sequence());
     classes.map_or(&[], Vec::as_slice)
+}
+
+fn conditions(entry: &Entry) -> Option<&Value> {
+    entry.fields.get("splat_initial")?.get("conditions")
 }
 
 fn locked(entry: &Entry) -> Option<String> {
@@ -376,6 +397,19 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
     }
     if saved.guest != form.guest {
         changes.push((vec!["splat_party", "guest"], Some(form.guest.into())));
+    }
+    if saved.conditions != form.conditions {
+        let rows = conditions(&original).map(Value::as_sequence);
+        let names =
+            |rows: Option<&Vec<Value>>| rows.is_some_and(|r| r.iter().all(Value::is_string));
+        if !rows.is_none_or(names) {
+            let name = &original.name;
+            return Err(format!(
+                "The conditions of {name} are not a list of names. Edit them in the note."
+            ));
+        }
+        let names = facts.conditions.clone().into();
+        changes.push((vec!["splat_initial", "conditions"], Some(names)));
     }
     if changes.is_empty() {
         return Ok(baseline.to_owned());
@@ -568,7 +602,16 @@ impl ByHand {
         }
         let kind = recovery::Kind::PARTY_CHARACTER;
         let (checkpoint, saved) = drafts.claim::<Draft>(&self.draft_editor, kind);
-        if let Some(draft) = saved.filter(|_| !self.dirty()) {
+        if let Some(mut draft) = saved.filter(|_| !self.dirty()) {
+            // A draft from before the form had conditions has those of its note.
+            if let Some((_, path, text)) = &draft.of
+                && let Ok(entry) = Entry::parse(path, text)
+                && let held = Form::of(&entry).conditions
+                && held != draft.saved.conditions
+            {
+                draft.form.conditions.clone_from(&held);
+                draft.saved.conditions = held;
+            }
             let facts = draft.form.check().ok();
             let is_note = |member: &&Member| match (draft.id(), &facts) {
                 (_, None) => false,
@@ -754,6 +797,21 @@ impl ByHand {
         self.change(|form| form.guest = guest);
     }
 
+    pub fn set_condition(&mut self, name: &str, on: bool) {
+        let Some(draft) = &self.form else {
+            return;
+        };
+        let saved = draft.saved.conditions.clone();
+        self.change(|form| {
+            form.conditions.retain(|held| !is_condition(held, name));
+            form.conditions.extend(on.then(|| name.to_owned()));
+            // Off and on again is no change: the names of the note keep its order.
+            let place = |held: &String| saved.iter().position(|name| name == held);
+            form.conditions
+                .sort_by_key(|held| place(held).unwrap_or(saved.len()));
+        });
+    }
+
     fn change(&mut self, change: impl FnOnce(&mut Form)) {
         if let Some(draft) = &mut self.form {
             change(&mut draft.form);
@@ -821,6 +879,9 @@ impl ByHand {
             }
             if old.form.guest != old.saved.guest {
                 draft.form.guest = old.form.guest;
+            }
+            if old.form.conditions != old.saved.conditions {
+                draft.form.conditions = old.form.conditions;
             }
         }
     }

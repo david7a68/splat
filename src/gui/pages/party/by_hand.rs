@@ -1,8 +1,11 @@
 //! The form of a party member made by hand.
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
-use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
+use gpui::{
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
+};
+use splat_content::combat::{CONDITIONS, exhaustion};
+use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD, is_condition};
 
 pub(super) fn add(root: &mut SplatRoot) {
     super::uncover(root);
@@ -22,7 +25,11 @@ fn named(part: &str, key: &str) -> ElementId {
     ElementId::Name(format!("party-hand-{part}:{key}").into())
 }
 
-pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(super) fn pane(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
     let save = root.app.party.by_hand.bar_state()?;
     let new = draft.of.is_none();
@@ -71,7 +78,9 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .error
         .clone()
         .map(|error| kit::Message::new(kit::Tone::Error, error));
-    let fields = kit::pane_step::reader(fields(&draft, &place, disk, focus_name, cx));
+    let fields = fields(&draft, &place, disk, focus_name, cx);
+    let fields = fields.child(conditions(&draft, &place, disk, window, cx));
+    let fields = kit::pane_step::reader(fields);
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))
@@ -107,7 +116,10 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     };
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
-    let conditions = draft.id().map(|id| super::conditions(root, id, None));
+    // The form has the conditions of the note.
+    let fight = draft.id().and_then(|id| root.pages.party.fight.get(&id));
+    let fight = fight.map(|row| row.conditions.as_slice());
+    let conditions = super::condition_lines(fight, "", Vec::new());
     let words = kit::v_flex()
         .flex_1()
         .min_w_0()
@@ -119,7 +131,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
                 .child(kit::secondary_text("Made by hand"))
                 .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
         )
-        .children(conditions.into_iter().flatten().map(kit::secondary_text));
+        .children(conditions.into_iter().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")
             .name(format!("Delete {}", draft.saved.name))
@@ -134,6 +146,61 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         .child(picture)
         .child(words)
         .children(delete)
+}
+
+/// The boxes of a linked character, then the names that only the note has.
+fn conditions(
+    draft: &Draft,
+    place: &str,
+    disk: Option<&Form>,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> impl IntoElement + use<> {
+    let (held, saved) = (&draft.form.conditions, &draft.saved.conditions);
+    let known = || CONDITIONS.iter().map(|(_, name)| *name);
+    let mut names: Vec<_> = known().map(str::to_owned).collect();
+    for name in saved.iter().chain(held) {
+        if !names.iter().any(|known| is_condition(name, known)) {
+            names.push(name.clone());
+        }
+    }
+    let boxes = names.into_iter().map(|name| {
+        let is = |held: &&String| is_condition(held, &name);
+        let on = held.iter().any(|held| is(&held));
+        // Off and on again gives the words of the note, with the level of Exhaustion.
+        let words = saved.iter().find(is).unwrap_or(&name).clone();
+        kit::Checkbox::new(named(&format!("condition-{name}"), place), name.clone(), on).on_click(
+            kit::clicked(cx, move |root| {
+                root.app.party.by_hand.set_condition(&words, !on)
+            }),
+        )
+    });
+    let boxes = super::sync_editor::condition_boxes(boxes.collect(), window);
+    let level = held.iter().find_map(|held| exhaustion(held));
+    let level = level.map(|level| {
+        let label = "Exhaustion level";
+        let level = kit::Stepper::new(named("exhaustion", place), label, level.into(), 1..=6)
+            .beside()
+            .on_enter_or_leave(kit::on_edit(cx, move |root, to: &i64| {
+                if *to != i64::from(level) {
+                    let name = format!("Exhaustion ({to})");
+                    root.app.party.by_hand.set_condition(&name, true);
+                }
+            }));
+        super::sync_editor::row(label, super::sync_editor::LABEL, level)
+    });
+    let on_disk = disk.map(|disk| &disk.conditions);
+    let on_disk = on_disk.filter(|disk| *disk != held || *disk != saved);
+    let on_disk = on_disk.map(|disk| match disk.is_empty() {
+        true => "On disk: no conditions".to_owned(),
+        false => format!("On disk: {}", disk.join(", ")),
+    });
+    let section = kit::Section::new(named("conditions", place), "Conditions", !saved.is_empty());
+    // A closed section does not hide what is on disk.
+    kit::v_flex()
+        .gap(XS)
+        .child(section.child(kit::v_flex().gap(XS).child(boxes).children(level)))
+        .children(on_disk.map(kit::secondary_text))
 }
 
 fn fields(

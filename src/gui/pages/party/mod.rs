@@ -26,7 +26,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_combat::encounter_run::FightRow;
-use splat_party::party::Member as PartyMember;
+use splat_party::party::{Member as PartyMember, sheet_conditions};
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -323,20 +323,28 @@ fn conditions(
     sheet: Option<&splat_character::character::EntitySnapshot>,
 ) -> Vec<String> {
     let row = root.pages.party.fight.get(&id);
-    condition_lines(row.map(|row| row.conditions.as_slice()), sheet)
+    let fight = row.map(|row| row.conditions.as_slice());
+    match root.app.party.by_hand.member(id) {
+        Some(member) => condition_lines(fight, "Party", member.facts.conditions.clone()),
+        None => condition_lines(
+            fight,
+            "Sheet",
+            sheet.map_or_else(Vec::new, sheet_conditions),
+        ),
+    }
 }
 
 fn condition_lines(
     fight: Option<&[splat_combat::encounter_run::effect::Condition]>,
-    sheet: Option<&splat_character::character::EntitySnapshot>,
+    from: &str,
+    saved: Vec<String>,
 ) -> Vec<String> {
-    let saved = sheet.map_or_else(Vec::new, splat_party::party::sheet_conditions);
     let fight = match fight {
         Some([]) if !saved.is_empty() => Some(kit::fact::words("Fight", ["No conditions"])),
         Some([]) | None => None,
         Some(fight) => Some(kit::fact::words("Fight", fight.iter().map(|c| c.words()))),
     };
-    let sheet = (!saved.is_empty()).then(|| kit::fact::words("Sheet", saved));
+    let sheet = (!saved.is_empty()).then(|| kit::fact::words(from, saved));
     fight.into_iter().chain(sheet).collect()
 }
 
@@ -626,7 +634,7 @@ fn body(
     } else if narrow && comparing {
         Some(compare::pane(root))
     } else if narrow {
-        by_hand::pane(root, cx).or_else(|| {
+        by_hand::pane(root, window, cx).or_else(|| {
             (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
                 .then(|| sheet::view(root, connected, room, None, window, cx))
         })
@@ -650,7 +658,7 @@ fn body(
     }
     let content = if comparing {
         compare::pane(root)
-    } else if let Some(form) = by_hand::pane(root, cx) {
+    } else if let Some(form) = by_hand::pane(root, window, cx) {
         form
     } else if inventory_open && root.app.party.selected_sheet().is_none() {
         inventory::pane(root, room, window, cx)
