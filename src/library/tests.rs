@@ -1242,10 +1242,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
 #[test]
 fn the_caret_finds_the_row_of_what_is_missing() {
     let mut library = Library::default();
-    let text = "---\r\n---\r\n| AC |  |\r\n| hit points | |\r\n\r\n## Actions\r\n";
+    let text = "---\r\n---\r\n| **AC** |  |\r\n| hit points | |\r\n\r\n## Actions\r\n";
     library.draft.replace(text);
     for (gap, before) in [
-        ("Armor Class", "| AC | "),
+        ("Armor Class", "| **AC** | "),
         ("Hit Points", "| hit points | "),
         ("actions", "## Actions\r\n"),
     ] {

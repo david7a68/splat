@@ -216,20 +216,16 @@ impl Library {
         waits
     }
 
-    /// The Enter that waits opens the best match when the rows come. It ends when the DM sees
-    /// anything else than at the press.
-    pub fn follow_enter(&mut self, rest: SeenAround) {
-        let Some(kept) = &self.enter else { return };
-        let same = *kept == self.seen(rest);
+    /// The best match, when the rows come that the Enter waits for: the caller presses it. The wait
+    /// ends when the DM sees anything else than at the press.
+    pub fn follow_enter(&mut self, rest: SeenAround) -> Option<usize> {
+        let same = *self.enter.as_ref()? == self.seen(rest);
         if same && self.rows_wait() {
-            return;
+            return None;
         }
         self.enter = None;
         let row = self.leading_row().unwrap_or(0);
-        let best = self.found().and_then(|found| found.note(row));
-        if let Some(at) = best.filter(|_| same) {
-            self.entered = self.press(at);
-        }
+        self.found()?.note(row).filter(|_| same)
     }
 
     /// The rows came, and Enter opened the one it is for.
@@ -324,8 +320,11 @@ impl Library {
         if pending.and_then(|id| self.rows()?.row_of(id)).is_some() {
             return;
         }
-        let row = self.leading_row().or((!plain).then_some(0));
+        let first = || self.found().and_then(|found| found.first());
+        let row = self.leading_row().or_else(|| first().filter(|_| !plain));
         let note = row.and_then(|row| self.found()?.note(row));
+        let previews = |at: usize| self.note(at).is_some_and(|note| !note.has_own_page());
+        let note = note.filter(|&at| self.open == Some(at) || previews(at));
         self.best_opens = false;
         match note {
             Some(at) if self.open == Some(at) => {}
@@ -335,13 +334,21 @@ impl Library {
     }
 
     /// The row that the reader shows, that Enter opens and that Down goes on from: the best match
-    /// for new words or beside a draft, else the open entry.
+    /// for new words, beside a draft or with no open entry, else the open entry. A best match with a
+    /// page of its own opens on Enter only.
     pub fn leading_row(&self) -> Option<usize> {
-        if self.view.searching() && (self.best_opens || self.draft_holds()) {
-            Some(0)
+        let best = self.best_opens || self.draft_holds() || self.open.is_none();
+        if self.view.searching() && best {
+            self.found()?.first()
         } else {
             self.selected_row()
         }
+    }
+
+    /// The name of the best match, when it opens on Enter only.
+    pub fn waits_for_enter(&self) -> Option<&str> {
+        let note = self.note(self.found()?.note(self.leading_row()?)?)?;
+        note.has_own_page().then(|| note.name())
     }
 
     fn draft_holds(&self) -> bool {

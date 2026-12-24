@@ -472,6 +472,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
 | Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. It ignores repeats of a held Enter. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
+| Two columns of one text (`columns`) | `columns(pieces, (width, gap), &ColumnsTop, &ScrollHandle)` | The parts of a long text that have different heights, such as a stat block. A `Piece` stays in one column, and says whether a section starts there. Keep the `ColumnsTop` in the page's state. The pieces are not lazy, so give it one entry, never a list |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
 | Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.reads()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.reads()` is for a reader that another page can give the keyboard (`FindHandle::focus_reader`). `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
@@ -1577,10 +1578,12 @@ When it stops reading under a draft, the draft stays, and no choice writes over 
 
 - A page that draws a value block above the entry says when that block has no row (`empty_value_block`), so
   the prose starts where a plain note's does.
-- In Library, a creature's stats stand at the left and its rules and actions at the right when two
-  `READER_MEASURE` columns and an `XL` gap fit. A long entry with no stat block can use two or three columns. A
-  split falls at a section or a paragraph, never after a heading. Keep short passages, reference definitions
-  and marked data together. A wide table takes the available width. Other readers keep one column.
+- In Library, a stat block has two columns when two `READER_MEASURE` columns and an `XL` gap fit
+  (`kit::columns`). The numbers stand at the left and the words at the right. When the words are longer than
+  the pane, the first sections go under the numbers: whole sections when both columns fit then, else single
+  actions, else as many as the first column has room for. A long entry with no stat block can use two or three
+  columns. A split falls at a section or a paragraph, never after a heading. Keep short passages, reference
+  definitions and marked data together. A wide table takes the available width. Other readers keep one column.
 - After the body, in its scroll area, come the closed sections `Source text`, `Automatic and manual rules`
   and `File and source`. The second says what Splat applies and what the DM must apply by hand. The third says
   only where the entry comes from. Omit an empty section. Related entries, Here and Mentioned in stay above.
@@ -1648,12 +1651,12 @@ Hide a section that the scope has no entry of, and its heading. The total of
 
 **All kinds comes in groups** while there is no search and no filter (`LibraryIndex::grouped`): `Recent`, the
 last five entries that the DM opened, then `Made for this campaign`, then the kinds in the order of the
-sections. An entry has one row, in the first group that holds it. World notes and encounters have a page of
-their own, so they stay under their kind. Rows keep their places while the DM opens entries. `Recent` changes
-when the DM asks for other rows. An entry that the list opened by itself counts when the DM reads it. While
-such an entry is open, the groups show from the first, and the entry stays the active row. Another campaign
-starts with no `Recent`. The keyboard passes the headings. A row leaves out the source or the kind that its
-heading says.
+sections. An entry has one row, in the first group that holds it. World notes and encounters of the campaign
+have a page of their own, so this list does not have them. Rows keep their places while the DM opens entries.
+`Recent` changes when the DM asks for other rows. An entry that the list opened by itself counts when the DM
+reads it. While such an entry is open, the groups show from the first, and the entry stays the active row.
+Another campaign starts with no `Recent`. The keyboard passes the headings. A row leaves out the source or the
+kind that its heading says.
 
 `About <package>` is the first row of a package's sections, and the first item of their menu. It opens the
 manifest, which is no entry and is never counted as one. Its mark is the error icon for a manifest that cannot
@@ -1674,6 +1677,13 @@ with a search, `Matches` with filters alone. When only close names match, say so
 Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list
 and keeps its own changes. The menu's counts are for all the entries of the selected sources;
 `LibraryIndex::choices` works them out once for each change.
+
+**World and Encounters in a search.** The Library does not list the World notes, the encounters and the groups
+of the campaign, and gives them no section and no count (`Note::has_own_page`). A search in All kinds shows
+their matches among its own, in one order. Such a row says `In World` or `In Encounters`, and a press or Enter
+opens it there. Beside a draft, or while two files have its ID, it opens in the Library. It never opens as the
+preview of the best match (the reader says `Press Enter to open “<name>”.`), and its menu has no
+`Edit Markdown`.
 
 A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
 no match here, say `No entries in <kind> match “<words>”.` with `<N> matches in other kinds` below it. When no kind of these
@@ -1772,9 +1782,11 @@ my draft again` and red `Close entry and lose draft`. The result of the second n
 the deleted note and offers `Undo close <name>`.
 
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
-cannot. It opens with the keyboard in Entry name. The kind starts as the section's (`Item` in Items), and as
-Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind changes
-only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
+cannot. It opens with the keyboard in Entry name. The kinds that a DM makes most come first, and `Effect` and
+`Rule group` come below a line. `Feat`, `Species`, `Background` and `Class feature` make a rule with that
+category, which the Library lists in Character options. The kind starts as the section's (`Item` in Items),
+and as Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind
+changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
 package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
 Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
 the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes
