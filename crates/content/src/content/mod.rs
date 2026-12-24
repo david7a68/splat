@@ -71,6 +71,7 @@ pub use shared_text::SharedText;
 pub mod stat_blocks;
 pub use shared::validate_with_builtin;
 mod table_mapping;
+pub mod yaml;
 
 #[cfg(test)]
 mod formats_tests;
