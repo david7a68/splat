@@ -228,7 +228,7 @@ the key and F1 names the act. When the act is blocked, the key moves the keyboar
 shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
 Encounters, and on the DM screen before play, the key opens the New form. In Templates it starts a template. In Groups it starts a group.
 In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
-opens the menu of event kinds. Ctrl+E switches between `Read` and `Markdown` in the open Library entry. Keep a
+opens the menu of event kinds. Ctrl+E switches between reading and editing in the open Library entry. Keep a
 built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
 
 Keys that a DM knows from a browser or from Obsidian do the nearest act: Ctrl+P and Ctrl+O search in Lookup,
@@ -1561,14 +1561,14 @@ with one name apart (`Creature · CR 1 · ashen-marches/`), because its owner li
 Obsidian` where the folder is a vault, and `Show file`. A long path shortens, with the whole path on hover, and
 the links wrap in a narrow pane.
 
-**The tools** in Library fit one row: `Read` and `Markdown`, the fight action, `Pin…`, then the other actions.
-What does not fit goes into the menu at the right, and at the narrowest widths the two modes too. `Delete
-entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Markdown` is
-read only for a book, and says how to make a copy to edit.
+**The tools** in Library fit one row: the ways to show the entry (`Read`, `Edit`, `Markdown`), the fight
+action, `Pin…`, then the other actions. What does not fit goes into the menu at the right, and at the
+narrowest widths these ways too. `Delete entry` is always last in that menu, in red. Back, Forward and another
+entry close the menu. `Markdown` is read only for a book, and says how to make a copy to edit.
 
 **The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
 reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`,
-and its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
+and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both places
 (`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and
 the list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
 When no row is left, the search has it.
@@ -1691,8 +1691,7 @@ and keeps its own changes. The menu's counts are for all the entries of the sele
 of the campaign, and gives them no section and no count (`Note::has_own_page`). A search in All kinds shows
 their matches among its own, in one order. Such a row says `In World` or `In Encounters`, and a press or Enter
 opens it there. Beside a draft, or while two files have its ID, it opens in the Library. It never opens as the
-preview of the best match (the reader says `Press Enter to open “<name>”.`), and its menu has no
-`Edit Markdown`.
+preview of the best match (the reader says `Press Enter to open “<name>”.`), and its menu has no `Edit`.
 
 A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
 no match here, say `No entries in <kind> match “<words>”.` with `<N> matches in other kinds` below it. When no kind of these
@@ -1771,13 +1770,13 @@ was deleted.`). Its repair opens the note's source at the line of the link, and 
 words while the entry is open. A package that is not there is named as a package, without a claim that a
 file was deleted.
 
-**The reader.** `Read` and `Markdown` change the mode. The tools
-that do not fit go to More. The state line names the owner and what the campaign does with the entry
-(`Chosen for this campaign`, `Required by this campaign`, `Not chosen`), then the path, `Edit in Obsidian`
-and `Show file`. A file that is gone shows its path with no link. `Choose for this campaign` saves the
-choice of one entry. `Use whole package now` on About takes the whole package, also when each entry of today
-is chosen, because it includes the entries of tomorrow; its help says so. `Undo package choice` puts the
-choices back. A failed Undo keeps its result.
+**The reader.** `Read`, `Edit` and `Markdown` change the mode. An entry with no form and a built-in entry have
+no `Edit`. The tools that do not fit go to More. The state line names the owner and what the campaign does
+with the entry (`Chosen for this campaign`, `Required by this campaign`, `Not chosen`), then the path, `Edit
+in Obsidian` and `Show file`. A file that is gone shows its path with no link. `Choose for this campaign`
+saves the choice of one entry. `Use whole package now` on About takes the whole package, also when each entry
+of today is chosen, because it includes the entries of tomorrow; its help says so. `Undo package choice` puts
+the choices back. A failed Undo keeps its result.
 
 A creature that the campaign uses offers `Start fight`, or `Add to fight` while a fight is open, and `Add to
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one
@@ -1800,6 +1799,20 @@ is gone, say `This entry’s file was deleted on disk. Your draft is safe until 
 my draft again` and red `Close entry and lose draft`. The result of the second names the entries that need
 the deleted note and offers `Undo close <name>`.
 
+**The form of an entry.** `Edit` shows a creature, a spell or an item as a form: the name, the values of its
+tables, and below them the other text of the note in one editor. A change writes one cell of the table and
+keeps each other word, so the form and the Markdown are two views of one draft with one Save. The form has the
+rows that Splat knows, also the empty ones; a value in an empty row adds the row to the note. A new ability
+score takes its modifier and its saving throw along, when the old score gives them (with or without the
+proficiency bonus). Else they stay, and the form says so. Splat changes only what it read and understood: a
+name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
+table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
+and outside the form the words stand in a message with `Discard these words`. A size, a type, a school or a
+rarity has suggestions and accepts other words. A value that Splat cannot use says why under its field. The
+form leaves out the printed stat block and the data that only Splat reads. The editor that the DM chose last
+opens the next entry with a form. A repair at a line that the form does not have opens the Markdown for that
+entry only. The words stand beside the values from a pane of 984 px, and below them in a narrower one.
+
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
 cannot. It opens with the keyboard in Entry name. The kinds that a DM makes most come first, and `Effect` and
 `Rule group` come below a line. `Feat`, `Species`, `Background` and `Class feature` make a rule with that
@@ -1812,10 +1825,10 @@ the Library does not list. For an entry, `Open it` opens it and keeps the form a
 to the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter
 adds no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard
 names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's
-reader. A new creature starts in its empty Armor Class cell. While a creature of the DM lacks its Armor Class,
-its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`), and `Add
-in Markdown` opens the editor at the first of them. Every reader shows `—` for an Armor Class or Hit Points
-that are not set.
+reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor Class, its
+Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`), and `Add`
+opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown). Every reader shows
+`—` for an Armor Class or Hit Points that are not set.
 
 **Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
 has is a copy: say so, ask for a new name, and offer `Add as a new package`. Its result offers `Use the copy

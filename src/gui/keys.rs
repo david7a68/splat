@@ -72,7 +72,11 @@ const EVERYDAY: &[AppKey] = &[
 ];
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
 const RENAME: KeyRow<()> = KeyRow::new((), &[Chord::Plain("f2")], "Rename the open item");
-const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
+const SOURCE: KeyRow<()> = KeyRow::new(
+    (),
+    &[Chord::Ctrl("e")],
+    "Switch between reading and editing",
+);
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
 pub(crate) const PAGE_KEYS: &[KeyRow<Page>] = &[

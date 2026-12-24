@@ -12,8 +12,8 @@ use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, HeadingLevel, Options, Tag, TagEnd};
 use std::ops::Range;
 
-const ABILITY_HEADERS: &[&str] = &["Ability", "Score", "Mod", "Save"];
-const ABILITIES: &[(&str, &str, &str)] = &[
+pub(super) const ABILITY_HEADERS: &[&str] = &["Ability", "Score", "Mod", "Save"];
+pub(super) const ABILITIES: &[(&str, &str, &str)] = &[
     ("Str", "strength", "save_strength"),
     ("Dex", "dexterity", "save_dexterity"),
     ("Con", "constitution", "save_constitution"),
@@ -77,7 +77,7 @@ const ITEM_ROWS: &[(&str, &str)] = &[
     ("Rarity", "rarity"),
     ("Attunement", "equipment"),
 ];
-fn row_names(kind: &str) -> Vec<&'static str> {
+pub(super) fn row_names(kind: &str) -> Vec<&'static str> {
     match kind {
         "creature" => creature_rows().chain(DETAILS.iter().map(|r| r.0)).collect(),
         "spell" => SPELL_ROWS.iter().map(|r| r.0).collect(),
@@ -95,14 +95,14 @@ fn roots(kind: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-fn section(kind: &str) -> &'static str {
+pub(super) fn section(kind: &str) -> &'static str {
     match kind {
         "creature" => "Stat block",
         "spell" => "Spell",
         _ => "Item",
     }
 }
-fn headers(kind: &str) -> &'static [&'static str] {
+pub(super) fn headers(kind: &str) -> &'static [&'static str] {
     if kind == "creature" {
         &["Stat", "Value"]
     } else {
@@ -135,7 +135,7 @@ fn read(table: &Table, names: &[&str], flags: &mut Vec<Flag>) -> Option<String> 
         .read_any(names, 1, flags, |v| Ok(v.replace("\\|", "|")))
         .filter(|v| !v.is_empty())
 }
-fn printed_row<'a>(table: &'a Table, name: &str) -> Option<&'a [layout::Cell]> {
+pub(super) fn printed_row<'a>(table: &'a Table, name: &str) -> Option<&'a [layout::Cell]> {
     let alias = aliases()
         .chain(ABILITIES.iter().map(|r| (r.0, r.1)))
         .find_map(|(label, alias)| (label == name).then_some(alias));

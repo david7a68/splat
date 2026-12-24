@@ -137,7 +137,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     let paged = note.has_own_page() && one_file.is_none();
     if note.owner.editable() && note.fault.is_none() && !(paged && library.selected() != Some(at)) {
         let held = held.filter(|_| library.selected() != Some(at));
-        offers.push(Offer::new(Act::Edit, "Edit Markdown", held));
+        offers.push(Offer::new(Act::Edit, "Edit", held));
     }
     let Some(entry) = &note.entry else {
         return offers;
