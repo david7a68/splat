@@ -154,7 +154,7 @@ and `src/design/tokens.rs` tests the contrast pairs (text 4.5:1; large text and 
 | Sync | `sync.off first_read matching pending conflict read_only error` | Icon and word in every case |
 | Connection | `connection.connected offline busy` | Icon and word |
 | Document | `document.clean unsaved saved invalid external read_only` | Icon and word |
-| Result | `result.error warning success info` | `message` adds an icon and a bar |
+| Result | `result.error warning success info` | `message` adds an icon, and a bar where it is not a success |
 | Roll | `roll.best` | The die of a natural 20 and its `Crit`. A natural 1 has the muted colour of `Miss` |
 
 The colour-distance test keeps changed participants and damaged HP distinct from warning and conflict tokens.
@@ -1135,7 +1135,8 @@ menu, so its message comes at the usual place. A thing that the message is about
 note, they come into view above the message, if the note has the room. Put Undo after the words, then
 **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
-still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
+still apply here, with each Undo at one right edge and the other actions on a line below the words. A success
+has its icon and no bar: the bar is for what needs the DM. The message closes after about eight seconds unless the pointer or keyboard is on it.
 It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
 A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
@@ -3702,7 +3703,8 @@ there is room.
 
 - **Compare** shows another session, read-only (Ctrl+Shift+P chooses it; Alt+Page Up and Alt+Page Down step to
   an older or a newer one). It starts at the preceding session. Each draft keeps its comparison and each
-  reference its scroll position. **Open** opens the reference for editing, at the current Find match. A change
+  reference its scroll position. The picker is the title: a first heading that repeats its words does not show, and
+  **Last time** leaves its line to **Carry over** while the panel shows that session. **Open** opens the reference for editing, at the current Find match. A change
   of the reference moves neither the draft nor the session in play.
 - **Editor** is a second editor of the same draft, with its own caret, scroll position, folds, find and
   **Markdown**. Where two columns do not fit, the editors stack.
@@ -4238,15 +4240,15 @@ one session that every tile reads:
 
 | State | Play bar | Tiles |
 | --- | --- | --- |
-| In play | **Prep**, the session, **Notes**, a paused fight, **End play** | Read and write its note |
+| In play | **Prep**, the session, a paused fight, **End play** | Read and write its note |
 | Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
 | No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work. A new campaign shows [the first steps](#the-first-steps) in place of the grid |
 
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
 - The bar is one line in each state, so the name of the session gives way and shows whole on hover.
-  Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
-  waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date. The section of
+  Under 1,000 px of page width, `⋯` also has the paused fight and the **End play** of a session that
+  waits. In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
   it names both. A note that is gone has no words in the tiles.
@@ -4550,7 +4552,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the file of a World note changes under unsaved words, name the note and link to `Choose in Lookup`. The
   message at the foot of the page has the choices for a session's note. When a note's file is gone, name its path
   and offer **Copy draft text** for unsaved words.
-- Ctrl+J, the rail and `Notes` in the bar open a new line at the end of What happened for the session in play. They
+- Ctrl+J and `Notes` in the rail open a new line at the end of What happened for the session in play. They
   select its tab first when it is hidden. A second press gives the keyboard back. Enter on a focused Section tile puts
   the caret at the end of its section, and on a line under a table that ends it. Later it goes to its last place.
 - The Notes panel opens beside the grid only when no What happened tile takes words: the grid has none, the

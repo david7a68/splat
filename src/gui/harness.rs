@@ -1728,18 +1728,19 @@ impl Shell {
         let picture = self.screenshot();
         let texts = self.texts();
         let scale = picture.width() as f32 / f32::from(self.size().width);
-        // The part of the bar for temporary HP reaches up to the current HP.
+        // The part of the bar for temporary HP reaches up to the current HP. On a wide card it goes
+        // under the maximum too. The words of the temporary HP have its colour.
         let bar = gpui::Rgba::from(crate::gui::theme::colors().hp.temp);
         let bar = [bar.r, bar.g, bar.b].map(|channel| (channel * 255.0) as u8);
         // The lowest ink of the first digit, below the current HP's line box nothing counts.
-        let foot = |at: &Bounds<Pixels>, now: &Bounds<Pixels>, from: f32| {
+        let foot = |at: &Bounds<Pixels>, now: &Bounds<Pixels>, from: f32, is_temp: bool| {
             let pixel = |x: f32, y: f32| picture.get_pixel((x * scale) as u32, (y * scale) as u32);
             let (left, bottom) = (f32::from(at.left()), f32::from(now.bottom()));
             let ground = *pixel(left - 1.0, f32::from(now.top()) + 1.0);
             let ink = |y: f32| {
                 (0..8).any(|x| {
                     let ink = pixel(left + from + x as f32, y);
-                    let of_bar = at == now && (0..3).all(|part| ink[part].abs_diff(bar[part]) < 9);
+                    let of_bar = !is_temp && (0..3).all(|part| ink[part].abs_diff(bar[part]) < 9);
                     !of_bar && (0..3).any(|part| ink[part].abs_diff(ground[part]) > 90)
                 })
             };
@@ -1756,7 +1757,7 @@ impl Shell {
                 continue;
             };
             readings += 1;
-            let line = foot(now, now, 1.0).expect("the current HP has ink");
+            let line = foot(now, now, 1.0, false).expect("the current HP has ink");
             let temp = texts.iter().find(|(words, at)| {
                 let gap = at.left() - whole.right();
                 words.starts_with('+')
@@ -1766,8 +1767,9 @@ impl Shell {
                     && (at.center().y - now.center().y).abs() < px(8.)
             });
             temps += usize::from(temp.is_some());
-            for part in [Some(whole), temp.map(|(_, at)| at)].into_iter().flatten() {
-                let foot = foot(part, now, 6.0).expect("each part has ink");
+            let temp = temp.map(|(_, at)| (at, true));
+            for (part, is_temp) in [(whole, false)].into_iter().chain(temp) {
+                let foot = foot(part, now, 6.0, is_temp).expect("each part has ink");
                 assert!(
                     (foot - line).abs() < 1.0,
                     "{max}: {foot} beside {line} at {now:?}"

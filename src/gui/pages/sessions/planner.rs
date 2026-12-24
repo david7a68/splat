@@ -1183,11 +1183,6 @@ pub(crate) fn play_bar(
     bar = bar.child(words.with_tooltip(label));
     let mut actions = Vec::new();
     if !compact {
-        let notes = action("play-notes", "Notes")
-            .key("Ctrl+J")
-            .selected(root.app.sessions.notes_open)
-            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
-        actions.push(notes.into());
         actions.extend(resume_part(root, cx));
     }
     let mut blocked = None;
@@ -1219,7 +1214,7 @@ pub(crate) fn play_bar(
         actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
     if compact || !playing {
-        actions.push(more_menu(root, playing, compact, cx).into());
+        actions.extend(more_menu(root, playing, compact, cx).map(Action::from));
     }
     play_line(bar.child(at_end(actions)), blocked, cx)
 }
@@ -1281,13 +1276,13 @@ fn more_menu(
     playing: bool,
     compact: bool,
     cx: &Context<SplatRoot>,
-) -> kit::MenuButton {
-    let mut menu = kit::MenuButton::more("play-more", "play-more-button", "this session");
+) -> Option<kit::MenuButton> {
+    let mut items = Vec::new();
     if !playing {
         let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
         let new = kit::MenuItem::new("New session…").blocked(locked);
         let new = new.icon(icons::ADD).key(kit::new_key::CHORD.words());
-        menu = menu.item(new.on_click(kit::clicked(cx, start_new_session)));
+        items.push(new.on_click(kit::clicked(cx, start_new_session)));
     }
     let instead = root.app.sessions.gv_instead();
     if let Some((id, label)) = instead.and_then(|id| {
@@ -1296,21 +1291,18 @@ fn more_menu(
     }) {
         let blocked = root.app.sessions.resume_blocked(id);
         let play = kit::MenuItem::new(format!("Play “{label}” instead")).blocked(blocked);
-        menu = menu.item(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));
+        items.push(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));
     }
     if compact {
         if root.app.sessions.resume_offer().is_some() {
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
-            menu = menu.item(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
+            items.push(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
         }
         for paused in Paused::all(root) {
             let words = paused.words();
-            menu = menu.item(paused.item(words, cx));
+            items.push(paused.item(words, cx));
         }
-        let notes = kit::MenuItem::new("Notes").key("Ctrl+J");
-        menu = menu.item(notes.on_click(cx.listener(|root, _, window, cx| {
-            root.notes_key(window, cx);
-        })));
     }
-    menu
+    let menu = kit::MenuButton::more("play-more", "play-more-button", "this session");
+    (!items.is_empty()).then(|| items.into_iter().fold(menu, kit::MenuButton::item))
 }

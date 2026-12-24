@@ -384,7 +384,10 @@ fn a_paused_fight_resumes_from_the_screen() {
     });
     shell.click("DM screen");
     shell.expect_painted("Keep the lantern.", "the draft survives");
-    shell.choose_menu("More actions for this session", &resume);
+    // End and Enter take the last act of the menu.
+    shell.click("More actions for this session");
+    shell.expect_unclipped(Query::menu(&resume));
+    shell.press("end enter");
     let open = shell.read_run(|run| run.path().map(ToOwned::to_owned));
     assert_eq!((shell.page(), open), (Page::Run, Some(path)));
 
@@ -408,9 +411,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.click("Play session");
     shell.expect_no_target("Paused fights (3)", "old fights stay in Encounters");
     shell.resize(SIZES[0].0, SIZES[0].1);
-    shell.click(menu);
-    assert!(!shell.has_target(names[0].as_str()), "in the menu too");
-    shell.press("escape");
+    shell.expect_no_target(menu, "nor does the narrow bar, so it has no menu");
     shell.resize(SIZES[1].0, SIZES[1].1);
     let none = "No upcoming fights or groups.";
     shell.expect_tile_text("fights-and-groups", none, "the empty state");
@@ -666,8 +667,8 @@ fn keys_move_between_tiles_and_grids() {
     }
     shell.press("enter escape");
     shell.expect_focus(more);
-    shell.press("enter end enter");
-    assert!(shell.notes_open(), "Notes is the last act of the menu");
+    shell.press("ctrl-j");
+    assert!(shell.notes_open(), "the notes open beside the bar");
     shell.press("ctrl-j");
     assert!(!shell.notes_open());
     shell.expect_focus(more);
@@ -1033,6 +1034,11 @@ fn a_wrong_file_stops_only_the_page() {
 /// Results leave the grid and its sideways scroll bar in place.
 #[test]
 fn the_results_do_not_cover_the_grid() {
+    const OFFERS: [&str; 3] = [
+        "Add 2 events and 3 new notes",
+        "Write it down",
+        "Plan the next one",
+    ];
     let long = "Table and the crossing of the long northern river";
     for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
         let size = format!("{width}x{height}");
@@ -1050,6 +1056,11 @@ fn the_results_do_not_cover_the_grid() {
                 app.screen
                     .place_tile(&key, place, crate::screen::By::Pointer)
                     .unwrap();
+                if row == 4 {
+                    for label in OFFERS {
+                        app.screen.acts.offer(label, |_| ());
+                    }
+                }
             }
             app.screen.add_grid("Grid 3").unwrap();
             app.screen.remove_grid("notes").unwrap();
@@ -1077,6 +1088,38 @@ fn the_results_do_not_cover_the_grid() {
         shell.click("3 older results");
         check(&mut shell);
         let results = shell.expect_unclipped("Window results");
+        // The hand finds each older Undo below the last one, and no row has a bar of success.
+        let mut undos = crate::gui::kit::probe::find_all("label:Undo");
+        undos.retain(|at| results.contains(&at.center()));
+        undos.sort_by_key(|at| at.top());
+        let [_, older @ ..] = &undos[..] else {
+            panic!("the newest result has an Undo");
+        };
+        assert_eq!(older.len(), 3, "{undos:?}");
+        assert!(
+            older.iter().all(|at| at.right() == older[0].right()),
+            "{undos:?}"
+        );
+        // The other actions of a result leave the room to its words.
+        let said =
+            shell.read_app(|app| app.screen.acts.newest_first().last().unwrap().words.clone());
+        let said = shell.text_bounds(|words| words == said).expect("its words");
+        assert!(said.size.width > px(150.) && said.right() < older[2].left());
+        for (at, offer) in OFFERS.iter().enumerate() {
+            let offer = shell.expect_bounds(&format!("label:{offer}"), "an offer");
+            assert!(offer.top() > older[2].bottom(), "{offer:?} {older:?}");
+            assert!(
+                at > 0 || (offer.left() - said.left()).abs() < px(1.),
+                "{offer:?} {said:?}"
+            );
+        }
+        let picture = shell.screenshot();
+        let success = crate::gui::theme::colors().result.success;
+        let bar = results.left() + crate::gui::theme::M + crate::gui::theme::XS + px(1.);
+        for at in older {
+            let bar = gpui::point(bar, at.center().y);
+            assert!(!shell.has_ink(&picture, bar, success), "{bar:?}");
+        }
         shell.capture(&format!("screen-results__01-four__{size}"));
         assert!(side_panel(&mut shell) && results.size.height > px(80.));
         assert_eq!(shell.expect_bounds("screen-grid", "the grid"), before);
