@@ -3549,7 +3549,9 @@ save keeps the words that the DM typed. Splat guesses nothing in a date that sta
 one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape and **Cancel** discard the
 changes, so that no later **Rename…** opens with old words. Their Undo stays until the DM changes a field again.
 Another page, another session and a restart keep the changes. The note saves on its own: while the form is open,
-its state says `Note saved`.
+its state says `Note saved`. A save is one act on the note: the details and the heading that Splat wrote change
+together. `Renamed “<old>” to “<new>”.`, or the new date when only that changed, has an Undo and a Redo. The Undo
+keeps a title that changed since and says why. The file keeps its name, so each link still leads to the session.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
 then **Template** with a preview of the headings. The template starts at the last one used in this campaign. The

@@ -1386,6 +1386,15 @@ fn a_form_creates_and_edits_a_session() {
     let label = "Session 7: The Crossing";
     assert_eq!(selected_label(&mut shell).as_deref(), Some(label));
     let path = session_file(&mut shell);
+    let first = format!("Session 1: {TITLE}");
+    shell.expect_words(&format!("Renamed “{first}” to “{label}”."));
+    shell.capture("session-notes__03-renamed__1200x800");
+    for (key, name) in [("ctrl-z", &*first), ("ctrl-shift-z", label)] {
+        shell.press(key);
+        assert_eq!(selected_label(&mut shell).as_deref(), Some(name), "{key}");
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains(&format!("\n# {name}\n")), "{key}: {file}");
+    }
     let note = shell.expect_unclipped("Note text");
     shell.replace_in("Edit date", "wrong");
     shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
