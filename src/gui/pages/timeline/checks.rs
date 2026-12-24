@@ -335,7 +335,7 @@ fn assign(root: &SplatRoot, id: &str, check: &str, cx: &mut Context<SplatRoot>) 
     let owner = id.to_owned();
     let choose = move |root: &mut SplatRoot, to: Option<Session>| {
         let to = to.and_then(Session::id);
-        root.app.timeline.set_session(&owner, to);
+        super::detail::set_session(root, &owner, to);
     };
     super::pickers::session(key, "Assign session", false, choose, cx)
         .placeholder("Assign session")

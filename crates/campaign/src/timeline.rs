@@ -211,10 +211,12 @@ pub struct PartyState {
 }
 
 /// `events`: those of one session or of the campaign, each with its day and `starting_hp_order`.
-/// A rest whose order is 0 waits for its session, so it is left out.
+/// A rest whose order is 0 waits for its session, so it is left out. A rest without a session never
+/// counts.
 pub fn party_state<'a>(events: impl Iterator<Item = (&'a Event, u64, u64)>) -> PartyState {
     let mut state = PartyState::default();
-    let rests = |event: &Event| event.kind == Kind::LongRest && event.restores;
+    let rests =
+        |event: &Event| event.kind == Kind::LongRest && event.restores && event.session.is_some();
     let played = events
         .filter(|(event, _, order)| event.played_run().is_some() || (rests(event) && *order > 0));
     let mut played: Vec<_> = played.collect();

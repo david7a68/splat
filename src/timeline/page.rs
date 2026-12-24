@@ -667,7 +667,7 @@ mod tests {
     fn a_row_says_what_the_dm_needs_to_know_apart() {
         let mut book = story();
         let rest = book.events()[3].id.clone();
-        book.set_restores(&rest, true);
+        book.set_restores(&rest, true, false);
         let road = book.events()[1].id.clone();
         book.edit_event(&road, |event| event.duration = "a while".into());
         let fight = book.events()[2].id.clone();

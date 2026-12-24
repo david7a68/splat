@@ -197,8 +197,6 @@ pub struct Book {
     run: Option<RunUpdate>,
     pub error: Option<String>,
     pub open_fight: Option<RunFact>,
-    /// The session that the DM plays.
-    playing: Option<Uuid>,
     /// The highest order that a number of the DM remembers. Its event can be gone.
     pub remembered_order: u64,
     pub duplicate: Option<PathBuf>,
@@ -1006,14 +1004,6 @@ impl Book {
         }
     }
 
-    /// The DM plays `session` now, or the last thing that was played is in it.
-    fn is_played(&self, session: Option<Uuid>) -> bool {
-        let played = self.events.iter().filter(|e| e.starting_hp_order() > 0);
-        let last = played.max_by_key(|e| e.starting_hp_order());
-        session.is_some()
-            && (self.playing == session || last.is_some_and(|last| last.is_in(session)))
-    }
-
     pub fn event_names_made(&self) -> Option<Arc<EventNames>> {
         self.names.get(self.shape_revision()).cloned()
     }
@@ -1285,16 +1275,20 @@ impl Book {
         }
     }
 
-    pub fn set_session(&mut self, id: &str, session: Option<Uuid>) {
+    /// `to_come`: `Sessions::is_to_come` of the new session.
+    pub fn set_session(&mut self, id: &str, session: Option<Uuid>, to_come: bool) {
         if let Some(at) = self.position(id)
             && self.events[at].session != session
         {
             let words = format!("Changed Session for “{}”.", self.label(at));
-            let order = self.rest_order(session);
+            let event = &self.events[at];
+            let order = match session {
+                Some(_) if event.restores => self.rest_order(event, to_come),
+                _ => event.hp_order,
+            };
             self.change(at, words, "change to Session", |event| {
                 event.session = session;
-                let waits = event.restores && event.played_order == 0;
-                event.hp_order = if waits { order } else { 0 };
+                event.hp_order = order;
             });
         }
     }
@@ -1311,16 +1305,19 @@ impl Book {
         at.is_some()
     }
 
-    /// The order of a rest that the DM counts in `session` now. It is 0 until the session is played.
-    fn rest_order(&self, session: Option<Uuid>) -> u64 {
-        match self.is_played(session) {
-            true => self.next_order(),
-            false => 0,
+    /// The order of a rest that counts. In a session that is still to come it waits, with 0.
+    fn rest_order(&self, rest: &Event, to_come: bool) -> u64 {
+        match rest.hp_order {
+            order if rest.played_order > 0 => order,
+            _ if to_come => 0,
+            0 => self.next_order(),
+            order => order,
         }
     }
 
-    /// Whether a long rest counts for the starting HP of its session.
-    pub fn set_restores(&mut self, id: &str, restores: bool) {
+    /// Whether a long rest counts for the starting HP of its session. `to_come`:
+    /// `Sessions::is_to_come` of that session.
+    pub fn set_restores(&mut self, id: &str, restores: bool, to_come: bool) {
         let Some(at) = self.position(id) else {
             return;
         };
@@ -1331,9 +1328,9 @@ impl Book {
         {
             return;
         }
-        let order = match event.starting_hp_order() {
-            0 if restores => self.rest_order(event.session),
-            _ => event.hp_order,
+        let order = match restores {
+            true => self.rest_order(event, to_come),
+            false => event.hp_order,
         };
         let words = match restores {
             true => "This long rest counts for starting HP in its session.",
@@ -1670,14 +1667,12 @@ impl Book {
 
 /// The fights and the play that Splat records by itself.
 impl Book {
-    /// The DM plays `session`: its rests that wait take their order.
-    pub fn play(&mut self, session: Option<Uuid>) {
-        self.playing = session;
-        if !self.next_rests(session).is_empty()
-            && self.read_if_changed()
-            && self.unreadable().is_none()
-        {
-            self.order_rests(session);
+    /// These sessions are no longer to come: their rests that wait take their order.
+    pub fn play(&mut self, sessions: &[Uuid]) {
+        if !sessions.is_empty() && self.read_if_changed() && self.unreadable().is_none() {
+            for session in sessions {
+                self.order_rests(Some(*session));
+            }
             self.save();
         }
     }
@@ -2426,7 +2421,7 @@ mod tests {
         assert_eq!(book.party_history(None), book.party_state(sessions[2]));
         assert_eq!(book.party_state(sessions[0]), PartyState::default());
         assert!(order(&book).is_empty());
-        book.set_restores(&rest, false);
+        book.set_restores(&rest, false, false);
         assert_eq!(order(&book), [shrine.id, run.id]);
         assert_eq!(undo(&mut book, &rest), None);
         assert!(order(&book).is_empty());
@@ -2435,7 +2430,7 @@ mod tests {
         assert_eq!(undo(&mut book, &rest), None);
         assert_eq!(order(&book), [run.id], "it was played after the rest");
         let unassigned = book.add(Kind::LongRest, None);
-        book.set_restores(&unassigned, true);
+        book.set_restores(&unassigned, true, false);
         assert!(!get(&book, &unassigned).restores);
     }
 
@@ -2462,27 +2457,33 @@ mod tests {
         };
         assert_eq!(fight(&mut book, 7, last), 1);
         let rest = book.add(Kind::LongRest, next);
-        book.set_restores(&rest, true);
+        book.set_restores(&rest, true, true);
         assert_eq!(history(&book, last), (0, 1), "the rest waits");
         assert_eq!(history(&book, next), (2, 0), "its own session has it");
         assert_eq!(fight(&mut book, 8, last), 2);
         assert_eq!(history(&book, next), (3, 0));
-        book.play(next);
+        book.play(next.as_slice());
         assert_eq!(history(&book, last), (3, 0), "it keeps the order it had");
         assert!(campaign.read().contains("hp_order=3"));
 
         // The DM moves it to a session that starts with a fight.
-        book.set_session(&rest, later);
+        book.set_session(&rest, later, true);
         assert_eq!(history(&book, next), (0, 2), "it waits again");
         assert_eq!(fight(&mut book, 9, later), 4);
         assert_eq!(history(&book, None), (3, 1));
-        book.play(None);
-        book.set_session(&rest, next);
-        assert_eq!(
-            history(&book, last),
-            (0, 3),
-            "the last fight is in no such session"
-        );
+        // A move to a session that was played, a move to none and back, and a new tick.
+        book.set_session(&rest, next, false);
+        assert_eq!(history(&book, last), (3, 1), "a move keeps the order");
+        book.set_session(&rest, None, false);
+        assert_eq!(history(&book, last), (0, 3), "it is in no session");
+        book.set_session(&rest, last, false);
+        book.set_restores(&rest, false, false);
+        book.set_restores(&rest, true, false);
+        assert_eq!(history(&book, last), (3, 1));
+        // The DM records this one after the play.
+        let late = book.add(Kind::LongRest, next);
+        book.set_restores(&late, true, false);
+        assert_eq!(history(&book, last), (5, 0));
         // The DM's HP came after a fight that is gone.
         book.remembered_order = 9;
         assert_eq!(fight(&mut book, 10, later), 10);
@@ -2782,7 +2783,7 @@ mod tests {
             |book| book.place("t-fight", Some("t-mill")).unwrap(),
             |book| assert!(book.remove("t-fight", &[])),
             |book| book.set_kind("t-fight", Kind::Event),
-            |book| book.set_session("t-fight", Some(Uuid::from_u128(4))),
+            |book| book.set_session("t-fight", Some(Uuid::from_u128(4)), false),
         ];
         for act in acts {
             campaign.write(STORY);
@@ -2969,7 +2970,7 @@ mod tests {
         assert_eq!(facts, ["Rest at the mill", "8 hours", "Old mill", near]);
         let id = event.id.clone();
         book.edit_event(&id, |event| event.title = "The mill".into());
-        book.set_session(&id, None);
+        book.set_session(&id, None, false);
         book.save();
         book.reload();
         assert_eq!(book.suggested_event(&source).unwrap().id, id);

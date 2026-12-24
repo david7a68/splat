@@ -1169,7 +1169,7 @@ mod tests {
         let fought = |sessions: &Sessions, book: &Book| {
             [by_hand, newest].map(|id| sessions.stage(id, book) == Some(Played))
         };
-        book.set_session(&fight, Some(newest));
+        book.set_session(&fight, Some(newest), false);
         assert_eq!(fought(&sessions, &book), [false, true]);
         let act = book.acts.newest_first().next().unwrap().id;
         assert!(book.undo(act));

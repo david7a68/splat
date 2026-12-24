@@ -245,6 +245,15 @@ impl Sessions {
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
     }
 
+    /// The DM still has to play it, so a rest in it waits. A note that Splat did not read yet is to
+    /// come too. An older session without a record of its play is not.
+    pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
+        session.is_some_and(|id| match self.stage(id, book) {
+            Some(stage) => stage == Stage::Planned,
+            None => self.place_of(id).is_none() || self.folder_read.was_played(id).is_none(),
+        })
+    }
+
     /// The word of a row. Most rows of a long list were played: only the others say it.
     pub fn row_stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
         self.stage(id, book).filter(|stage| *stage != Stage::Played)

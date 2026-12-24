@@ -2353,6 +2353,30 @@ impl Hero {
         assert_eq!(self.hp(), hp, "the DM's number");
     }
 
+    /// The DM makes a new session.
+    fn makes_session(&mut self) -> uuid::Uuid {
+        let session = self.shell.update_app(|app| {
+            crate::gui::pages::sessions::tests::create_default_session(app);
+            app.sessions.gv_selected().unwrap()
+        });
+        self.shell.settle();
+        session
+    }
+
+    /// The DM records a long rest in `session` and counts it for starting HP.
+    fn rests(&mut self, session: uuid::Uuid) -> String {
+        let rest = self.shell.update_app(|app| {
+            let kind = crate::timeline::Kind::LongRest;
+            let rest = app.timeline.add(kind, Some(session));
+            let to_come = app.sessions.is_to_come(Some(session), &app.timeline);
+            app.timeline.set_restores(&rest, true, to_come);
+            app.timeline.save();
+            rest
+        });
+        self.shell.settle();
+        rest
+    }
+
     /// A fight of `session` leaves the hero at `hp`.
     #[track_caller]
     fn fights(&mut self, session: uuid::Uuid, hp: i64) {
@@ -2430,20 +2454,13 @@ fn a_new_fight_is_later_than_the_deleted_ones() {
 #[test]
 fn a_rest_gives_its_hp_when_its_session_is_played() {
     let (mut hero, tonight) = Hero::in_play("party-hp-later-rest");
+    let sheet = hero.hp();
+    assert_ne!(sheet, hero.max);
     hero.fights(tonight, 9);
     hero.dm_sets(12);
-    let (later, rest) = hero.shell.update_app(|app| {
-        crate::gui::pages::sessions::tests::create_default_session(app);
-        let later = app.sessions.gv_selected().unwrap();
-        let rest = app
-            .timeline
-            .add(crate::timeline::Kind::LongRest, Some(later));
-        app.timeline.set_restores(&rest, true);
-        app.timeline.save();
-        (later, rest)
-    });
-    hero.shell.settle();
+    let later = hero.makes_session();
     assert_ne!(later, tonight);
+    let rest = hero.rests(later);
     assert_eq!(hero.hp(), 12, "the rest waits for its session");
     hero.fights(tonight, 7);
     hero.dm_sets(11);
@@ -2455,9 +2472,20 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
     assert_eq!(hero.hp(), hero.max, "the DM plays the session of the rest");
     hero.dm_sets(13);
     hero.shell
-        .update_app(|app| app.timeline.set_restores(&rest, false));
+        .update_app(|app| assert!(app.timeline.remove(&rest, &[])));
     hero.shell.settle();
     assert_eq!(hero.hp(), 13, "nothing later came");
+
+    // That session had no fight. The DM records its rest after play. The next session has no rest,
+    // so the sheet speaks again in place of the DM's number.
+    hero.shell
+        .update_app(|app| assert!(app.sessions.gv_end_play()));
+    hero.shell.settle();
+    hero.rests(later);
+    hero.shell
+        .update_app(crate::gui::pages::sessions::tests::play_new_session);
+    hero.shell.settle();
+    assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
 }
 
 /// A rule of a common action opens under its name and the page stands still. The DM's own words

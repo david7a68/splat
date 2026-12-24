@@ -1136,8 +1136,11 @@ fn event_details(
     let notes = id(format!("plan-event-notes-{key}"));
     let notes = notes::field(root, &key, notes, 2, window, cx);
     let ruling = (event.kind == Kind::LongRest).then(|| {
-        let (rest, restores) = (key.clone(), event.restores);
-        let press = on(cx, move |_, book, _| book.set_restores(&rest, !restores));
+        let (rest, restores, session) = (key.clone(), event.restores, event.session);
+        let press = on(cx, move |sessions, book, _| {
+            let to_come = sessions.is_to_come(session, book);
+            book.set_restores(&rest, !restores, to_come);
+        });
         detail::rest_ruling(id(format!("plan-rest-ruling-{key}")), restores, true, press)
     });
     let to = PlanAct::OpenEventOnTimeline(key.clone());
