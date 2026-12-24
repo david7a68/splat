@@ -739,6 +739,11 @@ fn card_key_down(
     }
     let action = card_key(event, cx).filter(|action| !matches!(action, CardKey::Menu));
     let Some(action) = action else { return false };
+    // A menu opens over the card that has the keyboard. The card stays still behind it.
+    let moves = matches!(action, CardKey::Move | CardKey::Far | CardKey::Resize);
+    if moves && kit::menu::any_open(window, cx) {
+        return false;
+    }
     let card = super::board(root).and_then(|board| board.card(id));
     // A group is never selected. It moves when it has the keyboard.
     let group = card.is_some_and(Card::is_group) && matches!(action, CardKey::Move | CardKey::Far);

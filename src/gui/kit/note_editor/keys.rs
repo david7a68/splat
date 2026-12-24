@@ -16,8 +16,8 @@ use splat_content_ui::note_editor::history::Edit;
 use splat_note_editor::markdown_keys::MarkdownKey;
 use splat_note_editor::table::{Cell, Insert, Move};
 use splat_note_editor::{
-    BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Taken,
-    Toward, slice,
+    BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Refused, Selection, Stamped,
+    Taken, Toward, slice,
 };
 use std::ops::Range;
 
@@ -64,6 +64,8 @@ pub(super) enum Key {
 }
 
 pub(super) const KEEPS_MARK: &str = "This mark must stay. Other lines would change without it.";
+pub(super) const KEEPS_NUMBER: &str =
+    "This mark must stay. Without it, the list would show another number here.";
 pub(super) const NO_HEADING: &str =
     "Choose lines of text. Code, tables and tasks cannot be headings.";
 pub(super) const KEEPS_LEVEL: &str =
@@ -275,19 +277,22 @@ impl Ed<'_, '_> {
 
     pub(super) fn markdown_key(&mut self, key: MarkdownKey) -> bool {
         let made = self.dm(|model| model.markdown_key(key));
-        let refused = match key {
+        let reason = made.as_ref().err().and_then(|refused| match key {
             MarkdownKey::Strong | MarkdownKey::Emphasis => Some(NO_STYLE),
-            MarkdownKey::Unmark | MarkdownKey::Level(0) => Some(KEEPS_MARK),
+            MarkdownKey::Unmark | MarkdownKey::Level(0) => Some(match refused {
+                Refused::Number => KEEPS_NUMBER,
+                Refused::Words => KEEPS_MARK,
+            }),
             MarkdownKey::Level(_) => Some(NO_HEADING),
             MarkdownKey::Nest | MarkdownKey::Unnest => Some(KEEPS_LEVEL),
             _ => None,
-        };
-        if let Some(reason) = refused.filter(|_| made.is_none()) {
+        });
+        if let Some(reason) = reason {
             self.say_at_caret(reason);
         }
         self.cx.notify();
-        let done = made.is_some();
-        self.edited(made.flatten());
+        let done = made.is_ok();
+        self.edited(made.ok().flatten());
         done
     }
 

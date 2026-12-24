@@ -735,13 +735,14 @@ impl RenderOnce for NoteEditor {
             }),
         };
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
-        let (frame, room) = state.update(cx, |s, cx| {
+        let (frame, room, find) = state.update(cx, |s, cx| {
             let mut editor = Ed { s, window, cx };
-            (editor.frame(&self), editor.room_below(scrolls))
+            let find = self.find.clone().unwrap_or(editor.search.clone());
+            let bar = self.search_bar && find.is_open();
+            (editor.frame(&self), editor.room_below(scrolls, bar), find)
         });
         let above = self.above.take();
         let editor = state.read(cx);
-        let find = self.find.clone().unwrap_or(editor.search.clone());
         let scroll = editor.scroll.clone();
         let (focused, at_rest) = (editor.owns_keys(window, cx), editor.model.seat().is_none());
         let empty = editor.words.is_empty() && at_rest;
@@ -878,6 +879,7 @@ impl RenderOnce for NoteEditor {
         let frame = frame.items_start().w_full().child(column);
         // The page shows the whole field while the DM types in it. After a resize the text area asks
         // for the line of the caret only, and the room below that line is a part of the field too.
+        // Of a field that is higher than the page, the line of the caret is what counts.
         let rows = matches!(self.height, Height::Rows(_));
         let typed = state.read(cx).reveal.is_some();
         let shown = (focused && rows).then(|| {
@@ -885,6 +887,8 @@ impl RenderOnce for NoteEditor {
                 let asked = window.take_autoscroll();
                 let own = asked.is_some_and(|part| part.intersects(&inside));
                 let whole = (typed || own).then(|| inside.dilate(HAIRLINE_WIDTH));
+                let view = window.content_mask().bounds.size.height;
+                let whole = whole.filter(|whole| asked.is_none() || whole.size.height <= view);
                 if let Some(target) = whole.or(asked) {
                     window.request_autoscroll(target);
                 }

@@ -3129,6 +3129,8 @@ fn selected_cards_move_and_leave_together() {
         gpui::Modifiers::default(),
     );
     shell.capture("world-canvas__group-menu__1200x800");
+    shell.press("right shift-right");
+    assert_eq!(read(&mut shell, BOARD), named, "still behind its menu");
     shell.click("Remove group");
     assert_eq!(nodes(&mut shell).len(), 9, "the cards stay");
     shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
@@ -3481,6 +3483,28 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.release(edge);
     let moved = board(&mut shell).card("quay").unwrap().x - 392;
     assert!((px(moved as f32) - (edge.x - title.x + scrolled)).abs() <= px(1.));
+    // A wide table in a card takes the swipe over it, and the board stays.
+    let words = read(&mut shell, BOARD);
+    let mut wide: serde_json::Value = serde_json::from_str(&words).unwrap();
+    let row = |cell: &str| format!("| Post | Guard |{}\n", format!(" {cell} |").repeat(8));
+    let table = row("Lanterns") + &row("---").replace("Post", "---").replace("Guard", "---");
+    let node =
+        json!({"id":"watch","type":"text","text":table,"x":0,"y":-260,"width":300,"height":200});
+    wide["nodes"].as_array_mut().unwrap().push(node);
+    write(&mut shell, BOARD, &wide.to_string());
+    shell.focus_window_again();
+    shell.click("Fit");
+    let was = shell.expect_unclipped("Card Old quay");
+    shell.expect_target(
+        crate::gui::kit::markdown::table::MORE_COLUMNS,
+        "the table is wider than its card",
+    );
+    let guard = shell.expect_text("Guard".into());
+    let left = gpui::ScrollDelta::Pixels(point(px(-60.) / speed, px(0.)));
+    shell.scroll(guard.center(), left, Default::default());
+    let now = shell.text_bounds(|text| text == "Guard");
+    assert!(now.is_none_or(|now| now.left() < guard.left()), "{now:?}");
+    assert_eq!(shell.expect_unclipped("Card Old quay"), was);
 }
 
 #[test]

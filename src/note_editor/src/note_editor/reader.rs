@@ -185,12 +185,26 @@ pub(super) fn applied(words: &str, edit: &Edit) -> String {
     after
 }
 
-/// Whether the key changes what it declares and nothing else.
-pub(super) fn accepts(words: &str, proposal: &Proposal) -> bool {
-    declared(words, proposal).unwrap_or(false)
+/// Why the note does not take a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Words that the DM did not select would look different.
+    Words,
+    /// The list would count another number for the words that begin with one.
+    Number,
 }
 
-fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
+/// Whether the key changes what it declares and nothing else.
+pub(super) fn accepts(words: &str, proposal: &Proposal) -> bool {
+    check(words, proposal).is_ok()
+}
+
+pub(super) fn check(words: &str, proposal: &Proposal) -> Result<(), Refused> {
+    declared(words, proposal).unwrap_or(Err(Refused::Words))
+}
+
+/// `None` is `Refused::Words` too.
+fn declared(words: &str, proposal: &Proposal) -> Option<Result<(), Refused>> {
     use Declared::{
         Heading, HeadingGone, ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteGone,
         QuoteLine, Style, TaskGone, Words,
@@ -373,20 +387,20 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
                     // Words that start with the mark of an item are that item, as typed words are.
                     if after.get(at).is_some_and(Shown::mark) {
                         let mark = after.remove(at);
-                        // The letters that go are its mark as the DM wrote it. With another
-                        // number, the list would count past the DM's.
-                        let number = mark
-                            .number
-                            .map_or(String::new(), |number| number.to_string());
-                        let own = at..at + number.len() + 1;
+                        // The letters that go are its mark as the DM wrote it (`01.` is 1). With
+                        // another number, the list would count past the DM's.
                         let letters = before[at..end].iter().map(|shown| shown.char);
-                        let letters: String = letters.take(own.len()).collect();
-                        let ends = letters.strip_prefix(&number)?;
-                        if !matches!(
-                            (mark.number, ends),
-                            (Some(_), "." | ")") | (None, "-" | "*" | "+")
-                        ) {
-                            return None;
+                        let digits: String =
+                            letters.clone().take_while(char::is_ascii_digit).collect();
+                        let own = at..at + digits.len() + 1;
+                        match (mark.number, letters.clone().nth(digits.len())?) {
+                            (Some(number), '.' | ')') => {
+                                if digits.parse() != Ok(number) {
+                                    return Some(Err(Refused::Number));
+                                }
+                            }
+                            (None, '-' | '*' | '+') if digits.is_empty() => {}
+                            _ => return None,
                         }
                         end -= own.len();
                         before.drain(own);
@@ -402,7 +416,8 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
                         }
                     }
                 }
-                at = end.max(at + 1);
+                // Of `## -` no letter is left.
+                at = end;
             }
             // The items around it count as before.
             let numbers = |all: &[Shown]| all.iter().map(|shown| shown.number).collect::<Vec<_>>();
@@ -448,7 +463,8 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     }
     let breaks = matches!(proposal.declared, NewItem | QuoteLine);
     let split = before.iter().position(|shown| shown.at >= selected.start);
-    Some(same(&before, &after, split.filter(|_| breaks)))
+    let same = same(&before, &after, split.filter(|_| breaks));
+    Some(if same { Ok(()) } else { Err(Refused::Words) })
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use splat_content_ui::note_editor::{
 use std::{cell::OnceCell, ops::Range, sync::Arc};
 mod display;
 pub use display::{CopiedNote, HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, NotePaste, UNDER_TABLE};
+pub use reader::Refused;
 mod links;
 pub mod markdown_keys;
 mod reader;
@@ -1000,8 +1001,8 @@ impl NoteModel {
     pub fn markdown_proposal(
         &self,
         key: markdown_keys::MarkdownKey,
-    ) -> Option<markdown_keys::Proposal> {
-        let before = self.selection()?;
+    ) -> Result<markdown_keys::Proposal, Refused> {
+        let before = self.selection().ok_or(Refused::Words)?;
         let mut selection = before;
         if key == markdown_keys::MarkdownKey::Enter
             && before.range().is_empty()
@@ -1013,29 +1014,31 @@ impl NoteModel {
         }
         if let Some(line) = self.fresh_line() {
             let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)
-                .filter(|proposal| reader::accepts("", proposal))?;
+                .filter(|proposal| reader::accepts("", proposal))
+                .ok_or(Refused::Words)?;
             let edit = &mut proposal.edit;
             edit.range = selection.range();
             edit.before = selection;
             edit.after = Selection::caret(line.at + line.before.len() + edit.after.head.0);
             edit.text = format!("{}{}{}", line.before, edit.text, line.then);
-            return Some(proposal);
+            return Ok(proposal);
         }
         let range = selection.range();
         if self.managed_at(range.start)
             || self.managed_at(range.end)
             || (key == markdown_keys::MarkdownKey::Enter && self.touches_hidden_comment(&range))
         {
-            return None;
+            return Err(Refused::Words);
         }
         let cell = self.seat().filter(|seat| seat.cell.is_some());
         let mut proposal =
-            markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))?;
+            markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))
+                .ok_or(Refused::Words)?;
         proposal.edit.before = before;
         if matches!(key, markdown_keys::MarkdownKey::Level(_)) {
             // The words stay: the key acts on the line of the first letter that has the mark.
             if self.makes_part(range.start) {
-                return None;
+                return Err(Refused::Words);
             }
             let line = line_start(&self.source, proposal.edit.range.start);
             let first = markdown_keys::words_start(&self.source, line);
@@ -1044,44 +1047,51 @@ impl NoteModel {
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        if cuts_managed || !reader::accepts(&self.source, &proposal) {
-            return None;
+        if cuts_managed {
+            return Err(Refused::Words);
         }
+        reader::check(&self.source, &proposal)?;
         if !matches!(
             key,
             markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
         ) {
-            proposal.edit = proposal.clone().with_numbers(&self.source)?;
+            proposal.edit = proposal
+                .clone()
+                .with_numbers(&self.source)
+                .ok_or(Refused::Words)?;
         }
         proposal.edit.before = before;
-        Some(proposal)
+        Ok(proposal)
     }
 
-    /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
-    /// `None`: it does nothing here.
-    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
+    /// `Ok(None)`: the key waits for the words typed next, or an item has no level to go to.
+    /// `Err`: it does nothing here.
+    pub fn markdown_key(
+        &mut self,
+        key: markdown_keys::MarkdownKey,
+    ) -> Result<Option<Edit>, Refused> {
         use markdown_keys::MarkdownKey::{Emphasis, Level, Nest, Strong, Unmark, Unnest};
         if let Level(level) = key
             && self.level() == Some(level)
         {
-            return Some(None);
+            return Ok(None);
         }
         let mut proposal = self.markdown_proposal(key);
         // The selected lines have this level already.
         let same =
             |made: &markdown_keys::Proposal| made.edit.text == self.source[made.edit.range.clone()];
-        if matches!(key, Level(_)) && proposal.as_ref().is_some_and(same) {
-            return Some(None);
+        if matches!(key, Level(_)) && proposal.as_ref().is_ok_and(same) {
+            return Ok(None);
         }
-        if key == Level(0) && proposal.is_none() {
-            let selection = self.selection()?.range();
+        if key == Level(0) && proposal.is_err() {
+            let selection = self.selection().ok_or(Refused::Words)?.range();
             if markdown_keys::unmarked(&self.source, &selection) {
-                return Some(None);
+                return Ok(None);
             }
         }
-        if key == Unmark && proposal.is_none() && self.at_mark() {
+        if key == Unmark && proposal.is_err() && self.at_mark() {
             proposal = self.markdown_proposal(Level(0));
-        } else if let (Level(0), Some(proposal)) = (key, &mut proposal)
+        } else if let (Level(0), Ok(proposal)) = (key, &mut proposal)
             && proposal.declared != markdown_keys::Declared::HeadingGone
         {
             // The caret and the selected words stay as they are.
@@ -1090,22 +1100,24 @@ impl NoteModel {
             let place = |at| markdown_keys::beside_marks(&self.source, &new, edit, at);
             proposal.edit.after = edit.before.map(place);
         }
-        let caret = self.selection()?.range().is_empty();
+        let caret = self.selection().ok_or(Refused::Words)?.range().is_empty();
         if matches!(key, Strong | Emphasis) && caret && !self.literal() {
             let mark = if key == Strong { 2 } else { 1 };
-            return self.toggle_style(mark, proposal.is_some()).then_some(None);
+            let set = self.toggle_style(mark, proposal.is_ok());
+            return set.then_some(None).ok_or(Refused::Words);
         }
-        if let Some(proposal) = proposal {
-            return Some(Some(self.write(proposal.edit)));
-        }
+        let refused = match proposal {
+            Ok(proposal) => return Ok(Some(self.write(proposal.edit))),
+            Err(refused) => refused,
+        };
         if key == Nest && !self.source_view && self.nested("x", 1).is_some() {
             self.since = Since::Nested;
-            return Some(None);
+            return Ok(None);
         }
-        let range = self.selection()?.range();
+        let range = self.selection().ok_or(Refused::Words)?.range();
         let stays = matches!(key, Nest | Unnest)
             && markdown_keys::markdown_key(key, &self.source, range, false).is_none();
-        stays.then_some(None)
+        stays.then_some(None).ok_or(refused)
     }
 
     pub fn is_nested(&self) -> bool {

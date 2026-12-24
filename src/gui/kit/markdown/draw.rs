@@ -52,8 +52,8 @@ pub(super) struct Draw {
 #[derive(Clone, Default)]
 pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
 
-/// With a `Hitbox`, it shows only under the pointer.
-type Ground = (ContentMask<Pixels>, PaintQuad, Option<Hitbox>);
+/// With the number of a roll, it shows only while the pointer is on one of the lines of the roll.
+type Ground = (ContentMask<Pixels>, PaintQuad, Option<(usize, Hitbox)>);
 
 impl Grounds {
     pub fn add(&self, quad: PaintQuad, window: &Window) {
@@ -62,12 +62,13 @@ impl Grounds {
             .push((window.content_mask(), quad, None));
     }
 
-    /// The ground of a roll under the pointer, or with the keyboard on it (`ring`).
-    fn roll(&self, ring: bool) -> impl IntoElement + use<> {
+    /// The ground of one line of a roll under the pointer, or with the keyboard on it (`ring`).
+    fn roll(&self, control: usize, ring: bool) -> impl IntoElement + use<> {
         let grounds = self.clone();
         kit::on_prepaint(move |bounds, window, _| {
             let quad = fill(bounds, colors().raised_hover).corner_radii(RADIUS_CONTROL);
-            let under = (!ring).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            let line = (!ring).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            let under = line.map(|line| (control, line));
             grounds
                 .0
                 .borrow_mut()
@@ -88,8 +89,12 @@ impl Grounds {
     }
 
     pub fn paint(&self, window: &mut Window) {
-        for (mask, quad, under) in self.0.take() {
-            if under.is_some_and(|under| !under.is_hovered(window)) {
+        let grounds = self.0.take();
+        let lines = grounds.iter().filter_map(|(_, _, line)| line.as_ref());
+        let under = lines.filter(|(_, line)| line.is_hovered(window));
+        let under = under.map(|(roll, _)| *roll).next();
+        for (mask, quad, line) in grounds {
+            if line.is_some_and(|(roll, _)| Some(roll) != under) {
                 continue;
             }
             window.with_content_mask(Some(mask), |window| window.paint_quad(quad));
@@ -961,7 +966,7 @@ impl Draw {
                     // The hover style draws the reader again when the pointer comes or goes.
                     element = element
                         .hover(|style| style)
-                        .child(ground.child(draw.grounds.roll(ring)));
+                        .child(ground.child(draw.grounds.roll(control, ring)));
                 }
                 if ring {
                     // Outside the words, so the ring covers no letter.

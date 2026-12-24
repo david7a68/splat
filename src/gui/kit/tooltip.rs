@@ -122,8 +122,13 @@ pub(super) fn whole_words(words: SharedString, at: Bounds<Pixels>) -> AnyElement
     let place = div().id(SharedString::from(id)).size_full();
     place
         .tooltip(move |_, cx| {
-            let (words, around) = (words.clone(), None);
-            cx.new(|_| Whole { words, around }).into()
+            let words = words.clone();
+            let whole = |_: &mut Context<Whole>| Whole {
+                words,
+                around: None,
+                selects: false,
+            };
+            cx.new(whole).into()
         })
         .into_any_element()
 }
@@ -131,12 +136,15 @@ pub(super) fn whole_words(words: SharedString, at: Bounds<Pixels>) -> AnyElement
 struct Whole {
     words: SharedString,
     around: Option<(SharedString, AnyView)>,
+    /// It came during a selection, which it would cover. It stays away until the pointer comes back.
+    selects: bool,
 }
 
 impl Render for Whole {
     /// GPUI shows the innermost hint alone, and the outer one can come a moment later.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if super::link_card::is_shown(window, cx) {
+        self.selects |= super::markdown::select::held(window, cx);
+        if self.selects || super::link_card::is_shown(window, cx) {
             return div();
         }
         let around = super::layer::of(window, cx).hint.clone();
@@ -221,7 +229,7 @@ mod tests {
     use crate::gui::kit::{self, WithTooltip as _};
     use crate::gui::theme::{Type, colors};
     use gpui::{App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _};
-    use gpui::{Styled as _, Window, div, px};
+    use gpui::{Styled as _, Window, div, point, px};
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -250,6 +258,8 @@ mod tests {
             };
             let icon = crate::gui::icons::OK;
             kit::v_flex()
+                .relative()
+                .child(kit::markdown::select::entry("entry", None))
                 .w(px(160.))
                 .child(kit::Row::new("row", "row").on_click(press()).child(line()))
                 .child({
@@ -266,6 +276,7 @@ mod tests {
                 .child(place("has-it", format!("{WHOLE} · 12 days")).child(line()))
                 .child(place("adds", format!("{} days", left.get())).child(pair("inside", line())))
                 .child(kit::body_text("Short").truncate())
+                .child(kit::markdown::select::end())
                 .into_any_element()
         }));
         let mut cut = shell.drawn_words();
@@ -315,5 +326,17 @@ mod tests {
         let short = shell.expect_text("Short".into()).center();
         shell.hint_at(short, "");
         assert_eq!(shell.texts().len(), before, "whole words have no hint");
+        // A selection that rests on cut words stays free. The hint comes with the next pointer.
+        let at = places[8].0;
+        shell.hold_and_move(at - point(px(30.), px(0.)), at);
+        for held in [true, false] {
+            if !held {
+                shell.release(at);
+            }
+            shell.wait(std::time::Duration::from_millis(600));
+            assert_eq!(shell.texts().len(), before, "no hint, held: {held}");
+        }
+        shell.hint_at(short, "");
+        shell.hint_at(at, WHOLE);
     }
 }

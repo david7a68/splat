@@ -346,7 +346,7 @@ impl Doc {
             return Ok(());
         }
         let (item, _) = held(&before.0, before.1.unwrap().head.0).unwrap();
-        if let Some(edit) = self.model.markdown_key(Unmark).flatten() {
+        if let Some(edit) = self.model.markdown_key(Unmark).ok().flatten() {
             let [was, is] = self.hand_kept(edit, &item)?;
             prop_assert_eq!(was, is);
         } else {
@@ -399,12 +399,12 @@ impl Doc {
     /// Enter, Tab, a space, then one or `two` items: they are one level in, and all else is as
     /// without Tab.
     fn nest_a_new_item(&mut self, own: char, two: bool, marks: &str) -> Result<(), TestCaseError> {
-        let Some(edit) = self.model.markdown_key(Enter).flatten() else {
+        let Some(edit) = self.model.markdown_key(Enter).ok().flatten() else {
             return Ok(());
         };
         self.hand(edit);
         let (before, mut outer) = (self.state(), self.model.clone());
-        if self.model.markdown_key(Nest).flatten().is_some() || !self.model.is_nested() {
+        if self.model.markdown_key(Nest).ok().flatten().is_some() || !self.model.is_nested() {
             self.model = outer;
             return Ok(());
         }
@@ -449,7 +449,7 @@ impl Doc {
     /// Enter, a style or an indent, at the selection.
     fn press(&mut self, key: MarkdownKey) -> Result<(), TestCaseError> {
         let made = self.model.markdown_proposal(key);
-        if let Some(edit) = self.model.markdown_key(key).flatten() {
+        if let Some(edit) = self.model.markdown_key(key).ok().flatten() {
             let (declared, range) = (made.unwrap().declared, edit.before.range());
             let item = held(self.words.as_str(), range.start);
             let chosen = match (&declared, item) {
@@ -545,7 +545,7 @@ impl Doc {
             if key == Strong { STRONG } else { EMPHASIS },
             self.model.clone(),
         );
-        if self.model.markdown_key(key) != Some(None) {
+        if self.model.markdown_key(key) != Ok(None) {
             self.model = plain;
             return Ok(());
         }
@@ -593,12 +593,12 @@ impl Doc {
             let source = self.model.literal() || words.contains("]:") || cells.any(row);
             let star = |words: &str| drawn(words, &(0..words.len())).contains('*');
             let stars = there > 0 || star(&before) || star(words);
-            if ends.is_none() && (stars || source) {
+            if ends.is_err() && (stars || source) {
                 // The stars of another style, or stars that show as letters, can take these stars.
                 // A line under a table or a link's definition can be a part of its source.
                 return Ok(());
             }
-            prop_assert_eq!(ends, Some(None), "{:?} on {:?}", key, self.state());
+            prop_assert_eq!(ends, Ok(None), "{:?} on {:?}", key, self.state());
             pasted = own.to_lowercase().next().unwrap();
         }
         let edit = self.model.insert(&pasted.to_string()).unwrap();
@@ -654,7 +654,7 @@ fn ctrl_0_keeps_the_numbers_of_the_dm() {
                 let mut note = NoteModel::new(words.clone());
                 note.set_selection(select(range, false));
                 let headings = words.matches("## ").count();
-                if note.markdown_key(Level(0)).flatten().is_some()
+                if note.markdown_key(Level(0)).ok().flatten().is_some()
                     && note.source().matches("## ").count() < headings
                 {
                     taken += 1;
@@ -670,6 +670,9 @@ fn ctrl_0_keeps_the_numbers_of_the_dm() {
         ("## 1. Gate\n## 2. Hall", Some("1. Gate\n\n2. Hall")),
         ("## 1. Gate\n\n## 2. Hall", Some("1. Gate\n\n2. Hall")),
         ("## 1. Gate\n\n## 3. Vault", None),
+        ("## 01. Gate", Some("01. Gate")),
+        ("## 02) Elm\n\n## 03) Oak", Some("02) Elm\n\n03) Oak")),
+        ("## -\n\n## Elm", Some("-\n\nElm")),
         ("## 1492. Fall\n\n## 1499. Siege", None),
         (
             "## 1. Gate\n\nWet.\n\n1. Rope\n1. Hook\n\nDry.\n\n## 2. Hall",
@@ -682,7 +685,7 @@ fn ctrl_0_keeps_the_numbers_of_the_dm() {
     ] {
         let mut note = NoteModel::new(words);
         note.set_selection(select(0..words.len(), false));
-        note.markdown_key(Level(0));
+        _ = note.markdown_key(Level(0));
         if note.source() != after.unwrap_or(words) {
             wrong.insert(0, (words.to_owned(), note.source().to_owned()));
         }
@@ -813,10 +816,10 @@ proptest! {
                     doc.model.set_selection(doc.model.caret(start));
                     let made = doc.model.markdown_proposal(Unmark);
                     if doc.model.takes_mark()
-                        && let Some(edit) = doc.model.markdown_key(Unmark).flatten()
+                        && let Some(edit) = doc.model.markdown_key(Unmark).ok().flatten()
                     {
                         doc.hand(edit);
-                        if let Some(made) = made {
+                        if let Ok(made) = made {
                             doc.kept_from(&words, &made.declared)?;
                         }
                     }
@@ -943,7 +946,7 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     // A formatting key waits for the words, which are one step with their marks.
     let before = (doc.words.to_string(), doc.model.selection());
     let made = doc.model.markdown_key(MarkdownKey::Strong);
-    assert!(made.is_some_and(|edit| edit.is_none()));
+    assert!(made.is_ok_and(|edit| edit.is_none()));
     for key in ["F", "é", " ", "e"] {
         doc.type_words(key);
     }
@@ -1101,6 +1104,20 @@ fn the_caret_stays_below_a_hidden_title() {
         assert_eq!(model.window().start().get(), first, "{body:?}");
         model.move_to_edge(Toward::End);
         assert_eq!(selected(&model), body.len()..body.len());
+    }
+    // A table that is open as Markdown stays open. From another place the first cell opens.
+    let table = "| Post | Oak |\n| --- | --- |\n| East | Elm |\n\nDawn.";
+    let mut model = NoteModel::new(table);
+    model.jump_to(table.find("Elm").unwrap());
+    model.table_source();
+    model.move_to_edge(Toward::Start);
+    assert_eq!((model.active_cell(), selected(&model)), (None, 0..0));
+    assert_eq!(model.seat_kind(), Some(BlockKind::Table));
+    let dawn = table.find("Dawn").unwrap();
+    for from in [select(dawn..dawn, false), select(0..table.len(), false)] {
+        model.set_selection(from);
+        model.move_to_edge(Toward::Start);
+        assert!(model.active_cell().is_some(), "{from:?}");
     }
 }
 
