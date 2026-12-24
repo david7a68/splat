@@ -508,7 +508,6 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     );
     shell.capture("screen-before-play__01-reads__1920x1080");
     refuses(&mut shell, &older_file, first);
-    let log = tile_box(&mut shell, "log");
 
     // What the Session page showed before gives way to the note of the tile.
     for before in ["the Notes panel", "Templates", "a form with words"] {
@@ -546,8 +545,10 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     set_note(&mut shell, "Words in a conflict.\n");
     let mill = session_file(&mut shell);
     edit_on_disk_then_flush(&mut shell);
-    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(session.unwrap()).is_ok()));
+    // The question about that note takes a line under the page before play and in play.
     shell.click("DM screen");
+    let log = tile_box(&mut shell, "log");
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(session.unwrap()).is_ok()));
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);
     let waits = "The note open in Session has unsaved changes.";

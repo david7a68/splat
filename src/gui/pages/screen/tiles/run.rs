@@ -104,7 +104,12 @@ fn turn(run: &Run, row: usize, current: Option<usize>) -> gpui::Div {
         true => c.muted,
         false => c.text,
     };
-    let mark = now.then(|| kit::icon(icons::NEXT, Type::Small, c.turn.current));
+    let named =
+        |icon, mark: &str| kit::target(icon, format!("{mark} mark of {}", one.shown_name()));
+    let mark = now.then(|| {
+        let icon = kit::icon(icons::NEXT, Type::Small, c.turn.current);
+        named(icon, "Turn")
+    });
     let ty = if now { Type::Strong } else { Type::Body };
     let name = kit::text::one_line(ty, color, one.shown_name());
     let conditions = one.conditions.iter().map(|condition| condition.name());
@@ -114,7 +119,7 @@ fn turn(run: &Run, row: usize, current: Option<usize>) -> gpui::Div {
         div().min_w_0().flex_1().child(words)
     });
     let state = kit::hp::word(one.hp(), one.max_hp);
-    let state = state.map(|(icon, _, color)| kit::icon(icon, Type::Small, color));
+    let state = state.map(|(icon, word, color)| named(kit::icon(icon, Type::Small, color), word));
     let name = div().min_w_0().child(name);
     let row = kit::h_flex()
         .h(MIN_TARGET)
