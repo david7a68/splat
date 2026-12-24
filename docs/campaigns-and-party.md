@@ -92,11 +92,13 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 
 1. In **Party**, select **New character** and type the name.
 2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
-   initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
+   initiative modifier and passive scores. Select **Guest** to show that word beside the
+   character. Delete the character when the player leaves.
    To leave an empty form, press Escape.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
 
-Select **Delete character** to remove the note. Undo in the Party footer puts it back.
+Select **Delete character** to remove the note. Undo in the Party footer puts it back. To remove
+a linked character, remove it from the D&D Beyond campaign, then select **Refresh party**.
 
 To bring in other players later, choose **Connect D&D Beyond**. If you are signed in,
 choose **Open Link and folder** to link this campaign.

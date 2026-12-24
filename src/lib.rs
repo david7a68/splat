@@ -895,9 +895,22 @@ impl Splat {
         self.world_notes.texts().begin_draw();
     }
 
+    fn around_library(&self) -> library::SeenAround {
+        library::SeenAround {
+            on_page: self.page == Page::Library,
+            campaign: self.campaigns.active_id(),
+            in_lookup: self.lookup.current_id(),
+        }
+    }
+
+    pub(crate) fn keep_library_enter(&mut self) -> bool {
+        self.library.keep_enter(self.around_library())
+    }
+
     /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
+        self.library.follow_enter(self.around_library());
         if let Some(link) = ctx.take(requests::PRESSED_LINK) {
             let _ = self.answer(link, ctx);
         }
@@ -934,7 +947,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();
@@ -1208,8 +1228,14 @@ impl Splat {
     }
 
     pub(crate) fn continue_run(&mut self) {
-        if let Some(run) = self.encounters.run_mut() {
+        // The DM screen can open and continue the fight before the first poll.
+        self.recover_fight_event();
+        if let Some(run) = self.encounters.run_mut().filter(|run| run.ended()) {
+            let ended = run.timeline_fact();
             run.unend(&mut self.timeline);
+            if !run.ended() {
+                self.timeline.open_fight = Some(ended);
+            }
         }
     }
 
@@ -1426,13 +1452,7 @@ impl Splat {
         if fact == self.timeline.open_fight {
             return;
         }
-        // A failed first write may be the only record of this run's event.
-        if self.timeline.open_fight.is_none()
-            && let Some(drafts) = self.recovery.drafts_mut()
-            && drafts.campaign() == self.campaigns.active_id()
-        {
-            self.timeline.recover(drafts);
-        }
+        self.recover_fight_event();
         let before = self.timeline.open_fight.take();
         if let Some(fact) = &fact {
             let road = self.road_of_entering_fight(fact);
@@ -1447,6 +1467,16 @@ impl Splat {
             self.timeline.save();
         }
         self.timeline.open_fight = fact;
+    }
+
+    fn recover_fight_event(&mut self) {
+        // A failed first write may be the only record of this run's event.
+        if self.timeline.open_fight.is_none()
+            && let Some(drafts) = self.recovery.drafts_mut()
+            && drafts.campaign() == self.campaigns.active_id()
+        {
+            self.timeline.recover(drafts);
+        }
     }
 
     fn sync_party(&mut self, ctx: &StateContext) {

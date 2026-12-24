@@ -23,7 +23,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
-pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
+pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
@@ -135,7 +135,10 @@ pub struct Library {
     recent: Vec<FileId>,
     /// The ones that the list shows, from when the DM asked for its rows.
     recent_shown: (Option<list::Query>, Arc<[FileId]>),
-    body_search: index::BodySearch,
+    search: index::Search,
+    /// Enter waits for rows, and this is what the DM saw at the press.
+    enter: Option<list::Seen>,
+    entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -331,12 +334,12 @@ impl Library {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.body_search.busy()
+        self.pending.is_some() || self.search.busy() && !self.search.held
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        self.body_search.wait();
+        self.search.wait();
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
         }
@@ -601,7 +604,13 @@ impl Library {
         }
         self.form = Form::Closed;
         self.reveal = None;
-        self.show(at, OpenedBy::Dm);
+        // The rows that come can leave out this one, which the DM chose from the rows before them.
+        let by = if self.rows_wait() {
+            OpenedBy::Link
+        } else {
+            OpenedBy::Dm
+        };
+        self.show(at, by);
         true
     }
 
@@ -834,7 +843,7 @@ impl Library {
             || self.open_note().is_none_or(Note::is_manifest) || self.selected_row().is_some();
         self.loaded.is_some()
             && !matches!(self.reveal, Some(Reveal::Place(_)))
-            && (!self.body_search.busy() || listed())
+            && (!self.search.busy() || listed())
     }
 
     pub fn shows(&self, place: &Place) -> bool {

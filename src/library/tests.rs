@@ -10,6 +10,7 @@ use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::Drafts;
 use splat_content_ui::copy_dialog::{CopyDialog, destinations};
 use splat_content_ui::persistence::Campaign;
+use splat_content_ui::test_support::searches;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 
@@ -955,6 +956,16 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         assert!(!loaded.can_rename_links(at, "Watch", "Ward"), "{path}");
         fs::remove_file(bench.file(path)).unwrap();
     }
+    // YAML writes an apostrophe two times in such a property.
+    bench.write(
+        "Road.md",
+        road.replacen("---\n", "---\nby: '[[Smith''s Oath]]'\n", 1),
+    );
+    bench.write("Ash.md", rule("Smith's Oath"));
+    bench.watch();
+    let loaded = bench.library.loaded.as_ref().unwrap();
+    assert_eq!(loaded.linking("Smith's Oath").len(), 1);
+    assert_eq!(loaded.users_of(bench.at("Ash.md")).links, ["Road"]);
 }
 
 #[test]
@@ -1588,8 +1599,8 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
             "{words}: the list already has the notes of its scope"
         );
     }
-    // The other kinds hold the rest of the whole list. To count them reads none of their notes,
-    // but for words that stand apart in a name or are close to one.
+    // The other kinds hold the rest of the whole list. To count them reads none of their notes: only
+    // a row of the list gets a rank.
     let mut wizard = Filter::default();
     wizard.toggle(Facet::SpellClass, "Wizard");
     let mut found = |words: &str, filter: &Filter, section: Section| {
@@ -1602,7 +1613,7 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         let hidden = bench.library.found().unwrap().hidden;
         let hidden = hidden.map_or(0, |(_, count)| count);
         let rows = bench.library.found().unwrap().len();
-        (rows, hidden, ranks() - before, bench.library.count(section))
+        (rows, hidden, ranks() - before)
     };
     for (words, filter) in [
         ("spells", Filter::default()),
@@ -1615,20 +1626,43 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         ("dragn", Filter::default()),
     ] {
         let (all, ..) = found(words, &filter, Section::All);
-        let (own, hidden, ranked, listed) = found(words, &filter, Section::Glossary);
+        let (own, hidden, ranked) = found(words, &filter, Section::Glossary);
         assert!(hidden > 0, "{words}: the other kinds have matches");
         assert_eq!(own + hidden, all, "{words}");
-        assert!(
-            ranked <= listed,
-            "{words}: read {ranked} notes for {listed} rows"
-        );
+        assert_eq!(ranked, own, "{words}");
     }
+    let (own, _, ranked) = found("class:wizard", &Filter::default(), Section::Spells);
+    assert!(
+        own > 0 && ranked == 0,
+        "facts alone give no rank: {own} {ranked}"
+    );
     // The index follows a save.
     bench.library.choose_section(Section::All);
     find(&mut bench, "");
     bench.draft("Lantern.md", "It shines on the bridge.");
     bench.library.save();
     assert_eq!(find(&mut bench, "shines bridge"), ["Lantern"]);
+    // A pasted page has more parts than there are ranks.
+    let leaves: Vec<_> = (0..250).map(|n| format!("leaf{n}")).collect();
+    bench.draft(
+        "Lantern.md",
+        &format!("It shines on the bridge. {}", leaves.join(" ")),
+    );
+    bench.library.save();
+    let pasted: Vec<_> = leaves.into_iter().rev().collect();
+    assert_eq!(find(&mut bench, &pasted.join(" ")), ["Lantern"]);
+    // The rows of the old words stay while the search runs.
+    bench.library.set_search("sleep bridge");
+    bench.library.begin(&bench.ctx, &mut bench.campaigns);
+    let best = |bench: &Bench| {
+        let at = bench.library.found().unwrap().note(0).unwrap();
+        let note = &bench.library.loaded.as_ref().unwrap().notes[at];
+        note.name().to_owned()
+    };
+    assert!(bench.library.searching_bodies());
+    assert_eq!(best(&bench), "Lantern");
+    bench.frame();
+    assert_eq!(best(&bench), "Hollow");
     find(&mut bench, "");
     bench.open("Den/Hollow.md");
     bench.library.set_source(true);
@@ -1646,6 +1680,24 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         assert!(lines.insert(line.clone()), "{line}");
     }
     assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
+}
+
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    let mut bench = Bench::new(&[]);
+    searches::write_campaign(&bench.campaign.path);
+    bench
+        .library
+        .refresh_destination(&bench.campaign.path.clone());
+    bench.frame();
+    bench.library.choose_scope(Scope::All);
+    searches::check('L', |words| {
+        bench.library.set_search(words);
+        bench.frame();
+        let notes = &bench.library.loaded.as_ref().unwrap().notes;
+        let found = bench.library.found().unwrap().notes().into_iter();
+        found.map(|at| notes[at].name().to_owned()).collect()
+    });
 }
 
 #[test]

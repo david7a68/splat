@@ -86,6 +86,8 @@ pub(super) struct Source {
     written: bool,
     pub(super) processed: Option<String>,
     plan: Vec<String>,
+    /// Why Splat cannot tell which fights of `plan` were played.
+    unread: Option<String>,
     threads: Vec<String>,
 }
 
@@ -101,6 +103,7 @@ impl Source {
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
         let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
         let found = headings(body_of(&text));
+        let (lines, unread) = to_come(&found, &plan.targets, played, plan.group_blocked);
         let mut threads = units(&found, found.section(threads_heading(&found)));
         threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {
@@ -109,7 +112,8 @@ impl Source {
             link: note.link(),
             processed: processed_recap(folder, note.id),
             written: written_prose(&found).is_some(),
-            plan: to_come(&found, &plan.targets, played),
+            plan: lines,
+            unread,
             threads,
         })
     }
@@ -123,15 +127,20 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
     })
 }
 
+/// The plan lines still to come. A line that can name a fight waits until the fights are read:
+/// `unread` says why they are not, and comes back when there is such a line.
 fn to_come(
     found: &Headings<'_>,
     targets: &super::plan::Targets,
     mut played: BTreeMap<Uuid, usize>,
-) -> Vec<String> {
-    let mut lines = Vec::new();
+    unread: Option<&str>,
+) -> (Vec<String>, Option<String>) {
+    let (mut lines, mut waits) = (Vec::new(), None);
     let source: Vec<_> = found.body().lines().collect();
     let mut copied_until = 0;
     for entry in crate::sessions::plan_entries_in(found) {
+        let unread = unread.filter(|_| entry.form().may_plan());
+        waits = waits.or(unread);
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -144,7 +153,7 @@ fn to_come(
         } else {
             matches!(&entry.line, PlanLine::Task(task) if !task.done)
         };
-        if !keep || entry.at < copied_until {
+        if !keep && unread.is_none() || entry.at < copied_until {
             continue;
         }
         match entry.line {
@@ -157,7 +166,7 @@ fn to_come(
             }
         }
     }
-    lines
+    (lines, waits.map(str::to_owned))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,7 +349,8 @@ impl Sessions {
             let offer = Offer::of(&draft.text(), source);
             (draft.revision(), offer.map(|offer| offer.listed()))
         }));
-        offer.clone().map(Ok)
+        let listed = offer.clone()?;
+        Some(source.unread.clone().map_or(Ok(listed), Err))
     }
 
     pub fn gv_carry_over(&mut self, previous: Uuid, plan: &Plan<'_>, book: &Book) {
@@ -354,7 +364,12 @@ impl Sessions {
         let shown = shown.and_then(|(_, last)| last.as_ref()?.source.clone());
         let source = match self.carry_source(previous, plan, book) {
             None => return,
-            Some(Err(why)) => {
+            Some(
+                Err(why)
+                | Ok(Source {
+                    unread: Some(why), ..
+                }),
+            ) => {
                 return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
             Some(Ok(now)) if shown != Some(Ok(now.clone())) => {
@@ -430,9 +445,6 @@ impl Sessions {
         });
         let mut items = Vec::new();
         let mut show = |range, content| items.push(NotePreview { range, content });
-        if start > 0 && start < body.len() {
-            show(0..start, PreviewContent::Header);
-        }
         let previous = self.previews.embeds.as_ref();
         let previous = previous.filter(|(seen, _)| *seen == embed_key);
         let mut embeds = HashMap::new();
@@ -573,14 +585,15 @@ mod tests {
 
     fn played(session: Uuid) -> Book {
         let mut book = Book::default();
-        for (title, run) in [
-            ("Bridge Ambush", Uuid::from_u128(6)),
-            ("Ford Ambush", FORD_RUN),
+        for (order, title, run) in [
+            (1, "Bridge Ambush", Uuid::from_u128(6)),
+            (2, "Ford Ambush", FORD_RUN),
         ] {
             book.add(Kind::Encounter, Some(session));
             let event = book.events_mut().last_mut().unwrap();
             event.title = title.into();
             event.run = Some(run);
+            event.record_play(Some(session), order);
         }
         book
     }
@@ -680,7 +693,6 @@ mod tests {
                 let words = match &preview.content {
                     PreviewContent::Warning(words) => format!("{words}\n"),
                     PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
-                    _ => String::new(),
                 };
                 shown.replace_range(preview.range.clone(), &words);
             }
@@ -913,13 +925,38 @@ mod tests {
         let carry_over = |page: &mut Sessions, book: &Book| {
             with_plan(&fights, |plan| page.gv_carry_over(last.id, plan, book));
         };
-        let offers = |page: &mut Sessions, book: &Book| {
+        let offer = |page: &mut Sessions, book: &Book| {
             page.follow_left();
             with_plan(&fights, |plan| {
                 let view = page.gv_last_time(book, plan).expect("the Last time line");
-                view.carry.is_some()
+                view.carry
             })
         };
+        let offers = |page: &mut Sessions, book: &Book| offer(page, book).is_some();
+
+        // Splat reads the notes before it reads the fights. The offer waits for them, and the press
+        // then takes what the line says.
+        let book = played(last.id);
+        let mut page = open_page();
+        let reading = Plan {
+            group_blocked: Some("Still reading."),
+            ..Plan::empty(crate::design::memo::Revised::new(()).revision())
+        };
+        let waits = page.gv_last_time(&book, &reading).unwrap().carry;
+        assert_eq!(waits, Some(Err("Still reading.".to_owned())));
+        let parts = "recap, 2 plan lines and 2 open threads";
+        assert_eq!(offer(&mut page, &book), Some(Ok(parts.to_owned())));
+        carry_over(&mut page, &book);
+        assert!(says(
+            &page,
+            &format!("Carried over from Session 1: {parts}.")
+        ));
+        // The bridge was played. The shrine and the task wait below the line of tonight.
+        let waits = "- [ ] [[Shrine of Cinders]]\n- [ ] Talk to [[Hobb]] about the ropes";
+        let plan = section_text(body_of(&read()), PLAN).unwrap();
+        assert_eq!(plan, format!("- [[Ashfall]]\n{waits}"));
+        assert_eq!(undo(&mut page, label), None);
+        assert_eq!(read(), before);
 
         // A played fight of tonight ends the offer; a planned Travel or rest does not. A press
         // from a line that is one frame old writes nothing.
@@ -932,6 +969,10 @@ mod tests {
         let mut page = open_page();
         assert!(offers(&mut page, &book));
         book.edit_event(&elsewhere, |event| event.session = Some(tonight.id));
+        assert!(offers(&mut page, &book));
+        book.edit_event(&elsewhere, |event| {
+            event.record_play(Some(tonight.id), 3);
+        });
         carry_over(&mut page, &book);
         assert_eq!(read(), before);
         assert!(!offers(&mut page, &book));
@@ -1010,7 +1051,9 @@ mod tests {
         let pending = |plan: &str, played: usize| {
             let played = (played > 0).then_some((fights[1].id, played));
             let plan = format!("## Plan for tonight\n\n{plan}\n");
-            to_come(&headings(&plan), &targets, played.into_iter().collect()).join("\n")
+            let played = played.into_iter().collect();
+            let (lines, _) = to_come(&headings(&plan), &targets, played, None);
+            lines.join("\n")
         };
         let ford = "- [[Ford Ambush]]";
         let done = format!("- [x] Cross the ford\n  {ford}");

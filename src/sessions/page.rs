@@ -71,8 +71,8 @@ pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent}
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, What,
-    fight_words, in_party_order, scene_logs,
+    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlannedFight, PlayedFault, Reveal, Row, Rows,
+    What, in_party_order, planned_fight, scene_logs,
 };
 pub use plan_order::{Item, RowId};
 pub use recap::{Comparison, LastTimeView};
@@ -117,9 +117,19 @@ pub struct Plan<'a> {
     pub draft_fight: &'a dyn Fn(Uuid) -> Option<crate::encounters::DraftFight>,
     pub fight_blocked: &'a dyn Fn(Uuid, Option<&crate::encounter_run::RunTarget>) -> Option<String>,
     pub run_directory: Option<PathBuf>,
-    pub open_encounter: Option<Uuid>,
+    pub open_fight: Option<OpenFight>,
     pub party: &'a [Uuid],
     pub tables: &'a [crate::roll_table::Table],
+}
+
+/// The fight that is open now.
+pub struct OpenFight {
+    /// The place in `Plan::fights` of its encounter, until the event of the run takes the plan line.
+    pub planned: Option<usize>,
+    /// `Round 2`.
+    pub words: String,
+    /// The act that goes to it.
+    pub back: &'static str,
 }
 
 #[cfg(test)]
@@ -143,7 +153,7 @@ impl Plan<'_> {
             draft_fight: &|_| None,
             fight_blocked: &|_, _| None,
             run_directory: None,
-            open_encounter: None,
+            open_fight: None,
             party: &[],
             tables: &[],
         }
@@ -1081,6 +1091,10 @@ mod tests {
         let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
         fs::write(path(&mut sessions, broken), [0xff]).unwrap();
         sessions.refresh();
+        assert_eq!(sessions.stage(fought, &book), None);
+        book.edit_event(&event, |event| {
+            event.record_play(Some(fought), 1);
+        });
         // Sync brings a recording and changes no note.
         assert_eq!(sessions.stage(recorded, &book), None);
         fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
@@ -1654,6 +1668,7 @@ mod tests {
             name: "Bridge Ambush".into(),
             round: 2,
             state: timeline::RunState::Running,
+            past_outcomes: Default::default(),
             steps: 1,
         }
     }

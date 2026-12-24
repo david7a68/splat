@@ -1259,10 +1259,14 @@ impl Shell {
         self.type_text(words);
     }
 
+    /// Empty words clear the field.
     pub(crate) fn replace_in<'a>(&mut self, name: impl Into<Query<'a>>, words: &str) {
         self.click(name);
         self.press("ctrl-a");
-        self.type_text(words);
+        match words {
+            "" => self.press("delete"),
+            words => self.type_text(words),
+        }
     }
 
     pub(crate) fn scroll_into_view<'a>(&mut self, name: impl Into<Query<'a>>) -> Point<Pixels> {
@@ -1539,6 +1543,16 @@ impl Shell {
 
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         let sent = self.dispatch_key(self.key(keystroke));
+        self.after_dispatch(sent);
+    }
+
+    /// An OS repeat after key_down, even if the first press moved focus.
+    pub(crate) fn repeat_key(&mut self, key: &str) {
+        let sent = self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: self.key(key),
+            is_held: true,
+            prefer_character_input: false,
+        }));
         self.after_dispatch(sent);
     }
 

@@ -1,3 +1,5 @@
+use super::postings::took;
+use super::shelf::{Form, Texts};
 use super::{Typed, fts::Vocabulary, words};
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
@@ -150,8 +152,7 @@ impl<const RANKED: bool> Index<RANKED> {
         if found.len() >= limit as u64 {
             return None;
         }
-        #[cfg(any(test, feature = "test-support"))]
-        super::POSTINGS_READ.with(|n| n.set(n.get() + found.len() as usize));
+        took(found.len() as usize);
         // Keys can occur out of order. A spelling can also outlive its
         // last occurrence, so only whole words can supply corrections.
         let matches = |&i: &u32| {
@@ -203,6 +204,19 @@ impl<const RANKED: bool> Index<RANKED> {
 }
 
 impl SearchIndex {
+    /// The rows whose first text has the form.
+    pub(super) fn named(&self, form: &Form) -> RoaringBitmap {
+        let name = |at: u32| {
+            self.text(at as usize)
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+        };
+        let rows = self.possible(form.words());
+        took(rows.len() as usize);
+        rows.iter().filter(|at| form.is_in(name(*at))).collect()
+    }
+
     pub fn short_word_count(&self, word: &str) -> Option<usize> {
         (matches!(word.len(), 1..=3) && word.chars().all(char::is_alphanumeric))
             .then(|| self.possible(word).len() as usize)
@@ -229,6 +243,27 @@ impl SearchIndex {
             None => (0..self.len()).collect(),
             Some(found) => found.into_iter().map(|i| i as usize).collect(),
         }
+    }
+}
+
+impl Texts for SearchIndex {
+    fn holding(&self, forms: &[Form]) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        for form in forms {
+            let mut rows = self.possible(form.words());
+            took(rows.len() as usize);
+            if !form.is_plain() {
+                rows -= &found;
+                let holds = |at: &u32| form.is_in(self.text(*at as usize));
+                rows = rows.iter().filter(holds).collect();
+            }
+            found |= rows;
+        }
+        found
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&Vocabulary)) {
+        read(&self.vocab);
     }
 }
 
