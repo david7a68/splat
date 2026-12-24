@@ -1004,8 +1004,9 @@ fn note_row(
     let status = Some(words.status).filter(|status| !status.is_empty());
     let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
     let room = room - theme::ICON_SLOT - theme::S;
-    // The DM can write any words as a status. The name keeps the larger part.
-    let most = room * 0.4;
+    // The DM can write any words as a status. It gets what the name leaves, or a smaller part.
+    let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
+    let most = (room * 0.4).max(room - title_width - theme::S);
     let room = room
         - status
             .as_deref()
@@ -1034,7 +1035,7 @@ fn note_row(
             )
             .children(status);
     }
-    let short = kit::measure::width(window, theme::Type::Body, &words.name) + wide(&second) <= room;
+    let short = title_width + wide(&second) <= room;
     if second.is_empty() || plain && short {
         let detail = (!second.is_empty()).then(|| line(&second));
         row.height(theme::Density::Read.row())

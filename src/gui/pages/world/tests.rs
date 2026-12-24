@@ -5911,6 +5911,8 @@ fn a_person_and_a_place_show_their_picture() {
     let varra = shell.flat_note("NPCs/Varra.md", &varra, "Gone.\n");
     let long = "held in the old tower until the spring rain comes again";
     let odo = shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
+    let abbey = "splat_type: location\nsplat_status: abandoned\nsplat_in: '[[Quay]]'";
+    let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
     shell.open_note(isaura);
     for note in [isaura, quay] {
         shell.show_note(note);
@@ -5953,7 +5955,7 @@ fn a_person_and_a_place_show_their_picture() {
         found.map(|(words, at)| (words.as_str(), *at))
     };
     assert!(listed("Alive").is_none(), "alive goes without saying");
-    for (note, starts) in [(varra, "Missing"), (odo, "Held")] {
+    for (note, starts) in [(varra, "Missing"), (odo, "Held"), (abbey, "Abandoned")] {
         let (_, status) = listed(starts).expect("the status in the row");
         let button = format!("id:world-list-menu:{note}-actions");
         let button = shell.expect_bounds(&button, "the button of the row");
@@ -5961,6 +5963,8 @@ fn a_person_and_a_place_show_their_picture() {
         assert!((px(0.)..px(24.)).contains(&gap), "{starts}: {gap:?}");
     }
     assert!(listed("Held").unwrap().0.ends_with('…'));
+    let whole = listed("Abandoned").unwrap().0;
+    assert_eq!(whole, "Abandoned", "a short name leaves the room");
     assert_eq!(listed("Odo").expect("the name").0, "Odo");
 }
 
