@@ -235,7 +235,9 @@ fn property(words: String) -> String {
     match serde_yaml_ng::from_str::<Value>(&words) {
         Ok(Value::Number(_) | Value::Bool(_)) => words,
         Ok(Value::String(read)) if read == words => words,
-        _ => serde_yaml_ng::to_string(&words).map_or(words, |quoted| quoted.trim_end().to_owned()),
+        _ => {
+            splat::content::yaml::words(&words).map_or(words, |quoted| quoted.trim_end().to_owned())
+        }
     }
 }
 
@@ -281,7 +283,7 @@ pub fn fill(template: &str, values: &Values<'_>) -> String {
 
 pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, String> {
     let Some((front, _)) = crate::session_notes::split_note(filled) else {
-        let yaml = serde_yaml_ng::to_string(own).map_err(|error| error.to_string())?;
+        let yaml = splat::content::yaml::words(own)?;
         return Ok(format!("---\n{yaml}---\n{filled}"));
     };
     let named = if name.is_empty() {
@@ -289,7 +291,8 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
     } else {
         format!(" {name}")
     };
-    if let Properties::Read(fields) = Properties::read(Some(front)) {
+    let read = Properties::read(Some(front));
+    if let Properties::Read(fields) = &read {
         // A copy of a note holds its identity: the new note would be a second copy of it.
         let mut held = splat::content::IDENTITY_FIELDS.to_vec();
         held.retain(|field| fields.contains_key(*field));
@@ -304,10 +307,11 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
         .iter()
         .filter_map(|(key, value)| Some((key.as_str()?, Some(value.clone()))))
         .collect();
-    splat::content::patch_fields(filled, &changes).map_err(|_| {
-        format!(
+    splat::content::patch_fields(filled, &changes).map_err(|why| match read {
+        Properties::Read(_) => format!("Nothing was created from the template{named}. {why}"),
+        _ => format!(
             "The template{named} has properties at its top that Splat cannot read. Nothing was created. Fix them in Obsidian, then try again."
-        )
+        ),
     })
 }
 
@@ -408,6 +412,10 @@ mod tests {
         assert_eq!(typed, "---\nsplat_type: guild\nsplat_name: Rook\n---\n");
         let fault = made("---\ntags: [npc\n---\n# Rook\n").unwrap_err();
         assert!(fault.starts_with("The template NPC has properties"));
+        let listed = "---\nsplat_type:\n- Ash # mine\n---\n";
+        let fault = note_from(listed, &guild, "Faction").unwrap_err();
+        let why = "Nothing was created from the template Faction. splat_type has a comment";
+        assert!(fault.starts_with(why), "{fault}");
         // YAML reads `: ` in a value as a second property.
         let front = "of: {{title}}\nnumber: {{number}}\nby: \"{{title}}\"\n";
         let template = format!("---\n{front}---\nOf: {{{{title}}}}\n");

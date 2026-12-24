@@ -396,7 +396,7 @@ fn with_name(text: &str, name: &str) -> Option<String> {
         return Some(text.to_owned());
     }
     let place = name_place(text)?;
-    let yaml = serde_yaml_ng::to_string(name).ok()?;
+    let yaml = super::yaml::words(name).ok()?;
     let space = if place.is_empty() { " " } else { "" };
     let mut new = text.to_owned();
     if let Some((heading, _)) = title(text).filter(|(_, title)| *title == old || title.is_empty()) {

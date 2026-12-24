@@ -1244,8 +1244,10 @@ menu: `You cannot undo this.`, **Cancel**, **Replace file**.
 **Edit in Obsidian** and **Show file** beside it (`OpenFile::links`). Do not say that the file is missing from a
 list: a list can still show the last version that Splat read.
 
-**Values Splat cannot write back.** Splat refuses to change a value that it cannot write back without loss
-(a comment in the value, a Status it cannot read), and says why. The DM edits it in Obsidian.
+**Values Splat cannot write back.** Splat changes only the lines of a value that it needs, and a YAML
+comment stays where it is. Splat refuses a change that it cannot write without loss (a comment inside the
+part that changes, a Status it cannot read), and says why. The DM edits it in Obsidian. One owner writes
+all YAML: `content::yaml`.
 
 **Work once per change.** `Memo`, `Revised` and `Revision` (`design::memo`) keep a value that costs work. A
 key holds only revisions, and a revision advances only when the value changed. An address, a frame count or

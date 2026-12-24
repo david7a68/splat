@@ -2459,7 +2459,7 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     let picket = desk.page.rows(Table::Group(id)).last().unwrap().key.clone();
     desk.page.remove_row(&picket);
     assert!(!desk.page.save());
-    let why = "Repair flagged table rows before saving this list.";
+    let why = "Broken row.md: Repair flagged table rows before saving this list.";
     assert_eq!(desk.page.save_error(), Some(why));
     assert_eq!(desk.text("Broken row.md"), text);
     assert!(desk.alone().dirty());
@@ -2694,7 +2694,7 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
             assert_eq!((after, form.fields.cr.as_str()), (cell, cr));
             let number = Rating::new(cr).is_some();
             let why = if number {
-                "Splat cannot tell"
+                "Scout.md: Splat cannot tell"
             } else {
                 "CR takes only"
             };
@@ -3148,6 +3148,13 @@ fn settings_are_the_edited_fields_over_the_file() {
         desk.read();
     };
     let can_save = |desk: &mut Desk, kind| desk.page.folder_save(kind, &active).unwrap().can_save();
+    // A comment beside a folder stays with a new folder, also after a tab.
+    set(&mut desk, "splat_run_folder:\tRuns # my own folder\n");
+    desk.page.set_folder(CombatFolder::Runs, "Elsewhere");
+    desk.page.save_folder(CombatFolder::Runs, &active);
+    assert!(!desk.page.folder_unsaved(CombatFolder::Runs));
+    let text = manifest(&desk);
+    assert!(text.contains(":\tElsewhere # my own folder\n"), "{text}");
     // A bad folder in the file stops only itself, and can be repaired.
     set(&mut desk, "splat_run_folder: ../Runs\n");
     assert_eq!(desk.page.folder(CombatFolder::Runs), Some("../Runs"));

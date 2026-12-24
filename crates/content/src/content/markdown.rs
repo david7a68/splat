@@ -473,12 +473,25 @@ impl DataFence {
         })
     }
 
-    pub fn replace(&self, text: &mut String, yaml: &str) {
-        let lines: String = yaml
-            .lines()
-            .map(|line| format!("{}{line}\n", self.prefix))
-            .collect();
-        text.replace_range(self.lines.clone(), &lines);
+    /// Writes a value over the data. Each comment in it stays, or nothing is written.
+    pub(super) fn edit(&self, text: &mut String, key: &str, value: &Value) -> Result<(), String> {
+        use super::yaml::{Line, edit, words};
+        let line = |line: &str| format!("{}{line}\n", self.prefix);
+        let new: String = match edit(key, &self.code, value)? {
+            None => words(value)?.lines().map(line).collect(),
+            Some(lines) => {
+                let raw: Vec<_> = text[self.lines.clone()].split_inclusive('\n').collect();
+                let code: Vec<_> = self.code.lines().collect();
+                let lines = lines.iter().map(|new| match new {
+                    Line::Kept(at) if raw.len() == code.len() => raw[*at].to_owned(),
+                    Line::Kept(at) => line(code[*at]),
+                    Line::New(words) => line(words),
+                });
+                lines.collect()
+            }
+        };
+        text.replace_range(self.lines.clone(), &new);
+        Ok(())
     }
 }
 

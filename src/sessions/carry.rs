@@ -307,7 +307,7 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
         ("carried_from", Some(Value::String(source.id.to_string()))),
         ("carried_parts", Some(Value::Sequence(parts))),
     ];
-    let text = patch_fields(&whole, &fields).map_err(|_| ActFault::LineChanged)?;
+    let text = patch_fields(&whole, &fields).map_err(ActFault::Why)?;
     Ok((text, said))
 }
 

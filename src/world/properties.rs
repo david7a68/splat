@@ -114,7 +114,7 @@ pub fn shown(fields: &Mapping) -> Vec<(String, Vec<String>)> {
             Value::Number(number) => Some(number.to_string()),
             Value::String(words) => Some(words.clone()),
             Value::Tagged(tagged) => words(&tagged.value),
-            other => serde_yaml_ng::to_string(other)
+            other => splat::content::yaml::words(other)
                 .ok()
                 .map(|yaml| yaml.split_whitespace().collect::<Vec<_>>().join(" ")),
         }

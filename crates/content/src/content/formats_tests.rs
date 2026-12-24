@@ -1,4 +1,4 @@
-use super::{Entry, Value, formats, layout, list_formats, patch_fields, stat_blocks};
+use super::{Entry, Value, formats, layout, list_formats, map, patch_fields, stat_blocks};
 
 fn fixture(kind: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/writer");
@@ -883,5 +883,102 @@ fn names_that_no_longer_match_are_flagged_or_found_by_their_id() {
             choice.as_str(),
             (flags == 0).then(|| rule.id.to_string()).as_deref()
         );
+    }
+}
+
+#[test]
+fn each_writer_of_a_note_keeps_the_comments_of_its_data() {
+    for quote in ["> ", ">", ""] {
+        for block in ["splat_initial", "splat_payload"] {
+            let inside = block == "splat_payload";
+            let data = if inside {
+                "splat_initial: # c1\n  temp_hp: 4 # c2\n\n  # c3\n  hp: 3"
+            } else {
+                "temp_hp: 4 # c2\n\n# c3\nhp: 3"
+            };
+            let mut text = fixture("creature") + "\n";
+            for line in format!("<!-- splat:yaml path={block} -->\n\n```yaml\n{data}\n```").lines()
+            {
+                text += format!("{quote}{line}\n").trim_end_matches(' ');
+            }
+            for text in [text.clone(), text.replace('\n', "\r\n")] {
+                let saved = edit(&text, "splat_initial", |field| field["temp_hp"] = 9.into());
+                // A line that Splat writes in a quote starts with `> `.
+                let gap = if quote == ">" && !inside { " " } else { "" };
+                let pad = if inside { "  " } else { "" };
+                let was = format!("{quote}{pad}temp_hp: 4");
+                let now = format!("{quote}{gap}{pad}temp_hp: 9");
+                let then = text.replace(&was, &now).replace('\r', "");
+                assert_eq!(saved, then);
+                let bare = map([("hp", 3.into())]);
+                let change = [("splat_initial", Some(bare))];
+                let why = formats::patch_model(&text, &change).unwrap_err();
+                assert!(why.contains("“# c2”"), "{why}");
+            }
+        }
+    }
+}
+
+/// Forms of one line against a new value, a list and no value. No path loses a comment.
+#[test]
+fn a_property_on_one_line_keeps_its_comment_or_stops() {
+    const REFUSED: Option<&str> = None;
+    for (line, then) in [
+        (
+            "a: one # c",
+            [Some("a: two # c"), Some("a: # c\n- x"), REFUSED],
+        ),
+        (
+            "a:\tone # c",
+            [Some("a:\ttwo # c"), Some("a: # c\n- x"), REFUSED],
+        ),
+        (
+            "a: \tone\t# c",
+            [Some("a: \ttwo\t# c"), Some("a:\t# c\n- x"), REFUSED],
+        ),
+        (
+            "a:  one  # c",
+            [Some("a:  two  # c"), Some("a:  # c\n- x"), REFUSED],
+        ),
+        (
+            "a:\t'o # e' # c",
+            [Some("a:\ttwo # c"), Some("a: # c\n- x"), REFUSED],
+        ),
+        ("a: 'o # e'", [Some("a: two"), Some("a:\n- x"), Some("")]),
+        ("a: # c", [Some("a: two # c"), Some("a: # c\n- x"), REFUSED]),
+        (
+            "a:\t# c",
+            [Some("a:\ttwo # c"), Some("a:\t# c\n- x"), REFUSED],
+        ),
+        (
+            "a: [x, y] # c",
+            [Some("a: two # c"), Some("a: # c\n- x"), REFUSED],
+        ),
+        ("a: *old # c", [REFUSED; 3]),
+        ("a: *old", [Some("a: two"), Some("a:\n- x"), Some("")]),
+        ("a: \"o # e\n  f\" # c", [REFUSED; 3]),
+    ] {
+        for end in ["\n", "\r\n"] {
+            let note = |line: &str| {
+                let line = if line.is_empty() {
+                    String::new()
+                } else {
+                    format!("{line}\n")
+                };
+                format!("---\nname: &old kept # own\n{line}z: 1 # last\n---\nWords # here.\n")
+            };
+            let old = note(line).replace('\n', end);
+            let list = Value::Sequence(vec!["x".into()]);
+            for (value, then) in [Some("two".into()), Some(list), None].into_iter().zip(then) {
+                let got = patch_fields(&old, &[("a", value)]);
+                match then {
+                    Some(then) => assert_eq!(got.as_deref(), Ok(&*note(then)), "{old:?}"),
+                    None => {
+                        let why = got.expect_err(&old);
+                        assert!(why.starts_with("a has a comment"), "{old:?}: {why}");
+                    }
+                }
+            }
+        }
     }
 }

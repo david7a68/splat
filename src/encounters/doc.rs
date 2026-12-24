@@ -604,7 +604,8 @@ impl<M: Kind> Doc<M> {
                 ("splat_name", Some(self.now.name.as_str().into())),
                 (M::FIELD, Some(setup)),
             ],
-        )?;
+        )
+        .map_err(|why| format!("{}: {why}", self.path))?;
         list_formats::write_resolved(&text, snapshot.catalogue.links())
     }
 
@@ -690,7 +691,7 @@ impl<M: Kind> Doc<M> {
     /// inputs separate from the last accepted values, just as the form does.
     fn form_words(&self, snapshot: &Snapshot) -> String {
         let settings =
-            serde_yaml_ng::to_string(&self.more).unwrap_or_else(|_| format!("{:?}", self.more));
+            splat::content::yaml::words(&self.more).unwrap_or_else(|_| format!("{:?}", self.more));
         let mut copy = format!("Name: {}\nSettings:\n{settings}\n", self.name);
         for (at, row) in self.rows.iter().enumerate() {
             copy += &format!(
@@ -712,9 +713,8 @@ impl<M: Kind> Doc<M> {
                     });
                     let words = match value {
                         Value::String(words) => words.clone(),
-                        _ => {
-                            serde_yaml_ng::to_string(value).unwrap_or_else(|_| format!("{value:?}"))
-                        }
+                        _ => splat::content::yaml::words(value)
+                            .unwrap_or_else(|_| format!("{value:?}")),
                     };
                     copy += &format!("{label}: {words}\n");
                 }

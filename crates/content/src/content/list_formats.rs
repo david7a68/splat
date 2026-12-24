@@ -1171,7 +1171,7 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
     if !data.is_empty() {
         after.push_str(&format!(
             "\n## Splat data\n\n<!-- splat:yaml path=splat_list_data -->\n\n```yaml\n{}```\n",
-            serde_yaml_ng::to_string(&data).map_err(|e| e.to_string())?
+            super::yaml::words(&data)?
         ));
     }
     let after = formats::folded_data(&after);

@@ -849,12 +849,20 @@ fn world_places_change_and_undo() {
 
     let watch = shell.world_entry("Organizations/City Watch.md", "organization", "");
     let watch_path = shell.campaign().path.join("Organizations/City Watch.md");
+    let vacant = read_note(&watch_path).replacen("\n---\n", "\nsplat_leader: # vacant\n---\n", 1);
+    std::fs::write(&watch_path, &vacant).unwrap();
+    shell.reload_index(None);
     let watch_before = std::fs::read(&watch_path).unwrap();
     shell.open_note(watch);
     shell.choose_menu("Add field", "Leader");
     shell.type_text("Rook Ambry");
     shell.click("Rook Ambry");
     shell.reload_index(Some(watch));
+    let led = read_note(&watch_path);
+    assert!(
+        led.contains("Rook Ambry") && led.contains(" # vacant\n"),
+        "{led}"
+    );
     shell.expect_unclipped("Change Leader");
     shell.click(Query::link("Rook Ambry"));
     assert_eq!(shell.selected_world_note(), Some(rook));

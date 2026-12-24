@@ -1162,7 +1162,7 @@ fn mapping(fields: Vec<(&'static str, Option<Value>)>) -> Mapping {
 
 fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String> {
     let fields = mapping(entry_fields(id, name, kind, &properties::Properties::None));
-    let yaml = serde_yaml_ng::to_string(&fields).map_err(|e| e.to_string())?;
+    let yaml = splat::content::yaml::words(&fields)?;
     Ok(format!("---\n{yaml}---\n"))
 }
 

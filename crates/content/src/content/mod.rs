@@ -1015,17 +1015,22 @@ fn inline_value(line: &str, value: &Value) -> Option<String> {
     if raw.trim_start().starts_with(['|', '>']) {
         return None;
     }
-    let encoded = serde_yaml_ng::to_string(value).ok()?;
+    let encoded = yaml::words(value).ok()?;
     let encoded = encoded.trim_end();
     if encoded.contains('\n') {
         return None;
     }
-    let comment = formats::comments(raw).first().map_or(0, |c| c.len());
+    // The words after the colon are no YAML alone when they start with a tab.
+    if raw.contains('#') && serde_yaml_ng::from_str::<Value>(line).is_err() {
+        return None;
+    }
+    let comment = yaml::comments(line).first().map_or(0, |at| at.len());
     let old = &raw[..raw.len() - comment];
     let start = old.len() - old.trim_start().len();
     let end = old.trim_end().len().max(start);
     let pad = if raw.is_empty() { " " } else { &raw[..start] };
-    Some(format!("{name}:{pad}{encoded}{}", &raw[end..]))
+    let gap = if raw[end..].starts_with('#') { " " } else { "" };
+    Some(format!("{name}:{pad}{encoded}{gap}{}", &raw[end..]))
 }
 
 /// The key that a line of front matter starts, plain or in quotes.
@@ -1086,8 +1091,7 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     for &(key, ref value) in changes {
         let encoded = if let Some(v) = value {
             expected.insert(key.into(), v.clone());
-            let yaml =
-                serde_yaml_ng::to_string(&map([(key, v.clone())])).map_err(|e| e.to_string())?;
+            let yaml = yaml::words(&map([(key, v.clone())]))?;
             Some(Cow::Owned(yaml.trim_end().to_owned()))
         } else {
             expected.remove(key);
@@ -1110,13 +1114,32 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
             lines[i] = Some(Cow::Owned(patched));
             continue;
         }
+        let own = |line: &str| !line.trim().is_empty() && !line.trim_start().starts_with('#');
+        let below = lines[i + 1..].iter();
+        let below = below.take_while(|slot| slot.as_deref().is_some_and(below_key));
+        let below = below.count();
+        let end = (i..=i + below).rfind(|at| lines[*at].as_deref().is_some_and(own));
+        let end = end.unwrap_or(i) + 1;
+        let block: String = lines[i..end]
+            .iter()
+            .flatten()
+            .flat_map(|line| [&**line, "\n"])
+            .collect();
+        if block.contains('#') && value.as_ref() == Some(before) {
+            continue;
+        }
+        let new = value.as_ref().map(|value| map([(key, value.clone())]));
+        if let Some(edited) = yaml::edit(key, &block, &new.unwrap_or(Value::Null))? {
+            let words = yaml::text(&block, &edited);
+            lines[i..end].fill(None);
+            lines[i] = words
+                .strip_suffix('\n')
+                .map(|words| Cow::Owned(words.to_owned()));
+            continue;
+        }
         lines[i] = encoded;
-        for slot in &mut lines[i + 1..] {
-            let Some(line) = slot else { continue };
-            if !below_key(line) {
-                break;
-            }
-            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+        for slot in &mut lines[i + 1..end] {
+            if slot.as_deref().is_some_and(own) {
                 *slot = None;
             }
         }
@@ -1137,6 +1160,8 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     if checked != expected {
         return Err("Edit changed another property. The file was kept.".into());
     }
+    let keys: Vec<_> = changes.iter().map(|(key, _)| *key).collect();
+    yaml::kept(&keys.join(", "), front, next)?;
     Ok(output)
 }
 

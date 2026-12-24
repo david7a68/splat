@@ -134,7 +134,7 @@ fn with_lines(path: &str, text: &str, id: Uuid) -> Option<(String, bool)> {
     }
     let lost = match lost.is_empty() {
         true => String::new(),
-        false => serde_yaml_ng::to_string(&lost).ok()?,
+        false => splat::content::yaml::words(&lost).ok()?,
     };
     let note = format!("---\n{lost}{words}");
     let made = Entry::parse(path, &note).ok()?;
@@ -199,7 +199,7 @@ splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {v
         "rule_group" => "## Rules\n\nDescribe the rules this group enables.\n",
         _ => "",
     };
-    let yaml = serde_yaml_ng::to_string(&fields).expect("string fields");
+    let yaml = splat::content::yaml::words(&fields).expect("string fields");
     format!("---\n{yaml}---\n\n# {name}\n\n{table}{body}")
 }
 

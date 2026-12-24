@@ -614,16 +614,29 @@ fn each_write_path_of_the_ledger_holds() {
     let commented = comment(&saved);
     assert_ne!(commented, saved);
     comments.write_file(&commented);
-    let why = undo_act(&mut comments.trackers, "Enter room").unwrap();
-    assert!(why.contains("comment"), "{why}");
-    assert_eq!(comments.file(), commented);
-    comments.write_file(&saved);
     assert_eq!(undo_act(&mut comments.trackers, "Enter room"), None);
-    let commented = comment(&comments.file());
-    comments.write_file(&commented);
-    let why = redo_act(&mut comments.trackers).unwrap();
-    assert!(why.contains("comment"), "{why}");
-    assert_eq!(comments.file(), commented);
+    let undone = comments.file();
+    assert!(
+        undone.contains("# Check this with the players\nchanges: []"),
+        "{undone}"
+    );
+    assert_eq!(redo_act(&mut comments.trackers), None);
+    assert_eq!(comments.file(), commented, "the exact file of before");
+    // A comment beside a value of the entry would go with it.
+    let beside = commented.replace("tracker: race_clock", "tracker: race_clock # mine");
+    comments.write_file(&beside);
+    let why = undo_act(&mut comments.trackers, "Enter room").unwrap();
+    assert!(why.contains("“# mine”"), "{why}");
+    assert_eq!(comments.file(), beside);
+    // The Undo of a press gives back the file as the DM laid it out.
+    let mut mine = race();
+    let layout = "---\ntrackers_version: 1\nchanges:   []\n\n---\nMy words.\n";
+    mine.write_file(layout);
+    mine.trackers.read_disk();
+    press(&mut mine.trackers, "race_clock", None, "Enter room");
+    assert_ne!(mine.file(), layout);
+    assert_eq!(undo_act(&mut mine.trackers, "Enter room"), None);
+    assert_eq!(mine.file(), layout);
 
     let mut race = race();
     press(&mut race.trackers, "race_clock", None, "Enter room");
@@ -881,7 +894,7 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
         Entry::test_notice("c-0000000d", raised, roll),
     ];
     fs::remove_file(race.ledger_file()).unwrap();
-    ledger::commit(&race.ledger_file(), |_| Ok(Op::Append(entries))).unwrap();
+    ledger::commit(&race.ledger_file(), None, |_| Ok(Op::Append(entries))).unwrap();
     let t = &mut race.trackers;
     t.read_disk();
     let b = entry(t, "race_clock", 1);

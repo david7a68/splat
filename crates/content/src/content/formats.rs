@@ -3,7 +3,7 @@ use super::{
     DataFence, Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
     links::{Inside, LinkText, fold},
-    patch_fields,
+    patch_fields, yaml,
 };
 use super::{Yaml, list_formats, stat_blocks};
 use std::collections::HashMap;
@@ -262,38 +262,11 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
-/// Each comment of some YAML, to the end of its line: one letter more after its `#` changes no value.
-pub fn comments(yaml: &str) -> Vec<&str> {
-    let read = |yaml: &str| serde_yaml_ng::from_str::<Value>(yaml).ok();
-    let mut found = Vec::new();
-    let (mut value, mut after) = (None, 0);
-    for (at, _) in yaml.match_indices('#') {
-        if at < after {
-            continue;
-        }
-        let value = value.get_or_insert_with(|| read(yaml));
-        if value.is_some() && read(&format!("{}#x{}", &yaml[..at], &yaml[at + 1..])) == *value {
-            let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
-            found.push(&yaml[at..end]);
-            after = end;
-        }
-    }
-    found
-}
-
-/// True when an edit of a note keeps each comment of its front matter. A rewritten list holds its values only.
-pub fn keeps_comments(before: &str, after: &str) -> bool {
-    let [before, after] = [before, after].map(crate::normalise_line_endings);
-    let front = |text| crate::split_note(text).map_or("", |(front, _)| front);
-    let yaml = |text| front(text).trim_end().trim_end_matches("---");
-    comments(yaml(&before)) == comments(yaml(&after))
-}
-
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
     let lines: Vec<&str> = text.lines().collect();
     let shown = |raw: &str| {
         let raw = raw.trim();
-        let comment = comments(raw).first().map_or(0, |comment| comment.len());
+        let comment = yaml::comments(raw).first().map_or(0, |at| at.len());
         raw[..raw.len() - comment].trim_end().to_owned()
     };
     let on_key = lines
@@ -329,10 +302,9 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
         for (key, value) in payload {
             if fields.contains_key(&key) {
                 // A YAML key is usually text; any other key keeps its YAML form.
-                let name = key.as_str().map_or_else(
-                    || serde_yaml_ng::to_string(&key).unwrap_or_default(),
-                    str::to_owned,
-                );
+                let name = key
+                    .as_str()
+                    .map_or_else(|| yaml::words(&key).unwrap_or_default(), str::to_owned);
                 flags.push(Flag::new(
                     1,
                     format!(
@@ -520,7 +492,7 @@ pub fn add_rows(
     let mut own = lines[list.clone()].iter();
     let first = own.find(|line| line.trim_start().starts_with("- "))?;
     let indent = &first[..first.len() - first.trim_start().len()];
-    let new = rows[rows.len() - new..].iter().map(yaml);
+    let new = rows[rows.len() - new..].iter().map(yaml::words);
     let insert = new.map(|row| Some(format!("{indent}- {}", row.ok()?)));
     let (insert, end) = (insert.collect::<Option<String>>()?, list.end);
     let change = (key, Some(value.clone()));
@@ -567,13 +539,13 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             let value = value
                 .as_ref()
                 .ok_or("Cannot remove a required data fence")?;
-            fence.replace(&mut after, &yaml(value)?);
+            fence.edit(&mut after, key, value)?;
         } else if let Some((fence, mut data)) = payload {
             match value {
                 Some(v) => data.insert((*key).into(), v.clone()),
                 None => data.remove(*key),
             };
-            fence.replace(&mut after, &yaml(&data)?);
+            fence.edit(&mut after, key, &Value::Mapping(data))?;
         } else {
             let flat = value.as_ref().map(flatten);
             if key.starts_with("splat_")
@@ -594,16 +566,12 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     Ok(after)
 }
 
-fn yaml(value: &impl serde::Serialize) -> Result<String, String> {
-    serde_yaml_ng::to_string(value).map_err(|e| e.to_string())
-}
-
 pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String, String> {
-    let encoded = yaml(value)?;
     let mut after = text.to_owned();
     if let Some(fence) = DataFence::find(text, key)? {
-        fence.replace(&mut after, &encoded);
+        fence.edit(&mut after, key, value)?;
     } else {
+        let encoded = yaml::words(value)?;
         after.push_str(&format!(
             "\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n"
         ));
@@ -862,7 +830,7 @@ pub(super) fn note(
             None => front.shift_remove(key),
         };
     }
-    let front = serde_yaml_ng::to_string(&front).map_err(|e| e.to_string())?;
+    let front = yaml::words(&front)?;
     Ok(format!("---\n{front}---\n{body}"))
 }
 
@@ -921,7 +889,7 @@ fn reference_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Va
 fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
     Ok(format!(
         "\n<!-- splat:yaml path={path} -->\n\n```yaml\n{}```\n",
-        serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?
+        yaml::words(value)?
     ))
 }
 

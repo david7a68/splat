@@ -68,10 +68,7 @@ pub fn condition_names(value: &Value) -> Vec<String> {
             if let Some(name) = v.as_str().or_else(|| v["name"].as_str()) {
                 name.to_owned()
             } else {
-                serde_yaml_ng::to_string(v)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned()
+                super::yaml::words(v).unwrap_or_default().trim().to_owned()
             }
         })
         .collect()

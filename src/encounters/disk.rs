@@ -258,7 +258,7 @@ fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) 
         .unwrap_or(("", text.as_ref()));
     let shown = |value: Value| match value {
         Value::String(text) => text,
-        other => serde_yaml_ng::to_string(&other)
+        other => splat::content::yaml::words(&other)
             .unwrap_or_default()
             .trim()
             .to_owned(),

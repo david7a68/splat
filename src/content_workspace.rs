@@ -1992,7 +1992,7 @@ pub(crate) fn old_names(entry: &Entry) -> Vec<String> {
 
 /// A new name gets a row below the others, which stay as the DM wrote them.
 fn with_old_names(text: &str, names: &[String]) -> Result<String, String> {
-    use content::formats::{add_rows, keeps_comments, patch_model};
+    use content::formats::{add_rows, patch_model};
     let entry = Entry::parse("Campaign.md", text)?;
     let (had, mut rows) = (old_names(&entry), old_rows(&entry));
     let count = rows.len();
@@ -2005,8 +2005,7 @@ fn with_old_names(text: &str, names: &[String]) -> Result<String, String> {
     let value = Some(value).filter(|value| *value != Value::Sequence(Vec::new()));
     let changed = added.flatten();
     let changed = changed.unwrap_or_else(|| patch_model(text, &[(OLD_NAMES, value)]));
-    let kept = changed.ok().filter(|changed| keeps_comments(text, changed));
-    kept.ok_or_else(|| "The old names (splat_old_names) in Campaign.md have a comment or a form that Splat cannot keep. Take the comments out and put each name on its own line, then try again. The file is unchanged.".into())
+    changed.map_err(|_| "The old names (splat_old_names) in Campaign.md have a comment or a form that Splat cannot keep. Take the comments out and put each name on its own line, then try again. The file is unchanged.".into())
 }
 
 pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, String> {
@@ -2538,11 +2537,14 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
     } else {
         own_references_to(&normalized, entry, new_id)
     };
+    // A copy has no key. The comment beside the key stays in the original.
+    let (front, body) = crate::session_notes::split_note(&source_text).unwrap_or_default();
+    let mut lines = front.split_inclusive('\n').collect::<Vec<_>>();
+    lines.retain(|line| content::line_key(line).as_deref() != Some("splat_key"));
     let mut text = patch_fields(
-        &source_text,
+        &(lines.concat() + body),
         &[
             ("splat_id", Some(new_id.to_string().into())),
-            ("splat_key", None),
             ("splat_name", Some(name.into())),
             ("splat_origin", Some(entry.id.to_string().into())),
         ],
@@ -3220,16 +3222,23 @@ mod tests {
             note_text("Rook", "creature", None).replace("# Rook", "# Watch captain") + "\n# Rook\n";
         let original = Entry::parse("Rook.md", &before).unwrap();
         let id = Uuid::new_v4();
+        // A copy has no key, so a comment beside the key does not stop it. The others stay.
+        let keyed = before.replacen("\n---\n", "\nsplat_key: rook # mine\n---\n", 1);
+        let keyed = keyed.replacen("splat_name: Rook", "splat_name:\tRook # the captain", 1);
         for (after, name) in [
             (new_note_identity(&before, "Rook copy.md", id), "Rook copy"),
             (
-                fresh_copy(&before, &original, "Dusk").map(|copy| copy.1),
+                fresh_copy(&keyed, &original, "Dusk").map(|copy| copy.1),
                 "Dusk",
             ),
         ] {
-            let parsed = Entry::parse("Rook copy.md", &after.unwrap()).unwrap();
+            let after = after.unwrap();
+            let named = after.contains("\nsplat_name:\tDusk # the captain\n");
+            assert_eq!(named, name == "Dusk", "{after}");
+            let parsed = Entry::parse("Rook copy.md", &after).unwrap();
             assert_eq!(parsed.name, name);
             assert_ne!(parsed.id, original.id);
+            assert!(!parsed.fields.contains_key("splat_key"));
             let field = "splat_creature";
             assert_eq!(parsed.fields[field], original.fields[field]);
             assert!(parsed.body.contains("# Watch captain\n"));
@@ -4490,7 +4499,7 @@ mod tests {
         assert!(message.starts_with("A package that is no longer on this computer"));
         assert!(!message.contains(&id.to_string()));
         selection.name = Some("Ashen Marches".into());
-        let text = serde_yaml_ng::to_string(&selection).unwrap();
+        let text = splat::content::yaml::words(&selection).unwrap();
         assert_eq!(
             serde_yaml_ng::from_str::<PackageSelection>(&text).unwrap(),
             selection
