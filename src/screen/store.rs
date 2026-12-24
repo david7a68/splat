@@ -658,12 +658,15 @@ impl DmScreen {
             verb => format!("Undo {verb} {what}"),
         };
         let short = format!("{} {what}.", past(verb));
-        let words =
-            if verb == "remove tile" && !self.acts.newest_first().any(|act| act.words == short) {
-                short
-            } else {
-                format!("{} {what}{place}.", past(verb))
-            };
+        // Another grid can show the same tile, and another result can have the same words.
+        let twin = |tile: &Tile| what.starts_with(&quoted(tile.title()));
+        let twins = next.grids.iter().any(|grid| grid.tiles.iter().any(twin));
+        let same = twins || self.acts.newest_first().any(|act| act.words == short);
+        let words = if verb == "remove tile" && !same {
+            short
+        } else {
+            format!("{} {what}{place}.", past(verb))
+        };
         Told {
             object,
             words,

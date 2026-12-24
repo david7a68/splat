@@ -2497,7 +2497,7 @@ fn a_members_changes_and_its_replacement() {
     });
     ready(&mut shell);
     open_group(&mut shell, "Lost");
-    assert!(shell.has_text(|words| words.contains("Maximum HP would become")));
+    assert!(shell.has_text(|words| words.contains("Maximum HP would become −")));
     shell.target_starting("id:roster-change:");
     let members = shell.group_members().unwrap_or_default();
     shell.click_starting("Replace ");

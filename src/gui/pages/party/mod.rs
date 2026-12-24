@@ -609,14 +609,14 @@ fn body(
 ) -> AnyElement {
     let narrow = narrow(room);
     let inventory_open = root.pages.party.inventory.shown.is_some();
-    let comparing = root.pages.party.comparing && !inventory_open;
+    let empty = !root.app.party.has_members();
+    let comparing = root.pages.party.comparing && !inventory_open && !empty;
     let party = &mut root.app.party;
     if let Some(PartyMember::ByHand(id)) = party.current()
         && !(narrow || inventory_open || party.by_hand.form.is_some())
     {
         party.by_hand.open(id);
     }
-    let empty = !party.has_members();
     let missing = splat_party_page::missing_runs(&root.app.party).map(kit::help);
     let page = kit::v_flex().size_full().children(missing);
     let rest = || div().flex_1().min_h_0();

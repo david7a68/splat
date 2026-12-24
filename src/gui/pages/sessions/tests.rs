@@ -885,6 +885,12 @@ fn notebook_layout() {
             assert!(last.size.width >= number, "Last time names its session");
             let carry = shell.expect_unclipped("Carry over");
             assert!(carry.left() >= last.right() || carry.top() >= last.bottom());
+            if carry.top() >= last.bottom() {
+                let first = shell.text_bounds(|text| text == "Last time:");
+                let first = first.expect("the name of the line").left();
+                // The ground of a quiet button starts S before its words.
+                assert_eq!(carry.left() + S, first, "the words start at one edge");
+            }
             let divider = shell.expect_unclipped("Resize Lookup column");
             expect_draft_edge(shell, divider.center().x);
             // The panel folds and opens under one button. The header does not move.

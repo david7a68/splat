@@ -350,6 +350,7 @@ impl Overrides {
                 .apply(value)
                 .ok_or_else(|| format!("{field} has no value to add to. Set a value instead."))?;
             if changed < low {
+                let changed = changed.to_string().replace('-', "−");
                 return Err(format!(
                     "{field} would become {changed}. It must be {low} or more."
                 ));

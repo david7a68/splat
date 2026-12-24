@@ -4202,6 +4202,7 @@ write names its target and changes the newest valid layout; a target that is gon
     that has Lookup takes no second one, and the item says so.
   - **Keys.** On a focused tile the arrows move it, Shift with an arrow changes its span, and Delete removes it.
     Delete on a tab of its title line removes only that tab.
+    When another tile has the same title, the result names the place: `Removed “Party” in Table, column 1, row 1.`
     Name the obstacle or the least span when a key cannot act. F2 renames the grid, in Play too.
   - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
     **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
@@ -4563,9 +4564,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
   The form of a new character has no mark.
 - **Compare** stands after the cards, over `Party inventory`. It puts two tables in the place of the sheet: passive
-  scores and saves, then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
+  scores and saves (`Str`, `Dex`), then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
   members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
-  only its icon, so that five cards fit.
+  only its icon, so that five cards fit. A party without a character has no `Compare`.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px. A page below 720 px has it and `Combat sync`
   in the line above the list or the sheet, and not in the header, so the words of the switch and of the state show.
@@ -4582,8 +4583,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
   last waits with the retry time after a failure. A sheet that Splat has not read has the same button beside
   `Not read yet.`, because the header of a narrow page can have it in `⋯`. The button stays during a read. The
-  state gives the connection, `Last read …` and the HP source. It is the header's news, so a background read
-  moves no control.
+  state gives the connection, `Last read …` and the HP source. While Splat is connected, the icon alone gives the
+  connection when the state has one of the others to say. It is the header's news, so a background read moves no
+  control.
   The switch works without a connection: the state then says `Sync on · Not connected`. When the open fight has its
   own sync off, the state says `Party sync on. This fight: off`.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens

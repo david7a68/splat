@@ -9,6 +9,8 @@ use splat_party::combat_sync::fraction;
 use splat_party::party::{Party, calendar_time, hit_dice, record_age, sheet_slots, text};
 use splat_party::party_bar::Glance;
 
+const CONNECTED: &str = "Connected";
+
 /// The connection, the age of the shown sheet and where the party's HP comes from. A sheet's card
 /// and its own state say the rest. `Combat sync` is a wish that stays offline, and an open fight
 /// has its own (`apart`: that one is off), so the words name what waits.
@@ -31,7 +33,7 @@ pub fn page_status(
     } else if wishes && apart {
         (icons::SYNC_OFF, "Party sync on. This fight: off")
     } else {
-        (icons::ONLINE, "Connected")
+        (icons::ONLINE, CONNECTED)
     };
     let shown = party.selected_sheet().filter(|_| showing_sheet);
     let sheet = shown.and_then(|id| party.sheet(id));
@@ -40,8 +42,10 @@ pub fn page_status(
     let read = sheet.map(|record| format!("Last read {}", record_age(record)));
     let writer = reader.writer_elsewhere.as_ref();
     let writer = writer.map(|name| format!("Sheets save on {name}"));
-    let words = std::iter::once(word.to_owned()).chain(read);
     let hp = hp_from.map(|source| format!("HP from {source}"));
+    // The icon says that Splat is connected, so a narrow header has room for the age or the HP.
+    let said = word == CONNECTED && (read.is_some() || hp.is_some());
+    let words = (!said).then(|| word.to_owned()).into_iter().chain(read);
     let words = words.chain(hp).chain(locked).chain(writer);
     (icon, words.collect::<Vec<_>>().join(" · "))
 }
@@ -202,7 +206,7 @@ pub fn compare(party: &Party, members: &[Glance]) -> String {
         passive.map(|(name, numbers)| (name.to_owned(), best(numbers, |n| n.to_string())));
     let saves = ABILITIES.iter().map(|ability| {
         let numbers = stat(format!("{ability}_save")).collect();
-        (human_label(ability), best(numbers, signed))
+        (human_label(&ability[..3]), best(numbers, signed))
     });
     let of = |words: &dyn Fn(&EntitySnapshot) -> Vec<String>| {
         let cells = sheets.iter().map(|record| {
