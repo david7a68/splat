@@ -610,6 +610,8 @@ pub(super) fn save(
             }
         }
         Ok(added) => {
+            // A new grid shows at once, and that ended the form of the old one.
+            root.pages.screen.loaded().edits.remove(&field);
             close(root, cx);
             match (added, field) {
                 (Some(tile), _) => arrange::focus(root, &tile, window, cx),

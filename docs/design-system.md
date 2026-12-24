@@ -3791,7 +3791,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
-| Current section | The section's words; `Current section` in Arrange and with no section | 3 × 2 | 4 × 5 |
+| Current section | The section's words; `Current section` with no section | 3 × 2 | 4 × 5 |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 4 | 4 × 8 |

@@ -287,6 +287,17 @@ pub(super) fn best(scene: &Scene, zones: &[Zone], kind: Option<&Kind>) -> usize 
     costs.min().map_or(0, |(_, at)| at)
 }
 
+/// The place of a new tile at the free cell that the DM pressed, or why it has no room there.
+pub(super) fn place_here(
+    grid: &Grid,
+    at: super::arrange::FreeCell,
+    kind: Option<&Kind>,
+) -> Result<Place, String> {
+    let spec = spec(kind);
+    let place = grid.place_at(at, spec);
+    place.ok_or_else(|| super::arrange::minimum_size("This tile", spec.least))
+}
+
 /// Add a tab or an empty tile at the free cell that the DM pressed, else in the best zone of a grid.
 pub(super) fn add(
     root: &mut SplatRoot,
@@ -299,8 +310,8 @@ pub(super) fn add(
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
     let held = screen.grid(grid);
     let held = held.ok_or("This grid is no longer in DM screen.json.")?;
-    let here = at.and_then(|at| held.place_at(at, spec(kind.as_ref())));
-    let zone = here.map(Zone::free).unwrap_or_else(|| {
+    let here = at.map(|at| place_here(held, at, kind.as_ref()));
+    let zone = here.transpose()?.map(Zone::free).unwrap_or_else(|| {
         let scene = Scene::of(root, held, window, cx);
         let mut zones = zones(&scene, kind.as_ref());
         zones.swap_remove(best(&scene, &zones, kind.as_ref()))
