@@ -938,7 +938,8 @@ save row in place through the first write so that it stays in reach on long form
   starts its column.
 - In Trackers, keep the Now due heading with the notices. Separate notices with a hairline.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
-  and a wrapped line starts at the words' left edge, never under the mark.
+  and a wrapped line starts at the words' left edge, never under the mark. In a note to read, items with no
+  empty line between them have no extra space, as in the editor.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
   height follows its text. A table with no heading in any column has no heading row in a reader.
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
