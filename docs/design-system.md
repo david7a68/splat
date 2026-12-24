@@ -435,7 +435,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
-| File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()`. Use `OpenFile::commands(path)` on a row | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
+| File link (`file`) | `OpenFile::Show(path)`, `OpenFile::Edit(path)` or `OpenFile::Folder(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()`. Use `OpenFile::commands(path)` on a row | Open a file in its usual app or in Obsidian, or a folder in the file manager. The window checks the path when the DM presses the link |
 | Link (`link`) | `link(id, words)` for a move to a place or a web address, `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.strong()`, `.detail()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place, never an act that changes data. `Link::new` has a quiet line. `Link::object` is a name: its line shows on hover and on focus. Use it with `None` for a name that has no card. `.strong()` sets a name apart from words on its line, and `.detail()` is for words from the object below its name. At least `XL` wide and 24 px high. One line by default. `.wrap()` is for words of unknown length: in a row it gives way to the other parts and wraps. `.cut()` gives way and keeps one line, cut with `…`. For `Link::object`, the host finds the destination `to` once; the link then has its card, and Ctrl+click, a middle click or Ctrl+Enter opens the object beside, in Lookup. A link to a place or a web address has no second place to open in |
 | Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, list, row, window)` for Lookup results and links in a session outline; every note link in the reader's Markdown (`Markdown::destinations` for a host with its own rule) | See [Link cards](#link-cards) |
 | Text field (`field`) | `TextField::new(id, value)`, then `.placeholder(..).name(..).masked().disabled(bool).warning(..).width(px).text_type(Type).focus(bool).focus_selected(bool).focus_typed().trailing(element).clearable(id, name).with_browse(id, configure)` and `.on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`; `TextField::search_for(id, words, name, placeholder, cx, \|root, words\| ..)` for a search; `.field(caption, warning, help)` for a field with its caption | One line. While an input method composes text, Enter does not submit the field. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words; `focus_selected(true)` takes it with all the words selected (a rename). Use `focus_typed()` when the page sends the first keystroke to the field so Undo can take it back. Give one of these for one frame. `on_escape` stops the press there: the window's Escape does not also run. `text_type(Type::Heading)` or `text_type(Type::Title)` fits the full line of a name that heads its editor. Give each field an id of its own on its page: when a resize or a panel draws the field in another place, the keyboard and the caret stay in it. See [Text fields](#text-fields) |
@@ -841,7 +841,7 @@ save row in place through the first write so that it stays in reach on long form
 
 - Give each field its help. Put choices such as `Choose for this campaign` before the last field.
   Keep a side action such as `Browse…` with its field.
-- A short form in Settings or Manage packages ends with `button::form_with_hint`: quiet Cancel or Clear at
+- A short form in Manage packages ends with `button::form_with_hint`: quiet Cancel or Clear at
   the text edge when there is something to cancel, then the `Small` reason or preview, then the named
   action at the right edge.
 - The form takes the width of its column, never past the clip.
@@ -1234,8 +1234,8 @@ dialog lists the work:
   leaves a warning, the window stays open on Packages.
 
 **The campaign switcher.** It is two `Small` lines high in the rail, and its menu extends over the page. Each
-campaign is one line. When two names are equal, the shortest folder suffix that tells them apart joins the
-name. A rule and then `Close campaign` and `Add campaign` follow the campaigns.
+campaign is one line. When two names are equal, the shortest folder suffix that tells them apart follows the
+name (`Quiet Harbor · quiet-harbor`). A rule and then `Close campaign` and `Add campaign` follow the campaigns.
 
 - Text that Splat saves by itself never locks the switcher. A press on another campaign saves it first. The
   same press copies unfinished session details, scenes, characters, encounters, groups, packages and entries to
@@ -2159,10 +2159,10 @@ both columns, and Save replaces them. When the file changed the same rule after 
 
 ### Link and folder
 
-The first column holds the campaign's name and folder with `Edit details`, then D&D Beyond, then Session folder.
-The second holds the folders for runs, encounters and groups. Technical details comes after both. Each block has
-its heading with its state and one action, its field with help, its save row, and its own messages below. So a
-refusal or a warning never moves the field that it is about.
+The first column holds the campaign's name and folder with `Edit details`, `Open folder` and `Copy path`, then
+D&D Beyond, then Session folder. The second holds the folders for runs, encounters and groups. Technical details
+comes after both. Each block has its heading with its state and one action, its field with help, its save row,
+and its own messages below. So a refusal or a warning never moves the field that it is about.
 
 `Edit details` replaces the campaign block with the details form. It holds only the open campaign. Ctrl+S saves
 the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or rule
@@ -2691,7 +2691,8 @@ tables** writes a marker line above a table that has dice as its first heading.
 Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
 splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
 the list. One footer below both panes holds refusals and a fault of the run folder with
-`Edit run folder`. The header holds New encounter, New group and Reload from disk.
+`Edit run folder`. The header holds New encounter, New group and Reload from disk. On an empty page the header has none of
+them, and the first act stands in the page.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
@@ -4093,7 +4094,7 @@ write names its target and changes the newest valid layout; a target that is gon
   Otherwise it keeps the file and says `Your last change was not saved.` An outside change is read while the
   page shows.
 - A file with a fault stops only the DM screen. The page says `Splat cannot read line 3 of DM screen.json.`,
-  then the parser's words in `Small`, then the next step, with `Open the folder` and
+  then the parser's words in `Small`, then the next step, with `Open folder` and
   `Use the built-in screen for now`, which starts at its top. `Arrange` waits with `Fix DM screen.json to arrange tiles.` The file needs
   one grid or more, an id for each grid, tile and tab that no neighbour has, and tiles that do not overlap; the
   fault names what is wrong. Splat never replaces a file that it cannot read.
@@ -4637,14 +4638,25 @@ apply](#how-settings-apply) for saving.
 - From two reader measures of width, the campaigns and the account stand side by side, each with its own scroll
   and footer. Below that, they stand in one column, campaigns first. The state of the campaigns lock shows its
   reason under the heading.
-- A row gives the campaign's name, `Current` or `Open`, its link to D&D Beyond, and its folder only when that is
-  missing. Add the folder to names that repeat. The row's menu has the rest: `Clean up archives…` and
-  `Remove from Splat`.
-- **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. With no
-  campaign yet the form is open, and the header has no button. A name makes a campaign; a folder that holds one opens it under its saved name. Say
-  `Will create` with the path. `Check folder` or `Browse…` reads a folder first, and the button says what it
-  will do (`AddAction`). A folder that copies a known campaign offers `Add as a new campaign`. With no campaign
-  yet the form stands open and has `Clear`, with Undo.
+- A row gives the campaign's name, `Current` or `Open`, the path of its folder and its link to D&D Beyond. A
+  missing folder says so. Add the folder to names that repeat. The row's menu, also on a right-click, has the
+  rest: `Rename…`, `Clean up archives…`, `Open folder`, `Copy path` and `Remove from Splat`. While the campaigns
+  are locked, the menu opens and only the acts that change something wait.
+- **Add campaign.** `Add campaign…` in the header opens the form and moves the keyboard to it. The order is
+  name, folder, what Splat does with the folder, then `Cancel` and `Create campaign`. Splat reads a typed folder
+  when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
+  campaign: X.` Then the button says `Open campaign` (`AddAction`). One press reads the folder and makes the
+  campaign. It never opens a campaign when the DM asked to make one: a click does the act that the button had
+  when the mouse went down. The line about the folder keeps its room when it has no words, so no button moves
+  then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
+  campaign`. `Cancel` closes the form, with Undo.
+- **The first campaign.** Before it, each page that needs a campaign shows one start page: `Welcome to Splat`,
+  what Splat is for, one line about the page, and the form without `Cancel`. `Open an existing folder` opens a
+  campaign after one choice. When there are campaigns and none is open, the page lists them, and a press opens
+  one.
+- **The next steps.** A new campaign says `“X” is ready.` on the page where the DM made it, with `New session`
+  (which has the keyboard), `Add the party` and `Build an encounter`. The message shows once: it ends when the DM
+  takes a step, goes to another page or starts an encounter.
 - **Edit details** opens in the row with the save row. Changes stay with their campaign when another form opens,
   and the row then says how to resume them.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another

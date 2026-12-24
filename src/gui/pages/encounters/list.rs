@@ -494,6 +494,8 @@ pub(super) fn render(
     .blocked(root.app.encounters.reload_blocked());
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
+    // An empty page has one first act. Splat reads new files when the DM comes back to its window.
+    let faults = !matches!(&body, Body::Empty(found) if found.is_empty());
     if !matches!(body, Body::Empty(_)) {
         // Ctrl+N makes what the tab shown lists.
         let groups = root.app.encounter_section == crate::EncounterSection::Groups;
@@ -505,7 +507,9 @@ pub(super) fn render(
             });
         }
     }
-    actions.push(reload.into());
+    if faults {
+        actions.push(reload.into());
+    }
     let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
     let content = match body {
         Body::Reading => {

@@ -49,8 +49,6 @@ impl Folder {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AddAction {
-    Check,
-    Checking,
     Add,
     Open,
     Link,
@@ -59,9 +57,7 @@ pub enum AddAction {
 impl AddAction {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Check => "Check folder",
-            Self::Checking => "Checking…",
-            Self::Add => "Add campaign",
+            Self::Add => "Create campaign",
             Self::Open => "Open campaign",
             Self::Link => "Open and link",
         }
@@ -91,6 +87,8 @@ pub struct Campaigns {
     /// The unfinished forms that are not on screen.
     held: HashMap<FormOwner, Fields>,
     folder: Folder,
+    /// The DM asked for this act before Splat knew the folder. Another answer needs another press.
+    asked: Option<AddAction>,
     pub focus_name: bool,
     pub form_open: bool,
     pub acts: design::Acts<Self>,
@@ -120,7 +118,7 @@ pub fn folder_labels<'a>(
         .map(
             move |((name, _), mut choices)| match choices.find(|key| counts[key] == 1) {
                 Some((_, suffix)) if !suffix.as_os_str().is_empty() => {
-                    format!("{} · {name}", suffix.display())
+                    format!("{name} · {}", suffix.display())
                 }
                 _ => name.to_owned(),
             },
@@ -268,6 +266,7 @@ impl Campaigns {
         }
         self.fields = self.held.remove(&self.owner).unwrap_or_default();
         self.folder = Folder::Unchecked;
+        self.asked = None;
         self.form_error = None;
     }
 
@@ -307,6 +306,7 @@ impl Campaigns {
     pub fn leave_form(&mut self) {
         if self.owner == FormOwner::Local {
             self.form_open = false;
+            self.asked = None;
         } else {
             self.show_form(FormOwner::Local);
         }
@@ -370,6 +370,7 @@ impl Campaigns {
     }
 
     fn form_edited(&mut self) {
+        self.asked = None;
         match self.owner {
             FormOwner::Details(id) => self.forms.changed(id),
             FormOwner::Local => self.forms.changed("local"),
@@ -437,20 +438,34 @@ impl Campaigns {
 
     pub fn add_action(&self) -> AddAction {
         match self.folder {
-            Folder::Checking(_) => AddAction::Checking,
-            Folder::Unchecked
-                if !self.fields.suggested && Path::new(self.fields.path.trim()).is_absolute() =>
-            {
-                AddAction::Check
-            }
             Folder::Open(_) if self.open_link().is_some() => AddAction::Link,
             Folder::Open(_) | Folder::Copy(_) => AddAction::Open,
-            Folder::Unchecked | Folder::New => AddAction::Add,
+            Folder::Unchecked | Folder::Checking(_) | Folder::New => AddAction::Add,
         }
     }
 
+    /// The DM typed a folder, and Splat has not read it.
+    fn folder_unread(&self) -> bool {
+        self.editing().is_none()
+            && matches!(self.folder, Folder::Unchecked)
+            && !self.fields.suggested
+            && Path::new(self.fields.path.trim()).is_absolute()
+    }
+
+    /// Do this when the folder is read, if the folder allows it. False: the folder is known now.
+    pub fn ask_when_read(
+        &mut self,
+        action: AddAction,
+        ctx: &crate::state_context::StateContext,
+    ) -> bool {
+        self.inspect_folder(ctx);
+        let waits = matches!(self.folder, Folder::Checking(_));
+        self.asked = waits.then_some(action);
+        waits
+    }
+
     pub fn inspect_folder(&mut self, ctx: &crate::state_context::StateContext) {
-        if self.editing().is_some() || self.add_action() != AddAction::Check {
+        if !self.folder_unread() {
             return;
         }
         self.form_error = None;
@@ -476,17 +491,21 @@ impl Campaigns {
         }
     }
 
-    pub fn poll_folder(&mut self) {
-        let Folder::Checking(job) = &self.folder else {
-            return;
-        };
-        match job.try_recv() {
-            Ok(result) => self.folder_checked(result),
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.folder_checked(Err("The folder check stopped. Try again.".into()));
+    /// True: the folder is read, and the act that waited for it can go on.
+    pub fn poll_folder(&mut self) -> bool {
+        if let Folder::Checking(job) = &self.folder {
+            match job.try_recv() {
+                Ok(result) => self.folder_checked(result),
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.folder_checked(Err("The folder check stopped. Try again.".into()));
+                }
             }
         }
+        let read = !matches!(self.folder, Folder::Unchecked);
+        self.asked
+            .take()
+            .is_some_and(|action| read && action == self.add_action())
     }
 
     fn folder_checked(&mut self, result: Result<Option<Campaign>, String>) {
@@ -525,11 +544,37 @@ impl Campaigns {
         matches!(self.folder, Folder::Copy(_))
     }
 
-    /// The folder that Add makes.
-    pub fn form_preview(&self) -> Option<&str> {
-        let path = self.fields.path.trim();
-        let new = Path::new(path).is_absolute() && !Path::new(path).exists();
-        (new && self.add_action() == AddAction::Add).then_some(path)
+    /// What Splat found in the folder, or what it does with it.
+    pub fn folder_words(&self) -> Option<String> {
+        let path = Path::new(self.fields.path.trim());
+        Some(match &self.folder {
+            Folder::Checking(_) => "Reading the folder…".into(),
+            Folder::Open(campaign) => match self.open_link() {
+                Some(remote) => format!(
+                    "This folder has a campaign: {}. Splat links it to “{remote}” on D&D Beyond.",
+                    campaign.name
+                ),
+                None => format!("This folder has a campaign: {}.", campaign.name),
+            },
+            Folder::Copy(_) => return None,
+            Folder::Unchecked if !self.fields.suggested => return None,
+            Folder::Unchecked | Folder::New if !path.is_absolute() => return None,
+            Folder::Unchecked | Folder::New => match path.exists() {
+                true => "Splat will use this folder.".into(),
+                false => "Splat will make this folder.".into(),
+            },
+        })
+    }
+
+    /// Another campaign has the name that the form gives.
+    pub fn name_in_use(&self) -> Option<String> {
+        if self.existing_name().is_some() {
+            return None;
+        }
+        let name = self.fields.name.trim();
+        let mut others = self.all().iter().filter(|c| Some(c.id) != self.editing());
+        let same = others.find(|other| splat::content::links::same_name(&other.name, name))?;
+        Some(format!("You already have a “{}”.", same.name))
     }
 
     /// Which details differ from the saved ones: the name, the folder.
@@ -553,7 +598,9 @@ impl Campaigns {
         }
         if self.editing().is_none() {
             match self.add_action() {
-                AddAction::Checking => return Some("Wait for the folder check."),
+                _ if self.folder_unread() || matches!(self.folder, Folder::Checking(_)) => {
+                    return None;
+                }
                 AddAction::Add if unnamed && path.is_empty() => {
                     return Some("Type a name to start a campaign, or browse to open one.");
                 }
@@ -1185,7 +1232,7 @@ impl Campaigns {
 }
 
 const OTHER_LINK: &str = "This folder is linked to another D&D Beyond campaign.";
-pub const FOLDER_HELP: &str = "Notes, encounters and runs go here. An Obsidian vault folder works.";
+pub const FOLDER_HELP: &str = "Splat keeps the campaign here as Markdown notes. You can also edit them in another editor. An Obsidian vault works.";
 
 fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
     let Ok(remote) = remote_id.parse::<u64>() else {
@@ -1497,7 +1544,12 @@ mod tests {
         let folder = temp.path().join("campaign");
         std::fs::create_dir(&folder).unwrap();
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        // An act that waits for its folder never acts for the form that the DM opens next.
+        campaigns.set_form_path(&folder.to_string_lossy());
+        let ctx = crate::state_context::StateContext::new();
+        assert!(campaigns.ask_when_read(AddAction::Add, &ctx));
         campaigns.begin_import("12", "First name");
+        assert!(campaigns.fields.suggested && !campaigns.poll_folder());
         campaigns.set_form_path("/typed/folder");
         campaigns.focus_add();
         campaigns.begin_import("12", "Campaign");
