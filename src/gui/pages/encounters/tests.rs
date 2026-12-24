@@ -1280,6 +1280,9 @@ fn history_opens_a_run_in_place() {
         "Splat cannot read Broken run.json in the run folder. It can hold an unfinished fight.";
     assert!(shown(&mut shell, words));
     shell.capture("encounter-history__03-unreadable-run__1200x800");
+    shell.resize(960., 640.);
+    shell.capture("encounter-history__03-unreadable-run__960x640");
+    shell.resize(1200., 800.);
     shell.type_in("Search encounters, groups and fights by name", "goblin");
     assert!(!shown(&mut shell, words), "another name leaves it out");
     shell.press("escape");

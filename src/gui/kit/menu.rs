@@ -461,7 +461,10 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 pub fn raised() -> Div {
-    floating_bar().child(super::layer::raised_mark())
+    let surface = floating_bar().child(super::layer::raised_mark());
+    #[cfg(test)]
+    let surface = surface.child(super::probe::raised());
+    surface
 }
 
 /// A toolbar floats over its content without taking the pane and tab keys.
@@ -495,7 +498,7 @@ pub(super) fn open_fitting<E: IntoElement>(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    use gpui_component::{FocusTrapElement, scroll::ScrollableElement as _};
+    use gpui_component::FocusTrapElement;
     let layer = id.clone();
     let focused = window.focused(cx);
     let popup = state(window, cx);
@@ -537,11 +540,8 @@ pub(super) fn open_fitting<E: IntoElement>(
                 let handle = super::scroll::Bar::new(&scroll);
                 // The space under the last row.
                 handle.empty.set(XS);
-                let bar = div()
-                    .absolute()
-                    .inset_0()
-                    .right(HAIRLINE_WIDTH)
-                    .vertical_scrollbar(&handle);
+                let bar = div().absolute().inset_0().right(HAIRLINE_WIDTH);
+                let bar = super::scroll::barred(bar, &layer, &handle, gpui::Axis::Vertical);
                 div().id("scroll-frame").relative().child(frame).child(bar)
             })
             .child(dismiss_outside(move |window, cx| {

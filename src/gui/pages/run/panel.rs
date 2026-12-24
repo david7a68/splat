@@ -495,7 +495,7 @@ fn tile_list(
             .children(facts.map(kit::secondary_text));
         let inspired = run.can_buy_advantage(index);
         let tile = kit::roll_link::bind(tile, id.clone(), ask, None, inspired);
-        let tile = kit::target(tile, chip.label.clone());
+        let tile = kit::target_as(tile, chip.label.clone(), Some(gpui::Role::Button));
         column = if let Some(display) = spell(at) {
             let preview = kit::spell::Preview {
                 press: kit::spell::CHOOSE_TARGET,

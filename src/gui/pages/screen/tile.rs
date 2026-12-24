@@ -367,7 +367,7 @@ pub(super) fn render(
                     .role(gpui::Role::Tab)
                     .aria_label(full)
                     .aria_selected(true);
-                kit::target(tab, format!("tab {of}"))
+                kit::target_as(tab, format!("tab {of}"), Some(gpui::Role::Tab))
             }
             None => caption,
         };

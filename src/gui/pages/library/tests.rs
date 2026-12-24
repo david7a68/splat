@@ -3638,6 +3638,15 @@ fn creature_filter() {
     assert!(shell.has_target("Remove filter CR 17"));
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 4));
     shell.capture("creature-filter__04-one-rating__1200x800");
+    shell.resize(960.0, 640.0);
+    let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the open menu");
+    let button = shell.expect_bounds("Filter creatures", "beside its menu");
+    assert!(
+        menu.top() >= button.bottom() && menu.bottom() <= px(640.0),
+        "{menu:?}"
+    );
+    shell.capture("creature-filter__04-one-rating__960x640");
+    shell.resize(1200.0, 800.0);
     shell.click("Filter CR 17");
     assert!(!shell.has_target("Remove filter CR 17"));
     shell.click_through(&["Filter CR 20", "Filter CR 17"]);

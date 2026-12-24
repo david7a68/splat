@@ -421,7 +421,10 @@ impl RollNumber {
         };
         let inspired = ctx.is_some_and(rolls::inspired);
         let element = bind(element, id, ask, Some(keyboard.clone()), inspired);
-        target(target(element, name), known)
+        target(
+            super::target_as(element, name, Some(gpui::Role::Button)),
+            known,
+        )
     }
 }
 

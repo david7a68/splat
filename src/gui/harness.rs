@@ -558,7 +558,7 @@ impl Shell {
                     self.read_root_window(|root, window, cx| keyboard.check(root, window, cx));
                     self.keyboard = keyboard;
                 }
-                if let Some(cut) = super::kit::probe::cut_ring() {
+                if let Some(cut) = super::kit::probe::layout::cut_ring() {
                     panic!(
                         "The ring starts before the words, and its box cuts it: {cut}. See `kit::focus::cut_past_ring`"
                     );

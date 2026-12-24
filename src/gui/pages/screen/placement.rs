@@ -804,10 +804,11 @@ fn map(
             .role(gpui::Role::Button)
             .aria_label(label.clone());
         let place = rect(tile.map_or(zone.place, |tile| tile.place));
-        let target = div()
-            .relative()
-            .size_full()
-            .child(kit::target(target, label));
+        let target = div().relative().size_full().child(kit::target_as(
+            target,
+            label,
+            Some(gpui::Role::Button),
+        ));
         map = map.child(place.child(target));
     }
     if let Some(zone) = picker.zones.get(picker.at) {

@@ -664,7 +664,7 @@ fn one_tab(
     } else {
         name
     };
-    let drawn = kit::target(drawn, format!("tab {of}"));
+    let drawn = kit::target_as(drawn, format!("tab {of}"), Some(gpui::Role::Tab));
     if chosen {
         let line = div().absolute().bottom_0().left(px(2.0)).right(px(2.0));
         return drawn.child(line.h(UNDERLINE_WIDTH).bg(c.accent));

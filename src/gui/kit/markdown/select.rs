@@ -667,6 +667,10 @@ impl Element for Label {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
         ground(layout, &self.fills, window);
+        #[cfg(test)]
+        if (self.still || !self.links.is_empty()) && self.cut(window).is_some() {
+            kit::probe::layout::cut(&self.words, bounds, window);
+        }
         if self.still {
             return None;
         }

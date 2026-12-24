@@ -162,6 +162,10 @@ pub(super) fn room(
     let kept = window.use_keyed_state(key, cx, |_, _| Rc::new(Cell::new(px(0.))));
     let kept = kept.read(cx).clone();
     let bar = over(column, window, cx);
+    #[cfg(test)]
+    if bar > px(0.) {
+        super::probe::layout::roomy(column);
+    }
     let into = match from > px(0.) {
         true => (from + kept.get() - most).min(kept.get()),
         false => px(0.),

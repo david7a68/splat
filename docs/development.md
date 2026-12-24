@@ -507,8 +507,9 @@ Open its `clip-*.png` files to see the areas at actual size. Identical crops sha
 The harness flags a menu outside the room left by its pane and a single-line kit label
 cut horizontally by its clip. It allows a pixel for rounding. Inspect each finding.
 An intentional horizontal scroll can cut a label, and a covered control can still have
-layout. Wrapped text, table cells, vertical text clipping and overlapping controls need
-visual inspection. The tool also runs this check when making sheets or comparing runs.
+layout. Wrapped text, table cells and vertical text clipping need visual inspection.
+The tool also runs this check when making sheets or comparing runs. It lists the findings
+of [the layout check](#the-layout-check) too, which fail the test itself.
 
 For a comparison, use the same tests and renderer. With the default renderer you can
 compare captures from different Linux machines on the same pinned dependencies.
@@ -681,6 +682,37 @@ devenv shell -- gui-test --fast gui::harness::pairs::all -- --ignored --nocaptur
 When you add an Undo, add its act to the table of its area: one line with a name and the call. No check
 fails when you forget it, so a review must ask for it. `KNOWN` holds the pairs with a known fault: take a
 pair out when you repair it.
+
+### The layout check
+
+Each capture also checks its frame, in a fast run too. The test fails at the first capture with one of these:
+
+| Kind | Found when | Repair |
+| --- | --- | --- |
+| `cut` | Words end in `…` and give no hint | Draw them with `kit::text`, which gives the hint |
+| `bar` | A scroll bar hides 16 px of content or less, without the empty space at its end | Give the words their room, or give empty space with `.foot(px)` |
+| `overlap` | Two controls lie over each other in part, with no layer open | Move one |
+| `result` | The result bar lies over a control that cannot scroll clear of it | Put `kit::results::keep_clear` on the control |
+
+`src/gui/harness/layout_known.txt` holds the cases that are right as they are, one line for each capture,
+with the reason above it. One group there is a small fault that waits for its repair. The list can only get shorter: a line whose case is gone fails the test until you
+take it out. Add a line only when a repair would make the page worse, and say so in the PR.
+
+After each step of a page test, and not only at a capture, the harness also looks for a link or a button
+that a box cuts at the text edge. Repair it with `kit::focus::cut_past_ring`. This rule has no list.
+
+The check does not find:
+
+- a control that lies wholly over another one, because the kit builds some controls from two
+- a control under an open menu or dialog, or two controls in the same dialog
+- a control under a raised surface, such as the search results in a tile. The controls on the surface
+  are compared with each other and with the result bar
+- anything in the area of a canvas: the cards, which the DM places, and also the actions bar, the note
+  picker, the form of an arrow and `Done`
+- the bar of a text area, which the component library draws
+- a known case that gets worse: its line holds no amount
+- words that a page draws past `kit::text`
+- a line of the list whose capture has a new name or is gone
 
 ### Captures and repeat runs
 

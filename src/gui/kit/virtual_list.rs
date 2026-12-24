@@ -1,13 +1,13 @@
 use super::scroll::EDGE_ROOM;
 use crate::gui::kit::results::{self, Roomy};
-use crate::gui::kit::scroll::Bar;
+use crate::gui::kit::scroll::{Bar, barred};
 use crate::gui::kit::v_flex;
 use crate::gui::theme::SCROLL_BAR_WIDTH;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ListState, ParentElement,
     ScrollHandle, Styled, UniformListScrollHandle, Window, div, px, uniform_list,
 };
-use gpui_component::scroll::ScrollableElement;
 use std::ops::Range;
 
 pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
@@ -48,7 +48,7 @@ pub fn uniform_column<R: IntoElement + 'static>(
             super::scroll::grid_column(&base, window, cx);
         }))
         .child(ring_room(list))
-        .vertical_scrollbar(&bar)
+        .map(|frame| barred(frame, &id, &bar, gpui::Axis::Vertical))
 }
 
 /// The list gives [`EDGE_ROOM`] back as padding.
@@ -117,7 +117,7 @@ pub fn measured_column(
                 super::refresh_next_frame(window);
             }
         }))
-        .vertical_scrollbar(&bar)
+        .map(|frame| barred(frame, &id, &bar, gpui::Axis::Vertical))
 }
 
 pub fn placed_rows(

@@ -7,7 +7,7 @@ use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::{RowIds as _, WithTooltip as _};
 use crate::gui::pages::screen::placement;
 use crate::gui::pages::sessions::with_plan;
-use crate::gui::theme::{Density, L, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};
+use crate::gui::theme::{Density, L, LINE_GAP, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};
 use crate::sessions::page::AddFile;
 use gpui::px;
 use splat_content_ui::content_actions::content_issue_count;
@@ -1028,7 +1028,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     };
     if let RowKind::Unread(file) = &row.kind {
         // The link is taller than its line: it stays clear of the next row.
-        let message = div().py(XS).child(unread_file(file));
+        let message = div().py(LINE_GAP).child(unread_file(file));
         return message.into_any_element();
     }
     let c = colors();

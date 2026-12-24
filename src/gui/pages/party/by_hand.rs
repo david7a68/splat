@@ -1,5 +1,5 @@
 //! The form of a party member made by hand.
-use crate::gui::theme::{self, Density, L, M, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, L, M, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
@@ -89,10 +89,12 @@ pub(super) fn pane(
         .surface(column)
         .children(error)
         .children(conflict)
-        .child(div().flex_1().min_h_0().child(kit::scroll_column(
-            named("scroll", &place),
-            kit::v_flex().pt(S).child(fields),
-        )))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(kit::scroll_column(named("scroll", &place), fields)),
+        )
         .size_full()
         .max_w(theme::READER_MEASURE);
     if new {

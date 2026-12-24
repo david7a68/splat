@@ -341,10 +341,12 @@ impl RenderOnce for Preview {
         });
         let preview = preview.children(view);
         let preview = kit::focus::tab_stop(preview, &focus, kit::focus::Ring::Border, window, cx);
-        kit::target(preview, name.clone()).on_click(move |_, window, cx| {
-            let open = Viewing::open(path.clone(), name.clone(), focus.clone(), window, cx);
-            kept.update(cx, |kept, _| *kept = Some(open));
-            window.refresh();
-        })
+        kit::target_as(preview, name.clone(), Some(gpui::Role::Button)).on_click(
+            move |_, window, cx| {
+                let open = Viewing::open(path.clone(), name.clone(), focus.clone(), window, cx);
+                kept.update(cx, |kept, _| *kept = Some(open));
+                window.refresh();
+            },
+        )
     }
 }

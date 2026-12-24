@@ -288,14 +288,28 @@ pub fn target<E: ParentElement>(element: E, test_name: impl Into<SharedString>) 
     target_as(element, test_name, None)
 }
 
+/// A control: the layout check reads it by its role. `target` names a place that takes no press.
 #[allow(unused_variables)]
-fn target_as<E: ParentElement>(
+pub fn target_as<E: ParentElement>(
     element: E,
     name: impl Into<SharedString>,
     role: Option<gpui::Role>,
 ) -> E {
     #[cfg(test)]
     let element = element.child(probe::target(name.into(), role));
+    element
+}
+
+/// A control whose element has no id of its own.
+#[allow(unused_variables)]
+fn control_as<E: ParentElement>(
+    element: E,
+    id: &gpui::ElementId,
+    name: impl Into<SharedString>,
+    role: gpui::Role,
+) -> E {
+    #[cfg(test)]
+    let element = element.child(probe::control(id.clone(), name.into(), role));
     element
 }
 
@@ -329,6 +343,11 @@ pub(crate) fn drawn_text<E: ParentElement>(element: E, text: &gpui::StyledText) 
 #[cfg(test)]
 pub(crate) fn covered<E: ParentElement>(element: E) -> E {
     element.child(probe::cover())
+}
+
+#[cfg(test)]
+pub(crate) fn layer_open(window: &gpui::Window, cx: &mut gpui::App) -> bool {
+    layer::open(window, cx)
 }
 
 pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
@@ -443,6 +462,7 @@ pub(crate) mod probe {
                     bounds,
                     view,
                     path: path.clone(),
+                    above: layout::surfaces(),
                 })
             });
         });
@@ -458,6 +478,23 @@ pub(crate) mod probe {
 
     pub(super) fn target(name: SharedString, role: Option<gpui::Role>) -> gpui::Canvas<()> {
         super::on_prepaint(move |bounds, window, _| record(name, role, bounds, window, false))
+    }
+
+    pub(super) fn control(
+        id: gpui::ElementId,
+        name: SharedString,
+        role: gpui::Role,
+    ) -> gpui::Canvas<()> {
+        super::on_prepaint(move |bounds, window, _| {
+            window.with_global_id(id, |_, window| {
+                record(name, Some(role), bounds, window, false)
+            });
+        })
+    }
+
+    /// The controls before this surface lie below it, and the ones after it lie on it.
+    pub(super) fn raised() -> gpui::Canvas<()> {
+        super::on_prepaint(|bounds, _, _| layout::surface(bounds))
     }
 
     pub(super) fn text(words: SharedString) -> gpui::Canvas<()> {
@@ -524,6 +561,8 @@ pub(crate) mod probe {
         name: SharedString,
         bounds: Bounds<Pixels>,
         view: Bounds<Pixels>,
+        /// The count of raised surfaces that the frame drew before it.
+        above: usize,
     }
 
     // Rotate the buffers instead of copying all the labels on every frame.
@@ -576,26 +615,6 @@ pub(crate) mod probe {
         TARGETS.with_borrow(|parts| {
             let named = parts.iter().filter(|part| part.name.as_ref() == name);
             named.map(|part| (part.bounds, part.view)).collect()
-        })
-    }
-
-    /// A link or a button that a box cuts at the text edge. Its words are whole, and its ring is not.
-    pub(crate) fn cut_ring() -> Option<String> {
-        use crate::gui::theme::{S, XS};
-        TARGETS.with_borrow(|parts| {
-            let cut = parts.iter().find(|part| {
-                let past = part.view.left() - part.bounds.left();
-                // A link starts `XS` before its words, and a quiet button `S`.
-                matches!(part.role, Some(gpui::Role::Link | gpui::Role::Button))
-                    && [XS, S]
-                        .iter()
-                        .any(|room| (past - *room).abs() < gpui::px(0.5))
-                    && part.view.intersects(&part.bounds)
-            })?;
-            Some(format!(
-                "{} at {:?} in {:?}",
-                cut.name, cut.bounds, cut.view
-            ))
         })
     }
 

@@ -137,6 +137,26 @@ const RULES: &[Rule] = &[
         bad: &["fn f() { div().shadow_lg(); }"],
         good: &["fn f() { kit::menu::raised(); }"],
     },
+    Rule {
+        name: "bar-by-hand",
+        within: GUI,
+        except: &["src/gui/kit/scroll.rs"],
+        find: Any(&[
+            ". vertical_scrollbar (",
+            ". horizontal_scrollbar (",
+            ". overflow_scrollbar (",
+            ". overflow_x_scrollbar (",
+            ". overflow_y_scrollbar (",
+            "Scrollbar ::",
+        ]),
+        fix: "Draw a scroll bar with `kit::scroll::barred`: the layout check reads it there",
+        bad: &[
+            "fn f() { div().vertical_scrollbar(&handle); }",
+            "fn f() { div().overflow_y_scrollbar(); }",
+            "fn f() { Scrollbar::vertical(&handle); }",
+        ],
+        good: &["fn f() { barred(div(), &id, &handle, Axis::Vertical); }"],
+    },
     // Which part draws it.
     Rule {
         name: "page-widget",
