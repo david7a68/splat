@@ -875,6 +875,8 @@ fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
 
     // Another entry took over the file while Splat was closed: the kept place does not open it.
     let kept = place.kept();
+    bench.library.choose_scope(Scope::All);
+    bench.frame();
     bench.open("Ash.md");
     assert!(bench.library.has_place(&kept));
     let old = place.id.unwrap().to_string();
