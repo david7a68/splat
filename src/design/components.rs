@@ -192,6 +192,8 @@ thread_local! {
     /// The newest act with an Undo, and whether that Undo still has to come.
     static WITH_UNDO: std::cell::Cell<(ResultOrder, bool)> =
         const { std::cell::Cell::new((ResultOrder(0), false)) };
+    /// The place just before the last letter of the DM, while they did nothing else after it.
+    static TYPING: std::cell::Cell<Option<ResultOrder>> = const { std::cell::Cell::new(None) };
 }
 
 /// Each act says whether Ctrl+Z can take it back. A field ends its own edits only for an act that
@@ -221,6 +223,23 @@ impl ResultOrder {
             HasUndo::No(_) => {}
         }
         id
+    }
+
+    /// A letter that the DM types in a field of one line.
+    pub fn letter() -> Self {
+        TYPING.set(Some(Self::issue()));
+        Self::issue()
+    }
+
+    /// The DM pressed a key, pressed the pointer or scrolled.
+    pub fn input() {
+        TYPING.set(None);
+    }
+
+    /// Where the keys meet this act. The DM made it, or Splat made it by itself while they typed:
+    /// then it stands before the last letter.
+    pub(super) fn place(self) -> Self {
+        TYPING.get().map_or(self, |before| before.min(self))
     }
 
     /// The order as a word that the context of a field can hold, and back.

@@ -1829,6 +1829,18 @@ fn a_double_click_places_a_card() {
     assert!(remaining.card(id).is_none());
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), moved);
+    // An open card with no words stays open until the key takes the act of another page.
+    shell.update_and_notify(|root| drop(root.app.screen.add_grid("Grid 2")));
+    shell.click_at_count(area.center() + point(px(0.), px(200.)), 2);
+    shell.expect_unclipped("Text card editor");
+    shell.press("tab");
+    shell.expect_focus("Done");
+    shell.press("ctrl-z");
+    shell.expect_unclipped("Text card editor");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    shell.expect_no_target("Text card editor", "the key acts");
+    assert_eq!(read(&mut shell, BOARD), moved);
     shell.press("escape");
     shell.type_text("A second idea");
     let typed = shell.read(|root| root.pages.canvas.unsaved_text().map(|c| c.words.clone()));

@@ -27,13 +27,24 @@ struct Edits {
     undone: Vec<(Vec<(SharedString, ResultOrder)>, ResultOrder)>,
 }
 
+/// The newest letters that the last change of a field of one line left there, and the field.
+pub(super) type Typed = Option<(ResultOrder, gpui::WeakFocusHandle)>;
+
+/// The place of these letters, while their field is on the screen. After a save the form is gone,
+/// and its letters are in the act.
+pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
+    let (at, field) = super::layer::get(window, cx)?.typed.as_ref()?;
+    let field = field.upgrade()?;
+    field.is_rendered(window).then_some(*at)
+}
+
 impl Edits {
     /// `replay`: an Undo or a Redo (true) of the field made this change.
     fn changed(&mut self, words: &SharedString, replay: Option<bool>) {
         match replay {
             None => {
                 self.undone.clear();
-                self.done.push((words.clone(), ResultOrder::issue()));
+                self.done.push((words.clone(), ResultOrder::letter()));
             }
             Some(false) => {
                 let earlier = self.done.len().saturating_sub(1);
@@ -118,7 +129,7 @@ impl<M: InputModeKind> FieldState<M> {
                         }
                         // After an act that the change itself makes.
                         if this.one_line {
-                            this.edits.changed(&now, this.replay);
+                            this.changed(&now, this.replay, window, cx);
                             cx.notify();
                         }
                     }
@@ -142,6 +153,30 @@ impl<M: InputModeKind> FieldState<M> {
         }
     }
 
+    fn changed(
+        &mut self,
+        words: &SharedString,
+        replay: Option<bool>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        self.edits.changed(words, replay);
+        let field = self.input.read(cx).focus_handle(cx).downgrade();
+        let last = self.edits.done.last();
+        super::layer::of(window, cx).typed = last.map(|(_, at)| (*at, field));
+    }
+
+    /// The app has the words now, or wrote others. The letters are no edit that a key can take, so
+    /// from another field too they come before no act.
+    fn end(&mut self, window: &Window, cx: &mut App) {
+        self.edits = Edits::default();
+        let field = self.input.read(cx).focus_handle(cx);
+        let typed = &mut super::layer::of(window, cx).typed;
+        if typed.as_ref().is_some_and(|(_, typed)| *typed == field) {
+            *typed = None;
+        }
+    }
+
     /// `own` words are an edit of the field, which its Undo steps through.
     fn show(
         &mut self,
@@ -156,8 +191,8 @@ impl<M: InputModeKind> FieldState<M> {
         }
         self.last = words.clone();
         match own {
-            true => self.edits.changed(words, None),
-            false => self.edits = Edits::default(),
+            true => self.changed(words, None, window, cx),
+            false => self.end(window, cx),
         }
         use gpui::EntityInputHandler as _;
         self.input.update(cx, |input, cx| match own {
@@ -176,7 +211,7 @@ impl<M: InputModeKind> FieldState<M> {
 
     /// The app's history has these words now, so Ctrl+Z goes there and not to the old edits.
     fn end_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.edits = Edits::default();
+        self.end(window, cx);
         self.input.update(cx, |input, cx| {
             let (caret, reversed) = (input.selected_range(), input.is_selection_reversed());
             input.set_value(input.value(), window, cx);

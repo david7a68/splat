@@ -2849,6 +2849,17 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
     shell.type_in("Find a creature", " dragon");
     shell.press("ctrl-z");
     assert_eq!(rows(&mut shell).1, 1, "the creature stays");
+    // The words before the creature are older, also when the DM comes back from another program.
+    shell.press("ctrl-z");
+    assert_eq!(
+        rows(&mut shell),
+        ("gold".to_owned(), 0),
+        "then the creature"
+    );
+    shell.click("Add Adult Gold Dragon");
+    shell.focus_window_again();
+    shell.press("ctrl-z");
+    assert_eq!(rows(&mut shell), ("gold".to_owned(), 0), "after Alt+Tab");
 
     type Act = fn(&mut crate::Splat, Rc<Cell<bool>>);
     let places: [(crate::Page, &str, Act); 3] = [
@@ -2875,16 +2886,17 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
             shell.click(field);
         }
         shell.type_text("77");
+        shell.press("end");
         let back = Rc::new(Cell::new(false));
         shell.update_app(|app| act(app, back.clone()));
-        let shows = |shell: &mut Shell, words: &str| {
-            words
-                == shell.read_app(|app| match page {
-                    crate::Page::Library => app.library.view.search.clone(),
-                    crate::Page::World => app.world_page.at.search.clone(),
-                    _ => app.party.by_hand.form.as_ref().unwrap().form.max_hp.clone(),
-                })
+        let shown = |shell: &mut Shell| {
+            shell.read_app(|app| match page {
+                crate::Page::Library => app.library.view.search.clone(),
+                crate::Page::World => app.world_page.at.search.clone(),
+                _ => app.party.by_hand.form.as_ref().unwrap().form.max_hp.clone(),
+            })
         };
+        let shows = |shell: &mut Shell, words: &str| shown(shell) == words;
         for _ in 0..2 {
             if !back.get() {
                 assert!(shows(&mut shell, "77"), "{page:?}: the words stay");
@@ -2928,7 +2940,11 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
         for _ in 0..4 {
             shell.repeat_key("ctrl-z");
         }
-        assert!(!back.get(), "{page:?}: a held key takes no act");
+        let older = shows(&mut shell, "77");
+        assert!(
+            !back.get() && older,
+            "{page:?}: a held key stops at the act"
+        );
         shell.key_up("ctrl-z");
         for _ in 0..2 {
             if !back.get() {
@@ -2936,6 +2952,45 @@ fn ctrl_z_in_a_field_takes_what_came_last() {
             }
         }
         assert!(back.get(), "{page:?}: an act among the letters");
+        // Splat makes an act by itself while the DM types: the letter goes first.
+        shell.press("end");
+        shell.type_text("8");
+        let typed = back.clone();
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        let last = shown(&mut shell);
+        shell.press("ctrl-z");
+        assert!(
+            typed.get() && !back.get(),
+            "{page:?}: the act of Splat stays"
+        );
+        assert_eq!(shown(&mut shell) + "8", last, "{page:?}: the letter goes");
+        // A held key stops after an act.
+        shell.type_text("8");
+        shell.press("end");
+        shell.update_app(|app| act(app, back.clone()));
+        shell.key_down("ctrl-z");
+        for _ in 0..4 {
+            shell.repeat_key("ctrl-z");
+        }
+        shell.key_up("ctrl-z");
+        assert_eq!(
+            shown(&mut shell),
+            last,
+            "{page:?}: a held key takes no letter"
+        );
+        // The words of another field are newer: the first press names the act. A form always asks.
+        if page != crate::Page::Party {
+            let back = Rc::new(Cell::new(false));
+            shell.update_app(|app| act(app, back.clone()));
+            shell.press("ctrl-k");
+            shell.type_text("z");
+            shell.click(field);
+            shell.press("ctrl-z");
+            assert!(!back.get(), "{page:?}: the key asks");
+            shell.press("ctrl-z");
+            assert!(back.get(), "{page:?}: the key takes the act that it named");
+        }
         shell.press("escape");
     }
 }
@@ -3003,6 +3058,10 @@ fn each_place_has_one_owner_of_ctrl_z() {
             BesideFight | Page => (in_view, true),
         };
         let back = Rc::new(Cell::new(false));
+        if place == Form || place == BesideFight {
+            // An act that comes straight after a letter is one of Splat itself.
+            shell.press("end");
+        }
         shell.update_app(|app| act(app, "Made it.", back.clone()));
         for (press, taken) in [("first", first), ("second", second)] {
             // The menu of a row closes at the first press.

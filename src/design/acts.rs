@@ -30,6 +30,11 @@ pub fn tried(id: ResultOrder, redo: bool, refused: bool) {
     STUCK.set(stuck);
 }
 
+/// Whether the last try of the keys or a button ended at this step.
+pub fn stopped_at(id: ResultOrder, redo: bool) -> bool {
+    STUCK.get()[usize::from(redo)].is_some_and(|(stuck, _)| stuck == id)
+}
+
 /// The DM pressed for a step that refused, and the keys come to another one. They name it and ask.
 /// A new act ends this. When an old act refused its button, Ctrl+Z still takes the newest act at once.
 pub fn past_refused(id: ResultOrder, redo: bool) -> bool {
@@ -64,6 +69,7 @@ enum State {
 /// The window compares orders across stores, then calls the owner with the original id.
 pub struct Choice {
     pub id: ResultOrder,
+    /// Two acts can have one place before a letter. Then the later id is newer.
     pub order: ResultOrder,
     pub label: String,
     pub owner: String,
@@ -77,6 +83,7 @@ pub struct Step<T> {
     pub words: String,
     pub undo: Option<String>,
     pub refused: Option<String>,
+    place: ResultOrder,
     state: State,
     pub change: T,
 }
@@ -101,6 +108,7 @@ impl<T> Step<T> {
         }
         Self {
             id,
+            place: id.place(),
             words,
             undo,
             change,
@@ -115,7 +123,7 @@ impl<T> Step<T> {
 
     fn order(&self) -> ResultOrder {
         match self.state {
-            State::Applied => self.id,
+            State::Applied => self.place,
             State::Again(when) | State::Undone(when) => when,
         }
     }
@@ -127,7 +135,7 @@ impl<T> Step<T> {
     pub fn next<'a>(steps: impl Iterator<Item = &'a Self>, redo: bool) -> Option<&'a Self> {
         steps
             .filter(|s| s.undo.is_some() && s.applied() != redo && s.live())
-            .max_by_key(|s| s.order())
+            .max_by_key(|s| (s.order(), s.id))
     }
 
     pub fn choice(&self, owner: &str) -> Choice {
@@ -685,6 +693,15 @@ impl<W: ?Sized> Acts<W> {
             self.here.retain(|a| a.id != id);
         }
         true
+    }
+
+    /// The newest step that refused its Undo and still has the button. With nothing else left, the
+    /// key tries it again as the button does.
+    pub fn refused(&self) -> Option<Choice> {
+        let mut acts = self.newest_first();
+        let act =
+            acts.find(|act| act.refused.is_some() && act.undo.is_some() && act.run.is_some())?;
+        Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
 
     pub fn next(&mut self, redo: bool) -> Option<Choice> {

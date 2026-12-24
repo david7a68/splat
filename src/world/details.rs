@@ -87,14 +87,9 @@ impl InlineField {
 
     pub fn label(self, item: &Item) -> &'static str {
         match self {
-            Self::Status if stories::is_story(item) => "Party status",
-            Self::Image => match world_type(&item.entry) {
-                kind if kind == WorldType::NPC => "Portrait",
-                kind if kind == WorldType::LOCATION => "Map",
-                kind if kind == WorldType::ORGANIZATION => "Emblem",
-                _ => self.name(),
-            },
-            _ => self.name(),
+            Self::Status if !stories::is_story(item) => self.name(),
+            _ => splat::content::formats::own_label(self.key(), world_type(&item.entry).as_str())
+                .unwrap_or(self.name()),
         }
     }
 
@@ -275,11 +270,12 @@ macro_rules! link_fields {
             }
         }
         pub fn link_label(key: &str, kind: &WorldType) -> &'static str {
+            if let Some(own) = splat::content::formats::own_label(key, kind.as_str()) {
+                return own;
+            }
             match key {
-                "part_of" if *kind == WorldType::NPC => "Member of",
                 "creature" => "Stat block",
                 "home" => "Home base",
-                "in" => "Place",
                 "part_of" => "Part of",
                 $($key => $label,)+
                 _ => "Relationship",

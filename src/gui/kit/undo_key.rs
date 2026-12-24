@@ -198,6 +198,7 @@ impl Site {
 
 enum Command {
     Find(bool, Option<Choice>),
+    Refused(Option<Choice>),
     Take(ResultOrder, Option<String>),
     /// Whether the store has this act, and whether it applies now.
     #[cfg(test)]
@@ -208,6 +209,7 @@ impl Command {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
             Self::Find(redo, found) => *found = store(owner).next(*redo),
+            Self::Refused(found) => *found = store(owner).refused(),
             Self::Take(id, why) => *why = undo(owner, store, *id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = store(owner).applied(*id),
@@ -223,6 +225,8 @@ impl Command {
                     ..step
                 })
             }
+            // A fight stops at its own refused step.
+            Self::Refused(_) => {}
             Self::Take(id, why) => *why = run.take_action(*id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = run.step_applied(*id),
@@ -280,12 +284,21 @@ stores! { |r, q|
 
 #[derive(Default)]
 pub(crate) struct Keys {
-    pub held: bool,
+    held: Held,
     armed: Option<(ResultOrder, bool)>,
     pub notice: Option<String>,
     /// The act that the last press took or named.
     #[cfg(test)]
     pub answered: Option<ResultOrder>,
+}
+
+/// What the key took since it went down. A held key does not go on from one kind to the other.
+#[derive(Default, PartialEq)]
+enum Held {
+    #[default]
+    No,
+    Letters,
+    Act,
 }
 
 /// Where the keyboard is, for Ctrl+Z and Ctrl+Shift+Z. `Keyboard::of` is the one reader of the
@@ -380,6 +393,20 @@ impl Keyboard {
 }
 
 impl SplatRoot {
+    /// The DM did something else, so the key names a hidden change again.
+    pub(crate) fn cancel_undo(&mut self, cx: &mut Context<Self>) {
+        if self.undo.notice.is_some() {
+            self.undo = Keys::default();
+            cx.notify();
+        }
+        self.undo.held = Held::No;
+        ResultOrder::input();
+    }
+
+    pub(crate) fn undo_key_up(&mut self) {
+        self.undo.held = Held::No;
+    }
+
     pub(crate) fn undo_key(
         &mut self,
         event: &KeyDownEvent,
@@ -404,8 +431,11 @@ impl SplatRoot {
     ) {
         let place = match Keyboard::of(self, window, cx) {
             Keyboard::EditedField if self.edit_is_newer(redo, window) => {
-                // A held key does not go on from the letters to an act.
-                self.undo.held = true;
+                if self.undo.held == Held::Act {
+                    cx.stop_propagation();
+                } else {
+                    self.undo.held = Held::Letters;
+                }
                 return;
             }
             Keyboard::EditedField => Keyboard::around(self, window),
@@ -420,7 +450,7 @@ impl SplatRoot {
         &mut self,
         redo: bool,
         held: bool,
-        taker: Taker,
+        mut taker: Taker,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -428,10 +458,18 @@ impl SplatRoot {
             return;
         }
         cx.stop_propagation();
-        if held || std::mem::replace(&mut self.undo.held, true) {
+        if held || self.undo.held != Held::No {
             return;
         }
+        self.undo.held = Held::Act;
         super::menu::close_open_popup(window, cx);
+        // From a field: the words that the DM typed in another field are newer than the act.
+        if !redo && matches!(taker, Taker::Latest { .. }) && super::field::typing(window) {
+            let act = self.newest(redo, false).map(|(act, ..)| act.order);
+            if act < super::field::typed(window, cx) {
+                taker = Taker::Latest { asks: true };
+            }
+        }
         let prior = self.undo.armed.take();
         self.undo.notice = self.step(redo, taker, prior, cx);
         cx.notify();
@@ -447,18 +485,31 @@ impl SplatRoot {
 
     /// The newest act that the key can take.
     fn newest(&mut self, redo: bool, fight: bool) -> Option<(Choice, Site, Visit)> {
+        self.newest_of(redo, fight, || Command::Find(redo, None))
+    }
+
+    fn newest_of(
+        &mut self,
+        redo: bool,
+        fight: bool,
+        ask: impl Fn() -> Command,
+    ) -> Option<(Choice, Site, Visit)> {
+        let locked = self.app.blocked_switch().is_some();
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;
             }
-            let mut command = Command::Find(redo, None);
+            let mut command = ask();
             visit(self, &mut command);
-            let Command::Find(_, Some(step)) = command else {
+            let (Command::Find(_, step) | Command::Refused(step)) = command else {
                 return None;
             };
-            Some((step, *site, *visit))
+            Some((step?, *site, *visit))
         });
-        entries.max_by_key(|entry| entry.0.order)
+        // The DM saw the lock at this step, so the keys go on to an older one while it holds.
+        let passed =
+            |site: &Site, id| locked && matches!(site, CampaignList) && acts::stopped_at(id, redo);
+        entries.max_by_key(|(step, site, _)| (!passed(site, step.id), step.order, step.id))
     }
 
     fn step(
@@ -473,11 +524,17 @@ impl SplatRoot {
         if !fight && (self.app.party.reader.inventory.writing() || self.app.writes_campaign()) {
             return Some("The change is still being saved.".into());
         }
-        if !fight {
+        // An open text card with no changes stays until the key acts.
+        if !fight && !self.pages.canvas.text_unchanged() {
             self.pages.canvas.finish_text();
         }
         let verb = if redo { "redo" } else { "undo" };
-        let Some((step, site, visit)) = self.newest(redo, fight) else {
+        let mut next = self.newest(redo, fight);
+        if next.is_none() && !redo && !fight {
+            // The newest step that refused and still has its button.
+            next = self.newest_of(false, false, || Command::Refused(None));
+        }
+        let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, in_view) = site.location(self, &step);
@@ -492,6 +549,7 @@ impl SplatRoot {
             return Some(format!("{where_} · {} Press again to {verb}.", step.label));
         }
         if !fight {
+            self.pages.canvas.finish_text();
             acts::go_past_refused(redo);
         }
         match site {
@@ -501,9 +559,10 @@ impl SplatRoot {
                 self.app.open_campaign(CampaignTab::Packages)
             }
             CampaignList => {
+                // A lock ends by itself, so the step does not keep it as its refusal.
                 if let Err(reason) = self.leave_for_list() {
-                    self.app.campaigns.acts.blocked(id, reason);
-                    return (!here).then(|| reason.into());
+                    acts::tried(id, redo, true);
+                    return Some(reason.into());
                 }
             }
             Board if !(pages::canvas::guard().allow)(self) => return None,
@@ -565,7 +624,7 @@ impl SplatRoot {
                 _ => None,
             }
         });
-        let step = steps.max_by_key(|step| step.order)?;
+        let step = steps.max_by_key(|step| (step.order, step.id))?;
         Some((step.id, step.label))
     }
 
