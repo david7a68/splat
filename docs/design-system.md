@@ -4027,13 +4027,15 @@ Show due day marks under their day or the journey or rest that crossed it. Show 
 A press opens Trackers at the notice or the upcoming mark.
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
-filter by kind, a search that fills the space and a filter that shows the short session name.
+filter by kind, a search that fills the space and a filter that shows the short session name. With no event open they end where
+the list ends.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
-Reserve room for the count of events outside the filters so the fields stay in place as the DM types.
+The count of events outside the filters stands in the header, so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
+Where they do not fit on one line with **Add to**, the day keeps its button and **Add event** has the others in a menu.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
 the DM leaves Timeline. Play stays in its own session.

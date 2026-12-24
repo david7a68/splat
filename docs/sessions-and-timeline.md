@@ -453,7 +453,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   Events outside the filters stay in the list until you change a filter. Combat
   adds its own event when it begins. If you edit that event, Undo of the start clears its result
   and keeps your edits and links. **Redo** puts the result back on the same event.
-- Use **Record fight** for a manual record. To plan a fight, use the session plan.
+- Use **Record fight** for a manual record. Where the buttons do not fit on one line, choose **Add event**,
+  then **Fight**. To plan a fight, use the session plan.
   A fight linked to combat keeps its kind. A long rest after it goes in the session where
   the fight started. To use a session where it continued, filter by that session first.
   Choose **Add long rest after this fight**,
