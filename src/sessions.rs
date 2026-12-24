@@ -2197,7 +2197,9 @@ mod tests {
         write("Broken.md", "---\nsession_id: [\n---\nWords");
         write("Plain.md", "Mentions session_id in passing");
         let mut folder = scanned(dir.path());
-        assert_eq!(folder.unreadable(), ["Broken.md"]);
+        let files = folder.unreadable().iter();
+        let names: Vec<_> = files.map(|file| file.path.file_name().unwrap()).collect();
+        assert_eq!(names, ["Broken.md"]);
         // Two copies: the plainer name is the row. The other breaks and the row's file goes: the
         // older words do not come back.
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);

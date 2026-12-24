@@ -2125,7 +2125,28 @@ fn the_list_finds_and_opens_sessions() {
     let table = "| Who | Where |\n| --- | --- |\n| The ferryman | North |\n";
     write(70, 70, "Session 70.md", table);
     write(71, 70, "Session 70 (copy).md", "Gulls.");
+    // A file that does not parse names its line, with the ways to the file.
+    titled("The Road: to Emberfall", 72, 72, "Session 72.md", "Fog.");
     shell.refresh_sessions();
+    shell.expect_words(
+        "Session 72.md: The properties at the top of this note cannot be read (line 4). The file is safe.",
+    );
+    shell.expect_unclipped("Edit in Obsidian: Session 72.md");
+    shell.expect_unclipped("Show file: Session 72.md");
+    shell.capture("session-list__file-to-repair__1200x800");
+    std::fs::remove_file(folder.join("Session 72.md")).unwrap();
+    shell.refresh_sessions();
+    shell.expect_no_target("Show file: Session 72.md", "the file is gone");
+    // A session that does not open has them too, beside `Try again`.
+    let copy = folder.join("Session 70 (copy).md");
+    let words = std::fs::read(&copy).unwrap();
+    std::fs::write(&copy, [0xff]).unwrap();
+    shell.open_session(Some(uuid::Uuid::from_u128(71)));
+    shell.expect_unclipped("Edit in Obsidian: Session 70 (copy).md");
+    shell.expect_unclipped("Show file: Session 70 (copy).md");
+    std::fs::write(&copy, words).unwrap();
+    shell.click("Try again");
+    shell.expect_words("Gulls.");
     // The list opens with the open session in view and the keyboard in its search.
     let old = uuid::Uuid::from_u128(9);
     shell.open_session(Some(old));

@@ -146,13 +146,13 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
             rows.push(message.into_any_element());
         }
     }
-    let unreadable = sessions.unreadable();
-    if !unreadable.is_empty() {
-        let words = format!(
-            "Splat cannot read the properties of {}, so it is not listed. The file is safe. Repair it to bring it back.",
-            unreadable.join(", ")
-        );
-        rows.push(kit::Message::new(Tone::Warning, words).into_any_element());
+    for file in sessions.unreadable() {
+        let words = crate::content_workspace::unread_properties(file.line);
+        let words = format!("{}: {words} The file is safe.", name(&file.path));
+        let message = kit::Message::new(Tone::Warning, words);
+        let ways = kit::OpenFile::links(&format!("banner-{}", rows.len()), &file.path);
+        let message = ways.into_iter().fold(message, kit::Message::action);
+        rows.push(message.into_any_element());
     }
 }
 

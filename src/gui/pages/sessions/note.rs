@@ -246,11 +246,9 @@ pub(super) fn render(
 ) -> (AnyElement, Option<kit::NoteHandle>) {
     let session = root.app.sessions.gv_selected();
     let Some(mut now) = root.app.sessions.gv_note_snapshot() else {
-        let name = root
-            .app
-            .sessions
-            .gv_selected_note()
-            .map_or_else(|| "the session".to_owned(), crate::sessions::Note::label);
+        let note = root.app.sessions.gv_selected_note();
+        let name = note.map_or_else(|| "the session".to_owned(), crate::sessions::Note::label);
+        let ways = note.map(|note| kit::OpenFile::links("session-note-fault", &note.path));
         let fault = kit::Message::new(
             kit::Tone::Error,
             format!("Splat could not open {name}. The file changed or is unreadable."),
@@ -269,7 +267,9 @@ pub(super) fn render(
                 },
             )),
         );
-        let page = kit::v_flex().children(above).child(fault);
+        let fault = ways.into_iter().flatten().fold(fault, kit::Message::action);
+        // The buttons are taller than their line, so they need room at the edge of the scroll area.
+        let page = kit::v_flex().children(above).child(fault).py(theme::XS);
         let page = kit::scroll_column("session-note-fault", page);
         return (page.into_any_element(), None);
     };

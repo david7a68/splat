@@ -601,7 +601,7 @@ impl Sessions {
         self.notes_revision
     }
 
-    pub fn unreadable(&self) -> &[String] {
+    pub fn unreadable(&self) -> &[super::folder_read::Unreadable] {
         self.folder_read.unreadable()
     }
 

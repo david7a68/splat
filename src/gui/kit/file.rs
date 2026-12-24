@@ -1,5 +1,5 @@
 use super::Link;
-use gpui::ElementId;
+use gpui::{ElementId, SharedString};
 use std::path::{Path, PathBuf};
 
 pub const EDIT_IN_OBSIDIAN: &str = "Edit in Obsidian";
@@ -54,6 +54,15 @@ impl OpenFile {
         Link::new(id, self.label())
             .hint(self.path().display().to_string())
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
+    }
+
+    /// Both ways to a file, after the words about it.
+    pub fn links(id: &str, path: &Path) -> [Link; 2] {
+        let shown = path.file_name().unwrap_or_default().to_string_lossy();
+        [Self::Edit(path.to_owned()), Self::Show(path.to_owned())].map(|file| {
+            let id = SharedString::from(format!("{id}-{}", file.label()));
+            file.footer_link(ElementId::Name(id), &shown)
+        })
     }
 
     /// Keep file actions together, just above the removal command.

@@ -46,10 +46,8 @@ pub enum Properties {
 }
 
 fn unread_words(line: Option<usize>) -> String {
-    let place = line.map_or_else(String::new, |line| format!(" (line {line})"));
-    format!(
-        "The properties at the top of this note cannot be read{place}. Splat shows the note and changes nothing in them. Fix them in Obsidian."
-    )
+    let words = crate::content_workspace::unread_properties(line);
+    format!("{words} Splat shows the note and changes nothing in them. Fix them in Obsidian.")
 }
 
 #[cfg(test)]

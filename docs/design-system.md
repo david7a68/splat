@@ -1184,6 +1184,11 @@ most one losing choice. A choice names the object when two could be meant. Put w
 it is blocked, on a line at the message's words, never only on hover. A write that has no Undo asks in a
 menu: `You cannot undo this.`, **Cancel**, **Replace file**.
 
+**A file that does not parse.** Each page says the same sentence with the line:
+`<file>: The properties at the top of this note cannot be read (line 4).` (`unread_properties`), with
+**Edit in Obsidian** and **Show file** beside it (`OpenFile::links`). Do not say that the file is missing from a
+list: a list can still show the last version that Splat read.
+
 **Values Splat cannot write back.** Splat refuses to change a value that it cannot write back without loss
 (a comment in the value, a Status it cannot read), and says why. The DM edits it in Obsidian.
 

@@ -564,9 +564,14 @@ fn issues(issues: &[String], root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     };
     let count = issues.len();
     let section = kit::Section::new(id, content_issue_count(count), failed && count <= 3);
-    let words = issues
-        .iter()
-        .map(|issue| kit::secondary_text(issue.clone()));
+    let words = issues.iter().enumerate().map(|(at, issue)| {
+        let file = root.app.encounters.issue_file(issue);
+        let ways = file.map(|file| kit::OpenFile::links(&format!("encounters-issue-{at}"), file));
+        kit::wrapping_row()
+            .gap_x(S)
+            .child(kit::secondary_text(issue.clone()))
+            .children(ways.into_iter().flatten())
+    });
     let again = kit::Button::quiet("encounters-retry", "Try again")
         .density(Density::Read)
         .hint("Read encounters and fights from disk again")
