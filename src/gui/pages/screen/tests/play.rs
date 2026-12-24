@@ -690,6 +690,7 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("ctrl-k ctrl-k enter escape");
     shell.type_text(" now");
     shell.expect_session_words(&format!("{note} Late again now."), "back from the reader");
+    shell.capture("screen-starter__lookup-return__960x640");
     assert!(!shell.notes_open(), "with no docked panel");
     assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
     click_in(&mut shell, "current-scene", "Add tab");

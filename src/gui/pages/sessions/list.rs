@@ -66,20 +66,31 @@ fn keys(
             let delete = root.app.sessions.delete_label(id);
             let seen = root.app.sessions.session_files(id);
             let blocked = super::busy(root);
-            let sessions = &root.app.sessions;
-            vec![
-                kit::RowCommand::keyed(
-                    kit::RowAction::Rename,
-                    "Rename…",
-                    move |root: &mut SplatRoot, _, cx| {
-                        super::choose_draft(root, id);
-                        if root.app.sessions.gv_selected() == Some(id) {
-                            root.app.sessions.gv_edit_details();
-                        }
-                        cx.notify();
-                    },
+            let note = root.app.sessions.gv_note_of(id);
+            let copy = note.filter(|n| n.also.is_empty()).map(|n| {
+                kit::RowCommand::copy(
+                    id.to_string().into(),
+                    format!("[[{}]]", n.link()),
+                    |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
                 )
+            });
+            let files = note
+                .filter(|n| n.also.is_empty())
+                .map(|n| kit::OpenFile::commands(n.path.clone()));
+            let sessions = &root.app.sessions;
+            let mut rows = vec![
+                kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+                    super::choose_draft(root, id);
+                    if root.app.sessions.gv_selected() == Some(id) {
+                        root.app.sessions.gv_edit_details();
+                    }
+                    cx.notify();
+                })
                 .blocked(blocked),
+                copy.unwrap_or_else(kit::RowCommand::unavailable_link),
+            ];
+            rows.extend(files.into_iter().flatten());
+            rows.push(
                 kit::RowCommand::keyed(
                     kit::RowAction::Delete,
                     delete,
@@ -90,7 +101,8 @@ fn keys(
                     },
                 )
                 .blocked(blocked.or_else(|| sessions.delete_blocked(&root.app.timeline, id))),
-            ]
+            );
+            rows
         },
     )
 }

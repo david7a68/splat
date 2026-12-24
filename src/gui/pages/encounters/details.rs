@@ -103,7 +103,7 @@ pub(super) fn pane(
                     .on_click(act(cx, ListAction::BackToRun))
             });
             let edit = edit(path, cx).key(list::key_words(ItemKey::Enter));
-            let more = more(row, &["Start fight", "Edit encounter"], cx);
+            let more = more(root, row, &["Start fight", "Edit encounter"], cx);
             let line = actions()
                 .child(start)
                 .child(edit)
@@ -127,7 +127,7 @@ pub(super) fn pane(
             let line = actions().child(resume(row, true, cx));
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
             body = body.child(title(&row.name, &row.detail));
-            body = body.child(line.child(more(row, &[], cx)));
+            body = body.child(line.child(more(root, row, &[], cx)));
             if open.is_none()
                 && let Some(why) = blocked
             {
@@ -148,7 +148,9 @@ pub(super) fn pane(
             let edit = kit::Button::secondary("ledger-edit-group", "Edit group")
                 .icon(icons::EDIT)
                 .on_click(act(cx, ListAction::OpenGroup(path.to_owned())));
-            let edit = actions().child(edit).child(more(row, &["Edit group"], cx));
+            let edit = actions()
+                .child(edit)
+                .child(more(root, row, &["Edit group"], cx));
             let faults = faults
                 .iter()
                 .enumerate()
@@ -197,9 +199,9 @@ fn edit(path: &str, cx: &mut Context<SplatRoot>) -> kit::Button {
         .on_click(act(cx, ListAction::Edit(path.to_owned())))
 }
 
-fn more(row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
+fn more(root: &SplatRoot, row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
-    list::menu(format!("details-menu:{path}"), row, shown, cx)
+    list::menu(root, format!("details-menu:{path}"), row, shown, cx)
 }
 
 /// Resume of a saved fight, or the way back to the open one.
@@ -325,7 +327,7 @@ fn past_fight(
             .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()))
     });
-    let more = more(row, &[START_ANOTHER_FIGHT], cx);
+    let more = more(root, row, &[START_ANOTHER_FIGHT], cx);
     body = body
         .child(title(&row.name, &row.under))
         .child(actions().child(toggle).children(start).child(more));

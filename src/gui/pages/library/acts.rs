@@ -304,10 +304,44 @@ pub(super) fn commands(
     link: kit::RowCommand<SplatRoot>,
 ) -> Vec<kit::RowCommand<SplatRoot>> {
     let loaded = root.app.library.loaded.as_ref();
-    let Some(target) = loaded.map(|loaded| target(&loaded.notes[at])) else {
+    let Some(note) = loaded.map(|loaded| &loaded.notes[at]) else {
         return Vec::new();
     };
     let offers = offers(root, at);
+    let target = target(note);
+    let mut common = Vec::new();
+    if let Some(edit) = offers.iter().find(|offer| offer.act == Act::Edit) {
+        let target = target.clone();
+        common.push(
+            kit::RowCommand::rename(move |root: &mut SplatRoot, window, cx| {
+                run(root, &target, Act::Edit, window, cx);
+                let library = &mut root.app.library;
+                if library.editing()
+                    && library
+                        .open_note()
+                        .is_some_and(|note| note.file() == target.0)
+                {
+                    library.focus = Some(crate::library::Focus::Name);
+                }
+            })
+            .blocked(edit.blocked.clone()),
+        );
+    }
+    common.push(link);
+    if let Some(folder) = note.owner.root() {
+        let library = &root.app.library;
+        let shown = library.selected() == Some(at);
+        let obsidian = if shown {
+            library.obsidian && library.disk.is_none()
+        } else {
+            matches!(note.owner, Owner::Campaign(_))
+        };
+        let [edit, show] = kit::OpenFile::commands(folder.join(&note.path));
+        if obsidian && note.fault.is_none() {
+            common.push(edit);
+        }
+        common.push(show);
+    }
     let delete = offers.iter().position(|offer| offer.act == Act::Delete);
     let link_at = delete.unwrap_or(offers.len());
     let command = |offer: Offer| {
@@ -323,6 +357,6 @@ pub(super) fn commands(
         command.blocked(offer.blocked)
     };
     let mut commands: Vec<_> = offers.into_iter().map(command).collect();
-    commands.insert(link_at, link);
+    commands.splice(link_at..link_at, common);
     commands
 }

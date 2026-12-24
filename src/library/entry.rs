@@ -312,11 +312,38 @@ impl Library {
         }
     }
 
+    /// Select the literal name in the current Markdown draft, leaving YAML punctuation in place.
+    pub fn name_selection(&self) -> Option<std::ops::Range<usize>> {
+        let name = self.open_name()?;
+        let mut at = 0;
+        for line in self.draft.as_str().split_inclusive('\n') {
+            if at != 0 && line.trim() == "---" {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("splat_name:") {
+                let start = at + line.len() - value.trim_start().len();
+                let raw = value.trim();
+                if raw == name {
+                    return Some(start..start + name.len());
+                }
+                for quote in ['"', '\''] {
+                    if raw.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) == Some(name) {
+                        return Some(start + 1..start + 1 + name.len());
+                    }
+                }
+                // A folded, escaped or edited value needs the DM to choose the exact words.
+                return Some(start..start);
+            }
+            at += line.len();
+        }
+        None
+    }
+
     /// Where the caret goes, if it does not stay.
     pub fn caret(&self, focus: Focus) -> Option<usize> {
         let text = self.draft.as_str();
         match focus {
-            Focus::Kept => None,
+            Focus::Name | Focus::Kept => None,
             Focus::Body => Some(body_start(text)),
             Focus::Line(line) => {
                 let before = text.split_inclusive('\n').take(line.saturating_sub(1));

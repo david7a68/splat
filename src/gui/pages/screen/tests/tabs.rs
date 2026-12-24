@@ -50,7 +50,9 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     file.expect_bytes(one.as_bytes(), "Ctrl+W removes no saved tab");
     remove_tab(&mut shell, "Party");
     shell.expect_no_target("Remove empty tile", "no empty tile left");
+    shell.expect_contains("Removed “Party”.");
     shell.expect_tile_focus("fight", "the next tile takes the keyboard");
+    shell.capture("screen-tile-tabs__last-tab__960x1080");
     shell.press("ctrl-z");
     file.expect_bytes(one.as_bytes(), "Undo restores the last tab with its tile");
     // An empty tile in a hand-written file can still be removed on its own.

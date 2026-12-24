@@ -67,12 +67,21 @@ struct Pinned {
 }
 
 #[derive(Default)]
+enum LookupTrip {
+    #[default]
+    Idle,
+    Searching(Option<TabKey>, kit::pane_step::Origin),
+    Returning(kit::pane_step::Origin),
+}
+
+#[derive(Default)]
 pub struct State {
     placement: Option<placement::Picker>,
     pinned: Option<Pinned>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
     lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
+    lookup_trip: LookupTrip,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -273,6 +282,7 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
     root.pages.sessions.planner.notes_origin = None;
     end_refusal(root);
     let state = &mut root.pages.screen;
+    state.lookup_trip = LookupTrip::Idle;
     state.arrange.hint = None;
     state.arrange.drag = None;
     if !state.arranging {
@@ -482,6 +492,30 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
     tiles.any(|(key, _)| tiles::entries::take_escape(root, &key, window, cx))
 }
 
+/// A search begun by Ctrl+K leaves the tile on screen when the DM resumes writing.
+pub(crate) fn leave_lookup(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
+    let LookupTrip::Searching(tab, origin) = std::mem::take(&mut root.pages.screen.lookup_trip)
+    else {
+        return false;
+    };
+    if root.app.lookup.results_shown() {
+        root.app.lookup.close_results();
+        if !root.app.lookup.results_shown() {
+            root.pages.screen.lookup_trip = LookupTrip::Searching(tab, origin);
+            return true;
+        }
+    }
+    if let Some(key) = tab {
+        if !tabs::show(root, &key, window, cx) {
+            return false;
+        }
+        root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile);
+    }
+    window.focus(&root.focus, cx);
+    root.pages.screen.lookup_trip = LookupTrip::Returning(origin);
+    true
+}
+
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let (key, at) = root.pages.screen.lookup_return.as_ref()?;
     root.app.screen.tab(key)?;
@@ -552,6 +586,11 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
+    if matches!(root.pages.screen.lookup_trip, LookupTrip::Returning(_))
+        && let LookupTrip::Returning(origin) = std::mem::take(&mut root.pages.screen.lookup_trip)
+    {
+        origin.resume(&root.focus, window, cx);
+    }
     let campaign = view.is_some();
     let drawn = matches!(view, Some(View::Grid(_)));
     let (body, band) = match view {

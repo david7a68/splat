@@ -316,9 +316,8 @@ pub(super) fn render(
         quiet.push(tabs::add_menu(key, tile, &slot.shown.grid, false, cx));
     } else {
         let removed = key.clone();
-        let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
-            let done = root.app.screen.remove_tile(&removed);
-            super::taken(root, done);
+        let remove = super::on_grid(cx, &key.grid, false, move |root, window, cx| {
+            super::arrange::remove(root, &removed, window, cx);
         });
         let id = ElementId::Name(format!("screen-remove-empty-{}", key.tile).into());
         let button = kit::IconButton::new(id, icons::REMOVE, "Remove empty tile");
@@ -985,19 +984,9 @@ impl Room<'_, '_> {
             }
             layer.on_row()
         });
-        let keyed = menu.clone();
-        line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu.clone(), window, cx);
-        })
-        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-            let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-            if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
-                cx.stop_propagation();
-                kit::menu::open_popup(keyed.clone(), window, cx);
-            }
-        })
-        .children(open)
-        .into_any_element()
+        kit::menu::row_shortcuts(line, menu)
+            .children(open)
+            .into_any_element()
     }
 }
 

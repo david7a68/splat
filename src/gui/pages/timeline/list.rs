@@ -540,6 +540,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
     let anchor = super::Held::after(id.to_owned(), book);
+    let renamed = id.to_owned();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     vec![
         kit::RowCommand::keyed(
@@ -547,6 +548,13 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             super::copy_words(false, event.kind),
             move |root: &mut SplatRoot, window, cx| super::copy_event(root, &copied, window, cx),
         ),
+        kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+            root.app
+                .timeline_page
+                .open_match(renamed.clone(), &root.app.timeline);
+            root.app.timeline_page.focus_title = true;
+            cx.notify();
+        }),
         kit::RowCommand::keyed(
             kit::RowAction::Alternate,
             "Add event after…",

@@ -733,6 +733,12 @@ impl SplatRoot {
             && app.lookup.reading_tracker_history()
         {
             pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else if in_lookup
+            && !trackers
+            && app.lookup.place() == Place::Tile
+            && !app.lookup.reader.takes_escape()
+        {
+            return pages::screen::leave_lookup(self, window, cx);
         } else {
             return false;
         }

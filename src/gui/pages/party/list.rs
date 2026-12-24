@@ -220,10 +220,34 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         root.app.party.by_hand.delete(id);
         cx.notify();
     };
-    let member = by_hand.member(id).map(|_| {
-        kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved)
+    let Some(member) = by_hand.member(id) else {
+        return Vec::new();
+    };
+    let rename = kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+        if root.app.party.by_hand.member(id).is_some()
+            && super::open_member(root, id.to_string(), cx)
+        {
+            root.pages.party.focus_name = true;
+        }
     });
-    member.into_iter().collect()
+    let mut commands = vec![rename];
+    if let Some(campaign) = root.app.campaigns.active_campaign() {
+        let path = campaign.path.join(&member.path);
+        if let Some(index) = root.app.lookup.index()
+            && let Some(at) = index.campaign_file(campaign.id, &member.path)
+        {
+            commands.push(kit::RowCommand::copy(
+                id.to_string().into(),
+                index.link_to(at),
+                |root: &mut SplatRoot| &mut root.pages.party.members.keys,
+            ));
+        }
+        commands.extend(kit::OpenFile::commands(path));
+    }
+    commands.push(
+        kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved),
+    );
+    commands
 }
 
 /// What the import made of a sheet, for a report. The DM can change none of it here.

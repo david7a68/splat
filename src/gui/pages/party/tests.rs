@@ -1201,8 +1201,15 @@ fn a_party_made_by_hand() {
 /// Delete waits while the form has unsaved values. Its Undo puts the note's exact bytes back,
 /// leaves a new form alone, and refuses while another note or file holds Ana's place.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
+    // Rename goes to the character whose menu opened.
+    let member = shell.target_starting("Ana Brightwater · Guest · ");
+    shell.right_click(&member);
+    shell.expect_unclipped(Query::menu("Show file"));
+    shell.capture("party-by-hand__file-menu__960x640");
+    shell.click(Query::menu("Rename…"));
+    shell.press("ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Ana Brightwater"));
     // Delete waits for the unsaved form, and the note stays.
-    shell.click_starting("Ana Brightwater · Guest · ");
     shell.replace_in("Level", "4");
     shell.click("Delete Ana Brightwater");
     assert!(ana.exists(), "the visible Delete waits too");

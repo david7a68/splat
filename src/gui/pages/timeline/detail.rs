@@ -180,7 +180,7 @@ fn form(
     let start = root.app.timeline.shape().times[index];
     let words = event.title.clone();
     let title = event_field(id, "Title", |event| &mut event.title, words, cx)
-        .focus(focus_title)
+        .focus_selected(focus_title)
         .on_enter(kit::on_window_act(cx, super::leave_field));
     let numbered = (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into());
     let mut form = kit::v_flex()

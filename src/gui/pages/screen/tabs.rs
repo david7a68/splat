@@ -133,6 +133,14 @@ pub(super) fn remove(
     cx: &mut Context<SplatRoot>,
 ) {
     if can_leave(root, &key.tile, window, cx) {
+        if root
+            .app
+            .screen
+            .tile(&key.tile)
+            .is_some_and(|tile| tile.tabs.len() == 1 && tile.tab(&key.tab).is_some())
+        {
+            return super::arrange::remove(root, &key.tile, window, cx);
+        }
         let next = root.app.screen.remove_tab(key);
         if let Some(next) = taken(root, next) {
             super::select_tab(root, &key.tile, next, window, cx);

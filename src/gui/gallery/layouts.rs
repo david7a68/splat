@@ -51,7 +51,23 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     )
     .start_at(Some(samples.selected.to_string()))
     .with_reader(true, |_| true)
-    .indexed(move |_| index.clone());
+    .rows(
+        move |_| index.clone(),
+        |root, id| {
+            let Some((title, _)) = id
+                .parse::<usize>()
+                .ok()
+                .and_then(|at| root.gallery().layouts.notes.get(at))
+            else {
+                return Vec::new();
+            };
+            vec![kit::RowCommand::copy(
+                id.to_owned().into(),
+                format!("[[{title}]]"),
+                |root: &mut V| &mut root.gallery_mut().layouts.list,
+            )]
+        },
+    );
     let search = kit::TextField::search_for(
         "g-find",
         samples.query.clone(),

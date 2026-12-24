@@ -136,6 +136,25 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).is_some()
 }
 
+/// A row with its own controls can also open their menu from anywhere on the row.
+pub fn row_shortcuts<E: InteractiveElement>(row: E, menu: ElementId) -> E {
+    let keyed = menu.clone();
+    row.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+        open_popup(menu.clone(), window, cx);
+        cx.stop_propagation();
+    })
+    .on_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        let ctrl = key.modifiers.secondary(cx);
+        if super::key_table::find(super::ROW_KEYS, &key.key, key.modifiers, ctrl)
+            == Some(super::RowAction::Menu)
+        {
+            open_popup(keyed.clone(), window, cx);
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
