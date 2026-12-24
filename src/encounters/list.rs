@@ -793,7 +793,7 @@ impl Encounters {
         #[allow(clippy::disallowed_methods, reason = "creates a note in a free file")]
         let wrote = splat_content_ui::file_act::save_entry(&active.path, &path, None, &copy)?.1;
         let act = wrote.into_act();
-        let words = format!("Made “{name}” from “{}”.", source.name);
+        let words = format!("Created “{name}” from “{}”.", source.name);
         let words = match left {
             0 => words,
             1 => format!("{words} One group stayed with the original."),
@@ -896,24 +896,29 @@ impl Encounters {
         if let Some(fault) = made.fault(snapshot) {
             return Err(fault.words);
         }
-        let mut act = made.save(&campaign, snapshot)?;
+        let act = made.save(&campaign, snapshot)?;
         snapshot.put_saved(&made, &mut self.note_words)?;
         self.asks.push(Ask::CampaignWritten);
         let link = splat_session_records::encounters::file_link(&made.path, &made.name);
-        let (id, name, path) = (made.id, name.to_owned(), made.path.clone());
+        self.created(made.id, name.to_owned(), made.path.clone(), act);
+        link
+    }
+
+    /// The result of an encounter that got its file now. Undo takes the file away, Redo puts it back.
+    pub(super) fn created(&mut self, id: Uuid, name: String, path: String, mut act: FileAct) {
         self.acts.swap(
             format!("note:{id}"),
-            format!("Made the encounter “{name}”."),
+            format!("Created “{name}”."),
             format!("Undo create {name}"),
             move |world| {
-                if act.files().iter().all(|file| file.after.is_none()) {
+                let mut files = act.files().iter();
+                if files.any(|file| file.path.ends_with(&path) && file.after.is_none()) {
                     let back = |why| format!("The encounter did not come back: {why}");
                     world.can_come_back(id, &path).map_err(back)?;
                 }
                 world.unmake(id, &name, || act.swap())
             },
         );
-        link
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {

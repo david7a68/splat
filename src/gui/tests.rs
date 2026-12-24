@@ -830,7 +830,7 @@ fn the_global_keys_open_and_close_panels() {
             "the keyboard is in the form: {name:?}"
         );
     }
-    shell.click_through(&["Cancel", "Recording and processing"]);
+    shell.click_through(&["Discard", "Recording and processing"]);
     help(&mut shell, None);
     shell.press("ctrl-n");
     assert!(shell.read_app(|app| {
@@ -2617,9 +2617,13 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
         for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
             shell.resize(width, height);
             shell.expect_unclipped("Clear the search");
-            if page == Page::Encounters {
-                shell.expect_words("Nothing selected");
-            }
+            // The pane beside an empty list does not send the DM to the list.
+            let next = match page {
+                Page::Encounters => "Change the search to see encounters, groups and fights.",
+                Page::World => "Change the search or filters to see notes.",
+                _ => &format!("No {things} match “zzqq”."),
+            };
+            shell.expect_words(next);
             shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
         }
         // The button, or the first Escape, empties the search. The next Escape goes to the list.

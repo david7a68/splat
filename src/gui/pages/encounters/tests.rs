@@ -1320,7 +1320,14 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let before_saved = shell.read_app(|app| app.encounters.saved_names());
     shell.click("New encounter");
     assert!(shell.encounter_editor_open());
+    // A form that the DM did not change has nothing to discard.
+    shell.expect_words("No changes");
+    shell.expect_unclipped("id:encounter-cancel");
+    shell.expect_no_target("id:encounter-discard", "nothing is typed");
+    shell.capture("encounter-build__01-untouched__1200x800");
     shell.type_text("Ashfall Crossing");
+    shell.expect_words("Unsaved");
+    shell.expect_unclipped("id:encounter-discard");
     assert_eq!(shell.draft_name(), Some("Ashfall Crossing".to_owned()));
     shell.capture("encounter-build__02-new-encounter__1200x800");
     let before = roster_len(&mut shell);
@@ -1432,7 +1439,18 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(shell.encounter_dirty());
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty(), "Save writes the draft");
+    shell.expect_words("Created “Ashfall Crossing”.");
+    shell.expect_unclipped("Undo create Ashfall Crossing");
     shell.capture("encounter-build__05-saved__1200x800");
+    shell.press("ctrl-z");
+    assert!(!shell.encounter_editor_open() && !lists(&mut shell, "Ashfall Crossing"));
+    shell.press("ctrl-shift-z");
+    assert!(
+        lists(&mut shell, "Ashfall Crossing"),
+        "Redo puts the file back"
+    );
+    shell.click("Select Ashfall Crossing");
+    shell.press("enter");
     shell.click("id:encounter-back");
     assert!(!shell.encounter_editor_open());
     shell.press("enter");
@@ -1546,7 +1564,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(
         shown(
             &mut shell,
-            "Made “Shrine of Cinders copy” from “Shrine of Cinders”."
+            "Created “Shrine of Cinders copy” from “Shrine of Cinders”."
         ),
         "the copy's editor shows its result"
     );
@@ -1594,7 +1612,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert!(shown(
         &mut shell,
-        "Made “Shrine of Cinders copy 2” from “Shrine of Cinders”."
+        "Created “Shrine of Cinders copy 2” from “Shrine of Cinders”."
     ));
     let second = encounters.join("Shrine of Cinders copy 2.md");
     let changed = format!(
@@ -1647,7 +1665,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     reads_done(&mut shell);
     assert!(shown(
         &mut shell,
-        "Made “Shrine of Cinders copy” from “Shrine of Cinders”. One group stayed with the original."
+        "Created “Shrine of Cinders copy” from “Shrine of Cinders”. One group stayed with the original."
     ));
     let groups = |shell: &mut Shell| {
         shell.update(|root, _, _| {
@@ -3846,17 +3864,17 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.click("Save creature");
     let rat = campaign.join("Creatures/Bone Rat.md");
     assert!(rat.exists(), "the made-up creature is written");
-    assert!(shown(&mut shell, "Made creature “Bone Rat”."));
+    assert!(shown(&mut shell, "Created “Bone Rat”."));
     // The made creature's result outlives the encounter draft: its note is still there.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
-    if !shown(&mut shell, "Made creature “Bone Rat”.") {
+    if !shown(&mut shell, "Created “Bone Rat”.") {
         older(&mut shell);
     }
-    assert!(shown(&mut shell, "Made creature “Bone Rat”."));
+    assert!(shown(&mut shell, "Created “Bone Rat”."));
     shell.click("Undo make creature Bone Rat");
     assert!(!rat.exists(), "Undo removes the note it made");
-    assert!(!shown(&mut shell, "Made creature “Bone Rat”."));
+    assert!(!shown(&mut shell, "Created “Bone Rat”."));
 }
 
 fn compare_outside_edit(shell: &mut Shell) -> std::path::PathBuf {
@@ -5242,7 +5260,7 @@ fn an_npc_is_found_and_added_by_its_name() {
     let lost = text.replace(&guard(&campaign).to_string(), &other);
     assert_ne!(lost, text);
     std::fs::write(campaign.path.join("NPCs/Rook Ambry.md"), lost).unwrap();
-    shell.click("Discard");
+    shell.click("Cancel");
     reload(&mut shell);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
     shell.type_text("Rook");

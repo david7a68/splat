@@ -268,6 +268,13 @@ impl Campaigns {
         }
     }
 
+    /// The name in the form of a new campaign that the DM left with words in it.
+    pub fn held_form(&self) -> Option<&str> {
+        let (name, path) = self.form_words();
+        let held = self.owner == FormOwner::Local && !(name.is_empty() && path.is_empty());
+        (held && !self.form_open).then_some(name)
+    }
+
     fn close_form(&mut self) {
         self.fields = Fields::default();
         self.show_form(FormOwner::Local);

@@ -299,11 +299,16 @@ fn head(
             root.app.encounters.ask_focus_search();
         }));
     let state = page.save_state(fault);
-    let bar = kit::SaveBar::new(id, label, &state)
+    let untouched = state.changed && !page.open.kept();
+    let mut bar = kit::SaveBar::new(id, label, &state)
+        .untouched(untouched)
         .local_draft()
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(page_act(cx, move |page| page.discard()));
+    if untouched {
+        bar = bar.on_cancel(page_act(cx, |page| page.back()));
+    }
     // A save comes first: the plan links the file.
     let plan = plan.flatten().filter(|_| !state.changed);
     let review = fault.filter(|_| state.changed);

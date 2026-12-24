@@ -78,7 +78,12 @@ fn pane(
 
 fn empty(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let footer = page_acts(root, None, cx);
-    let (title, help) = match root.app.world_page.at.layout {
+    let at = &root.app.world_page.at;
+    let asked = !at.search.trim().is_empty() || !at.filter.is_empty();
+    let (title, help) = match at.layout {
+        _ if asked && root.pages.world.list.is_empty() => {
+            ("No note open", "Change the search or filters to see notes.")
+        }
         Layout::Storylines => (
             "No storyline open",
             "Choose New, then Storyline, or use Make storyline on a session task.",

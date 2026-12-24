@@ -334,6 +334,19 @@ impl Library {
         }
     }
 
+    /// Edit the entry with the keyboard in its name.
+    pub fn edit_name(&mut self, at: usize) {
+        self.edit(at);
+        if self.mode() == Mode::Form {
+            self.focus = Some(Focus::Gap(content::form::NAME));
+            return;
+        }
+        let mut lines = self.draft.as_str().lines();
+        if let Some(line) = lines.position(|line| line.starts_with("splat_name:")) {
+            self.focus_line(line + 1);
+        }
+    }
+
     /// Show the entry in an editor. The editor has the keyboard, at the line to repair if there is one.
     pub(super) fn show_source(&mut self) {
         let broken = self.open_note().is_some_and(|note| note.error.is_some());

@@ -3933,6 +3933,22 @@ fn an_entry_of_the_campaign_gets_a_new_name() {
     shell.expect_focus("Read");
     shell.press("escape");
     shell.expect_unclipped("Keyboard row");
+    // Splat gives some files another name than their entry. Then F2 goes to the name in Edit.
+    let moved = root.join("Notes/Varra.md");
+    let rename = |shell: &mut Shell, from: &std::path::Path, to: &std::path::Path| {
+        std::fs::rename(from, to).unwrap();
+        reload(shell);
+        shell.reload_index(Some(id));
+        // Another file is another row, so the ring and the reader went to the next one.
+        open_row(shell, "Captain Varra · ");
+    };
+    rename(&mut shell, &old, &moved);
+    shell.tab_to_active_row("id:library-search");
+    shell.press("f2");
+    shell.expect_no_target("New name", "the file keeps its name");
+    shell.expect_focus("id:library-field-Name");
+    shell.click("Read");
+    rename(&mut shell, &moved, &old);
     reader_action(&mut shell, "Rename…");
     shell.expect_contains("Type a new name.");
     shell.replace_in("New name", "Marshal Varra");

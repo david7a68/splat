@@ -455,7 +455,7 @@ impl Encounters {
     }
 
     fn made_creature(&mut self, id: Uuid, name: String, act: FileAct<Option<String>, String>) {
-        let words = format!("Made creature “{name}”.");
+        let words = format!("Created “{name}”.");
         let label = format!("Undo make creature {name}");
         let added = self.row_added.clone();
         let added = added.and_then(|key| self.row(&key).cloned());

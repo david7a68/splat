@@ -1393,7 +1393,8 @@ right.
   Put it next to the name when the name has its own row, or below the header. Hover over a
   shortened reason to read it in full.
 - `Cannot save yet` shows only for a draft with changes.
-- With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
+- With no changes, a form that closes shows `Cancel` in the place of `Discard`. So does a new form as Splat made it:
+  `SaveBar::untouched` says `No changes`, and Save still works. When the file has changed, there is
   no Discard: the DM chooses a version.
 - Save is primary only while it can run and has the keyboard shortcut. It then owns the primary over the
   page's other actions: while an encounter draft has changes, `Start fight` is secondary.
@@ -1443,8 +1444,8 @@ still decides.
   is incomplete or invalid. Save, Add, Create and Apply stay the DM's actions. A search, a dice expression
   and a short value that the DM can enter again in a moment need no draft.
 - **New forms.** Escape returns to the control that opened the form, or to the list if the control is gone.
-  An empty form leaves nothing. For a new encounter, group, character, session, Library entry or World note,
-  show `Unsaved <kind> <name> · Show` above the list or at the top of the page. **Show** opens the same
+  An empty form leaves nothing. For a new campaign, encounter, group, character, session, Library entry or
+  World note, show `Unsaved <kind> <name> · Show` above the list or at the top of the page. **Show** opens the same
   draft. **Discard** closes it and names the draft in the result. **Undo** or Ctrl+Z brings it back.
 - **Restart.** A draft goes back to its own campaign and object. Recovery never saves a source, appends a
   line, runs a command or sends a sheet change. A submit or a discard ends only that draft.
@@ -1685,7 +1686,8 @@ and no choice writes over the file.
 - After the body, in its scroll area, come the closed sections `Source text`, `Automatic and manual rules`
   and `File and source`. The second says what Splat applies and what the DM must apply by hand. The third says
   only where the entry comes from. Omit an empty section. Related entries, Here and Mentioned in stay above.
-- Empty readers say `No entry open` or `No note open` and the first step.
+- Empty readers say `No entry open` or `No note open` and the first step. When a search or a filter empties the
+  list, that step is `Change the search or filters to see notes.`, not a choice from the list.
 
 **A stat block** has a heavy rule, the identity, AC, HP and initiative, and a tight attribute table with
 right-aligned numbers. No card surrounds it. `MOD` and `SAVE` stand once above each half of the table. An

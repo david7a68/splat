@@ -153,6 +153,12 @@ pub(super) struct ListCache {
 }
 
 impl ListCache {
+    /// The list shows no note and no file, and says why.
+    pub(super) fn is_empty(&self) -> bool {
+        let first = self.rows.all.first();
+        matches!(first, Some(Flat::Nothing(_) | Flat::NoMatches))
+    }
+
     pub(super) fn copied_title(&self, id: Uuid) -> bool {
         self.keys.copied_row() == Some(&format!("title:{id}"))
     }

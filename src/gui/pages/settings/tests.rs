@@ -403,7 +403,14 @@ fn add_the_first_campaign() {
     };
     let typed = words(&mut shell);
     assert!(typed.0 == "salt road" && typed.1.ends_with("/salt road"));
-    shell.click_through(&["Cancel", "Undo clear"]);
+    // The page names the form that the DM left, as for the other new things.
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved campaign: salt road");
+    shell.capture("empty__09-held-form__1200x800");
+    shell.click("Show the campaign");
+    shell.expect_no_target("Unsaved campaign: salt road", "the form is open");
+    assert_eq!(words(&mut shell), typed);
+    shell.click_through(&["Discard", "Undo clear"]);
     assert_eq!(words(&mut shell), typed);
 }
 
@@ -463,7 +470,7 @@ fn the_first_campaign_from_its_page() {
     shell.click(BUILD);
     assert_eq!(shell.page(), Page::Encounters);
     assert!(shell.read_app(|app| app.encounters.draft_name().is_some()));
-    shell.click("id:encounter-discard");
+    shell.click("id:encounter-cancel");
     shell.click("DM screen");
     // Lookup opens in its panel: no tile stands behind the steps.
     shell.press("ctrl-k");

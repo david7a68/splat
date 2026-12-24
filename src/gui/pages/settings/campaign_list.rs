@@ -228,7 +228,11 @@ fn add_section(
     }
     let open = !campaigns.import_open() && campaigns.form_open;
     let form = open.then(|| campaign_form(root, lock, cx));
-    Section::new("campaign-add-section", "Add campaign", open)
+    let held = root.app.campaigns.held_form().map(|name| {
+        let show = kit::clicked(cx, |root| root.app.campaigns.focus_add());
+        kit::pane_step::held_form("campaign-held", "campaign", name, show)
+    });
+    let section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(lock)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             if *open {
@@ -237,8 +241,9 @@ fn add_section(
                 root.app.campaigns.form_open = false;
             }
         }))
-        .children(form)
-        .into_any_element()
+        .children(form);
+    let column = kit::v_flex().w_full().children(held);
+    column.child(section).into_any_element()
 }
 
 /// The name of a campaign in a field, until the DM presses Enter or another place.
@@ -450,8 +455,10 @@ pub(crate) fn campaign_form(
         .on_click(kit::on_edit(cx, click));
     // The form of the first campaign has no other state to go back to.
     let first = c.all().is_empty() && !c.import_open();
+    let typed = !c.import_open() && c.form_words() != ("", "");
+    let exit = if typed { "Discard" } else { "Cancel" };
     let exit = (!first).then(|| {
-        Button::quiet("campaign-add-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
+        Button::quiet("campaign-add-cancel", exit).on_click(kit::clicked(cx, |root| {
             root.app.campaigns.cancel_form();
             root.app.campaigns.form_open = false;
         }))
