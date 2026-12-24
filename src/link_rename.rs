@@ -30,7 +30,7 @@ pub struct LinkReport {
 
 /// Keep the warning beside the note independently of the completed action and its Undo.
 /// Each rename (and its Undo) replaces the warning for that note.
-pub(crate) fn kept_links<W: ?Sized>(acts: &mut crate::design::Acts<W>, owner: String, why: String) {
+pub fn kept_links<W: ?Sized>(acts: &mut crate::design::Acts<W>, owner: String, why: String) {
     let key = format!("{owner}/kept links");
     if why.is_empty() {
         acts.changed(key);
