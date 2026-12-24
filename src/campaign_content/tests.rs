@@ -395,7 +395,8 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
         }
         crate::library::local_module(&folder).unwrap()
     };
-    let guide = make("Guide", &["Ranger", "Scout", "Wolf"]);
+    // The built-in package has a Scout, so a link to that name alone finds two entries.
+    let guide = make("Guide", &["Ash Ranger", "Ash Scout", "Ash Wolf"]);
     let northern = make("Northern Guide", &["North Ranger"]);
     let modules = [guide.clone(), northern.clone()];
     let mut campaigns = Campaigns::at(folders.path().join("settings.json"));
@@ -427,11 +428,11 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
                 .entry
                 .id
         };
-        let (scout, wolf) = (named("Scout"), named("Wolf"));
+        let (scout, wolf) = (named("Ash Scout"), named("Ash Wolf"));
         match act {
             "whole" => content.toggle_package(guide.id, true),
             "only some" => {
-                (content.module, content.search) = (Some(guide.id), "Wolf".into());
+                (content.module, content.search) = (Some(guide.id), "Ash Wolf".into());
                 content.choose_found(guide.id, true);
             }
             "add one" => {
@@ -463,9 +464,9 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
             let case = format!("{kind}, {act}");
             let more = match act {
                 "clear the last" => "",
-                _ => ", [[Ranger]], [[North Ranger|Mira's scout]]",
+                _ => ", [[Ash Ranger]], [[North Ranger|Mira's scout]]",
             };
-            let row = format!("- [x] Guide\n  - Only: [[Scout|Mira's label]]{more}\n");
+            let row = format!("- [x] Guide\n  - Only: [[Ash Scout|Mira's label]]{more}\n");
             fs::write(&file, with_row(&row)).unwrap();
             let mut content = loaded_page(&active, &modules);
             match act {
