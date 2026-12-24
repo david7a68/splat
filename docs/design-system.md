@@ -2740,7 +2740,8 @@ is armed the column says `HIT` and gives the chance to hit.
 conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
 due save. The DM's note comes after the conditions and their count, with its icon and its first words where they
-have room. Its icon always stays. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
+have room, else its icon alone. What waits and the count keep their room before that icon.
+The other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
 condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without its
 word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has
 its room before that count and before the result of a roll. When there is no room for the result too, the hint

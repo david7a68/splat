@@ -419,8 +419,8 @@ impl Part {
     }
 }
 
-/// The states that always show, the conditions, the DM's note, whose icon always shows, and the facts
-/// that show when there is room.
+/// The states that always show, the conditions, the DM's note, whose icon has its room after what
+/// waits and the count, and the facts that show when there is room.
 pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
