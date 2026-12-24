@@ -5,7 +5,7 @@ use serde_json::{
     Value,
     value::{RawValue, to_raw_value},
 };
-use splat_campaign::file_batch::{Change, FileAct};
+use splat_campaign::file_batch::{Change, FileAct, Print};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -270,7 +270,7 @@ fn check_cards(
             && let Some(act) = &original
             && let Some(added) = board_changes(act).next()
             && added.path == root.join(path)
-            && added.after.as_deref() == Some(bytes.as_bytes())
+            && added.after.as_deref().map(Print::of) == Some(Print::of(bytes.as_bytes()))
         {
             restore = Some(Change {
                 path: added.path.clone(),

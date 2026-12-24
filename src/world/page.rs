@@ -840,6 +840,7 @@ impl WorldPage {
                     if self.at.note == Some(from) {
                         self.press_note(to);
                     }
+                    lookup.follow_moved(from, to);
                 }
             }
         }

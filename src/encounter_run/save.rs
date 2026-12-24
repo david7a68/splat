@@ -65,7 +65,11 @@ impl Storage {
             fs::create_dir_all(folder)
                 .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
         }
-        match file_batch::write(&self.path, self.bytes().map(|bytes| &**bytes), bytes) {
+        let written = match &self.baseline {
+            Some((_, seen)) => file_batch::replace_seen(&self.path, seen, bytes),
+            None => file_batch::write(&self.path, None, bytes),
+        };
+        match written {
             Ok(()) => Ok(()),
             Err(Refusal::Changed) if matches!(self.path.try_exists(), Ok(false)) => {
                 Err(Fault::Gone)

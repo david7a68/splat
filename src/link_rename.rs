@@ -985,7 +985,7 @@ impl LinkEdits {
         let mut restored = Vec::new();
         for file in &self.written {
             let path = under(&file.root, &file.path);
-            match file_act::restore_entry(&file.undo, &file.root, path) {
+            match file_act::restore_entry(&file.undo.by_words(), &file.root, path) {
                 Ok(()) => restored.push(file.undo.path().to_owned()),
                 Err(reason) => kept.push(Kept {
                     path: file.path.clone(),
@@ -1186,11 +1186,29 @@ mod tests {
         // A later rename in one of the files: the Undo of the first leaves that file.
         put("X.md", "X: [[Old]] by [[Cave]].\n");
         put("Y.md", "Y: [[Old]].\n");
-        let first = rename(read(&["X.md", "Y.md"]), "Old", "New");
+        put("Z.md", "Z: [[Old]].\n");
+        let first = rename(read(&["X.md", "Y.md", "Z.md"]), "Old", "New");
         rename(read(&["X.md"]), "Cave", "Den");
+        // A write of Splat and its Undo leave the words of the first in place.
+        let root = root.to_path_buf();
+        file_act::replace(
+            Some(&root),
+            &root.join("Z.md"),
+            "Z: [[New]].\n",
+            "Z: rain.\n",
+        )
+        .unwrap();
+        file_act::replace(
+            Some(&root),
+            &root.join("Z.md"),
+            "Z: rain.\n",
+            "Z: [[New]].\n",
+        )
+        .unwrap();
         assert_eq!(kept(&first.undo().unwrap().1), ["X.md"]);
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
         assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n");
+        assert_eq!(on_disk("Z.md"), "Z: [[Old]].\n", "the same words are back");
     }
 
     #[test]

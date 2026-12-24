@@ -411,6 +411,7 @@ fn place(id: u128, name: &str, within: &str) -> String {
 #[test]
 fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
     let (keep, hall) = ("Locations/Keep.md", "Locations/Hall.md");
+    let gate = "Locations/Gate.md";
     let within =
         |link: &str| hob().replace("splat_mood", &format!("splat_in: '{link}'\nsplat_mood"));
     for name in ["drag", "choices"] {
@@ -429,6 +430,7 @@ fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
             (HOB, &within("[[Keep]]")),
             (keep, &place(2, "Keep", "")),
             (hall, &place(3, "Hall", "[[Keep]]")),
+            (gate, &place(4, "Gate", "")),
         ]);
         let ford = within("[[Ford]]");
         desk.put(HOB, &ford);
@@ -438,13 +440,20 @@ fn a_new_place_replaces_the_one_that_the_dm_saw_and_makes_no_loop() {
         desk.load();
         act(&mut desk, HOB, hall);
         assert_eq!(desk.read(HOB), within("[[Locations/Hall|Hall]]"), "{name}");
+        let again = act(&mut desk, HOB, keep);
+        assert_eq!(again, None, "{name}: the index has no write of Splat yet");
+        assert_eq!(desk.read(HOB), within("[[Locations/Keep|Keep]]"), "{name}");
+        // The same for an Undo that the index has not read.
+        desk.load();
+        desk.undo().unwrap();
+        assert_eq!(desk.read(HOB), within("[[Locations/Hall|Hall]]"), "{name}");
+        assert_eq!(act(&mut desk, HOB, gate), None, "{name}: after the Undo");
+        assert_eq!(desk.read(HOB), within("[[Locations/Gate|Gate]]"), "{name}");
         let before = desk.read(keep);
         assert!(act(&mut desk, keep, hall).is_some(), "{name}");
         assert_eq!(desk.read(keep), before, "{name}: Hall is in Keep");
 
         // Hall leaves Keep, and Keep goes into Hall. The Undo for Hall would close the loop.
-        let gate = "Locations/Gate.md";
-        desk.put(gate, &place(4, "Gate", ""));
         desk.load();
         assert_eq!(act(&mut desk, hall, gate), None, "{name}");
         desk.load();
