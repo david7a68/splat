@@ -780,10 +780,11 @@ impl Texts {
     }
 
     /// The first file with unsaved words that an act on a note cannot leave alone: the words name
-    /// the note, or the act writes the file. The path is empty for words that have no file yet.
+    /// the note `target`, or the act writes the file. The path is empty for words that have no file
+    /// yet.
     pub(super) fn unsaved_file(
         &self,
-        target: &super::files::Target,
+        target: Option<&super::files::Target>,
         index: &ContentIndex,
         campaign: Uuid,
         writes: &HashSet<&str>,
@@ -794,13 +795,15 @@ impl Texts {
             let at = note.and_then(|note| index.position(note));
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
             let written = !draft.words.is_empty() && writes.contains(path);
-            (written || target.in_draft(draft)).then_some(path)
+            (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
         });
         let texts = store.unsaved(campaign).filter(|text| {
-            text.id == target.id
-                || text.relative == target.path
-                || writes.contains(&*text.relative)
-                || target.linked(&text.relative, text.draft.body.as_str())
+            writes.contains(&*text.relative)
+                || target.is_some_and(|target| {
+                    text.id == target.id
+                        || text.relative == target.path
+                        || target.linked(&text.relative, text.draft.body.as_str())
+                })
         });
         let mut paths = drafts.chain(texts.map(|text| &*text.relative));
         paths.next().map(str::to_owned)

@@ -5341,7 +5341,34 @@ fn world_file_commands() {
     );
     assert!(path.is_file());
     shell.click("Open North.md");
-    assert_eq!(shell.selected_world_note(), Some(note_id(shell, "North")));
+    let north = note_id(shell, "North");
+    assert_eq!(shell.selected_world_note(), Some(north));
+    let note = std::fs::read(&path).unwrap();
+    shell.reload_index(Some(ash));
+    shell.click(&row(ash));
+    shell.press("delete");
+    let keep = "Delete and keep the names as text";
+    shell.expect_unclipped(keep);
+    shell.expect_contains("2 files link to Ash.");
+    shell.capture("world-delete-linked__1200x800");
+    shell.resize(960.0, 640.0);
+    for label in ["Open North.md", "Copy file list", keep] {
+        shell.expect_unclipped(label);
+    }
+    shell.capture("world-delete-linked__960x640");
+    shell.click(keep);
+    assert!(!path.exists());
+    let linked = |words: &str| {
+        for file in ["North.md", "South.md"] {
+            assert_eq!(read_note(root.join(file)), words, "{file}");
+        }
+    };
+    linked("Ash and Ash.");
+    shell.expect_contains("2 files keep the name as text.");
+    shell.press("ctrl-z");
+    assert_eq!(std::fs::read(&path).ok(), Some(note));
+    linked("[[Ash]] and [[Ash#Door]].");
+    assert_eq!(shell.selected_world_note(), Some(ash));
 }
 
 #[test]

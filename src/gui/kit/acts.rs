@@ -77,12 +77,20 @@ pub fn guarded<'a, W: ?Sized + 'static>(
             });
             message = message.action(super::undo_button(button, press).blocked(blocked));
         }
-        for (label, run) in act.offers.clone() {
-            message = message.action(
-                Button::quiet(named(&label), label)
-                    .density(Density::Read)
-                    .on_click(super::clicked(cx, move |root| run(world(root)))),
-            );
+        let offers = act.offers.iter().map(|offer| (offer, false));
+        let removal = act.removal.iter().map(|offer| (offer, true));
+        for ((label, run), removes) in offers.chain(removal) {
+            let (id, run) = (named(label), run.clone());
+            let button = match removes {
+                true => Button::destructive(id, label.clone()),
+                false => Button::quiet(id, label.clone()),
+            };
+            let press = super::clicked(cx, move |root| {
+                if allow(root) {
+                    run(world(root));
+                }
+            });
+            message = message.action(button.density(Density::Read).on_click(press));
         }
         if first || act.undo.is_none() {
             let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");

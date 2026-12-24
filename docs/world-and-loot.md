@@ -59,10 +59,11 @@
   and drops the new name.
   If you moved a note outside Splat, choose **Reconnect** on its card. When
   the note has a unique ID, Splat suggests its new name. Check the path first.
-- Select **Delete note** on the same menu, or press Delete on the row. Splat
-  keeps the note if a link or a draft needs it. Open the linking note from the
-  warning, or use **Copy file list** for all paths. Use **Undo** in the footer
-  to restore a deleted note while Splat is open.
+- Select **Delete note** on the same menu, or press Delete on the row. If other
+  files link to the note, Splat asks first. Open them from the warning, or use
+  **Copy file list** for all paths. **Delete and keep the names as text** removes
+  the note and turns each link to it into plain words. Use **Undo** in the footer
+  to restore the note and its links while Splat is open.
 - Choose **Edit in Obsidian** under **⋯** on a note.
   Splat tries to save your text first and checks for changes when you return.
   If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.

@@ -1037,7 +1037,8 @@ model, keeps straight marks.
 
 **Results.** A page keeps its messages and steps in `design::acts::Acts`. `kit::acts` shows the latest result,
 with earlier ones under **N older results**. A refusal belongs to the open object. A result can offer
-other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
+other actions, such as `Update N links`. The one that takes something away is `offer_removal`: it stands
+last and in red. Closing a message leaves its step available from the keyboard.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
@@ -2557,20 +2558,29 @@ unsaved text or field blocks the last two with its reason.
 **Rename** asks for the name in a dialog, with the current name selected. It moves the file in its folder and
 updates the title, each link that leads to the note and the cards on every canvas in one act with one Undo. A
 link can stand in any note, in `Timeline.md`, in a text card of a canvas or in a session note outside the
-campaign, also in a comment. A link in code stays, and so does a link that also means another note. Each new
-link leads to the note after the move: when the new name leads to another file from there, write the path from
-the root of the campaign. The result names each file that keeps the old name and each file or folder that Splat
-could not read. **Rename and keep alias** also keeps the old name as an alias. A refusal shows beside the field
-and the dialog stays open. Rename and its Undo wait for unsaved words in each file that they write, and name
-that file. The Undo gives a file that holds the words of the rename its exact words back, if its links then lead
-to the note. In each other file it takes back only the links. A file that changed and had a link with the new
-name before the rename keeps its links. Show each file that keeps the new name on the note that came back. When
-a property or a Timeline event uses the name as plain text, name that file and move nothing.
+campaign, also in a comment. The words of a link change only when they are the old name. A link in code stays, and
+so does a link that also means another note. Each new link leads to the note after the move: when the new name leads
+to another file from there, write the path from the root of the campaign. The result names each file that keeps the
+old name and each file or folder that Splat could not read. **Rename and keep alias** also keeps the old name as an
+alias. A refusal shows beside the field and the dialog stays open. Rename and its Undo wait for unsaved words in
+each file that they write, and name that file. The Undo gives a file that holds the words of the rename its exact
+words back, if its links then lead to the note. In each other file it takes back only the links, and in them only
+the words that the rename wrote. A file that changed and had a link with the new name before the rename keeps its
+links. Show each file that keeps the new name on the note that came back. When a property or a Timeline event uses
+the name as plain text, name that file and move nothing.
 
-**Delete** refuses while another note, a session or a draft uses the note. Show the first three files as links,
-with **Copy file list** for all of them. Then open the next note of the list, or the previous one. An Undo of a
-delete puts back the exact bytes while the path is free and no other note has the ID. An Undo of a new note
-makes the same checks as a delete.
+**Delete** asks first when a file has a link to the note or its name as a value. Say how many files do, open the
+first three, and offer **Copy file list** for all of them. **Delete and keep the names as text** comes last. Each
+link that leads only to this note becomes the words that it shows, in the same place, and a canvas card becomes a
+text card. A link that also means another note stays. Read every file again at each press. When one of these files
+cannot change or has unsaved words, name it, keep the note and write nothing. Do the same when the words in a World
+field or in the place of a Timeline event would name another note. Then open the next note of the list, or the
+previous one.
+
+An Undo of a delete puts back the exact bytes of the note while the path is free and no other note has the ID. A
+file with links that did not change since gets its exact words back. In a note with later words in other paragraphs
+only the links come back. Show each file that Undo cannot change on the note that came back. An Undo of a new note
+refuses while another note, a session or a draft uses it.
 
 The results of the reader are in the pane's message footer, so nothing above them moves. A result belongs to its
 campaign and its note, and shows only there. It names both values:
