@@ -298,6 +298,7 @@ impl RenderOnce for Stepper {
         let (up, down) = (edit.clone(), edit.clone());
         let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit);
         let well = TextField::new(child("well"), words)
+            .number()
             .name(field.name.clone())
             .warning(warning.clone())
             .width(field.well)
@@ -372,6 +373,27 @@ mod tests {
                 .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)))
                 .into_any_element()
         }));
+        let at = shell.expect_unclipped("Players").center();
+        let [mut down, up] = crate::gui::harness::pointer::click(
+            at,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+            1,
+        );
+        if let gpui::PlatformInput::MouseDown(press) = &mut down {
+            press.first_mouse = true;
+        }
+        shell.pointer_batch(vec![down, up]);
+        shell.settle();
+        shell.press("ctrl-c");
+        shell.expect_clipboard("4", "a first click selects the count");
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("1", "one digit replaces the count");
+        shell.click_at(at);
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("11", "a second click places the caret");
         shell.replace_in("Players", "x");
         assert!(shell.shows_text("Enter a whole number."));
         shell.press("escape");
@@ -384,6 +406,12 @@ mod tests {
         assert!(shell.shows_text("Enter a whole number."));
         shell.update_and_notify(|_| model.set(("monsters", 6)));
         assert!(!shell.shows_text("Enter a whole number."));
+        let mut end = at;
+        end.x += px(8.);
+        shell.drag(at, end);
+        shell.type_text("1");
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard("61", "a drag past the number keeps the caret there");
     }
 
     /// The layer goes before its field can say that the DM left it.

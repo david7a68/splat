@@ -1627,10 +1627,46 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     assert_eq!(shell.roster_names().unwrap(), names,);
     shell.press("alt-up");
     assert_eq!(shell.roster_names().unwrap(), moved,);
-    let monster = names.len() - 2;
+    let monster = shell
+        .roster_lines()
+        .iter()
+        .position(|row| !row.party)
+        .unwrap();
     let key = shell.read_app(|app| app.encounters.roster_slots()[monster].0.clone());
-    shell.click(&format!("id:roster-menu:{key}-button"));
+    let menu = format!("id:roster-menu:{key}-button");
+    let count = format!("id:roster-count:{key}-well");
+    shell.drag_target(&format!("Drag row {}", monster + 1), "Drag row 1");
+    assert_eq!(
+        shell.roster_names().unwrap(),
+        moved,
+        "a drop cannot cross the Party fold"
+    );
+    shell.replace_in(&count, "4");
+    let four = roster_difficulty(&mut shell);
+    assert!(four.contains("XP"), "{four}");
+    shell.press("alt-up");
+    assert_eq!(
+        shell.roster_names().unwrap(),
+        moved,
+        "the first enemy stays first"
+    );
+    shell.click(&menu);
+    shell.expect_words("Already first.");
+    shell.expect_unclipped("Change one");
+    shell.capture("encounter-undo__split-menu__1200x800");
+    shell.click("Change one");
+    shell.expect_focus("Display name");
+    let split = shell.roster_lines();
+    assert_eq!((split[monster].count, split[monster + 1].count), (3, 1));
+    assert_eq!(roster_difficulty(&mut shell), four, "a split keeps the XP");
+    shell.click(&format!("Undo split {}", names[monster]));
+    assert_eq!(roster_difficulty(&mut shell), four);
+    assert_eq!(shell.roster_lines()[monster].count, 4);
+    assert_eq!(shell.roster_names().unwrap(), moved);
+    shell.click(&menu);
     shell.click("Duplicate");
+    shell.expect_words(&format!("Added 4 × {}.", names[monster]));
+    assert_ne!(roster_difficulty(&mut shell), four, "four more cost XP");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
     let duplicated = shell.roster_names().unwrap_or_default();
     shell.click(&format!("id:roster-count:{key}-more"));
@@ -1643,8 +1679,36 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
     shell.click(&format!("Undo add {}", duplicated[monster]));
     assert_eq!(shell.roster_names().unwrap(), moved,);
+    // Removing the middle row by keyboard goes forward. At the end it goes back.
+    let last = shell
+        .roster_lines()
+        .into_iter()
+        .rfind(|line| !line.party)
+        .unwrap()
+        .key;
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        let menu = format!("id:roster-menu:{last}-button");
+        shell.scroll_into_view(&menu);
+        shell.click(&menu);
+        shell.click("Duplicate");
+        let rows = shell.roster_lines();
+        let at = rows.iter().position(|line| line.key == last).unwrap();
+        copies.push(rows[at + 1].key.clone());
+    }
+    for (remove, next) in [(&copies[1], &copies[0]), (&copies[0], &last)] {
+        let menu = format!("id:roster-menu:{remove}-button");
+        shell.scroll_into_view(&menu);
+        shell.click(&menu);
+        shell.press("end enter");
+        shell.expect_focus(&format!("id:roster-edit:{next}"));
+    }
+    let first = shell.roster_lines()[0].key.clone();
+    shell.scroll_into_view(&format!("id:roster-menu:{first}-button"));
     open_first_roster_menu(&mut shell);
     shell.click("Remove");
+    let next = shell.roster_lines()[0].key.clone();
+    shell.expect_focus(&format!("id:roster-edit:{next}"));
     shell.click("Discard");
     let back = shell.roster_names().unwrap_or_default();
     assert_eq!(back, names, "Discard brings back the saved encounter");
@@ -1877,6 +1941,10 @@ fn the_editors_at_the_smallest_window() {
     let before = roster_difficulty(&mut shell);
     shell.click(first);
     assert_ne!(roster_difficulty(&mut shell), before,);
+    shell.click("id:roster-menu:actor_cultist_2-button");
+    shell.expect_unclipped("Change one");
+    shell.capture("encounter-build__split-menu__960x640");
+    shell.press("escape");
     shell.click("id:roster-count:actor_cultist_2-less");
     assert_eq!(roster_difficulty(&mut shell), before);
     for _ in 0..6 {
@@ -2175,6 +2243,7 @@ fn a_rows_changes_are_edited_in_its_form() {
         Some(Change::Add(1)),
         "Add starts at +1 after {before:?}"
     );
+    shell.expect_focus("AC: amount");
     shell.click("Increase AC: amount");
     assert_eq!(ac(&mut shell), Some(Change::Add(2)), "+ adds one");
     let inherited = shell.read_app(|app| {
@@ -4173,6 +4242,25 @@ fn editor_layout(name: &str, roster: Roster) {
         shell.click_starting("More changes");
         shell.expect_bounds("Other effect", "the fold reveals the other fields");
         shell.capture_layout(&format!("{name}-more"));
+        let (side, field) = match roster {
+            Roster::Encounter => ("roster-side", "Other side for Side"),
+            Roster::Group => ("changes-side", "Other side for Changed side"),
+        };
+        shell.click(&format!("id:{side}:{key}"));
+        shell.type_in("Other…", "cultists of Varra");
+        shell.scroll_into_view(field);
+        let typed = shell.expect_unclipped(field);
+        // The fold heading spans the full width of this form.
+        let form = shell.expect_bounds(&format!("id:changes-more:{key}"), "the open row");
+        assert!(
+            typed.size.width >= px(159.) && (typed.right() - form.right()).abs() <= px(1.),
+            "the side should reach the edge of its form: {typed:?} in {form:?}"
+        );
+        shell.capture_layout(&format!("{name}-side"));
+        shell.press("enter");
+        let actual =
+            shell.read_app(|app| app.encounters.row(&key).unwrap().side_now("").to_owned());
+        assert_eq!(actual, "cultists of Varra");
         (plain, lookup)
     });
     let plain = views.map(|view| view.0);
@@ -4562,6 +4650,15 @@ fn unfinished_roster_numbers_wait_for_correction() {
     let text = || std::fs::read_to_string(&path).unwrap();
     let count = "id:roster-count:actor_cultist_2-well";
     shell.replace_in(count, "4");
+    let four = roster_difficulty(&mut shell);
+    shell.click("Encounter name");
+    shell.type_in(count, "1");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.row("actor_cultist_2").unwrap().number()),
+        1
+    );
+    assert_ne!(roster_difficulty(&mut shell), four);
+    shell.replace_in(count, "4");
     shell.press("ctrl-s");
     let outside = text().replace("| 4 |", "| 5 |");
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
@@ -4611,7 +4708,8 @@ fn unfinished_roster_numbers_wait_for_correction() {
     shell.click_starting("More changes");
     shell.click_starting("id:changes-how:Maximum HP:");
     shell.click(Query::menu("Set to"));
-    shell.replace_in("Maximum HP: value", "5");
+    shell.expect_focus("Maximum HP: value");
+    shell.type_text("5");
     shell.expect_contains("starting HP 7 is above the changed maximum of 5");
     shell.expect_target(hp, "the new conflict opened the fold");
     shell.click_starting("More changes");

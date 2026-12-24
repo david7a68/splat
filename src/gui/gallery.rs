@@ -594,10 +594,13 @@ fn controls<V: Host>(
         .reason_line(Some(review));
     let controls = v_flex()
         .gap(S)
-        .child(
+        .child(kit::field(
+            "Players",
+            Some("Click once to replace the count.".into()),
+            None,
             kit::Stepper::new("g-number", "Players", players, 1..=12)
                 .on_enter_or_leave(set_players()),
-        )
+        ))
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(v_flex().child(bar).child(reason))
