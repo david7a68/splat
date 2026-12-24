@@ -49,7 +49,7 @@ fn input(
 
 pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let context = super::super::save::scope(super::super::save::Single::Session);
-    let leave = kit::on_act(cx, |root: &mut SplatRoot| {
+    let leave = kit::on_window_act(cx, |root: &mut SplatRoot, window, cx| {
         let sessions = &mut root.app.sessions;
         if sessions.gv_templates_shown() {
             sessions.new_template = None;
@@ -57,7 +57,9 @@ pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div 
             sessions.gv_form_cancel();
         } else {
             sessions.leave_form();
+            root.back_from_form(window, cx);
         }
+        cx.notify();
     });
     // The form of the details stands beside the plan of its session.
     match details {
@@ -94,7 +96,14 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let cancel = if discards { "Discard" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)
         .when(old, |button| button.compact())
-        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel()));
+        .on_click(cx.listener(move |root, _, window, cx| {
+            root.app.sessions.gv_form_cancel();
+            // The result of a discard, with its Undo, is on this page.
+            if !discards {
+                root.back_from_form(window, cx);
+            }
+            cx.notify();
+        }));
     let word = if old {
         "Save session"
     } else {

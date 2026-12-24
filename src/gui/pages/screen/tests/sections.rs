@@ -579,6 +579,26 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     shell.capture("screen-before-play__03-press__1920x1080");
     refuses(&mut shell, &older_file, first);
 
+    // The form of a new session comes back here, with the keyboard in the tile that had it.
+    tab_to(&mut shell, "alt-1", "Open task: Find the key.");
+    for leave in ["escape", "Cancel"] {
+        shell.press("ctrl-n");
+        shell.expect_focus("Session title");
+        match leave {
+            "escape" => shell.press(leave),
+            _ => shell.click(leave),
+        }
+        assert_eq!(shell.page(), Page::Screen, "{leave}");
+        assert!(tile_has_keyboard(&mut shell, "live"), "{leave}");
+    }
+    // The way back ends when the DM goes to another page.
+    shell.press("ctrl-n");
+    shell.click_through(&["Timeline", "Session"]);
+    shell.press("escape");
+    let left = shell.read_app(|app| (app.page, app.sessions.gv_form_open()));
+    assert_eq!(left, (Page::Sessions, false));
+    shell.click("DM screen");
+
     // What the Session page showed before gives way to the note of the tile.
     for before in ["the Notes panel", "Templates", "a form with words"] {
         match before {

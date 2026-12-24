@@ -130,6 +130,7 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
             let library = &mut root.app.library;
             if library.page_locked().is_none() {
                 library.open_package_form(crate::library::PackageFocus::Folder);
+                root.app.show_form_on(crate::Page::Library);
                 root.show_page(crate::Page::Library, cx);
             }
         }))

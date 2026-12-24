@@ -471,8 +471,13 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             )
             .child(kit::rule());
     }
-    let close = |root: &mut SplatRoot| root.app.library.form = Form::Closed;
-    let close = quiet("library-packages-close", "Close", close, cx).name("Close the package form");
+    let close = kit::Button::quiet("library-packages-close", "Close")
+        .name("Close the package form")
+        .on_click(cx.listener(|root, _, window, cx| {
+            root.app.library.form = Form::Closed;
+            root.back_from_form(window, cx);
+            cx.notify();
+        }));
     div()
         .id("library-package-form")
         .child(form.child(kit::button::line([close])))

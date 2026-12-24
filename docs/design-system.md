@@ -1453,6 +1453,10 @@ still decides.
   is incomplete or invalid. Save, Add, Create and Apply stay the DM's actions. A search, a dice expression
   and a short value that the DM can enter again in a moment need no draft.
 - **New forms.** Escape returns to the control that opened the form, or to the list if the control is gone.
+  Two forms open from another page: a new session, and the package form of Library. Their Escape, Cancel and
+  Close go back to the page that asked (`Splat::show_form_on`), unless the DM went to a third page in between.
+  The keyboard goes where Back puts it: on the control, or on the tile of the DM screen that had it. Create and
+  Discard stay where their result shows. The encounter editor has its own way back, named in its header.
   An empty form leaves nothing. For a new campaign, encounter, group, character, session, Library entry or
   World note, show `Unsaved <kind> <name> · Show` above the list or at the top of the page. **Show** opens the same
   draft. **Discard** closes it and names the draft in the result. **Undo** or Ctrl+Z brings it back.

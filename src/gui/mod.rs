@@ -372,6 +372,14 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The DM left a form and it made nothing: back to the page that asked for it, if another did.
+    pub(crate) fn back_from_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, from)) = self.app.form_from.take() {
+            window.focus(&self.focus, cx);
+            self.show_page(from, cx);
+        }
+    }
+
     /// The DM asks for a page in the rail or with its key. `Session` is the note, not Templates.
     pub(crate) fn asked(&mut self, page: Page) -> Page {
         if page == Page::Sessions {
