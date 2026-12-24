@@ -1112,6 +1112,9 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     sessions::new_session_on_page(&mut shell, "Riverside");
     open_saved(&mut shell, RUN);
+    shell.click(HERO);
+    shell.type_in("Amount", "7");
+    shell.click(CASTER);
     shell.click_through(&["Fight menu", "End fight…"]);
     shell.type_text("Fled");
     let back = shell.expect_unclipped("Back to fight");
@@ -1125,8 +1128,14 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     let xp = shell.read_run(|run| run.rewards().xp_words());
     shell.click("Copy rewards");
     assert_eq!(shell.clipboard_text(), Some(xp));
+    // Nothing can be applied now. The Undo brings the number back, and the keyboard to Amount.
+    assert!(!shell.read_run(Run::has_inputs));
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
+    shell.expect_words(&format!("Not applied: 7 damage for {HERO}."));
+    shell.type_text("4");
+    assert_eq!(amount(&mut shell), "4");
+    shell.press("backspace");
     shell.click_through(&[
         "Fight menu",
         "End fight…",
@@ -1782,6 +1791,18 @@ fn a_creature_is_found_or_made_up_and_joins() {
         shell.press(keys);
         shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id)
     });
+    // A sync that adds a creature moves no choice of the open search.
+    shell.click(FIELD);
+    shell.type_text("twin hound");
+    shell.press("down");
+    let fields = format!(
+        "splat_id: {}\nsplat_kind: creature\nsplat_name: Ash Mole\nsplat_creature: {{size: small, type: beast}}\nsplat_stats:\n  max_hp: {{value: 3}}\n",
+        splat::character::stable_id("visual:note:ash-mole")
+    );
+    note(&mut shell, "Notes/Ash Mole.md", &fields);
+    shell.press("enter");
+    let picked = shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id);
+    assert_eq!(picked, found[1]);
     found.sort();
     let mut ids = ids;
     ids.sort();

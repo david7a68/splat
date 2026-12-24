@@ -103,6 +103,9 @@ impl Encounters {
             return;
         };
         let fault = run.remove_untouched_setup(pending_forms);
+        // A fight that can go on is the row that Enter resumes.
+        let row = run.live_info().filter(|_| !run.ended());
+        self.reveal = row.map(|row| Reveal::Row(list::run_row_id(&row.target())));
         drop(run);
         self.read_run_list(active, true);
         if let Some(error) = fault {
