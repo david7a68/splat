@@ -376,7 +376,9 @@ impl Encounters {
     }
 
     pub fn edit_from_plan(&mut self, id: Uuid, session: Option<Uuid>) -> Result<(), String> {
-        self.visit(id, Destination::FromSession(session), None)
+        self.visit(id, Destination::FromSession(session), None)?;
+        self.focus_search = true;
+        Ok(())
     }
 
     pub fn open_group_id(&self) -> Option<Uuid> {

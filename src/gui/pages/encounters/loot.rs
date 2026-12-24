@@ -28,6 +28,9 @@ pub(crate) struct State {
     /// The chosen table. A roll with results is part of the draft.
     roll: Option<Roll>,
     find_table: Option<String>,
+    focus_table: Cell<bool>,
+    /// Escape closed the suggestions of these words. A letter or an arrow key opens them again.
+    closed: bool,
     reason: Option<String>,
 }
 
@@ -44,11 +47,13 @@ impl State {
         self.mode = mode;
         self.turn(0);
         self.find_table = None;
+        self.focus_table.set(mode == Mode::Tables);
     }
 
     fn turn(&mut self, page: usize) {
         self.results = None;
         self.page = page;
+        self.closed = false;
         self.reason = None;
     }
 }
@@ -583,6 +588,7 @@ impl Suggestion {
         let line = self.line.clone();
         let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", self.id)))
             .name(format!("Add {} to loot", self.title))
+            .key_when("Enter", selected)
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
@@ -662,7 +668,7 @@ pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) 
     }
 }
 
-fn quantity(root: &mut SplatRoot, list: &List, cx: &mut Context<SplatRoot>) -> Div {
+fn quantity(root: &mut SplatRoot, list: &List, marked: bool, cx: &mut Context<SplatRoot>) -> Div {
     let quantity = list.quantity(root);
     let (quantity, wrong) = (*quantity.as_ref().unwrap_or(&1), quantity.err());
     let blocked = wrong.as_ref().map(|_| "Correct the count first.");
@@ -677,6 +683,7 @@ fn quantity(root: &mut SplatRoot, list: &List, cx: &mut Context<SplatRoot>) -> D
         .review(wrong.as_deref(), review);
     let empty = list.typed(root).trim().is_empty();
     let manual = kit::Button::quiet(list.id("manual"), "Add as text")
+        .key_when("Enter", !marked && !empty)
         .blocked(blocked.or(empty.then_some("Type a description first.")))
         .on_click(list.press(cx, |root, list| submit(root, list, None)));
     let line = kit::wrapping_row()
@@ -724,15 +731,16 @@ fn items(
         let owner = list.id(&format!("choices:{typed}"));
         let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
         let active = active_choice(root, &owner, &ids, false);
+        let open = !rows.is_empty() && (active.is_some() || !list.state(root).closed);
         if mode == Mode::Quick {
             let count = list.quantity(root);
             let blocked = count.is_err().then_some("Correct the count first.");
             if count != Ok(1) || !typed.trim().is_empty() {
-                below = below.child(quantity(root, list, cx));
+                below = below.child(quantity(root, list, active.is_some(), cx));
             }
             below = below.children(list.state(root).reason.clone().map(kit::secondary_text));
             let mut heading = "";
-            for (at, suggestion) in rows.iter().enumerate() {
+            for (at, suggestion) in rows.iter().enumerate().filter(|_| open) {
                 let group = if suggestion.id.starts_with("table:") {
                     "Roll tables"
                 } else {
@@ -747,6 +755,16 @@ fn items(
                 below = below.child(row.children(choice_mark(root, selected)));
             }
         }
+        let field = match open {
+            true => field.on_escape(kit::on_act(cx, {
+                let list = list.clone();
+                move |root| {
+                    root.pages.encounters.choice = None;
+                    list.state(root).closed = true;
+                }
+            })),
+            false => field,
+        };
         let target = list.clone();
         let pick = move |root: &mut SplatRoot, at: Option<usize>| {
             submit(root, &target, at.map(|at| rows[at].line.clone()));
@@ -824,7 +842,7 @@ fn all_items(
     let mut head = kit::v_flex()
         .gap(XS)
         .child(title)
-        .child(quantity(root, list, cx))
+        .child(quantity(root, list, true, cx))
         .pb(S);
     if rows.is_empty() {
         head = head.child(kit::help(crate::design::no_matches!(
@@ -1137,6 +1155,7 @@ fn find_table(
         .then(|| kit::NoMatches::new(search.clone(), "tables", &words));
     let field = kit::TextField::new(search, words)
         .search()
+        .focus(list.state(root).focus_table.take())
         .name("Find a roll table")
         .placeholder("Find a roll table…")
         .clearable(list.id("clear-table"), "Clear table search")
@@ -1155,15 +1174,16 @@ fn find_table(
     let mut choices = kit::v_flex().gap(XS);
     for (at, table) in rows.into_iter().enumerate() {
         let key = table.key.clone();
-        let label = format!("{key} · {} · {}", table.dice, table.path);
+        let label = format!("{} · {}", table.name(), table.dice);
         let button = kit::Button::quiet(list.id(&format!("choice:{key}")), label)
             .name(format!("Choose {key}"))
+            .hint(format!("{key} · {}", table.path))
             .density(Density::Read)
             .fit()
             .selected(active == Some(at))
             .on_click(list.press(cx, move |root, list| choose(root, list, &key)));
         let mark = choice_mark(root, active == Some(at));
-        choices = choices.child(kit::button::line([button]).children(mark));
+        choices = choices.child(kit::button::inline_line([button]).children(mark));
     }
     let pager = list.pager("tables", shown.start, found.len(), cx);
     (panel, pager, choices)

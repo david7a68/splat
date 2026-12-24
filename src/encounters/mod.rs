@@ -133,6 +133,7 @@ pub struct Encounters {
     pub row_focus: Option<String>,
     pub row_added: Option<String>,
     pub focus_name: bool,
+    /// The search takes the keyboard when the editor next shows it, unless the name asks too.
     pub focus_search: bool,
     pub focus_group: Option<Uuid>,
     pub pane: NarrowPane,

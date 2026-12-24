@@ -229,6 +229,7 @@ on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit:
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
 shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
 Encounters, and on the DM screen before play, the key opens the New form. In Templates it starts a template. In Groups it starts a group.
+In an open encounter or group it starts the next one, and unsaved words wait as a draft.
 In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
 opens the menu of event kinds. Ctrl+E switches between reading and editing in the open Library entry. Keep a
 built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
@@ -2959,7 +2960,9 @@ Groups adds a shared group to the roster. `Keep as a later wave` copies it
 for this encounter without changing the starting XP. Party adds one member or all. Words typed on Groups or Party clear when the tab
 changes. The search of creatures stays. The group editor shows only the creatures.
 
-Enter in the name field goes to the search. In the search it adds the active result. Add, Enter and a drop from
+A saved encounter or group opens with the keyboard in the search, so the first letters find a creature. A new one
+opens in its name. In a window with two tabs, the roster comes first and the search waits for its tab. Enter in the
+name field, also in the name of a group of the encounter, goes to the search. In the search it adds the active result. Add, Enter and a drop from
 Lookup raise the count of the last row when that row holds the same creature with nothing of its own
 (`Added “Wolf”. Count is now 2.`). `Add as a separate row` stands in the result's menu. Splat never joins two
 existing rows. When the encounter has groups, `Adding to the roster` chooses where new rows go, and Lookup names
@@ -3051,12 +3054,15 @@ Ordinary words edit in place. An item name opens its entry in Lookup, and an exp
 A quantity above one is part of the words (`2× A pearl`).
 
 The field below the lines takes a description. While the DM types it suggests roll tables, then items. Down
-chooses a suggestion, and Enter without a choice adds the words as they are. The field stays in the roster.
+chooses a suggestion, and Enter without a choice adds the words as they are. `Enter` stands on the button that
+the key presses: `Add as text`, or `Add` of the chosen row. The first Escape closes the suggestions and keeps the
+words. The next one leaves the editor. A letter or Down opens the suggestions again. The field stays in the roster.
 Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
 the place of the finder when it has its own column. `Participants` brings the finder back.
 
-A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
+The list of tables starts with the keyboard in its search. A row says the name and the dice, and its hint the key
+and the file. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
 time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
 another table and a roll now, which replaces that line. When the line is gone, the results become new loot. A
 lower count hides results and draws none again when it goes back up. A result that is empty or names another
