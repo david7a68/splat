@@ -87,17 +87,22 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
 }
 
 impl Sessions {
-    /// The session in play and the two nearest that are to come. Two notes with one number also
-    /// show their files.
-    pub fn next_sessions(&mut self, book: &Book) -> Arc<[NextSession]> {
+    /// With the Timeline, all that `stage` and `is_to_come` read. They change when it changes.
+    pub fn play_facts(&mut self) -> (Revision, Revision) {
         self.near.facts.set(NearFacts {
             playing: self.place().map(|place| place.session),
             ended: self.ended.len(),
             read: self.folder_read.play_facts(),
             today: crate::hermetic::today(),
         });
-        let facts = self.near.facts.revision();
-        let key = (self.notes.revision(), book.shape_revision(), facts);
+        (self.notes.revision(), self.near.facts.revision())
+    }
+
+    /// The session in play and the two nearest that are to come. Two notes with one number also
+    /// show their files.
+    pub fn next_sessions(&mut self, book: &Book) -> Arc<[NextSession]> {
+        let (notes, facts) = self.play_facts();
+        let key = (notes, book.shape_revision(), facts);
         if let Some(near) = self.near.kept.get(key) {
             return Arc::clone(near);
         }

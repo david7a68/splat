@@ -984,12 +984,28 @@ impl Book {
     ) -> PartyState {
         let days = &self.made_shape().days;
         let next: HashMap<_, _> = self.next_rests(session).into_iter().collect();
-        party_state(events.map(|at| {
+        party_state(events.filter_map(|at| {
             let event = &self.events[at];
-            let order = next.get(&at).copied();
-            let order = order.unwrap_or_else(|| event.starting_hp_order());
-            (event, days[at], order)
+            let order = match next.get(&at) {
+                Some(order) => *order,
+                None if self.waits(event) => return None,
+                None => event.starting_hp_order(),
+            };
+            Some((event, days[at], order))
         }))
+    }
+
+    /// A rest without an order takes one when the DM plays its session. In a session that has a
+    /// fight it waits for nothing: it came before the fights, so it keeps 0.
+    fn waits(&self, event: &Event) -> bool {
+        event.rests_without_order() && {
+            let mut own = self.made_shape().of_session(event.session).iter();
+            !own.any(|&at| self.events[at].played_run().is_some())
+        }
+    }
+
+    pub fn waiting_rests(&self) -> impl Iterator<Item = &Event> + Clone {
+        self.events.iter().filter(|event| self.waits(event))
     }
 
     /// The rests of `session` that wait, each with the order that it takes when the DM plays the
@@ -997,7 +1013,7 @@ impl Book {
     fn next_rests(&self, session: Option<Uuid>) -> Vec<(usize, u64)> {
         let own = session.map_or(&[][..], |_| self.made_shape().of_session(session));
         let own = own.iter().copied();
-        let waits: Vec<_> = own.filter(|&at| self.events[at].waits_for_play()).collect();
+        let waits: Vec<_> = own.filter(|&at| self.waits(&self.events[at])).collect();
         match waits.is_empty() {
             true => Vec::new(),
             false => waits.into_iter().zip(self.next_order()..).collect(),
@@ -2455,7 +2471,15 @@ mod tests {
             let state = book.party_history(session);
             (state.rest_order, state.fights.len())
         };
+        // A fight that the DM records has no order.
+        book.add(Kind::Encounter, next);
         assert_eq!(fight(&mut book, 7, last), 1);
+        // The DM wrote this one by hand, so it has no order. The fight stays later.
+        let by_hand = book.add(Kind::LongRest, last);
+        book.edit_event(&by_hand, |event| event.restores = true);
+        book.play(last.as_slice());
+        assert_eq!(history(&book, last), (0, 1));
+        assert_eq!(book.party_state(last).rest, Some(by_hand));
         let rest = book.add(Kind::LongRest, next);
         book.set_restores(&rest, true, true);
         assert_eq!(history(&book, last), (0, 1), "the rest waits");

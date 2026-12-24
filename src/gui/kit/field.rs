@@ -27,6 +27,7 @@ struct FieldState<M: InputModeKind> {
     on_blur: Option<super::OnAct>,
     // A press that gave a number the keyboard. Selection waits for release so a drag wins.
     first_press: Option<gpui::Point<gpui::Pixels>>,
+    number: bool,
     _changes: Subscription,
 }
 
@@ -51,6 +52,12 @@ impl<M: InputModeKind> FieldState<M> {
                             on_blur(window, cx);
                         }
                     }
+                    InputEvent::Focus if this.number => {
+                        // A press after a Tab selects on release.
+                        if window.last_input_was_keyboard() && super::layer::of(window, cx).tabbed {
+                            select_number(input, window, cx);
+                        }
+                    }
                     InputEvent::Change if now != this.last => {
                         this.last = now.clone();
                         if let Some(change) = &this.on_change {
@@ -68,6 +75,7 @@ impl<M: InputModeKind> FieldState<M> {
             on_change: None,
             on_blur: None,
             first_press: None,
+            number: false,
             _changes: changes,
         }
     }
@@ -90,6 +98,23 @@ impl<M: InputModeKind> FieldState<M> {
             false => input.set_value(words.clone(), window, cx),
         });
     }
+}
+
+/// A number that the keyboard comes to is selected, so the DM types the new one.
+fn select_number<M: InputModeKind>(
+    input: &Entity<InputBaseState<M>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    input.update(cx, |input, cx| {
+        if input.focus_handle(cx).is_focused(window)
+            && input.is_editable()
+            && !input.is_composing()
+            && input.selected_range().is_empty()
+        {
+            input.select_all(window, cx);
+        }
+    });
 }
 
 fn keyboard<M: InputModeKind>(
@@ -288,7 +313,8 @@ impl TextField {
         self
     }
 
-    pub(super) fn number(mut self) -> Self {
+    /// Tab or a click selects the whole number.
+    pub fn number(mut self) -> Self {
         self.set.number = true;
         self
     }
@@ -356,6 +382,7 @@ impl RenderOnce for TextField {
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
+            state.number = set.number;
             state.show(&value, set.focus == Some(FieldFocus::Typed), window, cx);
         });
         let input = state.read(cx).input.clone();
@@ -461,15 +488,7 @@ impl RenderOnce for TextField {
                     let at = state.update(cx, |field, _| field.first_press.take());
                     if at.is_some_and(|at| !past_slop(at, up.position)) {
                         let field = state.read(cx).input.clone();
-                        field.update(cx, |input, cx| {
-                            if input.focus_handle(cx).is_focused(window)
-                                && input.is_editable()
-                                && !input.is_composing()
-                                && input.selected_range().is_empty()
-                            {
-                                input.select_all(window, cx);
-                            }
-                        });
+                        select_number(&field, window, cx);
                     }
                 });
         }

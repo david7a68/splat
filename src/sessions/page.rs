@@ -1108,8 +1108,8 @@ mod tests {
         let someday = note("22 Dec", "They crossed.");
         let broken = note("2026-01-01", "They crossed.");
         let tonight = note("2026-01-01", "They crossed.");
-        let [today, later, newest] =
-            ["2026-01-01", "2026-02-01", "2025-10-09"].map(|date| note(date, ""));
+        let [today, later, skipped, newest] =
+            ["2026-01-01", "2026-02-01", "2025-10-08", "2025-10-09"].map(|date| note(date, ""));
         let event = book.add(Kind::Event, Some(fought));
         book.edit_event(&event, |event| event.run = Some(Uuid::nil()));
         let fight = book.add(Kind::Encounter, Some(by_hand));
@@ -1137,6 +1137,7 @@ mod tests {
             (tonight, Some(Played), false),
             (today, Some(Planned), false),
             (later, Some(Planned), false),
+            (skipped, None, false),
             (newest, Some(Planned), false),
         ] {
             let note = sessions.gv_note_of(session).unwrap().label();
@@ -1154,6 +1155,10 @@ mod tests {
             assert_eq!(day.as_deref(), Some(expected[usize::from(next)]), "{note}");
             sessions.form = None;
         }
+        // A date that is past does not say that the DM played it. A newer session with a play does.
+        let waits = [linked, tonight, broken, today, skipped, newest];
+        let waits = waits.map(|id| sessions.is_to_come(Some(id), &book));
+        assert_eq!(waits, [false, false, true, true, true, true]);
         let next = |sessions: &mut Sessions, book: &Book| -> Vec<Uuid> {
             let near = sessions.next_sessions(book);
             near.iter().map(|next| next.id).collect()

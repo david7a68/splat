@@ -155,7 +155,7 @@ fn fields(
             }))
             .on_enter(kit::on_act(cx, |root| root.app.party.by_hand.save()));
         if let Some(width) = width {
-            input = input.width(width);
+            input = input.width(width).number();
         }
         let disk = disk.map(|disk| disk.value(field));
         let disk = disk.filter(|disk| *disk != mine || *disk != draft.saved.value(field));
