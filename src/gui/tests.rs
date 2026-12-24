@@ -1284,8 +1284,9 @@ fn a_campaign_opens_where_the_dm_left_it() {
     shell.settle();
     std::fs::remove_file(file).unwrap();
     let mut shell = shell.restart(NAME, Exit::Quit);
-    let page = (shell.page(), shell.selected_world_note());
-    assert_eq!(page, (Page::World, None));
+    assert_eq!(shell.page(), Page::World);
+    shell.reload_index(None);
+    shell.expect_words("No note open");
 }
 
 /// More campaigns than the window holds. A refused press shows its row and the reason, and the
