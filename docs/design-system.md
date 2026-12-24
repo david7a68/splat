@@ -890,8 +890,9 @@ save row in place through the first write so that it stays in reach on long form
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
   `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on
   hover. The object's title line shows the same mark. One function of the object's owner answers for the
-  row, the title and the question at a close, so they cannot differ (`Splat::world_note_unsaved`,
-  `Sessions::unsaved_note`, `Library::dirty`). A session note whose autosave has not run yet has no mark.
+  row and the title, so they cannot differ (`Splat::world_note_marked`, `Sessions::unsaved_note`,
+  `Library::dirty`). Text that saves itself in a moment has no mark: a session note, and the text of a
+  World note.
 - A list keeps its place (`kit::list_place`, its data in `design::list_place`). The window keeps, for each
   list, campaign and view, the row at the top of the list by its id and how far into it the view starts.
   The view is the one value the page makes the list from (its filters and search words). A visit to
@@ -1076,7 +1077,8 @@ It takes no space from a note, list or grid. When the DM presses a control where
 the message stands above the pointer, so the DM can press that control again. Put Undo after the words, then **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
-It closes at once when a pane gets a newer refusal or question.
+It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
+A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
 **Recent actions** above Lookup in the rail reopens actions for the objects in view. This includes actions with
 no keyboard equivalent, such as taking back the file of a pasted picture.
@@ -1454,7 +1456,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
 - **Headings of a note** (`markdown::page`). `#` to `####` are `Display`, `Title`, `Section` and `ProseStrong`,
   at the left edge of the words and with no rule. The space is 32 px above `#` and `##`, 28 px above the others,
   8 px below, and 16 px between two headings. In the editor, one empty line beside a heading is drawn as this
-  space, so it does not change when the DM starts to write. More empty lines keep a row each. The parts of
+  space, so it does not change when the DM starts to write. More empty lines keep a row each. A new line that
+  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. The parts of
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
@@ -2620,7 +2623,7 @@ and in the file. Package entries, copies with one ID, notes outside the campaign
 read only.
 
 The words save on the [autosave deadlines](#keeping-a-draft), on Ctrl+S and when the DM leaves the note. Show
-`Text saved to file` only after a confirmed write. A failed save offers **Retry save**. For a file or folder
+`Edited` below the text while the save waits, and `Saved` only after a confirmed write. A failed save offers **Retry save**. For a file or folder
 that is read only, warn before the DM types that the words stay in a local draft. When the file is gone, say
 `<path> is gone from its folder. Your text waits here until it is back.`
 
@@ -3732,7 +3735,7 @@ order; Up, Down and Enter go by row. Tab in the last cell adds a row and goes to
 row adds a row and stays in its column. Enter in an empty last row takes it away, and the next words are a paragraph
 under the table, in the same quote or item. Each is one Undo step. Strips at the edges, a heading's buttons, the
 cell menu and Ctrl+Alt with an arrow add rows and columns. The menu deletes them. The header row and one column
-always stay. A paste of several lines asks: **Paste as one line** or **Edit table as source**.
+always stay. A paste of several lines asks: **Paste as one line** or **Edit table as Markdown**.
 
 **Spelling.** A wavy line in the error colour marks a finished word that can be wrong, in the note that has the
 keyboard. A note, a preview or a tile that the DM only reads has no marks. A word that the DM types gets its
@@ -4006,7 +4009,7 @@ The panel shows the note from that heading to its end; it is a view of the same 
 Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
 there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
 or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to that section in the draft,
-and Alt+Left goes back.
+and Alt+Left goes back. When the panel closes, the keyboard goes back to the field or the text that the DM left.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Markdown** stand at its
 foot. When no session is current, the panel offers **Resume session**

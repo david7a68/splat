@@ -95,7 +95,7 @@ impl Insert {
     pub fn blocked(self, cell: Cell, rectangular: bool) -> Option<&'static str> {
         match self {
             Self::Above if cell.row == 0 => Some("The header must stay first."),
-            Self::Left | Self::Right if !rectangular => Some("Edit uneven rows as source."),
+            Self::Left | Self::Right if !rectangular => Some("Edit uneven rows as Markdown."),
             _ => None,
         }
     }

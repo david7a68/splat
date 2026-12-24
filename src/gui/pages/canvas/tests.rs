@@ -3079,6 +3079,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
                     Query::from("Undo ").starting().unwrap()
                 };
                 let button = shell.expect_unclipped(&label);
+                let held = probe::focused();
                 if undo {
                     shell.click(&label);
                 } else {
@@ -3091,20 +3092,29 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
                         shell.expect_no_target("Canvas area", "no board left");
                         continue;
                     }
+                    assert_eq!(probe::focused(), held, "{act}: a press takes no keyboard");
                 }
-                let restored = undo && act == "card";
-                let expected = if restored {
-                    "Card Ferry timetable"
-                } else {
-                    "Canvas area"
+                if act == "note" && !undo {
+                    shell.insert_text("A barge missed the tide.");
+                    shell.press("ctrl-s");
+                    let (file, _, text) = last_card(&mut shell);
+                    assert!(text.contains("A barge missed the tide."), "{file}: {text}");
+                    continue;
+                }
+                let expected = match act {
+                    "card" if undo => "Card Ferry timetable",
+                    "two" if !undo => "More actions for Low tide",
+                    // The card that the DM changed, as after Ctrl+Z.
+                    "Place" => "Card Mara Venn",
+                    _ => "Canvas area",
                 };
                 if !probe::focused().is_some_and(|(at, _)| Some(at) == probe::find(expected)) {
                     faults.push((act, undo, expected));
                 }
-                if restored {
+                if act == "card" && undo {
                     shell.press("space right");
                     assert_eq!(board(&mut shell).card("ferry").unwrap().x, 16);
-                } else {
+                } else if expected == "Canvas area" {
                     let before = shell.read(|root| super::board(root).unwrap().revision());
                     shell.press("right");
                     assert_eq!(

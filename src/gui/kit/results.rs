@@ -40,6 +40,9 @@ struct Shown {
     expanded: bool,
     // How far the bar stands above its usual place. Set when it first shows.
     lift: Option<Pixels>,
+    place: Bounds<Pixels>,
+    /// The caret that the line covers.
+    caret: Option<Bounds<Pixels>>,
 }
 
 pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
@@ -72,12 +75,30 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// The DM sees the words that they write: a move of a caret under the line closes the line.
+pub(super) fn caret_at(at: Bounds<Pixels>, window: &Window, cx: &mut App) {
+    let shown = &mut layer::of(window, cx).results.shown;
+    let Some(line) = shown.as_mut().filter(|line| line.place.intersects(&at)) else {
+        return;
+    };
+    if line.caret.replace(at).is_some_and(|last| last != at) {
+        *shown = None;
+        super::refresh_next_frame(window);
+    }
+}
+
+/// A press of the pointer leaves the keyboard where the DM writes: the control can go away with
+/// its result, and the next words with it.
+fn keeps_keyboard<E: InteractiveElement>(element: E) -> E {
+    element.capture_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
 /// An action such as removing a pasted picture has no keyboard equivalent. The DM can
 /// ask to see the actions that still apply to the open objects, even after the timer.
-pub(crate) fn history(window: &Window, cx: &App) -> Option<NavItem> {
+pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
     let results = &layer::get(window, cx)?.results;
     results.available.map(|_| {
-        NavItem::new(
+        let item = NavItem::new(
             "show-results",
             crate::gui::icons::TRACKER_HISTORY,
             "Recent actions",
@@ -87,7 +108,8 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<NavItem> {
             let shown = start(window, cx, true);
             layer::of(window, cx).results.shown = Some(shown);
             window.refresh();
-        })
+        });
+        keeps_keyboard(div()).child(item)
     })
 }
 
@@ -167,6 +189,8 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
         hovered: false,
         expanded,
         lift: None,
+        place: Bounds::default(),
+        caret: None,
     }
 }
 
@@ -297,7 +321,7 @@ impl Overlay {
                     .map(|(_, line)| line.message.unwrap().earlier().small()),
             );
         }
-        let bar = super::menu::floating_bar()
+        let bar = keeps_keyboard(super::menu::floating_bar())
             .relative()
             .occlude()
             .w_full()
@@ -318,7 +342,12 @@ impl Overlay {
                 super::scroll_column("window-results-scroll", body)
                     .fit()
                     .results(),
-            );
+            )
+            .child(super::on_paint(|place, window, cx| {
+                if let Some(shown) = &mut layer::of(window, cx).results.shown {
+                    shown.place = place;
+                }
+            }));
         let bar = super::v_flex()
             .absolute()
             .bottom(foot + lift)

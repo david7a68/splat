@@ -376,14 +376,12 @@ impl NoteEditor {
                 });
             })),
         );
-        let Some(fresh) = state.read(cx).model.fresh_line() else {
-            return area.into_any_element();
-        };
+        let (above, below) = state.read(cx).model.fresh_gaps();
         let blank = self.size.line(Type::Prose);
         div()
             .w_full()
-            .when(fresh.at > 0, |frame| frame.pt(blank))
-            .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
+            .when(above, |frame| frame.pt(blank))
+            .when(below, |frame| frame.pb(blank))
             .child(area)
             .into_any_element()
     }
@@ -476,6 +474,9 @@ impl NoteEditor {
             .wide_tables();
         if let Some(line) = frame.writing {
             reader = reader.writing(line);
+        }
+        if model.fresh_line().is_some() {
+            reader = reader.fresh();
         }
         if let Some(landing) = &self.landing {
             reader = reader.lands(landing);

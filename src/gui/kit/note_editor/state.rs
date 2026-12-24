@@ -942,10 +942,13 @@ impl Ed<'_, '_> {
         }
         let model = &self.model;
         let writing = self.writing.and_then(|line| model.carry(&line));
+        let writing = writing.map(NoteByte::get);
         let now = model.stamp((model.seat(), model.selection()));
         let last = self.s.painted.replace(now);
         let same = last.is_some_and(|last| self.model.read(&last).is_some());
         let (hole, (ty, size, line)) = (self.hole(), self.seat_type());
+        let fresh = hole.as_ref().filter(|_| self.model.fresh_line().is_some());
+        let writing = fresh.map_or(writing, |hole| Some(hole.start));
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
         if std::mem::take(&mut self.refit) {
@@ -980,7 +983,7 @@ impl Ed<'_, '_> {
             line,
             hole,
             room,
-            writing: writing.map(NoteByte::get),
+            writing,
             tables,
             headings,
         }

@@ -762,6 +762,10 @@ fn notebook_layout() {
             let first_line = |shell: &mut Shell, words: &str| {
                 shell.text_bounds(|line| line == words).unwrap().top()
             };
+            // In a low window the source scrolls to the line of the caret, and its title leaves.
+            let size = shell.size();
+            let (width, height) = (size.width.into(), f32::from(size.height));
+            shell.resize(width, height.max(800.));
             let drawn = first_line(shell, "Recap of last time");
             shell.click("id:session-source");
             // Source has the title that the page shows in its head.
@@ -769,6 +773,7 @@ fn notebook_layout() {
             let source = title.expect("the title").top();
             assert!((source - drawn).abs() < px(2.), "Source starts at one line");
             shell.click("id:session-source");
+            shell.resize(width, height);
             set_note(
                 shell,
                 &format!("## What happened\n\n{CROSSING}\n\n## Open threads\n\nWho?"),
