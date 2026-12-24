@@ -1,7 +1,7 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
-use crate::encounter_run::effect::{Move, Time};
+use crate::encounter_run::effect::{self, Move, Time};
 use crate::encounter_run::rolling::{RowChoice, SAVES};
 use crate::encounter_run::view;
 use crate::encounter_run::{
@@ -767,7 +767,9 @@ impl States {
                 effect && condition.count().is_none(),
             )
         });
-        let conditions = shown.into_iter().map(|shown| condition_parts(p, shown));
+        let conditions = shown
+            .into_iter()
+            .map(|shown| condition_parts(p, shown, effect::rolled_now(run.state(), index, shown)));
         let conditions = Vec::from_iter(conditions);
         let note = p.note_line().map(|note| {
             let words = match note.char_indices().nth(NOTE_LETTERS) {
@@ -1003,11 +1005,15 @@ fn dot(scale: RunScale, window: &Window) -> Pixels {
     measure::width_at(window, Type::Body, px(scale.condition), " · ").ceil()
 }
 
-fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
+fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<Part> {
     let c = colors();
     let (name, who) = (condition.name().to_owned(), p.shown_name());
     let color = c.participant.condition;
-    let count = condition.count();
+    let count = match condition.time() {
+        Some(Time::Recharge { spent: true, .. }) if rolled => Some("still spent".to_owned()),
+        Some(Time::Recharge { spent: false, .. }) if rolled => Some("recharged".to_owned()),
+        _ => condition.count(),
+    };
     let base = name.split(" (").next().unwrap_or(&name).trim();
     // The name can be cut. The level of Exhaustion never is.
     let level = name.strip_prefix("Exhaustion ").map(str::to_owned);

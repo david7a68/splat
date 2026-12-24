@@ -1,5 +1,5 @@
 //! The stat block that a participant started with, with the values of this fight.
-use crate::encounter_run::{Participant, Run, view};
+use crate::encounter_run::{Participant, Run, effect, view};
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::creature;
@@ -102,7 +102,10 @@ pub(super) fn render(
                 });
             }
         });
-        view.combat(reading.card(&p.conditions, move |press, w, cx| change(press, w, cx)))
+        let rolled = |counter: &_| effect::rolled_now(run.state(), index, counter);
+        view.combat(reading.card(&p.conditions, rolled, move |press, w, cx| {
+            change(press, w, cx)
+        }))
     } else {
         view
     };

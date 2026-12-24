@@ -252,6 +252,12 @@ fn a_save_hits_each_target_by_its_own_result() {
     let card = shell.expect_unclipped(&*actor);
     // The keys answer before the damage too, and the panel says for whom.
     shell.expect_words("4 targets. Click more. Sable Harrowgate: F failed, H saved.");
+    // A key that is held answers for no one, also with the keyboard on a button.
+    shell.press("tab");
+    shell.repeat_key("f");
+    shell.repeat_key("h");
+    shell.expect_words("4 targets. Click more. Sable Harrowgate: F failed, H saved.");
+    shell.press("shift-tab");
     // One more press on the same place, or beside the result, keeps the ruling and the target.
     let ruling = |shell: &mut Shell, who: &str| {
         let row = index(shell, who);
@@ -652,6 +658,31 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     open_saved(&mut shell, RUN);
     assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
+    // The roll at the start of its turn stands on the row and in the card.
+    let mut places = Vec::new();
+    for (face, card, on_row) in [
+        (1, "Cold Breath is still spent", "still spent"),
+        (6, "Cold Breath recharged: mark it spent", "recharged"),
+    ] {
+        on_run(&mut shell, |run| {
+            for _ in 0..run.rows().len() {
+                run.fixture_state().random = Random::controlled([face; 6]);
+                run.next_turn();
+                if run.current() == Some(silver) {
+                    break;
+                }
+            }
+            assert_eq!(run.current(), Some(silver));
+        });
+        shell.scroll_into_view(card);
+        shell.expect_unclipped(card);
+        let words: Vec<_> = shell.visible_words().collect();
+        assert!(words.iter().any(|it| it == on_row), "{on_row}: {words:?}");
+        places.push(shell.expect_unclipped("Mark Cold Breath ready").left());
+        shell.capture(&format!("run-spells__11-{face}-recharge-rolled__1200x800"));
+        on_run(&mut shell, Run::undo);
+    }
+    assert_eq!(places[0], places[1], "the result moves nothing");
     // Printed words keep their book in a fight: the rules that they name are links.
     shell.expect_index();
     let [wolf, fanatic] = on_run(&mut shell, |run| {

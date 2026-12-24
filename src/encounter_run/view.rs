@@ -215,10 +215,19 @@ impl Run {
     }
 
     pub fn can_toggle_half(&self, row: usize) -> bool {
-        !self.amount().trim_start().starts_with(['=', '+'])
-            && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
-            && !self.typed_for_one()
-            && self.is_target(row)
+        self.half_refused(row).is_none()
+    }
+
+    /// Why no half share is possible for the row now.
+    fn half_refused(&self, row: usize) -> Option<&'static str> {
+        if self.amount().trim_start().starts_with(['=', '+']) {
+            return Some("Half is for damage only.");
+        }
+        if !self.is_target(row) {
+            return Some("Half is for a target. Choose this creature first.");
+        }
+        let shares = !self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount();
+        (!shares || self.typed_for_one()).then_some("For one target, type the damage it takes.")
     }
 
     /// What the DM types for the one target of a save is what it loses.
@@ -447,6 +456,13 @@ impl Run {
         } else {
             self.toggle_concentration(self.key_row());
         }
+    }
+
+    /// H with no open save. A refusal says why.
+    pub fn half_by_key(&mut self) {
+        let row = self.key_row();
+        self.error = self.half_refused(row).map(Into::into);
+        self.toggle_half(row);
     }
 
     pub fn toggle_half(&mut self, index: usize) {

@@ -46,7 +46,8 @@ type OnChange = Rc<dyn Fn(&Change, &mut Window, &mut App)>;
 pub(crate) struct Card {
     state: Rc<RefCell<Position>>,
     sections: Vec<&'static str>,
-    counters: Vec<Condition>,
+    /// With each: this turn rolled its recharge.
+    counters: Vec<(Condition, bool)>,
     change: OnChange,
 }
 
@@ -78,6 +79,7 @@ impl Reading {
     pub(crate) fn card(
         &self,
         conditions: &[Condition],
+        rolled: impl Fn(&Condition) -> bool,
         change: impl Fn(&Change, &mut Window, &mut App) + 'static,
     ) -> Card {
         let counters = conditions.iter();
@@ -86,7 +88,7 @@ impl Reading {
             sections: Vec::new(),
             counters: counters
                 .filter(|c| matches!(c.time(), Some(Time::Uses { .. } | Time::Recharge { .. })))
-                .cloned()
+                .map(|c| (c.clone(), rolled(c)))
                 .collect(),
             change: Rc::new(change),
         }
@@ -204,9 +206,8 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
 
 fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let card = out.view.combat.as_ref()?;
-    let of_source =
-        |c: &&Condition| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
-    let condition = card.counters.iter().find(of_source)?;
+    let of_source = |(c, _): &&(Condition, bool)| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
+    let (condition, rolled) = card.counters.iter().find(of_source)?;
     let name = condition.name();
     let button = |restore: bool, words: String, label: String| {
         let id = format!("counter-{source}-{restore}");
@@ -228,12 +229,14 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let (uses, left) = match condition.time()? {
         Time::Uses { uses, left } => (uses, left),
         Time::Recharge { spent, .. } => {
-            let (words, label) = match spent {
-                true => ("Spent", format!("{name} is spent")),
-                false => ("Ready", format!("Mark {name} spent")),
+            let (words, label) = match (spent, *rolled) {
+                (true, true) => ("Still spent", format!("{name} is still spent")),
+                (true, false) => ("Spent", format!("{name} is spent")),
+                (false, true) => ("Recharged", format!("{name} recharged: mark it spent")),
+                (false, false) => ("Ready", format!("Mark {name} spent")),
             };
             let spend = button(false, words.to_owned(), label)
-                .reserve_label("Ready")
+                .reserve_label("Recharged")
                 .blocked(spent.then_some("It rolls at the start of the turn."));
             let restore = button(true, String::new(), format!("Mark {name} ready"))
                 .icon(icons::REFRESH)
@@ -281,7 +284,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {
         out.push(kit::QuietSection::new(id, title).child(printed));
         return true;
     }
-    let of_action = |condition: &Condition| {
+    let of_action = |(condition, _): &(Condition, bool)| {
         let Condition::Effect(effect) = condition else {
             return None;
         };

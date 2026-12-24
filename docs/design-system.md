@@ -3448,7 +3448,8 @@ Ctrl+Enter is the key of the bar. Amount takes no letter.
   one that came back to Amount: after Undo, `Resume`, `Put 9 damage in Amount` or a new ruling. That number is
   selected. Escape empties the field (`Run::amount_goes_on`). The number comes back without the button that
   applied it: after healing or temporary HP, Enter deals it as damage. `H` halves the share of the keyboard's
-  row, and the help names that row. Say what Enter does for several targets, for a half share and for `=`.
+  row, and the help names that row. For one plain target it is refused with the reason
+  (`Run::half_refused`). Say what Enter does for several targets, for a half share and for `=`.
 - `E` opens one effect field that belongs to its row. Enter gives the effect and closes the field, as Enter does
   for a condition. Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
@@ -3521,7 +3522,8 @@ The first roll of an action with a recharge or with uses per day spends one (`Ru
 has the use and the concentration that the roll starts. The rolls of one spell in one turn spend one use, and
 so do those of a spell that its caster still holds.
 The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's reminder says the
-roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each hit adds one save,
+roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` in place of
+`ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
 saved with the run. The oldest shows first, and the menu says how many more are due. A failed save or the end
 of concentration ends them all. Another row's step ends none, and Undo of a hit takes back the save it added.
 

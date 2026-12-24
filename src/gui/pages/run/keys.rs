@@ -181,7 +181,9 @@ fn take_key(
     let free = matches!(place, Place::Roster | Place::Amount);
     let once = match action {
         RunKey::Next => true,
-        RunKey::Enter | RunKey::Half | RunKey::Failed => free,
+        RunKey::Enter => free,
+        // In a field and in a panel beside the fight a held letter is a letter.
+        RunKey::Half | RunKey::Failed => !matches!(place, Place::Other { .. }),
         _ => false,
     };
     if event.is_held && once {
@@ -331,7 +333,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => {
             if !run.record_next_save(true) {
-                run.toggle_half(run.key_row());
+                run.half_by_key();
             }
         }
         RunKey::Failed => return run.record_next_save(false),
