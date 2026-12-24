@@ -509,6 +509,102 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.press("6 up 2 down shift-f10");
     shell.click(Query::menu("Drop 6 damage"));
     shell.expect_contains("Not applied: 2 damage for");
+    // A number that comes back is whole: a digit takes its place, and does not go on after it.
+    shell.click(CASTER);
+    let mut got = Vec::new();
+    let mut digit = |shell: &mut Shell, case: &'static str, came: &str, typed: &str| {
+        assert_eq!(amount(shell), came, "{case}");
+        shell.type_text(typed);
+        got.push((case, amount(shell), typed.to_owned()));
+        shell.press("ctrl-a backspace");
+    };
+    for (case, keys) in [
+        ("damage", "5 enter ctrl-z"),
+        ("healing", "5 shift-enter ctrl-z"),
+        ("temporary HP", "5 alt-t ctrl-z"),
+        ("Undo after Redo", "5 enter ctrl-z ctrl-shift-z ctrl-z"),
+    ] {
+        shell.press(keys);
+        digit(&mut shell, case, "5", "7");
+    }
+    shell.press("5 enter");
+    shell.click("id:run-undo");
+    digit(&mut shell, "the Undo button", "5", "7");
+    let roster = |shell: &mut Shell| {
+        shell.press("5 enter ctrl-z");
+        shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    };
+    roster(&mut shell);
+    digit(&mut shell, "a digit from the roster", "5", "7");
+    roster(&mut shell);
+    shell.click("Amount");
+    digit(&mut shell, "a click in Amount", "5", "7");
+    shell.press("5 enter ctrl-z");
+    shell.click("Log");
+    digit(&mut shell, "the same digit first, from the Log", "5", "51");
+    shell.click(CASTER);
+    shell.press("5 enter ctrl-z");
+    ctrl_click(&mut shell, WOLF);
+    digit(&mut shell, "one more target", "5", "7");
+    ctrl_click(&mut shell, WOLF);
+    let visit = |shell: &mut Shell| {
+        shell.show_page(Page::Party);
+        shell.show_page(Page::Run);
+    };
+    shell.press("5 enter ctrl-z");
+    visit(&mut shell);
+    digit(&mut shell, "another page and back", "5", "7");
+    shell.press("ctrl-2 9");
+    shell.click_through(&["Stop action", "Put 9 damage in Amount"]);
+    digit(&mut shell, "a number that had no target", "9", "7");
+    shell.click(WOLF);
+    shell.press("ctrl-1");
+    on_run(&mut shell, |run| {
+        run.fixture_state().random = Random::controlled(vec![15, 4, 4, 4]);
+    });
+    shell.click(OTHER);
+    shell.press("6 m i");
+    digit(&mut shell, "a miss that is a hit again", "6", "7");
+    shell.click("Stop attack");
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(WOLF);
+    shell.press("6");
+    shell.right_click(HERO);
+    shell.click(Query::menu("Conditions"));
+    shell.click("Resume Ember Burst");
+    digit(&mut shell, "an action that waited", "6", "7");
+    shell.click("Stop action");
+    got.retain(|(_, words, typed)| words != typed);
+    assert!(
+        got.is_empty(),
+        "a digit went on after a number that came back: {got:?}"
+    );
+    // What the DM still types goes on when the keyboard was away for a moment.
+    shell.click(CASTER);
+    shell.press("1");
+    ctrl_click(&mut shell, WOLF);
+    shell.press("2");
+    visit(&mut shell);
+    shell.press("3 ctrl-k");
+    assert!(shell.lookup_open());
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    shell.press("4 c escape 5");
+    assert_eq!(amount(&mut shell), "12345");
+    ctrl_click(&mut shell, WOLF);
+    shell.press("ctrl-a backspace");
+    // Enter applies the number again as it is, Escape empties the field, and a digit corrects it.
+    let before = hp(&mut shell, CASTER);
+    shell.press("5 enter ctrl-z enter");
+    assert_eq!(hp(&mut shell, CASTER), before - 5);
+    shell.press("ctrl-z escape");
+    assert_eq!(hp(&mut shell, CASTER), before);
+    let row = index(&mut shell, CASTER);
+    let waits = shell.read_run(|run| (run.amount().to_owned(), run.unapplied(row)));
+    assert_eq!(waits, (String::new(), None));
+    shell.press("5 enter ctrl-z 4 enter");
+    assert_eq!(hp(&mut shell, CASTER), before - 4);
 }
 
 /// The names of the rows as they are drawn, from the top. `part` is what each row shows with it.

@@ -45,12 +45,17 @@ pub(super) fn render(
         .on_change(on_value(cx, |run, words: &str| {
             run.edit_amount(words.to_owned());
         }));
-    // The DM's own number goes on. A roll is one thing: a digit takes its place.
+    // What the DM types goes on. A roll, and a number that came back, is one thing: a digit takes
+    // its place. A click or Tab selects the one that came back too.
     let field = match run.page.focus {
         Some(FocusTarget::TypeAmount) => field.focus_typed(),
-        Some(FocusTarget::Amount) if run.amount_typed() => field.focus(true),
+        Some(FocusTarget::Amount) if run.amount_goes_on() => field.focus(true),
         Some(FocusTarget::Amount) => field.focus_selected(true),
         _ => field,
+    };
+    let field = match run.amount_typed() && !run.amount_goes_on() {
+        true => field.number(),
+        false => field,
     };
     let amount = div()
         .id("run-amount-hint")

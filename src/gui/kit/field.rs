@@ -422,6 +422,12 @@ impl RenderOnce for TextField {
         if set.focus.is_some() || super::pane_step::requested(&self.id, window, cx) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
+        if set.focus == Some(FieldFocus::Typed) {
+            // Also when the page sent the words that were there, selected: the next key goes on.
+            input.update(cx, |input, cx| {
+                input.set_selected_range(value.len()..value.len(), cx);
+            });
+        }
         if set.focus == Some(FieldFocus::Select) {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }

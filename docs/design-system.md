@@ -3423,9 +3423,12 @@ Ctrl+Enter is the key of the bar. Amount takes no letter.
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
   field, with the reason.
-- Ctrl+click or Space adds a target to the same amount. A digit goes on after a typed amount and takes the place
-  of a rolled one. `H` halves the share of the keyboard's row, and the help names that row. Say what Enter does for several targets, for a half share and
-  for `=`.
+- Ctrl+click or Space adds a target to the same amount. A digit goes on after the amount that the DM types, also
+  after a new target, a visit to another page or a look at Lookup. It takes the place of a rolled one, and of
+  one that came back to Amount: after Undo, `Resume`, `Put 9 damage in Amount` or a new ruling. That number is
+  selected. Escape empties the field (`Run::amount_goes_on`). The number comes back without the button that
+  applied it: after healing or temporary HP, Enter deals it as damage. `H` halves the share of the keyboard's
+  row, and the help names that row. Say what Enter does for several targets, for a half share and for `=`.
 - `E` opens one effect field that belongs to its row. Enter gives the effect and closes the field, as Enter does
   for a condition. Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes

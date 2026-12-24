@@ -1,6 +1,6 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::attack::{Stage, Strike};
-use super::dock::{Amount, Number, OpenSave};
+use super::dock::{Amount, By, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::design::HasUndo;
@@ -400,7 +400,7 @@ fn spent_lines(who: &str, inspired: bool, lines: Vec<String>) -> Vec<String> {
 
 impl Run {
     pub fn take_note_prefix(&mut self) -> String {
-        if !self.amount_typed() {
+        if !self.amount_goes_on() {
             return String::new();
         }
         let words = self.amount().to_owned();
@@ -462,7 +462,7 @@ impl Run {
 
     /// The armed action, while Amount has the damage that it rolled.
     fn rolled(&self) -> Option<&Armed> {
-        let held = self.held().filter(|number| !number.typed)?;
+        let held = self.held().filter(|number| !number.typed())?;
         self.armed().filter(|armed| armed.id == held.id)
     }
 
@@ -509,7 +509,7 @@ impl Run {
             && self.copyable_roll() == Some(total)
         {
             self.select(row);
-            self.begin_number(total.to_string(), false);
+            self.begin_number(total.to_string(), By::Roll);
             self.dock.refused = None;
             self.page.focus = Some(FocusTarget::Amount);
         }
@@ -974,7 +974,7 @@ impl Run {
                 if saves {
                     self.set_share(row, Share::Defended(damage));
                 } else {
-                    self.deal(damage.to_string(), false);
+                    self.deal(damage.to_string(), By::Roll);
                 }
                 self.page.focus = Some(FocusTarget::Amount);
                 return;
@@ -1513,7 +1513,7 @@ impl Run {
             RollLink::SaveDc { damage, .. } => {
                 let targets = self.targets();
                 if !targets.is_empty() && !damage.is_empty() {
-                    let roll = if self.own_number().is_some_and(|number| !number.typed) {
+                    let roll = if self.own_number().is_some_and(|number| !number.typed()) {
                         "Reroll damage"
                     } else {
                         "Roll damage"
@@ -1647,7 +1647,7 @@ impl Run {
         for row in self.targets() {
             self.dock.badges.remove(&row);
         }
-        self.deal(rolled.total.max(0).to_string(), false);
+        self.deal(rolled.total.max(0).to_string(), By::Roll);
         self.keep_kinds(outcome);
         self.page.focus = Some(FocusTarget::Amount);
     }
@@ -3664,7 +3664,10 @@ mod tests {
                     // A number that comes back is known, but for healing: it is no press's.
                     typed = Some(None);
                     // A roll with no target goes with its action. The Log keeps it.
-                    let waits = run.numbers.iter().filter(|it| it.typed || it.row.is_some());
+                    let waits = run
+                        .numbers
+                        .iter()
+                        .filter(|it| it.typed() || it.row.is_some());
                     // The number that is still as Undo gave it back goes at the next Undo: Undo
                     // ended it, and the DM did nothing with it. It can be of an action put aside.
                     let same = run.returned.is_some() && run.returned == run.field_now();

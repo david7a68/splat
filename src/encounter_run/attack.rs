@@ -1,4 +1,5 @@
 //! One attack: its target, its roll, whether it hits, and what Enter does next.
+use super::dock::By;
 use super::rolling::damage_of;
 use super::{FocusTarget, Run};
 use crate::rolls::{self, ArmedAction, Mode, Natural, Outcome};
@@ -27,8 +28,8 @@ pub struct Strike {
     /// The face of its die, when it is a natural 20 or a natural 1.
     pub natural: Option<i64>,
     pub detail: String,
-    /// What it deals when it hits, and whether the DM typed it.
-    pub(super) damage: Option<(String, bool)>,
+    /// What it deals when it hits, and who gave that number.
+    pub(super) damage: Option<(String, By)>,
 }
 
 impl Strike {
@@ -115,7 +116,7 @@ impl Run {
             None => part.words,
         });
         let damage = outcome.damage.as_ref();
-        let dealt = damage.map(|damage| (damage.total.max(0).to_string(), false));
+        let dealt = damage.map(|damage| (damage.total.max(0).to_string(), By::Roll));
         self.set_stage(Stage::Rolled(Strike {
             row,
             hit,
@@ -126,15 +127,15 @@ impl Run {
             ..Strike::default()
         }));
         self.keep_kinds(outcome);
-        if let Some((damage, typed)) = dealt.filter(|_| hit != Some(false)) {
-            self.deal(damage, typed);
+        if let Some((damage, by)) = dealt.filter(|_| hit != Some(false)) {
+            self.deal(damage, by);
         }
     }
 
     /// The armed action deals this number, in place of the one before.
-    pub(super) fn deal(&mut self, damage: String, typed: bool) {
+    pub(super) fn deal(&mut self, damage: String, by: By) {
         self.end_own_number();
-        self.begin_number(damage, typed);
+        self.begin_number(damage, by);
         self.dock.refused = None;
     }
 
@@ -157,7 +158,8 @@ impl Run {
             }));
         }
         self.cast_armed_spell();
-        let number = self.own_number().map(|it| (it.whole.clone(), it.typed));
+        let number = self.own_number();
+        let number = number.map(|it| (it.whole.clone(), it.by.left()));
         let Some(strike) = self.strike_mut().filter(|strike| strike.hit != Some(hit)) else {
             return;
         };
@@ -166,9 +168,9 @@ impl Run {
             strike.damage = number.or(strike.damage.take());
             self.end_own_number();
         } else if number.is_none()
-            && let Some((damage, typed)) = strike.damage.clone()
+            && let Some((damage, by)) = strike.damage.clone()
         {
-            self.deal(damage, typed);
+            self.deal(damage, by);
         }
         self.page.focus = Some(FocusTarget::Amount);
     }
