@@ -620,7 +620,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 - Each fact is a quiet section of the menu, with its caret, its label and the count of its chosen
   values. Its choices open under it, inside the menu, so none lies over another control. Each section opens
-  and closes by itself. The sections scroll when they are taller than 70% of the window.
+  and closes by itself. The sections scroll when they are taller than 70% of the window or than the room
+  for the menu.
 - Each section tells a screen reader whether it is open, and Tab reaches each section and then its
   choices. A label that needs more room is cut and shows its whole words on hover and keyboard focus.
 - The challenge has one button for each rating. One press chooses that rating, a second one the range between

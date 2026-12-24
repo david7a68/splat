@@ -5154,6 +5154,24 @@ fn creature_finder_layout() {
             shell.expect_no_target("Add Goblin Minion", "CR excludes the minion");
             shell.click("Clear filters");
             shell.expect_unclipped("Add Goblin Minion");
+            // The button stands lower than in the Library, so the menu has less room.
+            shell.click("Filter creatures");
+            let menu = gpui::ElementId::from((gpui::ElementId::from("creature-filter"), "menu"));
+            let fact = |name| Query::under(menu.clone(), name);
+            for name in ["Size", "Alignment", "Movement"] {
+                shell.click(fact(name));
+            }
+            let frame = shell
+                .read_window(crate::gui::kit::menu::layer_scroll)
+                .unwrap();
+            assert_eq!(frame.max_offset().y, px(0.), "the frame hides nothing");
+            shell.capture_layout("creature-finder-filter");
+            let at = shell.expect_bounds(fact("Alignment"), "in view").center();
+            let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.)));
+            shell.scroll(at, down, gpui::Modifiers::default());
+            shell.expect_unclipped(fact("Vulnerabilities"));
+            shell.capture_layout("creature-finder-filter-end");
+            shell.click("Filter creatures");
         }
         shell.replace_in(SEARCH, "zzzzzzzzzzzzzz");
         shell.expect_no_target(title, "no block for an empty search result");
