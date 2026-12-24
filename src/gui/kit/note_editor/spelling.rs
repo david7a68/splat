@@ -275,7 +275,8 @@ pub(super) fn context_layer(
         editor,
         popup,
     };
-    let mut layer = LayerMenu::new(id).on_trigger(gpui::div().w_full().h(popup.line.size.height));
+    let line = gpui::div().w_full().h(popup.line.size.height);
+    let mut layer = LayerMenu::new(id).opens_at_first().on_trigger(line);
     if let Some(link) = &popup.link {
         layer = menu.link(layer, link, cx);
     }

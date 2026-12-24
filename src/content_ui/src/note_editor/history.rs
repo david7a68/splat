@@ -186,6 +186,11 @@ impl Snapshot {
             .get_or_init(|| headings::shared(&self.words))
             .clone()
     }
+
+    /// The last change is a step of Undo or Redo.
+    pub fn after_step(&self) -> bool {
+        self.log.last().is_some_and(|last| last.step)
+    }
 }
 
 /// The changes from revision `at`, each with the selection it states. `None` when the log does
@@ -262,6 +267,15 @@ impl Edit {
         Self {
             exact: true,
             ..Self::alone(range, text, before, after)
+        }
+    }
+
+    /// The file of a link that Undo took out was removed. No word and no caret changes.
+    pub fn end_redo() -> Self {
+        let start = Selection::caret(0);
+        Self {
+            joining: Joining::UndoFile,
+            ..Self::exact(0..0, String::new(), start, start)
         }
     }
 

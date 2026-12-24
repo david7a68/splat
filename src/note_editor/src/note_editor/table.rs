@@ -351,19 +351,27 @@ impl NoteModel {
             Toward::Start => window.start.0,
             Toward::End => window.end.0,
         };
+        let first = toward == Toward::Start && !self.source_view;
         let table = self
             .table_at(edge)
-            .filter(|table| !self.source_view && table.rectangular());
-        let opened = table.is_some_and(|table| {
-            let cell = match toward {
-                Toward::Start => table.cell(0, 0),
-                Toward::End => table.cell(table.rows() - 1, table.columns() - 1),
-            };
-            self.open_in(&table, cell, edge)
-        });
-        if !opened {
-            self.set_selection(self.caret(edge));
+            .filter(|table| first && table.rectangular());
+        if table.is_some_and(|table| self.open_in(&table, table.cell(0, 0), edge)) {
+            return;
         }
+        match self.line_under_table().filter(|_| toward == Toward::End) {
+            Some(line) => self.open_line(line),
+            None => self.set_selection(self.caret(edge)),
+        }
+    }
+
+    /// The last cell of a table, for a place past its final pipe.
+    pub(in crate::note_editor) fn open_last_cell(&mut self, past: usize) -> bool {
+        let table = self.table_at(past);
+        let table = table.filter(|table| table.rectangular() && table.range.end <= past);
+        table.is_some_and(|table| {
+            let last = table.cell(table.rows() - 1, table.columns() - 1);
+            self.open_in(&table, last, past)
+        })
     }
 
     pub fn table_source(&mut self) {
@@ -410,6 +418,10 @@ impl NoteModel {
         let Move::Vertical(toward) = how else {
             return false;
         };
+        if let Some(line) = self.line_beyond(toward) {
+            self.open_line(line);
+            return true;
+        }
         let beyond = match toward {
             Toward::Start => table.range.start.checked_sub(1),
             Toward::End => Some(table.range.end + 1),

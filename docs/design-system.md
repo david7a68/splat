@@ -567,7 +567,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 
 **Keys**
 
-- As a menu opens, its chosen item, else its first enabled one, has the keyboard. Up and Down move over
+- As a menu opens, its chosen item, else its first enabled one, has the keyboard. The menu of a right
+  click in a note starts at its first enabled one (`LayerMenu::opens_at_first`). Up and Down move over
   the enabled items and wrap. Home and End go to the ends, Page Up and Page Down move one view, and a
   letter or digit goes to the next enabled item that starts with it. Enter or Space acts and closes the
   menu, also when the item is out of view. These keys come before the page's own keys.
@@ -1086,7 +1087,7 @@ It has a raised background, a hairline above it, `M` at the sides and `XS` above
   (`Pane::review`) comes first in it. Folding it gives the room back to the body. A comparison
   (`Pane::compared`) stands under the messages, in the room that they leave and in at most 30 % of the window.
   Then only the comparison scrolls. In a low pane it keeps its head and one line, and scrolls together with
-  the messages. As it opens, the sentence and its first row of buttons stay in view.
+  the messages. As it opens, a sentence of two lines and its first row of buttons stay in view.
 - The footer is one focusable group of results. Tab reaches each control in it, scrolled into view. The
   arrows, Page Up, Page Down and the wheel scroll it.
 - A control that a key moves the keyboard to scrolls whole into view above the footer. Nothing moves while
@@ -3896,16 +3897,18 @@ section opens it; a fold that Find opened closes again.
 **Tables.** A press on a cell edits that cell. A right click does too, and opens the menu. Tab goes in reading
 order; Up, Down and Enter go by row. Tab in the last cell adds a row and goes to its first cell. Enter in the last
 row adds a row and stays in its column. Enter in an empty last row takes it away, and the next words are a paragraph
-under the table, in the same quote or item. Each is one Undo step. Strips at the edges, a heading's buttons, the
+under the table, in the same quote or item. Each is one Undo step. Below a table that ends the note, Down, Ctrl+End
+and a press give an empty line. Down and Up also stop on one between a heading with no words and the next heading.
+Such a line is in the file from its first letter. Strips at the edges, a heading's buttons, the
 cell menu and Ctrl+Alt with an arrow add rows and columns. The menu deletes them. The header row and one column
 always stay. A paste of several lines asks: **Paste as one line** or **Edit table as Markdown**.
 
 **Spelling.** A wavy line in the error colour marks a finished word that can be wrong, in the note that has the
 keyboard. A note, a preview or a tile that the DM only reads has no marks. A word that the DM types gets its
 mark at the next act that is no letter and no deletion. Only prose is checked. The menu offers corrections and
-**Add to campaign words**, which has an Undo. Known words are the names and aliases from World, the party, the
-campaign and its registered packages, with their plurals and possessives, and the usual words of the game (DM,
-NPC, statblock). The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)).
+**Add to campaign words**, which has an Undo. Known words are the names and aliases from World, the names in the
+links of the campaign's notes, the party, the campaign and its registered packages, with their plurals and
+possessives, and the usual words of the game (DM, NPC, statblock). The campaign's own list is a file ([campaign words](obsidian-file-layouts.md#campaign-words)).
 At start Splat takes a dictionary for the computer's languages from the system or its own English ones, else US
 English.
 
@@ -3960,10 +3963,10 @@ never the files, and ranks only the best rows.
   place. **Create by type…** asks for a World type, with the name, the place, the path and the template in view.
   Its first type is active. Splat writes the link first and then the file. When the file cannot be made, the
   words come back and the picker says why.
-- **`/`** at the start of a word lists the commands: link a note, create an NPC, a location, an organization, an
-  event or a storyline, **Generate NPC** and an image from a file. On a line of its own it also has a table (`/4x3`)
-  and the **Format** group: headings, lists, a quote, the callouts and a line, each with its Markdown beside it. The
-  first row is active from the start, and the letters after `/` narrow the list. An unfinished name stays with its
+- **`/`** at the start of a word lists the commands. **Link a note** is first and is active from the start. On a line
+  of its own the blocks come next: headings, lists, a quote, a table (`/4x3`), the callouts and a line, each with its
+  Markdown beside it. Below them are the new notes, **Generate NPC** and an image from a file. The hints stand in one
+  column, and the letters after `/` narrow the list. An unfinished name stays with its
   command, also after a restart. The drafts menu in the rail opens it at its place, or shows it for a copy
   when that place is gone.
 - **Ctrl+K** makes the selected words on one line the label of a link. In a link it opens **Choose existing**,
@@ -3979,7 +3982,8 @@ Ctrl+press opens a link beside, in a drawn block and in the open one. A link to 
 
 Each note or image that a pick made offers `Undo add “<name>”`. It removes the file
 and puts the words back, and does so only while the link and the file are as Splat wrote them; else it says what
-changed and keeps both. Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
+changed and keeps both. When Ctrl+Z took the link out, the line says `“<name>” is still in the World.` and its Undo
+removes the file. Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
 
 `NoteHandle::insert_link` is the one way to put a link in a note from elsewhere: over the selected words, at the
 caret, or at the end of what the editor shows.

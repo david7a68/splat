@@ -76,6 +76,15 @@ impl MadeKind {
         }
     }
 
+    /// The link went, and the file did not.
+    pub fn kept(&self, name: &str) -> String {
+        let place = match self {
+            Self::Note => "the World",
+            Self::Image { folder, .. } => folder,
+        };
+        format!("“{name}” is still in {place}.")
+    }
+
     /// Why Undo cannot take the words out: `kept` says if the file is still there.
     pub fn words_changed(&self, name: &str, kept: bool) -> String {
         let (link, place) = match self {

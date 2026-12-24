@@ -237,9 +237,8 @@ impl Bench {
     fn keys(&mut self, cases: &[(&str, &str, &str)]) {
         for (before, keys, after) in cases {
             self.set(before);
-            // A note that ends with a table opens its last cell, not the table's source.
-            let note = self.note.clone();
-            self.update(move |_, window, cx| note.move_to_end(window, cx));
+            // A caret in a table is in a cell, not in the table's source.
+            self.press("ctrl-end up");
             self.select(unmark(before).1, false);
             self.press(keys);
             assert_eq!(self.marked(), *after, "{keys} on {before:?}");
@@ -761,6 +760,26 @@ fn keys_move_over_the_whole_note() {
         ),
         ("- ash\n- ‸elm\n\nFir", "ctrl-a", "«- ash\n- elm\n\nFir»"),
     ]);
+    // An empty section has a line to write on, both ways, and the next step goes on from it.
+    let npc = "## Look\n\n## Voice\n\n## Log\n";
+    for (from, keys, words) in [
+        ("Look", "down", "## Look\n\nTall.\n\n## Voice"),
+        ("Voice", "up", "## Look\n\nTall.\n\n## Voice"),
+        ("Look", "down down down", "## Voice\n\nTall.\n\n## Log"),
+        ("Log", "down", "## Log\n\nTall."),
+    ] {
+        bench.set(&npc.replace(from, &format!("‸{from}")));
+        bench.press(keys);
+        bench.expect_words(npc);
+        bench.type_text("Tall.");
+        let now = bench.words();
+        assert!(now.contains(words), "{from} {keys}: {now:?}");
+    }
+    // From selected words Down goes on below the last one.
+    bench.set("«## Look\n\n## Voice»\n\n## Log\n");
+    bench.press("down");
+    bench.type_text("Tall.");
+    bench.expect_words("## Look\n\n## Voice\n\nTall.\n\n## Log\n");
     // Down goes into a table and out of it, one row at a time.
     bench.set(&format!("‸{table}"));
     let mut cells = Vec::new();
@@ -1314,6 +1333,8 @@ fn the_pointer_places_selects_and_drags() {
     // The menu turns a line into a heading and back.
     bench.click_word("Last");
     bench.right("Last");
+    // The first act has the keyboard, not the level of the line.
+    bench.expect_focus("Paste");
     bench.capture("note-editor__21-turn-into__1200x800");
     bench.click("Heading 2");
     bench.expect_words(&words.replace("Last", "## Last"));
@@ -2517,6 +2538,13 @@ fn the_link_picker() {
     assert!(made.is_file());
     bench.expect_contains("Added “Ash Tower” to the World and linked it.");
     bench.capture("note-editor__06-made-note__1200x800");
+    // Ctrl+Z takes the link out and not the note, which keeps its own Undo. Redo links it again.
+    bench.press("ctrl-z");
+    bench.expect("Met «Ash Tower» today");
+    bench.expect_contains("“Ash Tower” is still in the World.");
+    bench.expect_unclipped("Undo add “Ash Tower”");
+    bench.press("ctrl-shift-z");
+    bench.expect_contains("Added “Ash Tower” to the World and linked it.");
     // Its link changed in the note: Undo ends, says so, and the file stays.
     bench.load("Met Ash Tower today");
     bench.expect_no_target("Undo add “Ash Tower”", "a changed link ends Undo");
@@ -2611,19 +2639,56 @@ fn an_addition_has_its_own_undo() {
     );
     shell.expect_no_target("Undo add “Brook Mill”", "a refused Undo ends");
     shell.click("Dismiss");
-    // A pasted picture is saved beside the note's own files, and its Undo removes it.
-    shell.click("Note text");
-    shell.press("ctrl-end");
-    shell.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_image(&sheet())));
-    shell.press("ctrl-v");
-    let pasted = note_words(&mut shell);
-    assert!(
-        pasted.starts_with(&left) && pasted.contains("/Pasted image"),
-        "{pasted}"
-    );
-    let undo = shell.target_starting("Undo add “Pasted image");
-    shell.click(&undo);
+    // A pasted picture is saved beside the note's own files. Its Undo removes it, also when Ctrl+Z
+    // took it out of the note first.
+    for stepped in [false, true] {
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_image(&sheet())));
+        shell.press("ctrl-v");
+        let pasted = note_words(&mut shell);
+        assert!(
+            pasted.starts_with(&left) && pasted.contains("/Pasted image"),
+            "{pasted}"
+        );
+        let undo = shell.target_starting("Undo add “Pasted image");
+        if stepped {
+            shell.press("ctrl-z");
+            assert_eq!(note_words(&mut shell), left);
+            assert!(shell.has_text(|words| words.contains("” is still in ")));
+        }
+        shell.click(&undo);
+        assert!(!shell.has_text(|words| words.contains("“Pasted image")));
+        shell.press("ctrl-shift-z");
+        assert_eq!(note_words(&mut shell), left);
+    }
+    // Redo brought the link back: the file stays with it, and the line says why.
+    shell.type_text("Met at [[Fox Dale");
+    shell.press("enter ctrl-z ctrl-z");
     assert_eq!(note_words(&mut shell), left);
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    shell.click("Undo add “Fox Dale”");
+    assert!(notes.join("Fox Dale.md").exists());
+    let linked = format!("{left}Met at [[Fox Dale]]");
+    assert_eq!(note_words(&mut shell), linked);
+    shell.expect_no_target("Undo add “Fox Dale”", "a refused Undo ends");
+    shell.click("Dismiss");
+    shell.click("Note text");
+    shell.press("ctrl-end ctrl-z ctrl-z");
+    assert_eq!(note_words(&mut shell), left);
+    // Ctrl+Z took the link out, and its words changed after. Undo of the file ends Redo, which
+    // would link the removed file, and keeps each Ctrl+Z step.
+    for (name, act, steps, after) in [
+        ("Dun Moor", "ctrl-z", "ctrl-shift-z ctrl-shift-z", ""),
+        ("Elm Rise", "ctrl-backspace", "ctrl-z", "[[Elm Rise"),
+    ] {
+        shell.type_text(&format!("[[{name}"));
+        shell.press(&format!("enter ctrl-z {act}"));
+        shell.click(&format!("Undo add “{name}”"));
+        assert!(!notes.join(format!("{name}.md")).exists());
+        shell.press(steps);
+        assert_eq!(note_words(&mut shell), format!("{left}{after}"), "{act}");
+    }
     // At the foot of a long note the DM sees the words: clear of the line, or after it closed.
     let long = "A day on the road.\n\n".repeat(60);
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(&long));
@@ -2683,6 +2748,10 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     );
     bench.press("ctrl-z");
     bench.expect_words(words);
+    // Ctrl+Z keeps the files, and their own Undo. When the words change in another way, it ends.
+    bench.expect_contains("is still in");
+    bench.press("ctrl-shift-z");
+    bench.load(words);
     bench.expect_unclipped("Show files");
     // Files that leave the window again, and a kind that Splat does not show.
     bench.hold_files(at, &[&mill]);
@@ -2934,6 +3003,26 @@ fn tables_by_the_keys() {
         bench.expect_words(&after);
         bench.press("ctrl-z ctrl-z ctrl-z");
         bench.expect_words(&words);
+    }
+    // Below a table that ends the note is a line to write on, and the way back is the last cell.
+    for end in ["", "\n"] {
+        let words = format!("Dusk\n\n{plain}{end}");
+        for way in ["down", "ctrl-end", "a press"] {
+            bench.set(&format!("‸{words}"));
+            let late = bench.cell_at("Late");
+            bench.click_at(late);
+            match way {
+                "a press" => bench.click_at(late + point(px(0.), px(80.))),
+                keys => bench.press(keys),
+            }
+            assert_eq!(bench.cell(), None, "{way} after {words:?}");
+            bench.press("backspace");
+            assert_eq!(bench.cell(), Some((1, 1)), "{way} after {words:?}");
+            bench.press("down down");
+            bench.expect_words(&words);
+            bench.type_text("Gold.");
+            bench.expect_words(&format!("Dusk\n\n{plain}\n\nGold."));
+        }
     }
     // What cannot be done says why.
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");

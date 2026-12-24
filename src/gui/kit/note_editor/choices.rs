@@ -120,8 +120,10 @@ impl PickerSource<LinkView> for Rows {
                     let detail = Detail::Words(hint.into());
                     (LinkKey::Command(command), command.word().into(), detail)
                 };
-                let format = |command: &Command| matches!(command, Command::Format(_));
-                let second_part = found.iter().position(format).map(|at| (at, "Format"));
+                let block =
+                    |command: &Command| matches!(command, Command::Format(_) | Command::Table(_));
+                let last = found.iter().rposition(block);
+                let second_part = last.map(|at| (at + 1, "New notes and images"));
                 Found {
                     second_part,
                     ..Found::of(found.into_iter().map(row).collect())

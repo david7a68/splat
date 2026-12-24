@@ -484,6 +484,12 @@ impl Ed<'_, '_> {
         let goal = goal.filter(|goal| goal.at == now && !collapse);
         let to = self.beside_row(toward, shift, goal, self.cx);
         let (head, x, cell) = to.unwrap_or_else(|| (hard_line(&self.model, toward), None, None));
+        let row = head.and_then(|head| self.model.seat()?.seat(head));
+        let line = self.model.line_beyond(toward);
+        if let Some(line) = line.filter(|_| !shift && row.is_none()) {
+            self.dm(|model| model.open_line(line));
+            return true;
+        }
         self.dm(|model| {
             if let Some((cell, at)) = cell
                 && model.open_cell(cell, at)
@@ -616,7 +622,7 @@ fn edge(model: &mut NoteModel, toward: Toward, reach: Reach, over: Over) -> bool
             Toward::End => line.at + usize::from(after.starts_with('\n')),
         };
         if toward == Toward::Start || at > line.at {
-            model.set_selection(model.caret(at));
+            model.set_typing_caret(model.byte(at));
         }
         return true;
     }
