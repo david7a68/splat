@@ -1367,10 +1367,10 @@ fn a_delete_leaves_a_link_with_two_answers_and_reads_each_file_again() {
         "Rain. [[Hob]] and [[NPCs/Hob]].\n\nWind.\n"
     );
     assert_eq!(desk.read("Late.md"), "out\n");
-    let kept = desk.kept_files();
+    let said = &desk.files.acts.newest_first().next().unwrap().words;
     assert!(
-        kept.len() == 1 && kept[0].starts_with("Kept Late.md: "),
-        "{kept:?}"
+        said.starts_with("Kept Late.md: ") && !said.ends_with(" more."),
+        "{said}"
     );
 }
 
