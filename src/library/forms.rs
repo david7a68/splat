@@ -123,6 +123,11 @@ fn roster_object(id: Uuid) -> String {
     format!("rosters {id}")
 }
 
+/// The notes that Splat could not point at a copy.
+fn unread_object(id: Uuid) -> String {
+    format!("unread rosters {id}")
+}
+
 /// A registered copy, and what the open campaign does with it.
 struct Copied {
     copy: PackageCopy,
@@ -496,7 +501,7 @@ impl Library {
                     let words = format!(
                         "Created “{name}” in {path}. Choose it in Campaign → Packages. {why}"
                     );
-                    self.acts.say(package_object(module.id), words);
+                    self.acts.warn(package_object(module.id), words);
                 }
                 self.wrote(root);
                 let campaign = campaigns.active_campaign().map(|campaign| campaign.path);
@@ -645,6 +650,7 @@ impl Library {
         }
         *rosters = None;
         self.acts.changed(roster_object(module.id));
+        self.acts.changed(unread_object(module.id));
         self.wrote(module.path.clone());
         let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
         self.content_changed.folders.extend(folder);
@@ -665,27 +671,31 @@ impl Library {
             .copy
             .notes
             .use_in_rosters(&copied.copy.module.path, &campaign)?;
-        let mut words = match names.len() {
+        let words = match names.len() {
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
             _ => format!(
                 "These encounters and groups now use the copy: {}. Their names, counts and changes stay.",
                 name_list(&names)
             ),
         };
-        if !unread.is_empty() {
-            let unread = name_list(&unread);
-            words.push_str(&format!(" Splat could not read {unread}."));
-        }
-        let object = roster_object(copied.copy.module.id);
+        let id = copied.copy.module.id;
+        let unread =
+            (!unread.is_empty()).then(|| format!("Splat could not read {}.", name_list(&unread)));
+        self.acts.changed(unread_object(id));
         if names.is_empty() {
-            self.acts.say(object, words);
+            match unread {
+                Some(unread) => self
+                    .acts
+                    .warn(unread_object(id), format!("{words} {unread}")),
+                None => self.acts.say(roster_object(id), words),
+            }
             return Ok(());
         }
         *copied.rosters.borrow_mut() = Some(edits);
         self.wrote(campaign.path);
         let copied = Rc::clone(copied);
         self.did(
-            object,
+            roster_object(id),
             words,
             "Undo source change".into(),
             move |library, campaigns| {
@@ -695,11 +705,15 @@ impl Library {
                     edits.undo()?;
                 }
                 *rosters = None;
+                library.acts.changed(unread_object(id));
                 let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
                 folder.into_iter().for_each(|folder| library.wrote(folder));
                 Ok(())
             },
         );
+        if let Some(unread) = unread {
+            self.acts.warn(unread_object(id), unread);
+        }
         Ok(())
     }
 

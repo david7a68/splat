@@ -6038,11 +6038,8 @@ fn a_person_and_a_place_show_their_picture() {
     assert_eq!(whole, "Abandoned", "a short name leaves the room");
     // A status that has no room beside the name goes under it.
     let (name, at) = listed("Odo").expect("the name");
-    let mut texts = shell.texts().into_iter();
-    let held = texts.find(|(words, at)| words.starts_with("Held") && at.right() <= row.right());
-    let (held, under) = held.expect("the long status");
-    let wide = shell.read_window(|window, _| kit::measure::width(window, Type::Small, &held));
-    assert!(name == "Odo" && under.size.width < wide, "{name} {held}");
+    let (held, under) = listed("Held").expect("the long status");
+    assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
     assert!(under.top() >= at.center().y && under.left() == at.left());
 }
 

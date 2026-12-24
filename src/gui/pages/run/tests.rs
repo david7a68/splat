@@ -1115,6 +1115,8 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click(HERO);
     shell.type_in("Amount", "7");
     shell.click(CASTER);
+    // A step before the end, which a second Undo would take back.
+    give(&mut shell, CASTER, "Prone");
     shell.click_through(&["Fight menu", "End fight…"]);
     shell.type_text("Fled");
     let back = shell.expect_unclipped("Back to fight");
@@ -1133,6 +1135,10 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
     shell.expect_words(&format!("Not applied: 7 damage for {HERO}."));
+    let steps = shell.read_run(Run::step_count);
+    shell.press("enter");
+    let after = shell.read_run(Run::step_count);
+    assert!(steps > 0 && after == steps, "not a second Undo");
     shell.type_text("4");
     assert_eq!(amount(&mut shell), "4");
     shell.press("backspace");

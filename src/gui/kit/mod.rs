@@ -294,6 +294,15 @@ pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
     element.child(probe::text(words.to_owned().into()))
 }
 
+/// Reports the words of `text` as drawn, as a `Label` does for its own.
+#[cfg(test)]
+pub(crate) fn drawn_text<E: ParentElement>(element: E, text: &gpui::StyledText) -> E {
+    let layout = text.layout().clone();
+    element.child(on_paint(move |_, window, _| {
+        probe::layout::label(&layout, window)
+    }))
+}
+
 #[cfg(test)]
 pub(crate) fn covered<E: ParentElement>(element: E) -> E {
     element.child(probe::cover())

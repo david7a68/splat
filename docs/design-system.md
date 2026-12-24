@@ -1462,7 +1462,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
-- **`==Words==`** have the soft mark colour (`highlight`) behind them. The four signs stay, and are faint.
+- **`==Words==`** have the soft mark colour (`highlight`) behind them, also in a table. The four signs stay, and are
+  faint.
 - **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
   the fence, which show when the caret enters the block.
 - **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
@@ -3440,7 +3441,7 @@ would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes
 an unsaved run. Name the unfinished fields and each character whose changes were not sent. Add
 `Connect D&D Beyond` or `Review conflict` where it helps. While a sync change is not confirmed the close waits,
 with the reason. A close returns to the page that opened the fight. In the list of encounters the fight that can
-go on is the selected row, so Enter resumes it.
+go on is the selected row, so Enter resumes it. After the end no row is selected until the DM moves.
 
 **End fight…** asks for an optional outcome and says which numbers are not applied. Enter ends the fight.
 
@@ -4503,8 +4504,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
   their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
   edits the sheet's own value.
-- The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
-  page shows none of it. `Delete character` is off there and says that the character leaves on D&D Beyond.
+- The row menu of a linked member has `Open on D&D Beyond`, for a change that the DM makes there, and
+  `Copy sheet details`: what the import made of the sheet, for a report. The page shows none of it.
+  `Delete character` is off there and says that the character leaves on D&D Beyond.
 - The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
   and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
