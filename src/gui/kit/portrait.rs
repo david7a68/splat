@@ -18,23 +18,25 @@ impl gpui::Asset for Face {
         (path, side): Self::Source,
         _: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
-        async move {
-            use image::ImageDecoder as _;
-            let fault = |error: image::ImageError| ImageCacheError::Other(Arc::new(error.into()));
-            let reader = image::ImageReader::open(&path)?.with_guessed_format()?;
-            let mut decoder = reader.into_decoder().map_err(fault)?;
-            let turned = decoder.orientation().map_err(fault)?;
-            let mut picture = image::DynamicImage::from_decoder(decoder).map_err(fault)?;
-            picture.apply_orientation(turned);
-            let filter = image::imageops::FilterType::Triangle;
-            let mut face = picture.resize_to_fill(side, side, filter).into_rgba8();
-            // The renderer reads blue first.
-            for pixel in face.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            Ok(Arc::new(RenderImage::new(vec![image::Frame::new(face)])))
-        }
+        cut(path, side)
     }
+}
+
+async fn cut(path: PathBuf, side: u32) -> Result<Arc<RenderImage>, ImageCacheError> {
+    use image::ImageDecoder as _;
+    let fault = |error: image::ImageError| ImageCacheError::Other(Arc::new(error.into()));
+    let reader = image::ImageReader::open(&path)?.with_guessed_format()?;
+    let mut decoder = reader.into_decoder().map_err(fault)?;
+    let turned = decoder.orientation().map_err(fault)?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(fault)?;
+    picture.apply_orientation(turned);
+    let filter = image::imageops::FilterType::Triangle;
+    let mut face = picture.resize_to_fill(side, side, filter).into_rgba8();
+    // The renderer reads blue first.
+    for pixel in face.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(face)])))
 }
 
 pub fn portrait(path: Option<&Path>, name: &str, size: Pixels) -> Div {
