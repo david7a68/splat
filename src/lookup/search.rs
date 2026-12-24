@@ -356,6 +356,16 @@ impl ContentIndex {
         self.named_items(&name).filter(has_name).collect()
     }
 
+    /// The campaign's note whose file has this name. Its own name can be another one.
+    pub fn note_with_file(&self, name: &str) -> Option<usize> {
+        let name = splat::content::links::fold(name);
+        let mentions = self.filter_options(Op::Mentions);
+        self.named_items(&name).find(|at| {
+            let item = &self.items[*at];
+            item.is_private() && mentions.place(at).is_some() && item.file_keys()[0] == name
+        })
+    }
+
     /// Whether a filter can take this value: a note, or for `type:` also a kind and a creature type.
     pub fn takes_filter(&self, op: Op, value: &str) -> bool {
         let typed =

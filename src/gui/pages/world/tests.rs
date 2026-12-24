@@ -2664,6 +2664,9 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     const TAKEN: Says = Line(
         "Organizations/Gilded Hand.md has this name already. Choose that note, or change the name.",
     );
+    // The note of this file has another name. A link finds it by the file.
+    const QUAY: Says =
+        Line("Locations/Quay.md has this name already. Choose that note, or change the name.");
     const PLACE: &[(&str, Says)] = &[
         (
             "Harbor Gate",
@@ -2679,10 +2682,8 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ),
         // The file of the new note is `Palm 2.md`, and links to `Palm 2` lead to the organization.
         ("Palm #2", TAKEN),
-        (
-            "Quay",
-            Blocks("Locations/Quay.md already exists. Change the name, then try again."),
-        ),
+        ("Quay", QUAY),
+        ("quay", QUAY),
         (
             "Broken Ford",
             Blocks("Locations/Broken Ford.md already exists. Change the name, then try again."),
@@ -2690,12 +2691,6 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         (
             "Old Ford",
             Makes("Create location “Old Ford” · Locations/Old Ford.md"),
-        ),
-        (
-            "quay",
-            Blocks(
-                "A link cannot tell Locations/quay.md from another file of that name. Change the name, then try again.",
-            ),
         ),
         ("Emberfall", Shows("Emberfall")),
         ("EMBERFALL", Shows("Emberfall")),
@@ -2767,6 +2762,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ("Gilded Hand", Line("“Gilded Hand” is linked here already.")),
         ("palm", Line("“Gilded Hand” is linked here already.")),
         ("Elsewhere/Palm", TAKEN),
+        ("Quay", QUAY),
         ("emberfall", Shows("Emberfall")),
         ("Warehouse", PLAIN),
         ("Rook", SELF),
@@ -2840,12 +2836,12 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     // The form for another type has the same rule as the list.
     shell.show_page(Page::World);
     shell.open_note(rook);
-    shell.type_in("Change Place", "Quay");
+    shell.type_in("Change Place", "Broken Ford");
     shell.choose_menu("Create by type…", "Organization");
     shell.expect_contains("A note of type Organization cannot be a place.");
     shell.click("Create and link");
     assert_eq!(read_note(&file), original);
-    assert!(!base.join("Organizations/Quay.md").exists());
+    assert!(!base.join("Organizations/Broken Ford.md").exists());
     shell.choose_menu("Choose linked type", "Another type…");
     shell.insert_text("city/town");
     shell.press("enter");
@@ -2855,9 +2851,9 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     shell.insert_text("region");
     shell.press("enter");
     shell.click("Create and link");
-    assert!(read_note(&file).contains("splat_in: '[[Regions/Quay|Quay]]'"));
-    let quay = read_note(base.join("Regions/Quay.md"));
-    assert!(quay.contains("splat_type: region"), "{quay}");
+    assert!(read_note(&file).contains("splat_in: '[[Broken Ford]]'"));
+    let ford = read_note(base.join("Regions/Broken Ford.md"));
+    assert!(ford.contains("splat_type: region"), "{ford}");
     shell.click("Undo change to Place");
     assert_eq!(read_note(&file), original);
 
@@ -6449,13 +6445,23 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         shell.press("escape");
     }
 
-    // A sync puts a session that is only planned at the path of the session of an unsaved line.
+    // The file of the session goes for a moment. An unsaved line keeps its session.
     shell.click("Add to Log");
     shell.type_text("Left at dawn.");
-    shell.update_app(|app| {
+    let notes = shell.update_app(|app| {
         let notes = app.sessions.gv_notes().iter();
         let mut notes: Vec<_> = notes.map(|note| note.path.clone()).collect();
         notes.sort();
+        std::fs::remove_file(&notes[0]).unwrap();
+        app.sessions.refresh();
+        assert_eq!(app.sessions.gv_notes().len(), 2);
+        notes
+    });
+    shell.settle();
+    let stamped = |words: &str| words.starts_with("Session 1") && words.ends_with(':');
+    assert!(shell.has_text(stamped), "no session has the link");
+    // Then a sync puts a session that is only planned at that path.
+    shell.update_app(|app| {
         let text = read_note(&notes[1]);
         let [second, planned] = [2, 4].map(|id| Uuid::from_u128(id).to_string());
         let planned = text.replace(&second, &planned);

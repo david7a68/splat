@@ -1098,8 +1098,12 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
         let scene = id == scene(3).id;
         Some(if scene { "[[The Mayor]]" } else { old }.to_owned())
     };
-    (desk.reader).relink_log_sessions(desk.campaign().id, 1, named);
     desk.show(story);
+    // The line is away at that moment. Its Undo brings it back with the new name.
+    desk.reader.discard_log();
+    (desk.reader).relink_log_sessions(desk.campaign().id, 1, named);
+    desk.undo().unwrap();
+    (desk.reader).relink_log_sessions(desk.campaign().id, 1, named);
     let view = desk.reader.log_view(item, &index).unwrap();
     assert!(view.more && view.reminder.is_none());
     desk.reader.save_log();
