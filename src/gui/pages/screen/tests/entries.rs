@@ -188,9 +188,10 @@ fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
             { "id": "log", "kind": "section", "heading": "What happened" },
             { "id": "rolls", "kind": "rolls" } ] } ] } ] }"#;
     write_screen(&mut shell, rolls);
-    shell.press("alt-1 ctrl-tab ctrl-j");
-    shell.expect_unclipped("Close Notes");
+    shell.press("alt-1 ctrl-tab");
     shell.click("Arrange");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
     let strip = shell.expect_bounds("tabs pins", "the strip");
     let tab = shell.expect_bounds("tab Rolls", "the shown tab");
     assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));

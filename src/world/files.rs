@@ -377,6 +377,30 @@ impl Rename {
     }
 }
 
+/// A checked destination for the text of a canvas card.
+pub struct CardNote<'a> {
+    relative: &'a str,
+    path: PathBuf,
+    title: &'a str,
+}
+
+impl<'a> CardNote<'a> {
+    pub fn with_text(self, words: &str, heading: Option<&str>) -> (&'a str, batch::Change) {
+        let words = splat_content::normalise_line_endings(words);
+        let details = if heading == Some(self.title) {
+            words.split_once('\n').map_or("", |(_, rest)| rest)
+        } else {
+            &words
+        };
+        let note = batch::Change {
+            path: self.path,
+            before: None,
+            after: Some(plain_body(self.title, details).into_bytes()),
+        };
+        (self.relative, note)
+    }
+}
+
 /// Where the generated NPC of a new note came from; Undo gives it back.
 #[derive(Clone)]
 pub enum SavedCard {
@@ -478,34 +502,20 @@ impl Files {
         self.reload.add(Changed::note(campaign.id, path));
     }
 
-    /// The note and its card share one checked write and one canvas Undo.
+    /// Only notify readers once the caller has written the note and the canvas together.
     pub fn make_from_card(
         &mut self,
-        board: &mut crate::canvas::Board,
-        id: &str,
         name: &str,
+        save: impl FnOnce(CardNote<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         let (campaign, index) = self.fresh()?;
         let relative = planned_entry(&campaign, Some(&index), name, &WorldType::NONE)?;
         let path = writable(&campaign.path, &relative)?;
-        let card = board.card(id).ok_or("The text card is gone.")?;
-        let crate::canvas::Content::Text(words) = &card.content else {
-            return Err("The card no longer holds text.".into());
-        };
-        let title = entry_title(name);
-        let words = splat_content::normalise_line_endings(words);
-        let details = if card.note_name() == Some(title) {
-            words.split_once('\n').map_or("", |(_, rest)| rest)
-        } else {
-            &words
-        };
-        let text = plain_body(title, details);
-        let note = batch::Change {
+        save(CardNote {
+            relative: &relative,
             path,
-            before: None,
-            after: Some(text.into_bytes()),
-        };
-        board.convert(id, &relative, note)?;
+            title: entry_title(name),
+        })?;
         self.wrote(&campaign, &relative);
         Ok(())
     }
@@ -549,24 +559,18 @@ impl Files {
         let file = campaign.path.join(&path);
         self.watch
             .keep(&object, [(file, Some(made.text().to_owned()))]);
-        let more = match &card {
-            Some(SavedCard::Canvas(placement)) if placement.current().is_some() => {
-                "Undo removes the note and its card.".to_owned()
-            }
-            _ => format!("Saved in {path}."),
+        let words = match &card {
+            Some(SavedCard::Canvas(_)) => format!("Created {name}."),
+            _ => format!("Created “{name}”. Saved in {path}."),
         };
         let campaign = campaign.clone();
-        self.acts.done(
-            object,
-            format!("Created “{name}”. {more}"),
-            format!("Undo create {name}"),
-            move |files| {
+        self.acts
+            .done(object, words, format!("Undo create {name}"), move |files| {
                 files.uncreate(&campaign, &made, card.as_ref())?;
                 files.wrote(&campaign, &made.relative);
                 files.went.push(Went::Gone(id, card.clone()));
                 Ok(())
-            },
-        );
+            });
         id
     }
 
@@ -1013,7 +1017,7 @@ fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, Str
     Ok(after)
 }
 
-pub(crate) fn path_and_stem(path: &str) -> (&str, &str) {
+pub fn path_and_stem(path: &str) -> (&str, &str) {
     let path = path
         .rsplit_once('.')
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))

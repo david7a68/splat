@@ -1,9 +1,10 @@
 //! The session in play: where its events go, and the place that a restart leaves for the DM.
 //! A saved place never starts play. Only the DM can accept it.
+use super::plan::two_files;
 use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
-use splat_content_ui::note_draft::Refused;
 use splat_content_ui::note_template::Date;
+use splat_content_ui::requests::Ask;
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -180,36 +181,6 @@ impl Sessions {
         }
     }
 
-    pub fn switch_play(&mut self, session: Uuid) -> bool {
-        if self.play_blocked(Some(session)).is_some() {
-            return false;
-        }
-        let Some(label) = self.label_of(session) else {
-            return false;
-        };
-        self.play_for_activity(session, label);
-        true
-    }
-
-    pub(super) fn begin_play(&mut self, session: Uuid, section: Option<Section>) -> bool {
-        if self.selected != Some(session)
-            || self.draft.is_none()
-            || self.gv_locked()
-            || self.play_blocked(Some(session)).is_some()
-        {
-            return false;
-        }
-        let Some(label) = self.label_of(session) else {
-            return false;
-        };
-        self.choose(Some(Resume {
-            session,
-            label,
-            section,
-        }));
-        true
-    }
-
     pub fn live_place(&self) -> Option<&Resume> {
         self.place()
             .filter(|place| self.explicit_play() == Some(place.session))
@@ -294,28 +265,35 @@ impl Sessions {
         Some(PlayQuestion::PlayedOn(date.to_owned()))
     }
 
-    pub fn resume_blocked(&mut self, session: Uuid) -> Option<&'static str> {
-        if let Some(reason) = self.play_blocked(Some(session)) {
-            return Some(reason);
-        }
-        if self.gv_locked() || self.draft_held() {
-            return Some("Finish editing the open note first.");
-        }
-        self.note_blocked(session)
+    /// Why the play of this session cannot start or go on. Play writes in no note, so words that wait
+    /// for the DM's choice do not stop it, in this note or in another one.
+    pub fn resume_blocked(&mut self, session: Uuid) -> Option<String> {
+        let blocked = self.play_blocked(Some(session)).map(str::to_owned);
+        blocked.or_else(|| self.note_blocked(session))
     }
 
     /// Why Splat cannot tell which file is the note of this session.
-    fn note_blocked(&mut self, session: Uuid) -> Option<&'static str> {
+    pub(super) fn note_blocked(&mut self, session: Uuid) -> Option<String> {
         let Some(note) = self.gv_note_of(session) else {
-            return Some(NO_FILE);
+            return Some(NO_FILE.to_owned());
         };
-        if !note.also.is_empty() {
-            return Some("Two files claim this session. Choose one on the Session page first.");
-        }
         let path = note.path.clone();
+        if !note.also.is_empty() {
+            let also = note.also.clone();
+            let both = two_files(&path, &also, self.campaign_root().as_deref());
+            return Some(format!("{both} Choose on the Session page first."));
+        }
         (matches!(self.folder_error, Some(FolderFault::Missing(_)))
             || self.folder_read.note_print(&path).is_none())
-        .then_some("Splat cannot read this note. Check the Session page.")
+        .then(|| "Splat cannot read this note. Check the Session page.".to_owned())
+    }
+
+    /// The name of the session that can go in play now, or why it cannot.
+    fn can_play(&mut self, session: Uuid) -> Result<String, String> {
+        match self.resume_blocked(session) {
+            Some(why) => Err(why),
+            None => self.label_of(session).ok_or_else(|| NO_FILE.to_owned()),
+        }
     }
 
     /// Why play did not go on, for the page to say.
@@ -331,7 +309,7 @@ impl Sessions {
         resumed
     }
 
-    /// `Play session` on the DM screen.
+    /// `Play session`, on each page.
     pub fn play_shown(&mut self, session: Uuid) -> Result<(), String> {
         self.play_at(&Resume {
             session,
@@ -341,18 +319,15 @@ impl Sessions {
     }
 
     /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
-    /// the error says why neither starts, and `None` that no play starts. Play needs no open note
-    /// here, so words that wait in another note do not stop the fight.
+    /// the error says why neither starts, and `None` that no play starts.
     pub fn play_with_fight(&mut self) -> Result<Option<FightPlays>, String> {
         let OnScreen::Next(id) = self.on_screen() else {
             return Ok(None);
         };
         // An open form keeps the folder unread, and a sync can change it at any time.
         self.refresh();
-        let blocked = self.play_blocked(Some(id));
-        let blocked = blocked.or_else(|| self.note_blocked(id));
-        let ready = blocked.map_or_else(|| self.label_of(id).ok_or(NO_FILE), Err);
-        let label = ready.map_err(|why| format!("The fight did not start. {why}"))?;
+        let label = self.can_play(id);
+        let label = label.map_err(|why| format!("The fight did not start. {why}"))?;
         Ok(Some(FightPlays(self.start_of(id, label))))
     }
 
@@ -366,35 +341,26 @@ impl Sessions {
     }
 
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {
-        const NOT_OPEN: &str = "Splat could not open this session.";
         let id = place.session;
-        // The session shows first, so that the answer stands with it. A form with words stays open.
+        // The session shows first, so that the answer stands with it. A form with words stays open,
+        // and so does a note that waits for a choice.
         self.view = View::Notes;
         self.form.take_if(|form| !form.changed());
-        match self.form {
-            Some(_) => self.refresh(),
-            None => self.scan_folder(),
-        }
-        if self.place_of(id).is_some() {
+        self.read_folder();
+        if self.place_of(id).is_some() && !self.draft_held() {
             self.select(Some(id));
-        }
-        if let Some(reason) = self.resume_blocked(id) {
-            return Err(reason.to_owned());
-        }
-        let draft = self.draft.as_mut().filter(|_| self.selected == Some(id));
-        let ready = draft.ok_or(NOT_OPEN)?.check_for_act(id);
-        ready.map_err(|why| match why {
-            Refused::Missing(_) => {
-                "The file of this session moved. Close its form, then resume again.".to_owned()
+            // Play starts at a section of the file as it is now. A note that waits keeps its words,
+            // and `can_play` has the reason for one that cannot be read.
+            if let Some(draft) = self.session_draft(id) {
+                draft.check_for_act(id).ok();
             }
-            why => why.words(),
-        })?;
-        let played = self.begin_play(id, place.section.clone());
-        played.then_some(()).ok_or_else(|| NOT_OPEN.to_owned())
-    }
-
-    pub fn gv_start_play(&mut self, id: Uuid) -> bool {
-        self.begin_play(id, None)
+        }
+        let label = self.can_play(id)?;
+        self.choose(Some(Resume {
+            label,
+            ..place.clone()
+        }));
+        Ok(())
     }
 
     /// Play ends, also play that waits for the DM after a restart. The session opens where it can.
@@ -418,8 +384,27 @@ impl Sessions {
             let undo = move |sessions: &mut Self| sessions.play_at(&place);
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
+            if self.place_of(id).is_some() {
+                let write = move |sessions: &mut Self| sessions.write_what_happened(id);
+                self.acts.offer("Write what happened", write);
+            }
+            if self.place_of(id) == Some(0) {
+                let next = Self::gv_start_new_session;
+                self.acts.offer("Prepare the next session", next);
+            }
         }
         true
+    }
+
+    /// The keyboard goes to a new line at the end of `What happened`, as Ctrl+J does.
+    fn write_what_happened(&mut self, session: Uuid) {
+        let found = self.place_of(session).ok_or(NO_FILE);
+        if let Err(why) = found.and_then(|_| self.gv_go_to_note(session)) {
+            return self.acts.refuse(why);
+        }
+        let opened = self.draft.is_some();
+        self.focus_notes = opened.then_some(super::note::NoteLine::Play);
+        self.asks.push(Ask::SessionsPage);
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

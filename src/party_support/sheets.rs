@@ -13,7 +13,7 @@ use serde_json::Value;
 pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
-use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
+use splat_combat::encounter_run::{Carry, FightRow, effect::Condition};
 use splat_content::combat::Pool;
 use splat_content::memo::Memo;
 use std::cell::RefCell;

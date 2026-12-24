@@ -2,7 +2,7 @@
 //! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
 use super::parse::{Cell as Words, Table};
 use super::source::{BlockSource, Editable, Look, Recorder, control};
-use super::{draw::runs, select, words};
+use super::{draw::missing_marks, draw::runs, select, words};
 use crate::gui::icons;
 use crate::gui::kit::{self, flex_row, menu, v_flex};
 use crate::gui::theme::{
@@ -14,7 +14,7 @@ use gpui::{
     FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
     Pixels, SharedString, Style, Styled, StyledText, TextRun, Window, div, point, prelude::*, px,
 };
-use splat_content_ui::note_editor::table::{Cell, Delete, Insert, Table as Grid};
+use splat_note_editor::table::{Cell, Delete, Insert, Table as Grid};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -27,7 +27,7 @@ pub(crate) enum Action {
 }
 
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
-type Owner = (EntityId, splat_content_ui::note_editor::Revision);
+type Owner = (EntityId, splat_note_editor::Revision);
 
 pub(crate) struct Editor {
     pub owner: Owner,
@@ -352,7 +352,12 @@ pub(super) fn draw(
                     })
             } else {
                 let layout = styled.layout().clone();
-                let shown = body.child(styled);
+                let missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
+                let dotted = layout.clone();
+                let dots = move |_, window: &mut Window, _: &mut App| {
+                    missing_marks(&dotted, &missing, window);
+                };
+                let shown = body.child(styled).child(kit::on_paint(dots));
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();
@@ -380,7 +385,8 @@ pub(super) fn draw(
                 });
         }
         let index = row * table.columns + position;
-        let label = select::Label::new(words.clone(), styled, Some((at, index)));
+        let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
+        label.missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
                 let label = draw.linked_words(&cell.links, &words, label, window, cx);

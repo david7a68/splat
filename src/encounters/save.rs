@@ -155,6 +155,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+impl Snapshot {
+    /// The saved encounter as a row, before the campaign is read again.
+    pub(super) fn put_saved(&mut self, saved: &Encounter) -> Result<(), String> {
+        let row = self.template(saved.entry()?, Some(&saved.source));
+        self.templates.put(row);
+        self.revision = Revised::new(()).revision();
+        Ok(())
+    }
+}
+
 impl Encounters {
     /// Read the campaign again before a write. Nothing changes when the files are as shown.
     pub(super) fn read_now(&mut self) -> Result<(Campaign, Arc<Catalogue>), String> {
@@ -229,10 +239,8 @@ impl Encounters {
         if draft.target().is_none() {
             draft.add_to = None;
         }
+        snapshot.put_saved(draft)?;
         let entry = draft.entry()?;
-        let row = snapshot.template(entry, Some(&draft.source));
-        snapshot.templates.put(row);
-        snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run
             && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
         {
@@ -293,10 +301,16 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let own = self.open.draft.iter();
-        let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
-        let groups = self.all_groups();
-        own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
+        let own = self.open.draft.iter().filter_map(|draft| {
+            let view = draft.disk_view(snapshot, || draft.own_fault(snapshot).err())?;
+            Some((draft.id, view))
+        });
+        let saving = self.open.draft.as_ref().map(|draft| draft.id);
+        let groups = self.all_groups().filter_map(|group| {
+            let view = group.disk_view(snapshot, || group.fault(snapshot, saving))?;
+            Some((group.id, view))
+        });
+        own.chain(groups)
             .map(|(id, mut view)| {
                 view.error = self
                     .save_error()
@@ -307,14 +321,29 @@ impl Encounters {
             .collect()
     }
 
+    /// Return to the form without accepting any change. Save must check the old baseline again.
+    pub fn edit_conflict(&mut self, id: Option<Uuid>) {
+        self.open.saved = None;
+        let Some(id) = id else {
+            if let Some(form) = &mut self.open.creature {
+                form.disk.change = None;
+                form.error = None;
+            }
+            return;
+        };
+        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
+            draft.disk.change = None;
+        } else if let Some(group) = self.open.all_groups_mut().find(|group| group.id == id) {
+            group.disk.change = None;
+        }
+    }
+
     /// Keep the draft over the file, or take the file and leave the draft to Undo.
     pub fn disk_choice(&mut self, id: Uuid, keep: bool) {
         self.open.saved = None;
         if !keep {
-            if self.open.id() == Some(id) {
-                self.discard();
-            } else if let Err(error) = self.take_disk_group(id) {
-                self.fail(error);
+            if let Err(why) = self.take_disk_note(id) {
+                self.open.saved = Some(Err(why));
             }
             return;
         }
@@ -339,44 +368,6 @@ impl Encounters {
         }
         let group = self.open.all_groups_mut().find(|group| group.id == id);
         group.map_or(Ok(false), |group| group.keep_mine(&files, links))
-    }
-
-    /// Read one group of the open encounter again. The other edits stay.
-    fn take_disk_group(&mut self, id: Uuid) -> Result<(), String> {
-        let draft = self.open.draft.as_mut();
-        let groups = draft.map(|draft| &mut draft.groups);
-        let found = groups.and_then(|all| Some((all.iter().position(|g| g.id == id)?, all)));
-        let (Some((at, groups)), Some(active)) = (found, &self.active) else {
-            return Ok(());
-        };
-        let gone = groups[at].disk.file_gone();
-        let again = (!gone)
-            .then(|| Doc::open_group(&active.path, &groups[at].path, self.snapshot.as_ref()))
-            .transpose()?;
-        let seen = |group: &Doc<Team>| {
-            (
-                group.path.clone(),
-                crate::file_batch::Print::of(group.source.as_bytes()),
-            )
-        };
-        let read = again.as_ref().map(seen);
-        let old = groups.splice(at..=at, again).next();
-        let name = old.as_ref().map_or("", |old| &old.name);
-        let (words, undo) = discarded(name, gone);
-        let old = std::cell::Cell::new(old);
-        let object = format!("group:{id}");
-        self.row_done(Table::Roster, &object, words, undo, move |world| {
-            let groups = &mut world.open.draft.as_mut()?.groups;
-            let now = groups.iter().position(|group| group.id == id);
-            let same = now.map(|at| seen(&groups[at])) == read;
-            if !same || now.is_some_and(|at| groups[at].dirty()) {
-                return None;
-            }
-            let at = now.unwrap_or(groups.len());
-            groups.splice(at..at + usize::from(now.is_some()), old.take());
-            Some(())
-        });
-        Ok(())
     }
 }
 

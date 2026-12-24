@@ -16,6 +16,9 @@ use std::fs;
 
 const MARK: &str = "<!-- splat:check journey=t-road at=24 sum=12345678 -->";
 
+/// Why nothing was written in the open note of a `Page`, after its `conflict`.
+const WAITS: &str = "The note of Session 1: Road changed on disk. Choose in the note first.";
+
 fn fight(name: &str) -> PlanFight {
     PlanFight::unprepared(Uuid::new_v4(), name.into(), format!("Encounters/{name}.md"))
 }
@@ -96,6 +99,16 @@ impl Page {
         let draft = self.it.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str(words));
         draft.edited();
+    }
+
+    /// The file of the open note changes under unsaved words. The answer is what the file has.
+    fn conflict(&mut self) -> String {
+        self.type_words("Typed.\n");
+        let outside = format!("{}Outside.\n", self.file(0));
+        self.write(0, &outside);
+        self.it.flush();
+        assert!(self.it.gv_conflict());
+        outside
     }
 
     /// Press the Undo of the newest result with these words. The answer is why it did nothing.
@@ -424,7 +437,8 @@ impl Road {
             let id = book.add(Kind::Encounter, session);
             let event = book.event_mut(&id).unwrap();
             event.title = fight.name.clone();
-            event.run = Some(Uuid::from_u128(run));
+            event.run = Some(Uuid::from_u128(run.into()));
+            event.record_play(session, run);
         }
         book.touch();
         book.save();
@@ -534,6 +548,13 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     let why = road.plan("Shrine").unwrap_err();
     assert!(why.starts_with("Plan line not added. "), "{why}");
     assert_eq!(road.page.file(0), before);
+    // The note waits for the DM's choice.
+    let mut road = Road::new("");
+    road.open(0);
+    let outside = road.page.conflict();
+    let why = road.plan("Shrine").unwrap_err();
+    assert_eq!(why, format!("Plan line not added. {WAITS}"));
+    assert_eq!(road.page.file(0), outside);
 }
 
 #[test]
@@ -646,6 +667,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         name: "Bridge".into(),
         round: 1,
         state: timeline::RunState::Setup,
+        past_outcomes: Default::default(),
         steps: 1,
     };
     let mut running = setup.clone();
@@ -947,6 +969,15 @@ fn rewards_that_the_disk_refuses_wait_or_say_so() {
     assert_eq!(fights.page.file(0), before);
     fights.press(&shown);
     assert!(fights.page.file(0).contains(&fights.block(0)));
+
+    // The note waits for the DM's choice: nothing is written, and the reason names the note.
+    let mut fights = Fights::new(LOOT);
+    let shown = fights.shown().unwrap();
+    let outside = fights.page.conflict();
+    fights.press(&shown);
+    let notice = fights.shown().unwrap().notice.unwrap();
+    assert!(notice.ends_with(WAITS), "{notice}");
+    assert_eq!(fights.page.file(0), outside);
 }
 
 #[test]

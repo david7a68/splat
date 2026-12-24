@@ -6,8 +6,9 @@ use super::markdown_keys::{
 };
 use super::reader::{EMPHASIS, STRONG, Shown, read, same};
 use super::*;
-use crate::note_draft::NoteBody;
 use proptest::prelude::*;
+use pulldown_cmark::TagEnd;
+use splat_content_ui::note_draft::NoteBody;
 
 /// The draft and one view of it, joined as the kit joins them.
 pub(super) struct Doc {
@@ -114,8 +115,17 @@ fn rest_stays(old: &str, new: &str, chosen: &Range<usize>) -> Result<[String; 2]
     let end = (after.len() + tail)
         .checked_sub(before.len())
         .filter(|end| *end >= head);
+    // A number that the DM chose stays in the file, so its item shows it where a new list begins.
+    let mut chose = before.clone();
+    for item in chose.iter_mut().filter(|shown| shown.number.is_some()) {
+        let digits = old[item.at..].split(['.', ')']).next();
+        item.number = digits.and_then(|digits| digits.parse().ok());
+    }
     let stays = end.is_some_and(|end| {
-        same(&before[..head], &after[..head], None) && same(&before[tail..], &after[end..], None)
+        [&before, &chose].into_iter().any(|before| {
+            same(&before[..head], &after[..head], None)
+                && same(&before[tail..], &after[end..], None)
+        })
     });
     prop_assert!(
         stays,

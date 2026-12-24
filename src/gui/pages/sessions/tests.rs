@@ -146,6 +146,14 @@ pub(crate) fn fixture_session(shell: &mut Shell, title: &str) {
     create_session(shell, title, Shell::fixture_text);
 }
 
+/// One more session of the same day.
+fn new_session_today(shell: &mut Shell, title: &str) {
+    create_session(shell, title, |shell, title| {
+        shell.type_text(title);
+        shell.replace_in("Date", "today");
+    });
+}
+
 fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
     shell.press("ctrl-n");
     enter(shell, title);
@@ -160,7 +168,7 @@ pub(crate) fn create_default_session(app: &mut crate::Splat) {
 pub(crate) fn play_new_session(app: &mut crate::Splat) {
     create_default_session(app);
     let id = app.sessions.gv_selected().unwrap();
-    assert!(app.sessions.gv_start_play(id));
+    assert!(app.sessions.play_shown(id).is_ok());
 }
 
 pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
@@ -275,7 +283,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn plain_evening_states() {
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
     use crate::gui::theme::Type;
-    let bodies = splat_campaign::encounter_run::body_reads;
+    let bodies = splat_combat::encounter_run::body_reads;
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
@@ -373,6 +381,15 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     shell.click("Close fight");
     assert_eq!(shell.played_session(), today);
     shell.click_through(&["DM screen", "End play"]);
+    // The result leads to the record of the evening and to the next session.
+    shell.capture("play-combat__end-play__1200x800");
+    shell.click("Write what happened");
+    shell.type_text("Rain all night.");
+    let happened = crate::sessions::section_text(&note_words(&mut shell), "What happened");
+    assert!(happened.unwrap().ends_with("Rain all night."));
+    shell.click("Prepare the next session");
+    assert!(!shell.has_target("Session picker") && shell.session_form().title.is_empty());
+    shell.press("escape");
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);
@@ -471,7 +488,7 @@ fn dropped_link(
     file: &crate::lookup::EntryFile,
 ) {
     use crate::lookup::card::Destination;
-    use splat_content_ui::note_editor::LinkContext;
+    use splat_note_editor::LinkContext;
     let note = shell.read(|root| {
         super::note::handle(root, super::NoteView::Panel)
             .filter(|_| root.app.sessions.notes_open)
@@ -624,6 +641,16 @@ fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
     shell.read(page_note_handle)
 }
 
+fn note_has_keyboard(shell: &mut Shell, panel: bool) -> bool {
+    shell.read_root_window(|root, window, cx| {
+        let note = match panel {
+            true => panel_note_handle(root),
+            false => page_note_handle(root),
+        };
+        note.focused(window, cx)
+    })
+}
+
 fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
     super::note::page_editor(root).expect("the note's editor")
 }
@@ -653,6 +680,7 @@ fn notebook_layout() {
     let capture = |shell: &mut Shell, view: &str| {
         shell.capture_step(&format!("session-notebook__{view}"));
     };
+    let beside = std::cell::RefCell::new(Vec::new());
     let views = crate::gui::harness::layout(
         "session-notebook",
         Seed::Campaign,
@@ -675,6 +703,17 @@ fn notebook_layout() {
             );
             shell.press("ctrl-n");
             shell.expect_unclipped("Session title");
+            // The last session is beside the form, and the date is one week after it.
+            shell.expect_words(CROSSING);
+            shell.expect_unclipped("Open compared session");
+            shell.expect_words("Thursday 8 January 2026");
+            let split = shell.expect_unclipped("Resize sessions column");
+            let last = shell.text_bounds(|line| line == CROSSING).unwrap();
+            assert!(last.right() <= split.left());
+            assert!(split.right() < shell.expect_unclipped("Session title").left());
+            let column = split.left() - last.left();
+            let sizes = (column, last.size.height, split.size.height);
+            beside.borrow_mut().push(sizes);
             capture(shell, "new");
             shell.fixture_text("The drowned bell");
             shell.click("Create session");
@@ -773,7 +812,7 @@ fn notebook_layout() {
             assert!(date.bottom() <= below.top());
             assert_eq!(below.top(), writing.top(), "the draft stays in place");
             shell.press("ctrl-j");
-            shell.expect_contains("Press Escape to keep the draft");
+            shell.expect_contains("Press Escape to leave the form");
             shell.click_through(&["Cancel", "Edit date"]);
             capture(shell, "date");
             shell.expect_unclipped("Save session");
@@ -851,6 +890,17 @@ fn notebook_layout() {
             capture(shell, "in-play");
             (draft.size, reference)
         },
+    );
+    // The last session beside the form: more of it on each line, and more lines of a long one.
+    let [minimum, narrow, compact, desktop, tall, wide] = beside.into_inner()[..] else {
+        panic!("one form at each size");
+    };
+    assert!(minimum.0 < compact.0 && compact.0 < desktop.0);
+    assert!(minimum.1 > compact.1 && compact.1 > desktop.1);
+    assert!(minimum.2 < narrow.2 && compact.2 < desktop.2 && desktop.2 < tall.2);
+    assert!(
+        wide.0 - desktop.0 < crate::gui::theme::L,
+        "the column ends at 640 px"
     );
     let small = [&views.minimum, &views.narrow, &views.compact];
     assert!(small.iter().all(|view| view.1.is_none()));
@@ -1010,6 +1060,17 @@ fn notebook_navigation() {
         assert_eq!(shell.selected_session(), second);
         shell.click("Session");
         assert_eq!(shell.selected_session(), first);
+        // The form of a new session has the last one beside it, and the keys go to an older one.
+        shell.press("ctrl-n");
+        shell.expect_words("Remember the bell.");
+        shell.press("alt-pageup alt-pageup");
+        shell.expect_words("An ivory ring.");
+        shell.type_text("Low tide");
+        shell.press("escape ctrl-n");
+        assert_eq!(shell.session_form().title, "Low tide");
+        shell.expect_words("Remember the bell.");
+        shell.click("Open compared session");
+        assert_eq!(shell.selected_session(), draft);
     }
 }
 
@@ -1056,10 +1117,18 @@ fn a_conflict_keeps_both_versions() {
         let owner = selected_label(&mut shell).unwrap();
         shell.click("Use disk version");
         assert!(note_words(&mut shell).contains("Written in Obsidian."));
+        assert!(
+            note_has_keyboard(&mut shell, panel),
+            "the DM goes on writing"
+        );
         shell.click(&format!("Undo reload {owner}"));
         shell.expect_note(&draft, "Undo of a reload gives the draft back");
         shell.click("Overwrite with my draft");
         assert!(!conflict(&mut shell));
+        assert!(
+            note_has_keyboard(&mut shell, panel),
+            "the DM goes on writing"
+        );
         assert!(std::fs::read_to_string(&path).unwrap().ends_with(&draft));
         shell.click(&format!("Undo overwrite {owner}"));
         shell.press("ctrl-s");
@@ -1097,12 +1166,24 @@ fn a_template_conflict_is_its_own() {
     shell.click("Compare changes");
     shell.expect_unclipped("Template comparison");
     shell.expect_contains("Template “Journey” changed on disk.");
+    // A narrow page can show the list alone. The comparison opens the template there.
+    shell.click_through(&["Hide comparison", "Lookup"]);
+    shell.resize(960., 640.);
+    shell.click("All templates");
+    shell.expect_no_target("Template text", "the list is alone");
+    shell.click("Compare changes");
+    shell.expect_unclipped("Template comparison");
+    shell.update_app(|app| app.lookup.close());
+    shell.resize(1200., 800.);
     shell.click("Copy my draft");
     assert!(shell.clipboard_text().unwrap().ends_with("The road forks."));
     shell.click("Use disk version");
     assert!(shell.read_app(|app| {
         app.sessions.gv_conflict() && app.sessions.gv_conflict_texts(true).is_none()
     }));
+    shell.type_text("Go on. ");
+    let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
+    assert!(shell.read_app(words).contains("Go on. "));
     shell.click("Notes changed");
     let note = note_words(&mut shell);
     shell.click("Copy my draft");
@@ -1211,15 +1292,35 @@ fn a_form_creates_and_edits_a_session() {
         "it moves nothing"
     );
     shell.press("ctrl-s");
-    shell.replace_in("Session title", "Mountain pass");
-    shell.click_through(&["Cancel", &format!("Undo discard of details for {label}")]);
-    let restored = shell.session_form();
-    assert!(restored.title == "Mountain pass" && restored.date == "wrong");
+    let undo = format!("Undo discard of details for {label}");
+    // To open the form and close it unchanged is no edit: the words still come back.
+    for (leave, close) in [("Cancel", true), ("escape", false)] {
+        shell.replace_in("Session title", "Mountain pass");
+        shell.replace_in("Number", "x9");
+        match leave {
+            "Cancel" => shell.click(leave),
+            _ => shell.press(leave),
+        }
+        assert!(shell.read_app(|app| app.sessions.form.is_none()));
+        shell.click("Edit date");
+        assert_eq!(shell.session_form().title, "The Crossing", "{leave}");
+        if close {
+            shell.press("escape");
+        }
+        shell.click(&undo);
+        let restored = shell.session_form();
+        let restored = [restored.title, restored.number, restored.date];
+        assert_eq!(restored, ["Mountain pass", "x9", "wrong"], "{leave}");
+    }
     shell.replace_in("Session title", "The Crossing");
+    shell.replace_in("Number", "7");
     shell.press("ctrl-q");
     assert!(!shell.has_target("Save and close"), "the date is not valid");
     shell.press("escape");
+    shell.click_through(&["Cancel", "Edit date"]);
+    shell.expect_unclipped(&*undo);
     shell.replace_in("Date", "4 march");
+    shell.expect_no_target(&undo, "another edit of the form");
     shell.expect_words("Wednesday 4 March 2026");
     shell.press("ctrl-q");
     let read = || std::fs::read_to_string(&path).unwrap();
@@ -1241,10 +1342,14 @@ fn resume_the_chosen_session_form() {
     let mut shell = Shell::sized("session-form-resume", Seed::Campaign, SMALL.0, SMALL.1);
     shell.block_campaign_drafts();
     new_session_on_page(&mut shell, "Mill");
+    let mill = shell.selected_session();
+    new_session(&mut shell, "Ford");
+    let ford = shell.selected_session();
+    // Another session takes the page, and the form of Mill keeps its words.
+    shell.open_session(mill);
     shell.click("Edit date");
     shell.replace_in("Date", "2026-05-01");
-    shell.press("escape");
-    new_session(&mut shell, "Ford");
+    shell.open_session(ford);
     shell.press("ctrl-n");
     shell.type_text("Tower");
     shell.press("escape");
@@ -1509,6 +1614,14 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         let draft = app.sessions.editor_draft(true).unwrap();
         draft.body.as_str().contains("Rain")
     }));
+    shell.choose_menu("Insert field", "Number");
+    shell.type_text("!");
+    let words = shell.read_app(|app| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().to_owned()
+    });
+    assert!(words.contains("Rain{{number}}!"), "{words}");
+    shell.capture("templates-ways__field__1200x800");
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));
     shell.click_through(&["World", "Session"]);
@@ -2531,8 +2644,8 @@ fn two_editors_share_one_draft() {
         shell.press("ctrl-home");
         assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
     }
-    // A key in one editor changes the marks of several lines. The caret of the other stays in its
-    // word: `E‸lm`, and the first `E‸cho` of two.
+    // A key in one editor changes the marks or the numbers of several lines. The caret of the other
+    // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
     let echo = "> Echo\n>\n> > Echo";
     let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
@@ -2541,6 +2654,8 @@ fn two_editors_share_one_draft() {
         "> [!note] Cave\n> Echo\n>\n> > Echo",
         "Cave\nEcho\n\n> Echo",
     );
+    let list = "1. Old Ash\n2. Red Elm\n3. Low Fir";
+    let longer = "1. Old Ash\n2. \n3. Red Elm\n4. Low Fir";
     for (words, rest, from, key, after) in [
         (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
         (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
@@ -2549,6 +2664,7 @@ fn two_editors_share_one_draft() {
         (under, "cho\n", "Ash\n> ", "backspace", parted),
         (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
         (note, "cho\n", "> [!note] ", "backspace", plain),
+        (list, "lm\n", "1. Old Ash", "enter", longer),
     ] {
         set_note(&mut shell, words);
         let at = words.find(rest).unwrap();
@@ -2560,6 +2676,15 @@ fn two_editors_share_one_draft() {
             let at = shell.inspect(|cx| left.caret(cx));
             assert!(words[at..].starts_with(rest), "{key}: {:?}", &words[at..]);
         }
+    }
+    // After a choice in a conflict, the DM goes on in the editor that they wrote in.
+    for (editor, name) in [(&left, "Left note text"), (&page, "Note text")] {
+        shell.click(name);
+        shell.type_text("Elm ");
+        edit_on_disk_then_flush(&mut shell);
+        shell.click("Overwrite with my draft");
+        let focused = shell.read_root_window(|_, window, cx| editor.focused(window, cx));
+        assert!(focused, "{name} has the keyboard");
     }
 }
 
@@ -3276,7 +3401,7 @@ fn interrupted_entry_names() {
     let moved = "- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. ^west\n\n/loc";
     load_note(&mut shell, moved);
     let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
-    shell.click_through(&["World", "Drafts saved locally"]);
+    shell.click_through(&["World", "id:rail-saved-drafts-trigger"]);
     shell.capture("entry-names__1200x800");
     shell.click_starting("Storyline title · Salt road · ^west · ");
     let file = dir.join("Storylines/Salt road.md");
@@ -3289,14 +3414,14 @@ fn interrupted_entry_names() {
     // The other task was done meanwhile: its name can only be copied.
     set_note(&mut shell, &linked.replacen("- [ ]", "- [x]", 1));
     checkpoint(&mut shell);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Storyline title · High tide · ^east · ");
     shell.expect_no_target("Storyline title", "a finished task makes no storyline");
     shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("High tide"));
     shell.press("escape");
     // A name that a file already has is refused, and the file stays.
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Location name · The Three Crows · ");
     let location = dir.join("Locations/The Three Crows.md");
     std::fs::create_dir_all(location.parent().unwrap()).unwrap();
@@ -3558,7 +3683,7 @@ fn resume_play_waits_for_the_dm() {
     shell.choose_menu("Sections", "Ferry");
     shell.expect_contains("The boat.");
     shell.click("Prep");
-    new_session(&mut shell, "The landing");
+    new_session_today(&mut shell, "The landing");
     let landing = shell.selected_session();
     let other = session_file(&mut shell);
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
@@ -3695,7 +3820,7 @@ fn each_way_in_shows_the_session_that_waits() {
         new_session_on_page(&mut shell, "Harbor");
         let harbor = shell.selected_session();
         let path = session_file(&mut shell);
-        new_session(&mut shell, "Mill");
+        new_session_today(&mut shell, "Mill");
         let mill = shell.selected_session();
         let other = session_file(&mut shell);
         shell.open_session(harbor);
@@ -3774,6 +3899,7 @@ fn each_way_in_shows_the_session_that_waits() {
         }
         if ["an open rename", "a new session"].contains(&state) {
             shell.click_through(&["id:nav-Session", "Continue editing"]);
+            shell.expect_no_target("Continue editing", "the form is open");
         }
         if form && !gone {
             let form = shell.session_form();
@@ -3822,16 +3948,18 @@ fn a_resume_that_does_nothing_says_why() {
         assert_eq!(shell.page(), Page::Sessions, "{act}");
         shell.expect_contains(why);
     };
-    // The file moves under the open form.
+    // The file moves under the open form. Play starts, and the form keeps its words.
     shell.click_through(&["id:nav-Session", "id:session-actions-button", "Rename…"]);
     shell.type_text("Pier");
     let moved = path.with_file_name("Moved.md");
     fs::rename(&path, &moved).unwrap();
     shell.click("DM screen");
-    let why = "The file of this session moved. Close its form";
-    refused(&mut shell, "Resume session", why);
-    shell.capture("resume-refused__01-moved__1200x800");
-    shell.click("Cancel");
+    shell.click("Resume session");
+    assert!(shell.explicit_play().is_some());
+    assert_eq!(session_file(&mut shell), moved);
+    assert_eq!(shell.session_form().title, "Pier");
+    shell.click_through(&["Session", "Cancel"]);
+    let mut shell = shell.reopen(name);
     // Two files claim the session, and Splat has not read the folder since.
     let twin = path.with_file_name("Twin.md");
     let two = "Two files claim this session";
@@ -3844,6 +3972,7 @@ fn a_resume_that_does_nothing_says_why() {
         }
         fs::copy(&moved, &twin).unwrap();
         refused(&mut shell, act, two);
+        shell.expect_unclipped("Make Twin.md a separate session");
         fs::remove_file(&twin).unwrap();
     }
     shell.refresh_sessions();
