@@ -761,7 +761,8 @@ fn world_places_change_and_undo() {
     shell.press("ctrl-s");
     shell.reload_index(Some(rook));
     shell.expect_unclipped("Change Relationships");
-    shell.click(Query::link("Vell Orrin"));
+    // The note names Vell Orrin twice: with the word of the relationship, and in its Connections.
+    shell.click(Query::under(("world-related", 0usize), "Vell Orrin"));
     assert_eq!(shell.selected_world_note(), Some(vell));
     assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
 }
@@ -1698,8 +1699,11 @@ fn world_facts_layout() {
         "the text starts under a few lines of facts: {views:?}"
     );
     assert!(
-        facts.compact < facts.minimum && facts.desktop <= facts.compact,
-        "a wider note gives the facts fewer lines: {views:?}"
+        facts.minimum < px(80.)
+            && facts.compact <= facts.minimum
+            && facts.desktop <= facts.compact
+            && facts.full_4k <= facts.desktop,
+        "the facts take two lines at the narrowest size, and never more in a wider note: {views:?}"
     );
     let moved = views.map(|view| view.2);
     assert!(
@@ -5910,7 +5914,7 @@ fn a_person_and_a_place_show_their_picture() {
     let varra = npc.replace("alive", "missing");
     let varra = shell.flat_note("NPCs/Varra.md", &varra, "Gone.\n");
     let long = "held in the old tower until the spring rain comes again";
-    let odo = shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
+    shell.flat_note("NPCs/Odo.md", &npc.replace("alive", long), "Waits.\n");
     let abbey = "splat_type: location\nsplat_status: abandoned\nsplat_in: '[[Quay]]'";
     let abbey = shell.flat_note("Locations/Abbey.md", abbey, "Cold.\n");
     shell.open_note(isaura);
@@ -5955,17 +5959,20 @@ fn a_person_and_a_place_show_their_picture() {
         found.map(|(words, at)| (words.as_str(), *at))
     };
     assert!(listed("Alive").is_none(), "alive goes without saying");
-    for (note, starts) in [(varra, "Missing"), (odo, "Held"), (abbey, "Abandoned")] {
-        let (_, status) = listed(starts).expect("the status in the row");
+    for (note, status) in [(varra, "Missing"), (abbey, "Abandoned")] {
+        let (words, status) = listed(status).expect("the status in the row");
         let button = format!("id:world-list-menu:{note}-actions");
         let button = shell.expect_bounds(&button, "the button of the row");
         let gap = button.left() - status.right();
-        assert!((px(0.)..px(24.)).contains(&gap), "{starts}: {gap:?}");
+        assert!((px(0.)..px(24.)).contains(&gap), "{words}: {gap:?}");
     }
-    assert!(listed("Held").unwrap().0.ends_with('…'));
     let whole = listed("Abandoned").unwrap().0;
     assert_eq!(whole, "Abandoned", "a short name leaves the room");
-    assert_eq!(listed("Odo").expect("the name").0, "Odo");
+    // A status that has no room beside the name goes under it.
+    let (name, at) = listed("Odo").expect("the name");
+    let (held, under) = listed("Held").expect("the long status");
+    assert!(name == "Odo" && held.ends_with('…'), "{name} {held}");
+    assert!(under.top() >= at.center().y && under.left() == at.left());
 }
 
 /// A relationship and a picture need no file syntax. Undo takes each back.
@@ -6015,7 +6022,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         "{with}"
     );
     shell.reload_index(None);
-    shell.expect_unclipped("Face.png");
+    shell.expect_unclipped("NPCs/Face.png");
     shell.click("Undo change to Portrait");
     assert_eq!(read_note(&file), saved);
     assert!(copy.exists());

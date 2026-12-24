@@ -121,7 +121,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 let id = shell.world_entry(path, "faction", "");
                 shell.reload_index(Some(id));
                 shell.update_and_notify(|root| root.app.world_page.press_note(id));
-                shell.choose_menu("Add field", "Relationships");
+                shell.choose_menu("Add field", "Relationships as text");
                 shell.type_text("Docks by");
             }
             shell.update_app(|app| {
@@ -476,7 +476,7 @@ fn each_row_opens_its_own_work() {
     shell.replace_in("Thread", "Ira owes a chart.");
     for (note, words) in [(ferry, "Docks by"), (camp, "Trades with")] {
         shell.update_and_notify(|root| root.app.world_page.press_note(note));
-        shell.choose_menu("Add field", "Relationships");
+        shell.choose_menu("Add field", "Relationships as text");
         shell.type_text(words);
     }
     shell.update_app(|app| {
@@ -493,7 +493,7 @@ fn each_row_opens_its_own_work() {
     shell.show_page(Page::Timeline);
     shell.update_and_notify(|root| root.app.open_in_lookup(ira));
     shell.edit_fields();
-    shell.choose_menu("id:lookup-world-add-field", "Relationships");
+    shell.choose_menu("id:lookup-world-add-field", "Relationships as text");
     shell.type_text("Waits for");
     shell.click_through(&["Lookup", "Generate NPC"]);
     shell.replace_in("NPC name", "Maren");

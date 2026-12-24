@@ -991,35 +991,54 @@ fn note_row(
             kit::marked(theme::Type::Small, color, words.to_owned(), terms)
         })
     };
+    let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
+    let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
+    let unsaved = root.app.world_note_unsaved(id);
+    // The name comes first. It gets the room of the face when it needs it, and a status that has no
+    // room beside it goes to the second line. `clear` ends at the button of the row, and `whole`
+    // goes under it. The unsaved mark takes the difference.
+    let (clear, whole) = if unsaved {
+        (room, room)
+    } else {
+        let clear = room + theme::S * 2.;
+        (clear, clear + theme::MIN_TARGET)
+    };
+    let slot = theme::ICON_SLOT + theme::S;
+    let face = (title_width + slot <= whole).then(|| face(index, item));
+    let slot = face.as_ref().map_or(gpui::Pixels::ZERO, |_| slot);
+    let (room, clear) = (room - slot, clear - slot);
+    let status = Some(words.status).filter(|status| !status.is_empty());
+    let beside = |status: &String| title_width + theme::S + wide(status) <= clear;
+    let (status, under) = match status {
+        Some(status) if !beside(&status) => (None, Some(status)),
+        status => (status, None),
+    };
+    // It stands first there, so that `…` cuts the other words.
+    let with_status = |line: String| match &under {
+        Some(status) if line.is_empty() => status.clone(),
+        Some(status) => format!("{status} · {line}"),
+        None => line,
+    };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         // The button of the row covers words that `…` can cut, and never the status at the end.
-        .only_words(words.status.is_empty())
+        .only_words(status.is_none())
         .selected(selected)
-        .unsaved(root.app.world_note_unsaved(id))
+        .unsaved(unsaved)
         .drags(index.entry_file(at).map(|file| {
             let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
             (file, ghost)
         }))
-        .child(face(index, item));
-    let status = Some(words.status).filter(|status| !status.is_empty());
-    let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
-    let room = room - theme::ICON_SLOT - theme::S;
-    // The DM can write any words as a status. It gets what the name leaves, or a smaller part.
-    let title_width = kit::measure::width(window, theme::Type::Body, &words.name);
-    let most = (room * 0.4).max(room - title_width - theme::S);
+        .children(face);
     let room = room
         - status
             .as_deref()
-            .map_or(gpui::Pixels::ZERO, |words| wide(words).min(most) + theme::S);
-    let status = status.map(|words| {
-        let words = kit::secondary_text(words).truncate();
-        words.flex_none().max_w(most)
-    });
+            .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
+    let status = status.map(|words| kit::secondary_text(words).flex_none());
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);
         let place = place.map_or_else(|| "No place".into(), |at| index.shown_name(at));
-        let facts = format!("{place} · {}", note_kind(item));
+        let facts = with_status(format!("{place} · {}", note_kind(item)));
         let detail = if plain || second.is_empty() {
             item.summary().to_owned()
         } else {
@@ -1035,6 +1054,7 @@ fn note_row(
             )
             .children(status);
     }
+    let second = with_status(second);
     let short = title_width + wide(&second) <= room;
     if second.is_empty() || plain && short {
         let detail = (!second.is_empty()).then(|| line(&second));
