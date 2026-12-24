@@ -859,7 +859,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     });
     assert!(reached, "Shift+Tab goes back to the menu button");
     shell.press("enter");
-    shell.click(Query::menu("Rename…"));
+    shell.press("escape f2");
     shell.expect_words("Rename “Mill Raid”");
     shell.press("escape");
     shell.press("f2");
@@ -950,6 +950,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
     std::fs::write(&session, with("[[Old Mill]]")).unwrap();
     reload(&mut shell);
+    shell.expect_contains("Planned by name. 2 encounters have this name.");
     shell.click("Select Old Mill · Encounters/Mill Raid.md");
     shell.press("f2");
     shell.type_text("New Mill");
@@ -1008,6 +1009,25 @@ fn a_row_is_deleted_renamed_and_planned() {
     undo_recent(&mut shell, "Undo add Mill Raid to the plan");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
     assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
+    // Two visits to one tab say which row they showed, and Back shows that row.
+    shell.click("Select Mill Raid");
+    shell.show_page(Page::World);
+    shell.show_page(Page::Encounters);
+    shell.click("Select Shrine of Cinders");
+    shell.show_page(Page::World);
+    shell.right_click("Go back");
+    shell.capture("encounter-row-acts__06-visits__1200x800");
+    shell.expect_words("Mill Raid");
+    shell.expect_words("Shrine of Cinders");
+    shell.press("escape alt-left alt-left alt-left");
+    assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
+    // The menu goes to the row that it names, also from an open editor.
+    shell.press("alt-right alt-right");
+    shell.click("id:edit:Encounters/Shrine of Cinders.md");
+    shell.right_click("Go back");
+    let (_, item) = shell.unique_text(|text, _| text == "Mill Raid").unwrap();
+    shell.click_at(item.center());
+    assert_eq!(active(&mut shell).as_deref(), Some("Mill Raid"));
     // The list and the Add menu of the plan refuse the same link, with the same reason.
     for (path, kind) in [
         (
@@ -1086,6 +1106,10 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.expect_unclipped("Cancel");
     let first = save(&mut shell);
     shell.replace_in("Encounter name", "Toll Bridge");
+    // One step back chooses what was open, not the row from before it.
+    shell.press("alt-left");
+    assert_eq!(active(&mut shell).as_deref(), Some("Toll Bridge"));
+    shell.press("alt-right");
     shell.expect_unclipped("Discard");
     assert_eq!(save(&mut shell), first);
     shell.expect_unclipped("Plan in Session 8");
@@ -1480,6 +1504,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert_eq!(roster_len(&mut shell), before + 1,);
     shell.click_through(&["id:encounter-search-clear", "Recent"]);
     assert_eq!(first_add(&mut shell), add);
+    // Enter moves a row up from far down the list, and the list goes with it.
+    shell.click("Find a creature or party member");
+    shell.press("pagedown pagedown pagedown enter");
+    shell.expect_unclipped("Marked creature");
+    shell.click_starting("Undo add ");
     shell.click("Name");
     shell.type_in("Find a creature or party member", "wolf");
     shell.click("Find a creature or party member");
@@ -2776,7 +2805,13 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
 fn starting_hp_and_temp_hp_each_override_party() {
     let mut shell = Shell::new("encounter-carry", Seed::OwnedGroups);
     ready(&mut shell);
+    shell.show_page(Page::Party);
+    shell.new_member("Bex Hand", "15", "22");
+    shell.press("ctrl-s");
+    shell.show_page(Page::Encounters);
+    reload(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click_through(&["id:participant-party", "Add Bex Hand"]);
     shell.click_through(&["id:encounter-sync", "Save encounter"]);
     let party: Vec<_> = shell
         .roster_lines()
@@ -2788,18 +2823,50 @@ fn starting_hp_and_temp_hp_each_override_party() {
         (Some(9), None, (9, 0)),
         (None, Some(5), (7, 5)),
         (None, None, (7, 2)),
+        (None, None, (0, 2)),
+        // Bex has no sheet.
+        (None, None, (7, 2)),
     ];
-    assert!(party.len() >= cases.len());
+    assert_eq!(party.len(), cases.len());
     shell.update_app(|app| {
         use splat_party::party::Health;
-        for member in party.iter().map(|row| row.creature.unwrap()) {
-            app.party.set_own(member, Health::Hp, 7);
+        for (at, row) in party.iter().enumerate() {
+            let (member, hp) = (row.creature.unwrap(), if at == 4 { 0 } else { 7 });
+            app.party.set_own(member, Health::Hp, hp);
             app.party.set_own(member, Health::Temp, 2);
         }
         app.party.end_edit();
     });
     shell.settle();
     let campaign = shell.campaign();
+    // A reader follows Party for a player who fights on another side.
+    let shrine = std::fs::read_to_string(shell.note("Encounters/Shrine of Cinders.md")).unwrap();
+    let id = splat_content::content::file_id(&shrine).whole().unwrap();
+    let watch = shrine
+        .replace(&id.to_string(), "6f1d2f0e-6a0b-4b52-9d0c-3b1f5a7c9e10")
+        .replace("Shrine of Cinders", "The turncoat")
+        .replacen("| party |", "| watch (player) |", 1);
+    assert!(watch.contains("| watch (player) |"), "{watch}");
+    std::fs::write(shell.note("Encounters/The turncoat.md"), watch).unwrap();
+    reload(&mut shell);
+    shell.show_page(Page::Library);
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.type_text("The turncoat");
+    for hp in [7, 8, 7] {
+        shell.update_app(|app| {
+            let member = party[0].creature.unwrap();
+            app.party
+                .set_own(member, splat_party::party::Health::Hp, hp);
+            app.party.end_edit();
+        });
+        shell.settle();
+        let start = format!("{hp}/");
+        assert!(shell.has_text(|text| text.starts_with(&start)), "{hp} HP");
+    }
+    shell.capture("encounter-carry__01-reader__1200x800");
+    shell.click("Close Lookup");
+    shell.show_page(Page::Encounters);
     // The boxes offer what the player gets without them.
     let offered = shell.read_app(|app| app.encounters.starting(&party[0].key).unwrap());
     assert_eq!(offered.map(|value| value.usual), [Some(7), Some(2)]);
@@ -3270,6 +3337,15 @@ fn the_loot_field_says_what_its_keys_do() {
     let item = shell.target_starting(ITEM);
     assert!(enter_on(&mut shell, "Add as text"), "Enter adds the words");
     assert!(!enter_on(&mut shell, &item));
+    let creature = first_add(&mut shell);
+    assert!(
+        !enter_on(&mut shell, &creature),
+        "the loot field takes the key"
+    );
+    shell.click("Find a creature or party member");
+    assert!(enter_on(&mut shell, &creature), "Enter adds the creature");
+    assert!(!enter_on(&mut shell, "Add as text"));
+    shell.click(FIELD);
     shell.press("down");
     assert!(enter_on(&mut shell, &item), "Enter adds the marked item");
     assert!(!enter_on(&mut shell, "Add as text"));
@@ -3378,6 +3454,24 @@ fn the_encounters_loot_list() {
     );
     shell.press("ctrl-z");
     assert_eq!(shell.roster_names(), rows, "Ctrl+Z takes the copy too");
+    // A letter that waits goes first, and one press too many in the field takes no reward. An
+    // amount that waits is no step.
+    for amount in [false, true] {
+        shell.type_in("Add loot to the encounter", "A bell");
+        shell.press("enter");
+        shell.type_in("Add loot to the encounter", "x");
+        if amount {
+            shell.click("Increase loot quantity");
+        } else {
+            shell.press("ctrl-z ctrl-z");
+            assert_eq!(loot(&mut shell).len(), before.len() + 1);
+            shell.press("tab");
+        }
+        shell.press("ctrl-z");
+        assert_eq!(loot(&mut shell), before, "amount: {amount}");
+    }
+    shell.click_through(&["Decrease loot quantity", "Add loot to the encounter"]);
+    shell.press("ctrl-a backspace");
     shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");
@@ -3507,6 +3601,22 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell).len(), rolled.len() - 1,);
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
+    // The lines move under the keyboard: the next letters go into no other line.
+    for words in ["A silver bell", "A silver horn"] {
+        shell.type_in("Add loot to the encounter", words);
+        shell.press("enter");
+    }
+    let four = loot(&mut shell);
+    shell.click("Remove the encounter loot line 1");
+    // The horn. After the Undo the bell is line 3.
+    shell.click("the encounter loot line 3");
+    shell.expect_focus("the encounter loot line 3");
+    shell.click("Undo remove loot");
+    shell.type_text("x");
+    assert_eq!(loot(&mut shell), four, "no line takes the letter");
+    shell.click("Remove the encounter loot line 4");
+    shell.click("Remove the encounter loot line 3");
+    assert_eq!(loot(&mut shell), rolled);
     // Typing 25 sends two separate changes. Neither blur nor Save accepts its prefix.
     let rolls = format!("Rolls on gems, the encounter loot line {}", rolled.len());
     let last = rolled.len() - 1;
@@ -4835,6 +4945,13 @@ fn creature_finder_layout() {
             shell.click(&format!("Add {name}"));
         }
         shell.click("Clear creature search");
+        // The party has no stat block. Its list starts where the creatures did.
+        let before = shell.expect_unclipped(SEARCH);
+        shell.click("id:participant-party");
+        let now = shell.expect_unclipped("Find a party member");
+        assert_eq!(now.left(), before.left(), "the column stays in its place");
+        shell.capture_layout("creature-finder-party");
+        shell.click("id:participant-creatures");
         let adds = shell.whole_rows("add:");
         shell.replace_in(SEARCH, "goblin");
         shell.settle();
@@ -5769,6 +5886,25 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.click("Undo add Aboleth");
     assert!(counts(&mut shell, "New encounter").is_empty());
     assert_eq!(counts(&mut shell, "Duskfall"), [1]);
+    // The search of all encounters has a draft that waits for its first save.
+    shell.replace_in("Encounter name", "Nightfall");
+    shell.click_through(&["Back to encounters", "New encounter", "Encounter name"]);
+    shell.press("ctrl-a backspace");
+    shell.type_in("Find a creature or party member", "Aboleth");
+    shell.press("enter");
+    shell.click("Back to encounters");
+    open_encounter(&mut shell, SHRINE);
+    shell.show_page(Page::Library);
+    shell.right_click(&row);
+    shell.click(Query::menu(ASK));
+    shell.click("Another encounter");
+    shell.type_text("Untitled");
+    shell.expect_words("Untitled · Not saved yet");
+    shell.press("ctrl-a");
+    shell.type_text("Nightfall");
+    shell.capture("creature-to-encounter__07-search-draft__1200x800");
+    shell.press("enter");
+    assert_eq!(counts(&mut shell, "Nightfall"), [1]);
 }
 
 #[test]

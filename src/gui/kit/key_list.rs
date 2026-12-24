@@ -5,7 +5,7 @@ use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, SCROLL_BAR_WIDTH, colors};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, ParentElement, Pixels, SharedString, Stateful,
+    KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Pixels, SharedString, Stateful,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
 };
 use std::ops::Range;
@@ -1037,18 +1037,21 @@ impl<V: 'static> Keys<V> {
     ) -> Stateful<Div> {
         let (press, key) = (self.clone(), self.clone());
         super::row_control(buttons)
-            .on_click(cx.listener(move |view, _, window, cx| {
-                press.set_active(view, row);
-                let list = (press.owner)(view).focus_handle(cx);
-                super::menu::opened_from(&list, window, cx);
-                cx.notify();
-            }))
-            .capture_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| press.used(view, row, window, cx)))
+            // GPUI gives a button its Enter or Space on release.
+            .on_key_up(cx.listener(move |view, event: &KeyUpEvent, window, cx| {
                 if matches!(&*event.keystroke.key, "enter" | "space") {
-                    key.set_active(view, row);
-                    cx.notify();
+                    key.used(view, row, window, cx);
                 }
             }))
+    }
+
+    /// The DM used a button of this row.
+    fn used(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+        self.set_active(view, row);
+        let list = (self.owner)(view).focus_handle(cx);
+        super::menu::opened_from(&list, window, cx);
+        cx.notify();
     }
 
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {

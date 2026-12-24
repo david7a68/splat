@@ -40,6 +40,9 @@ pub struct State {
     reveal_choice: Cell<bool>,
     /// The row form to scroll into view.
     reveal: Option<String>,
+    /// The row of the last add, the number of that add, and the strength of the row's tint.
+    marked: Option<(String, u32)>,
+    tint: f32,
     /// The field of a form that takes the keyboard: the row and the name of its typed words.
     focus: Option<(String, &'static str)>,
     /// The side field that `Other…` opened.

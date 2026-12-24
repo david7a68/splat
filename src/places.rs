@@ -18,6 +18,8 @@ pub(crate) struct Place {
     card: Option<Box<CardVisit>>,
     /// What Lookup showed when its entry opened on a page of its own. The way back shows it again.
     lookup: Option<Box<crate::lookup::Visit>>,
+    /// The row that the list of Encounters showed: its id and its name.
+    row: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +198,7 @@ impl Places {
                 item,
                 card,
                 lookup: None,
+                row: None,
             };
             if place.title(app).is_some() {
                 app.open_place(&place);
@@ -275,9 +278,12 @@ impl Places {
 
     /// After the draw. True when the last place of the campaign is another one.
     pub(crate) fn observe_from(&mut self, app: &Splat, preview: Option<gpui::ElementId>) -> bool {
-        let Some(now) = app.place() else {
+        let Some(mut now) = app.place() else {
             return false;
         };
+        if matches!(now.item, Item::Ledger(_)) {
+            now.row.clone_from(&app.encounters.listed);
+        }
         // Back and Forward set `here` themselves, so this comes before the check of a new place.
         let kept = now.campaign.zip(now.item.kept());
         let kept =
@@ -288,6 +294,7 @@ impl Places {
         if let Some(here) = self.here.as_mut().filter(|here| same(here)) {
             // The entry did not open, or it stood here already: this visit goes on.
             here.lookup = None;
+            here.row = now.row;
             return moved;
         }
         // Revealing another row can update the stored scroll position before a pause
@@ -371,6 +378,13 @@ impl Places {
         };
         let page = app.page;
         let opened = app.open_place(target);
+        // One step from an editor to the list chooses the row of what was open there. Each other
+        // way chooses the row that the visit showed.
+        if let (Item::Ledger(_), Some((row, _))) = (&target.item, &target.row)
+            && (offset > 0 || app.encounters.reveal.is_none())
+        {
+            app.encounters.reveal = Some(crate::encounters::Reveal::Row(row.clone()));
+        }
         self.arrival = Arrival::History;
         if !opened {
             // A draft holds its page on another item. Stop at the visit that shows now.
@@ -470,6 +484,7 @@ impl Place {
             Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
             Item::Event(id) => Some(format!("Event {}", app.timeline.position(id)? + 1)),
             Item::Library(at) => app.library.place_source(at),
+            Item::Ledger(_) => self.row.as_ref().map(|(_, name)| name.clone()),
             _ => None,
         }
     }
@@ -561,6 +576,7 @@ impl Splat {
             item: self.current_item(),
             card: None,
             lookup: None,
+            row: None,
         })
     }
 
@@ -574,6 +590,8 @@ impl Splat {
         let already_open = match &place.item {
             Item::World(_) | Item::Sheet(..) => self.shows(place),
             Item::Library(_) if !self.library.dirty() => self.shows(place),
+            // Two visits to one tab can have two rows.
+            Item::Ledger(_) => false,
             _ => self.current_item().holds(&place.item),
         };
         if already_open {
@@ -683,6 +701,7 @@ mod tests {
             item: Item::Page(Page::Timeline),
             card: None,
             lookup: None,
+            row: None,
         }));
         visit(&mut app, &mut places, &[Page::Party]);
         assert!(!places.go(Step::Back, None, &mut app));

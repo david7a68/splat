@@ -113,7 +113,16 @@ fn tool(
     let press = cx.listener(move |root, _, window, cx| acts::run(root, &target, act, window, cx));
     let press = std::rc::Rc::new(press);
     let click = std::rc::Rc::clone(&press);
-    let item = kit::MenuItem::new(offer.label.clone())
+    let entry = root.app.library.open_note();
+    let entry = entry.and_then(|note| note.entry.as_ref());
+    // The menu has no room for the number beside the button, so the item says it.
+    let many = entry.filter(|_| counts);
+    let many = many.and_then(|it| add_to::count(root, add_to::From::Library, it.id).ok());
+    let label = match many.unwrap_or(1) {
+        1 => offer.label.clone(),
+        many => format!("{} · {many} creatures", offer.label).into(),
+    };
+    let item = kit::MenuItem::new(label)
         .accessible_name(offer.name.clone())
         .blocked(offer.blocked.clone())
         .on_click(move |event, window, cx| click(event, window, cx));
@@ -123,12 +132,7 @@ fn tool(
     let button = offer.icon.into_iter().fold(button, kit::Button::icon);
     let width = button.width(window) + S;
     let button = button.name(offer.name).blocked(offer.blocked.clone());
-    let pin = root
-        .app
-        .library
-        .open_note()
-        .and_then(|note| note.entry.as_ref());
-    let pin = pin.filter(|_| act == Act::Pin);
+    let pin = entry.filter(|_| act == Act::Pin);
     let pin = pin.and_then(|entry| {
         let button = placement::pin_control("library-pin");
         placement::pin_button(root, entry.id, offer.blocked, button, cx)
@@ -137,12 +141,7 @@ fn tool(
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()
     });
-    let (button, extra) = match root
-        .app
-        .library
-        .open_note()
-        .and_then(|note| note.entry.as_ref())
-    {
+    let (button, extra) = match entry {
         Some(entry) if counts => add_to::counted(root, add_to::From::Library, entry.id, button, cx),
         _ => (button, px(0.)),
     };

@@ -129,6 +129,8 @@ pub struct Encounters {
     parked: HashMap<Uuid, settings::Settings>,
     pub row_focus: Option<String>,
     pub row_added: Option<String>,
+    /// The id and the name of the row that the list shows its details of.
+    pub listed: Option<(String, String)>,
     pub focus_name: bool,
     /// The search takes the keyboard when the editor next shows it, unless the name asks too.
     pub focus_search: bool,
@@ -149,7 +151,7 @@ pub struct Encounters {
     run: Option<crate::encounter_run::Run>,
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
-    pub carry: Carry,
+    pub carry: Revised<Carry>,
     history_shown: Option<Uuid>,
     history_blocked: Option<&'static str>,
     continue_key: Option<(u64, Option<Uuid>, Option<Uuid>, bool)>,

@@ -47,7 +47,7 @@ impl Shell {
         self.wait_until("the first sheet and its combat sync", sheet_ready);
     }
 
-    fn new_member(&mut self, name: &str, armor_class: &str, max_hp: &str) {
+    pub(crate) fn new_member(&mut self, name: &str, armor_class: &str, max_hp: &str) {
         self.click("New character…");
         for (field, words) in [
             ("Name", name),

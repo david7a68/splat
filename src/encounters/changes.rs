@@ -248,9 +248,11 @@ impl StartHp {
         let hp = row("hp").or_else(|| note("hp").filter(|_| !changed));
         let temp = row("temporary_hp");
         let party = party_member(entry);
+        // Two rows that differ only in a zero start the same.
+        let extra = temp.or_else(|| note("temporary_hp")).filter(|n| *n > 0);
         Self {
             max,
-            own: [hp.or(max), temp.or_else(|| note("temporary_hp"))],
+            own: [hp.or(max), extra],
             party,
             player: (party && row("hp").is_none()).then_some((entry.id, temp.is_none())),
         }

@@ -458,8 +458,22 @@ impl Encounters {
         })
     }
 
-    /// The encounters that a group can belong to, the open one last.
-    pub fn owner_choices(&self, words: &str) -> Vec<(Uuid, String)> {
+    /// The encounters that wait for their first save, with their labels.
+    pub fn unsaved_drafts(&self) -> Vec<(Uuid, String)> {
+        let drafts = self.waiting.values().filter_map(|open| open.draft.as_ref());
+        let drafts = drafts.filter(|draft| draft.baseline.is_none());
+        let label = |draft: &Encounter| match draft.title() {
+            "" => "Untitled · Not saved yet".to_owned(),
+            title => format!("{title} · Not saved yet"),
+        };
+        let mut drafts: Vec<_> = drafts.map(|it| (it.id, label(it))).collect();
+        drafts.sort_by(|(_, a), (_, b)| a.cmp(b));
+        drafts
+    }
+
+    /// The encounters that a group can belong to, the open one last. `unsaved`: also the drafts
+    /// that wait for their first save.
+    pub fn owner_choices(&self, words: &str, unsaved: bool) -> Vec<(Uuid, String)> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
@@ -472,7 +486,16 @@ impl Encounters {
             .map(|place| snapshot.templates[place].id)
             .filter(|id| open.is_none_or(|draft| draft.id != *id))
             .chain(own.map(|draft| draft.id));
+        let drafts = if unsaved {
+            self.unsaved_drafts()
+        } else {
+            Vec::new()
+        };
+        let drafts = drafts
+            .into_iter()
+            .filter(|(_, name)| name.to_lowercase().contains(&words));
         ids.filter_map(|id| Some((id, self.encounter_label(id)?)))
+            .chain(drafts)
             .collect()
     }
 }
