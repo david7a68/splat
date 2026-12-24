@@ -5122,8 +5122,14 @@ fn copy_to_two_folders() {
     wait_for_copy(&mut shell);
     expect_editor_keyboard(&mut shell);
     let words = shell.library_draft();
+    shell.click("Traits, actions and other text");
     shell.press("ctrl-z");
-    assert_eq!(shell.library_draft(), words);
+    assert_eq!(shell.library_draft(), words, "the text has its own history");
+    // The copy put the keyboard in the name. With no edit there, Ctrl+Z takes back the copy.
+    shell.click("id:library-field-Name");
+    shell.press("ctrl-z");
+    loaded(&mut shell);
+    assert!(!root.join("South/Aboleth.md").exists());
 
     // Only the part that differs, so the name keeps its room.
     let halls = "The sunken halls of the drowned kings";

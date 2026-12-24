@@ -114,6 +114,67 @@ pub(crate) fn press_in_view(shell: &mut Shell, name: &str) {
     shell.click(name);
 }
 
+/// Splat puts the keyboard in a field after some actions. Ctrl+Z still takes back the action. A
+/// field that the DM edited keeps the key, also when no edit is left to take back.
+#[test]
+fn only_an_edited_field_keeps_undo() {
+    let mut shell = Shell::new("trackers-undo-from-a-field", Seed::Campaign);
+    race_in_play(&mut shell);
+    the_race_session(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("Cistern or Sands");
+    assert_eq!(shell.due_count(), 1);
+    press_in_view(&mut shell, "Done: Bell");
+    let find = "Find a tracker";
+    shell.expect_focus(find);
+    shell.press("ctrl-z");
+    assert_eq!(shell.due_count(), 1, "Undo of Done from the empty search");
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.due_count(), 0);
+    shell.type_in(find, "favor");
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    shell.expect_focus(find);
+    assert!(shell.read(|root| root.pages.trackers.find.is_empty()));
+    let kept = (shell.due_count(), value(&mut shell, "race_clock", None));
+    assert_eq!(kept, (0, 20), "the search keeps the key");
+    shell.press("ctrl-t");
+
+    let scene = "Plan a scene: words, a person or a place";
+    shell.click_through(&["Events", "Add a scene", scene]);
+    shell.type_text("Meet the ferryman");
+    shell.press("enter");
+    shell.expect_focus(scene);
+    let task = "Open task: Meet the ferryman";
+    shell.expect_target(task, "the scene is in the plan");
+    shell.press("ctrl-z");
+    shell.expect_no_target(task, "Undo from the empty scene field");
+
+    shell.click("Timeline");
+    let titles = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let events = app.timeline.events().iter();
+            events.map(|event| event.title.clone()).collect::<Vec<_>>()
+        })
+    };
+    for add in ["Start Day 1", "Add long rest to Timeline"] {
+        let before = titles(&mut shell);
+        shell.click(add);
+        shell.expect_focus("Title");
+        let after = titles(&mut shell);
+        assert_eq!(after.len(), before.len() + 1);
+        shell.press("ctrl-z");
+        assert_eq!(titles(&mut shell), before, "Undo of {add} from the title");
+        shell.press("ctrl-shift-z");
+        assert_eq!(titles(&mut shell), after, "Redo of {add}");
+    }
+    let before = titles(&mut shell);
+    shell.type_in("Title", "Camp");
+    assert_ne!(titles(&mut shell), before);
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(titles(&mut shell), before, "the title keeps the key");
+    assert!(!shell.shows_text("Nothing more to undo."));
+}
+
 /// The control stays under the pointer while a notice above it comes or goes.
 fn press_in_place(shell: &mut Shell, name: &str, due: usize) {
     let at = shell.scroll_into_view(name);

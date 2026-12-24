@@ -770,6 +770,15 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.press("delete");
     assert_eq!(runs(&mut shell), saved);
     shell.capture("encounter-row-acts__01-section-emptied__1200x800");
+    shell.click("New encounter");
+    shell.press("ctrl-z");
+    assert!(shell.encounter_editor_open());
+    assert!(
+        !shell.note(&note("Shrine of Cinders")).exists(),
+        "the editor covers the list"
+    );
+    shell.expect_contains("Press again to undo.");
+    shell.click("Back to encounters");
     for name in ["Shrine of Cinders", "Watch Post", "Mill Raid"] {
         let undo = format!("Undo delete encounter {name}");
         undo_recent(&mut shell, &undo);
@@ -2040,7 +2049,7 @@ fn the_editors_at_the_smallest_window() {
 }
 
 /// Open the saved encounter `name` as its list's Edit does; with no name, the first one.
-fn open_encounter(shell: &mut Shell, name: &str) {
+pub(crate) fn open_encounter(shell: &mut Shell, name: &str) {
     if name.is_empty() {
         shell.click_starting("id:edit:Encounters/");
     } else {
@@ -3959,7 +3968,10 @@ fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
     shell.type_text("**The watch** waits.");
     let markdown = shell.creature_form().unwrap().0.body;
     assert!(markdown.contains("Hit Points") && markdown.ends_with("**The watch** waits."));
+    // The result of the save can lie over the field at the foot.
+    shell.click("Dismiss this message");
     shell.replace_in("Read-aloud and notes", "The bells ring.");
+    assert_eq!(shell.creature_form().unwrap().0.body, markdown);
     shell.type_in("Add loot to the encounter", "A folded map");
     if take_file {
         shell.replace_in("Group name: Shrine Reserve", "Night watch");

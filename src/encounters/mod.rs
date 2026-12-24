@@ -369,6 +369,14 @@ impl Encounters {
         self.open.draft.is_some() || self.open.group.is_some() && !self.open.in_plan
     }
 
+    /// Whether the open editor lies over the list with the row of this act: another note or a fight.
+    pub fn editor_covers(&self, owner: &str) -> bool {
+        let note = owner.strip_prefix("note:");
+        let open = self.open.id().map(|id| id.to_string());
+        self.editor_open()
+            && (owner.starts_with("run:") || note.is_some_and(|id| open.as_deref() != Some(id)))
+    }
+
     pub fn draft_dirty(&self) -> bool {
         self.encounter_dirty() || self.creature_dirty()
     }

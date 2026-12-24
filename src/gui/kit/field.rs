@@ -21,6 +21,8 @@ type OnKey = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 struct FieldState<M: InputModeKind> {
     input: Entity<InputBaseState<M>>,
     last: SharedString,
+    /// The field has edits to step through. Words from outside end them.
+    edited: bool,
     on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
     // A press that gave a number the keyboard. Selection waits for release so a drag wins.
@@ -39,6 +41,10 @@ impl<M: InputModeKind> FieldState<M> {
             window,
             |this: &mut Self, input, event: &InputEvent, window, cx| {
                 let now = input.read(cx).value();
+                if matches!(event, InputEvent::Change) && !this.edited {
+                    this.edited = true;
+                    cx.notify();
+                }
                 match event {
                     InputEvent::Blur => {
                         if let Some(on_blur) = this.on_blur.clone() {
@@ -58,6 +64,7 @@ impl<M: InputModeKind> FieldState<M> {
         Self {
             input,
             last: SharedString::default(),
+            edited: false,
             on_change: None,
             on_blur: None,
             first_press: None,
@@ -77,6 +84,7 @@ impl<M: InputModeKind> FieldState<M> {
             return;
         }
         self.last = words.clone();
+        self.edited = own;
         self.input.update(cx, |input, cx| match own {
             true => input.replace_all(words.clone(), window, cx),
             false => input.set_value(words.clone(), window, cx),
@@ -424,7 +432,11 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        let mut context = input_context(TYPING, input.read(cx).is_composing());
+        let composing = input.read(cx).is_composing();
+        let mut context = input_context(TYPING, composing);
+        if !state.read(cx).edited && !composing {
+            context.add(UNEDITED);
+        }
         if escape.is_some() {
             context.add("OwnEscape");
         }
@@ -1071,6 +1083,7 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
+const UNEDITED: &str = "SplatUneditedField";
 const COMPOSING: &str = "Composing";
 
 pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
@@ -1080,6 +1093,12 @@ pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyCon
         context.add(COMPOSING);
     }
     context
+}
+
+/// The keyboard is in a field of one line that the DM has not edited, so it has no Undo or Redo of
+/// its own. A document (`TextEditor`) always keeps its keys.
+pub(super) fn unedited(window: &Window) -> bool {
+    in_context(UNEDITED, window)
 }
 
 pub(crate) fn composing(window: &Window) -> bool {
