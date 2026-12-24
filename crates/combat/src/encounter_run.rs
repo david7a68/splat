@@ -1,15 +1,15 @@
 //! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
 
-use crate::content::{
+use effect::Condition;
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
+use splat_content::content::{
     Entry,
     inspiration::Inspiration,
     overrides::{Base, Overrides, condition_names, same_condition},
     sides::Sides,
 };
-use effect::Condition;
-use serde::{Deserialize, Serialize};
-use serde_yaml_ng::{Mapping, Value};
 use splat_content::dice::Random;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -375,7 +375,7 @@ impl Participant {
             initial,
         })
     }
-    pub fn carry_over(&mut self, carry: &Carry) -> Option<(Option<i64>, i64)> {
+    pub fn carry_over(&mut self, carry: &Carry, take: CarryHp) -> Option<(Option<i64>, i64)> {
         if !is_player(self) {
             return None;
         }
@@ -385,15 +385,19 @@ impl Participant {
             None if carry.full => (self.max_hp?, 0),
             None => return None,
         };
-        let hp = self.max_hp.map_or(hp, |max| hp.min(max));
+        let hp = Some(self.max_hp.map_or(hp, |max| hp.min(max)));
+        let temp = match take {
+            CarryHp::Both => temp,
+            CarryHp::HpOnly => self.temporary_hp,
+        };
         let sheet = (self.hp, self.temporary_hp);
-        if sheet == (Some(hp), temp) {
+        if sheet == (hp, temp) {
             return None;
         }
-        self.set_hp(Some(hp));
+        self.set_hp(hp);
         self.temporary_hp = temp;
         if from_a_fight.is_some() {
-            self.started.hp = Some(hp);
+            self.started.hp = hp;
             self.started.temp = temp;
         }
         Some(sheet)
@@ -480,7 +484,7 @@ pub fn some_names(names: &[&str]) -> String {
             names.len() - SHOWN
         )
     } else {
-        crate::and_list(names)
+        splat_campaign::and_list(names)
     }
 }
 
@@ -499,6 +503,10 @@ pub enum Phase {
     Ended {
         outcome: String,
     },
+}
+
+fn log_adds_period(outcome: &str) -> bool {
+    !outcome.is_empty() && !outcome.ends_with(['.', '?', '!'])
 }
 
 impl Phase {
@@ -531,6 +539,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<String>,
     pub phase: Phase,
+    /// Exact outcomes the Timeline can still hold, even after Undo removed the log entry.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub past_outcomes: Arc<BTreeSet<String>>,
     pub log: Vec<String>,
     pub last_change: Option<String>,
     pub random: Random,
@@ -770,8 +781,9 @@ impl State {
         };
         let mut entry = format!("Ended in round {}.", self.round);
         if !outcome.is_empty() {
+            Arc::make_mut(&mut self.past_outcomes).insert(outcome.clone());
             entry.push_str(&format!(" Outcome: {outcome}"));
-            if !outcome.ends_with(['.', '?', '!']) {
+            if log_adds_period(&outcome) {
                 entry.push('.');
             }
         }
@@ -940,6 +952,40 @@ impl SavedRun {
             return Err("Saved run state is invalid; its file has not been changed.".into());
         }
         let state = &mut saved.state;
+        // Before runs kept outcomes, only the log held the earlier endings.
+        if state.past_outcomes.is_empty() {
+            let outcomes = Arc::make_mut(&mut state.past_outcomes);
+            let mut current = if let Phase::Ended { outcome } = &state.phase
+                && !outcome.is_empty()
+            {
+                outcomes.insert(outcome.clone());
+                Some(outcome.as_str())
+            } else {
+                None
+            };
+            for line in state.log.iter().rev() {
+                let Some((round, words)) = line
+                    .strip_prefix("Ended in round ")
+                    .and_then(|rest| rest.split_once(". Outcome: "))
+                else {
+                    continue;
+                };
+                if round.parse::<u64>().is_err() || words.is_empty() {
+                    continue;
+                }
+                let bare = words.strip_suffix('.').filter(|s| log_adds_period(s));
+                // The phase gives the exact spelling of the last ending.
+                if let Some(exact) = current.take()
+                    && (words == exact || bare == Some(exact))
+                {
+                    continue;
+                }
+                outcomes.insert(words.to_owned());
+                if let Some(bare) = bare {
+                    outcomes.insert(bare.to_owned());
+                }
+            }
+        }
         if state.phase != Phase::Setup && state.count.is_none() {
             state.count = Some(state.total(state.order[state.cursor]));
         }
@@ -966,6 +1012,13 @@ fn valid_state(state: &State) -> bool {
             Phase::Setup => state.round == 0,
             _ => state.round > 0 && state.unfit_for_combat().is_none(),
         }
+}
+
+/// Which starting values the DM left open for the previous fight or rest.
+#[derive(Clone, Copy)]
+pub enum CarryHp {
+    Both,
+    HpOnly,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1106,7 +1159,7 @@ impl Participant {
         self.changes
             .as_ref()
             .and_then(|changes| changes.overrides.loot.as_deref())
-            .map(crate::content::loot::parts)
+            .map(splat_content::content::loot::parts)
             .unwrap_or_default()
     }
 

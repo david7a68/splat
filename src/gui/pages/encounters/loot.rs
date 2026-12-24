@@ -111,8 +111,7 @@ impl List {
     /// How many of the typed item, or the words that the stepper rejected.
     fn quantity(&self, root: &SplatRoot) -> Result<i64, String> {
         let kept = root.app.encounters.typed(&self.key, QUANTITY);
-        kept.and_then(|kept| serde_json::from_str(kept).ok())
-            .unwrap_or(Ok(1))
+        kept.and_then(loot_editor::quantity).unwrap_or(Ok(1))
     }
 
     fn typed(&self, root: &SplatRoot) -> String {

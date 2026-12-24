@@ -364,12 +364,29 @@ impl WorldNotes {
     pub fn reader(&self) -> super::Reader {
         super::Reader::new(self.texts.clone())
     }
+
+    pub fn link_uses(&self, campaign: Uuid) -> Vec<DraftUse> {
+        let mut uses = Vec::new();
+        for (&(owner, source), draft) in self.texts.links.borrow().iter() {
+            if owner == campaign {
+                uses.push(DraftUse::of(None, Some(source), ""));
+                if let Some(place) = draft.creation.place {
+                    uses.push(DraftUse::of(None, Some(place), ""));
+                }
+            }
+        }
+        uses
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
+    /// One proposed link per campaign and source note, shared by World and Lookup.
+    pub(super) links: Rc<RefCell<LinkDrafts>>,
 }
+
+type LinkDrafts = BTreeMap<(Uuid, Uuid), super::LinkDraft>;
 
 #[derive(PartialEq)]
 struct TextStamp {
@@ -828,6 +845,13 @@ impl Texts {
         let store = self.store.borrow();
         let mut texts = store.texts.iter();
         texts.any(|text| text.draft.unsaved() && text.id == id && text.place == place)
+    }
+
+    /// The file did not take the words: it changed, went away or cannot be written.
+    pub fn stuck_at(&self, id: Uuid, place: Place) -> bool {
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.needs_attention() && text.id == id && text.place == place)
     }
 
     pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {

@@ -49,7 +49,7 @@ src/session_records/src/rewards.rs xp-words 2
 src/timeline/page.rs save-words 2
 
 # What an Undo of a text card takes back, not the state of a draft.
-src/canvas.rs save-words 1
+src/canvas/src/lib.rs save-words 1
 
 # A sentence that names the participant.
 src/encounter_run/view.rs fact-by-hand 1

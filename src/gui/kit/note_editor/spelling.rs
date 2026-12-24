@@ -10,9 +10,9 @@ use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
-use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{BlockKind, NO_STYLE};
+use splat_note_editor::markdown_keys::{Declared, MarkdownKey};
+use splat_note_editor::table::Cell;
+use splat_note_editor::{BlockKind, NO_STYLE};
 use std::ops::Range;
 
 /// An open menu. Its items act only while the note still holds `target`.

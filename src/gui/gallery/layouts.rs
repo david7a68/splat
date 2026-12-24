@@ -50,6 +50,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         },
     )
     .start_at(Some(samples.selected.to_string()))
+    .with_reader(true, |_| true)
     .indexed(move |_| index.clone());
     let search = kit::TextField::search_for(
         "g-find",
@@ -131,6 +132,6 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     const LIST: kit::edge::ColumnId = kit::edge::ColumnId::new("gallery_list", "gallery sessions");
     let size = kit::EdgeColumn::list(LIST, px(320.), px(240.)..READER_MEASURE);
     kit::ListDetail::new("gallery-columns", size, list)
-        .detail(editor)
+        .detail(kit::pane_step::reader(div().size_full().child(editor)))
         .into_any_element()
 }

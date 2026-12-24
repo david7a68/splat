@@ -1,4 +1,4 @@
-//! The panel beside the list: a participant's card, Conditions and Correct, or the fight's Log,
+//! The panel beside the list: a participant's card, Conditions and Edit, or the fight's Log,
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
 use super::{arrivals, correct, named, on_run, on_value};
 use crate::encounter_run::attack::Enter;
@@ -22,7 +22,9 @@ pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
         Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
         _ => run.rows()[index].key.clone(),
     };
-    format!("run-panel-body-{panel:?}-{owner}")
+    // The card has another place in the fight than before it.
+    let live = if super::is_running(run) { "live-" } else { "" };
+    format!("run-panel-body-{live}{panel:?}-{owner}")
 }
 
 pub(super) fn frame(row: &'static str, width: Pixels) -> gpui::Div {
@@ -55,6 +57,7 @@ pub(super) fn render(
     };
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     let id = body_id(run, panel, index);
+    let new = root.pages.run.new_panel(&id);
     let scroll = root.pages.run.panel_scroll(&id);
     let sync = run.syncs().get(&index);
     let sheet = run.sheet_for == Some(index) && run.sheet.is_some();
@@ -62,29 +65,45 @@ pub(super) fn render(
     let mut top = kit::v_flex().flex_none();
     if live {
         if panel != Panel::Groups {
-            top = top
-                .child(super::dock::render(run, panel, inner, cx))
-                .child(kit::rule());
+            top = top.child(super::dock::render(run, panel, inner, cx));
         }
         if panel == Panel::Reference {
             let chips = || !run.chips(index).is_empty();
-            let actions;
+            let (actions, links);
             if sheet {
-                actions = run.page.sheet_page == 1 && chips();
+                (actions, links) = (run.page.sheet_page == 1 && chips(), None);
             } else {
                 let mut reading = root.pages.run.card.borrow_mut();
                 reading.select(run.id(), &p.key, run.revision().revision());
-                let links = run.content.as_deref();
-                let links = links.map(crate::library::view::Links::revision);
-                actions = reading.has_actions(links, chips);
-                top = top.children(reading.shortcuts(&scroll, |name| {
+                let content = run.content.as_deref();
+                let content = content.map(crate::library::view::Links::revision);
+                actions = reading.has_actions(content, chips);
+                // What needs the DM first stands over the stat block.
+                let first = sync.is_some_and(|sync| sync.state() == SyncState::Conflict)
+                    || p.shows_death_saves()
+                    || super::stat_block::adds_by_hand(p);
+                if new && !first {
+                    reading.open_at_actions();
+                }
+                links = reading.shortcuts(&scroll, |name| {
                     kit::Button::quiet(named(format!("run-jump-{name}")), name)
-                }));
+                });
             }
-            top = top.child(action_status(run, actions, cx));
+            // The rule parts the act and its target from the creature that acts.
+            top = top
+                .child(action_status(run, actions, cx))
+                .child(kit::rule())
+                .child(super::stat_block::facts(run, index))
+                .children(links);
+        } else if panel != Panel::Groups {
+            top = top.child(kit::rule());
         }
         top = match panel {
             Panel::Reference | Panel::Conditions => top,
+            // The targets can be several. Edit is about one, by name.
+            Panel::Record if run.several().is_some() => {
+                top.child(heading(panel, format!("Edit {}", p.shown_name()), cx))
+            }
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };
     } else {
@@ -152,7 +171,7 @@ pub(super) fn render(
         "run-panel-tabs"
     };
     let body = if panel == Panel::Log {
-        log(&root.pages.run, run, cx)
+        log(&root.pages.run, run, Type::Small, cx)
     } else {
         let id = named(id.clone());
         kit::scroll_column(id, body)
@@ -199,7 +218,7 @@ fn setup_top(
     let views = [
         (Panel::Reference, card),
         (Panel::Conditions, "Conditions"),
-        (Panel::Record, "Correct"),
+        (Panel::Record, "Edit"),
     ];
     kit::v_flex()
         .child(line)
@@ -214,7 +233,7 @@ pub(super) fn fight_title(panel: Panel) -> &'static str {
         Panel::Log => "Log",
         Panel::Encounter => "Prep",
         Panel::Groups => "Add to fight",
-        Panel::Record => "Correct",
+        Panel::Record => "Edit",
         _ => "This fight",
     }
 }
@@ -506,7 +525,9 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     let feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
     let armed = run.armed_view();
     let slot = kit::v_flex().when(armed.is_some() || actions, |column| {
-        column.min_h(Type::Small.line_px() * 3.0 + theme::XS + Density::Read.control())
+        column
+            .min_h(Type::Small.line_px() * 2.0 + theme::XS * 2.0 + Density::Read.control())
+            .pb(theme::XS)
     });
     if let Some(armed) = armed {
         let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
@@ -550,7 +571,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     let help =
         "Choose an action, then click its target. Click an underlined number to roll only that.";
     slot.gap(theme::XS)
-        .when(actions, |slot| {
+        .when(actions && !run.page.acted, |slot| {
             slot.child(kit::secondary_text(help).min_h(Type::Small.line_px() * 2.0))
         })
         .children(feedback)
@@ -622,6 +643,14 @@ pub(super) fn compact_actions(
         room -= saves.width(window) + theme::XS;
         line = line.child(kit::button::toolbar(saves));
     }
+    if run.card_apart().is_some() {
+        let name = actor.shown_name();
+        let shown = super::measure::fit_name(window, Type::Strong, &name, room / 3.0);
+        let shown = format!("{shown}:");
+        room -= super::measure::width(window, Type::Strong, &shown) + theme::XS;
+        let words = kit::text(Type::Strong, colors().text, shown).flex_none();
+        line = line.child(super::cut("run-compact-actor", words, name));
+    }
     let more = |count| {
         let words = format!("+{}", crate::design::count(count, "action", "actions"));
         kit::Button::secondary("run-compact-more", words)
@@ -677,8 +706,12 @@ pub(super) fn reading_column(
         (format!("run-recent-log-{}", run.id()), top)
     };
     let scroll = root.pages.run.panel_scroll(&id);
+    let ty = match width >= theme::PANEL_MAX_WIDTH {
+        true => Type::Body,
+        false => Type::Small,
+    };
     let body = match panel {
-        Panel::Log => log(&root.pages.run, run, cx),
+        Panel::Log => log(&root.pages.run, run, ty, cx),
         Panel::Encounter => {
             let prep = prep(root, run, &scroll, cx);
             kit::scroll_column(named(id), prep)
@@ -686,9 +719,9 @@ pub(super) fn reading_column(
                 .into_any_element()
         }
         _ => {
-            let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
+            let rows = window.viewport_size().height / ty.line_px() + 1.0;
             let lines = run.state().log.iter().rev().take(rows as usize);
-            let lines = lines.map(|line| log_line(line));
+            let lines = lines.map(|line| log_line(line, ty));
             let lines = kit::v_flex().gap(px(2.0)).children(lines);
             kit::scroll_column(named(id), lines)
                 .tracked(&scroll)
@@ -702,21 +735,26 @@ pub(super) fn reading_column(
 }
 
 /// The Log, newest first, with only its rows in view built.
-pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn log(
+    page: &super::State,
+    run: &Run,
+    ty: Type,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     if run.state().log.is_empty() {
         return kit::empty_state(
             icons::SESSIONS,
             "No log entries yet",
-            "Start round 1 or open Correct to add a note.",
+            "Start round 1 or open Edit to add a note.",
             None::<AnyElement>,
         )
         .into_any_element();
     }
-    let rows = kit::virtual_list::visible_rows(cx, |root: &mut SplatRoot, at, _, cx| {
+    let rows = kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
         let run = root.app.encounters.run()?;
         if at > 0 {
             let line = run.state().log.iter().rev().nth(at - 1)?;
-            return Some(log_line(line).pt(px(2.0)).into_any_element());
+            return Some(log_line(line, ty).pt(px(2.0)).into_any_element());
         }
         let copy = root.pages.run.copy_button(run, super::CopyOf::Log, cx);
         let copy = copy.hint("Copy the whole Log as text, oldest first.");
@@ -736,8 +774,8 @@ pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -
     .into_any_element()
 }
 
-fn log_line(line: &str) -> gpui::Div {
-    kit::text(Type::Small, colors().text, line.to_owned())
+fn log_line(line: &str, ty: Type) -> gpui::Div {
+    kit::text(ty, colors().text, line.to_owned())
 }
 
 pub(super) fn prep(
