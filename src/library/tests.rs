@@ -1514,6 +1514,9 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.open("Wolf.md");
     bench.library.set_source(true);
     let gear = "Rope, a lamp and a map to [[Cinder";
+    for (at, _) in gear.char_indices().skip(1) {
+        bench.library.set_field("Gear", &gear[..at]);
+    }
     bench.library.set_field("Gear", gear);
     bench.library.set_field("Hit Points", "22");
     let whole = |bench: &mut Bench, step: &str| {
@@ -1543,8 +1546,19 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     assert_eq!(bench.library.words_outside(), outside);
     bench.library.drop_words("Gear");
     assert!(bench.library.words_outside().is_empty());
+    assert!(
+        !bench.library.draft_text().contains("Rope"),
+        "no part stays"
+    );
     assert_eq!(bench.undo("Undo discard of Gear"), None);
     whole(&mut bench, "Undo of the words");
+    bench.library.set_field("Gear", gear);
+    bench.library.drop_words("Gear");
+    assert_eq!(
+        bench.library.typed("Gear"),
+        None,
+        "the field shows the file"
+    );
     bench.library.set_field("Gear", "Rope");
     bench.library.save();
     let saved = bench.read("Wolf.md");

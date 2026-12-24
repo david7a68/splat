@@ -1702,10 +1702,12 @@ proficiency bonus). Else they stay, and the form says so. Splat changes only wha
 name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
 table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
 and outside the form the words stand in a message with `Discard these words`. A size, a type, a school or a
-rarity has suggestions and accepts other words. A value that Splat cannot use says why under its field. The
-form leaves out the printed stat block and the data that only Splat reads. The editor that the DM chose last
-opens the next entry with a form. A repair at a line that the form does not have opens the Markdown for that
-entry only. The words stand beside the values from a pane of 984 px, and below them in a narrower one.
+rarity has suggestions and accepts other words. A spell has `Ritual` and `Concentration` with `Yes` and `No`,
+because these rows win over the words of its casting time and its duration. A value that Splat cannot use says
+why under its field. The form leaves out the printed stat block and the data that only Splat reads. The editor
+that the DM chose last opens the next entry with a form. A repair at a line that the form does not have opens
+the Markdown for that entry only. The words stand beside the values from a pane of 984 px, and below them in a
+narrower one.
 
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
 cannot. It opens with the keyboard in Entry name. The kinds that a DM makes most come first, and `Effect` and
