@@ -639,7 +639,11 @@ fn a_heading_that_is_not_there_can_be_added() {
         let session = app.sessions.gv_played();
         app.timeline.add(crate::timeline::Kind::LongRest, session);
     });
+    shell.resize(1200., 800.);
     shell.click_through(&["End play", "Add 1 event"]);
+    shell.expect_unclipped("Prepare the next session");
+    shell.capture("screen-section-missing__03-after-play__1200x800");
+    shell.resize(1920., 1080.);
     let now = session_words(&mut shell);
     let words = crate::sessions::section_text(&now, "What happened");
     let rests = "- Road to the ford\n- Long rest\n- Long rest";

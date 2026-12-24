@@ -1556,6 +1556,7 @@ fn a_fresh_line_stands_as_its_words_will() {
             "## What happened\n\n## Open threads\n",
             "## What happened\n\nHobb.\n\n## Open threads\n",
             "## What happened\n\nHobb.\n\n\n## Open threads\n",
+            "## What happened\n\n\n## Open threads\n",
             "## What happened\n## Open threads\n",
             "## What happened\nHobb.\n## Open threads\n",
             "## Open threads\n\nHobb.\n",

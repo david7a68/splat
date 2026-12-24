@@ -1098,7 +1098,9 @@ Show the completed part and its Undo in the window as usual.
 
 The window shows the newest completed action above the footer and scroll bar, inside the page.
 It takes no space from a note, list or grid. When the DM presses a control where the message comes,
-the message stands above the pointer, so the DM can press that control again. Put Undo after the words, then **N older**, with the close
+the message stands above the pointer, so the DM can press that control again. When an act adds words to a
+note, they come into view above the message, if the note has the room. Put Undo after the words, then
+**N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
 It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
@@ -3613,10 +3615,12 @@ from the same section. The result has the next steps, and none of them runs by i
   Timeline events go under **What happened**, each with its result. Links to the World notes made since play
   began go under **People and places**. A section that the note does not have comes at its end. An event stays
   out when the section links it or has its line: one line stands for one event. A World note stays out when the
-  section links it by any words. The press uses the names and results of that moment. Splat remembers the new
-  notes until the next play begins, another campaign opens or Splat closes.
+  section links it by any words. The row of the event in the plan says `In notes` by the same rule. The press uses
+  the names and results of that moment. Splat remembers the new notes until the next play begins, another campaign
+  opens or Splat closes.
 - **Write what happened** puts the keyboard on a new line at the end of **What happened**.
-- **Prepare the next session** opens the New session form. Only the newest session has it.
+- **Prepare the next session** opens the New session form. Only the newest session has it, and it goes when there
+  is a newer one. It also stands on the result of the act above, because that result is the newest one then.
 
 Every session shows that result until the DM closes it or plays again. When the open note waits for a choice,
 that note stays.

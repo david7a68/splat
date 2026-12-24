@@ -969,6 +969,16 @@ fn plan_events_move_in_the_timeline() {
         shell.expect_no_target("Add to notes: River", &link);
         set_note(shell, &before);
     }
+    // So does a line of What happened that has its name, as the result of End play writes it.
+    let heading = "## What happened\n";
+    assert!(before.contains(heading), "{before}");
+    shell.expect_bounds("Add to notes: River", "no line");
+    set_note(
+        shell,
+        &before.replace(heading, &format!("{heading}\n- River\n")),
+    );
+    shell.expect_no_target("Add to notes: River", "it has a line");
+    set_note(shell, &before);
     set_note(
         shell,
         &format!("{before}\nWe rested [by the river](Timeline.md#^{river}).\n"),
