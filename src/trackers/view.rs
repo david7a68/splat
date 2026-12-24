@@ -1,9 +1,9 @@
 //! The words of the trackers: results, refusals, the Due rows and the quick actions.
 use super::{
     ActionRef, Amount, Change, ChangeLookup, Definition, Effect, Notice, Rules, Says, State, head,
-    mark_of, notice_name, place_name, plain_reminder, reminder, roll_range, short_name,
+    mark_of, notice_name, place_name, plain_reminder, reached, reminder, roll_range, short_name,
 };
-use crate::design::{parse_signed, signed};
+use crate::design::{parse_signed, signed, whole};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
 use splat_campaign::and_list;
 use std::collections::HashMap;
@@ -174,7 +174,7 @@ pub(super) fn result_words(
         {
             let name = rules.def(key).map_or(key, |def| def.name.as_str());
             let line = line.map_or(String::new(), |line| format!(" for {line}"));
-            words.push(format!("{name}{line} changed to {after}."));
+            words.push(format!("{name}{line} changed to {}.", whole(*after)));
         }
         if let Some(roll) = &change.roll {
             words.push(match &change.row {
@@ -227,7 +227,7 @@ fn change_words(rules: &Rules, key: &str, line: Option<&str>, change: &Change) -
     let lines = rules.def(key).is_some_and(|def| !def.per.is_empty());
     let line = change.instance.as_deref().or(line).filter(|_| lines);
     let amount = match (&change.add, change.set) {
-        (_, Some(set)) => format!("set to {set}"),
+        (_, Some(set)) => format!("set to {}", whole(set)),
         (Some(Amount::Number(n)), None) => signed(*n),
         (Some(Amount::Words(words)), None) => match words.trim() {
             "ask" => "+amount".into(),
@@ -252,7 +252,7 @@ fn suffix(action: &ActionRef, changes: &[Change]) -> Option<String> {
         return None;
     }
     match (&change.add, change.set) {
-        (_, Some(set)) => Some(format!("={set}")),
+        (_, Some(set)) => Some(format!("={}", whole(set))),
         (Some(Amount::Number(n)), None) => Some(signed(*n)),
         _ => None,
     }
@@ -449,11 +449,11 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
         row.under_heading = Some(body);
     } else if let NoticeRef::Value { at, .. } = &notice.id {
         let name = place_name(rules, &notice.key, notice.instance.as_deref());
-        let cause = reminder(&name, *at);
+        let cause = format!("{}.", reached(&name, *at));
         row.plain = plain_reminder(rules, &notice.key, notice.instance.as_deref(), *at);
         if row.plain.is_some() {
             row.words = cause;
-        } else if row.words != cause {
+        } else if row.words != reminder(&name, *at) {
             row.words = format!("{cause} {}", row.words);
         }
     }

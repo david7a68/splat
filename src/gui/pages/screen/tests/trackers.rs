@@ -733,6 +733,15 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
     shell.expect_unclipped("id:trackers-show-due");
     shell.capture("screen-trackers-lookup__hidden__1920x1080");
+    let narrow = lookup.replace("\"cols\": 8", "\"cols\": 4");
+    shell.resize(960., 640.);
+    write_screen(&mut shell, &format!("{}{narrow} ] }} ] }}", &file[..none]));
+    let find = shell.expect_unclipped("Find a tracker");
+    let show = shell.expect_unclipped("id:trackers-show-due");
+    assert!(show.top() >= find.bottom(), "each has its own line");
+    shell.capture("screen-trackers-lookup__narrow__960x640");
+    shell.resize(1920., 1080.);
+    write_screen(&mut shell, &format!("{}{lookup} ] }} ] }}", &file[..none]));
     shell.click("Show notice");
     shell.expect_focus("Roll Rival Track");
     // A roll that the DM types stays through another act and the rail.

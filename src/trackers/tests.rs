@@ -323,6 +323,13 @@ fn a_race_runs_between_fights() {
     };
     assert_eq!(was, set);
 
+    // A value below zero has a minus sign.
+    type_value(t, "race_clock", None, "-2");
+    assert_eq!(said(t), "Elapsed race time changed to −2.");
+    let mut rows = t.history["race_clock"].iter();
+    assert!(rows.any(|row| row.words == "Set to −2"));
+    assert_eq!(undo_act(t, "Elapsed race time change"), None);
+
     // The event of an act goes to the act's session, once. The next session has no typed die.
     press(t, "race_clock", None, "Cistern or Sands");
     let typed = t.due_rows[0].rolls[0].key.clone();
@@ -777,6 +784,14 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
     assert_eq!(undo_act(t, "Crowd Favor"), None);
     assert_eq!(value(t, "favor", None), 9);
 
+    // A field that the DM did not edit shows the value that Undo gives back.
+    let t = &mut race.trackers;
+    press(t, "favor", None, "Crowd loves it");
+    t.ask_value(line.clone(), 10, &HERE);
+    assert_eq!(undo_act(t, "Crowd loves it"), None);
+    assert_eq!(t.asking.as_ref().unwrap().typed, "9");
+    t.end_asking(&HERE, false);
+
     // A different spelling of the original number must not overwrite a later value from disk.
     let nine = race.file();
     let seven = nine.replace("add: 9", "add: 7");
@@ -955,6 +970,25 @@ fn a_broken_rule_keeps_the_unrelated_notices() {
     assert!(t.due_incomplete() && t.rules.def("favor").is_none());
     let named = |(_, words): &(Option<Uuid>, String)| words.starts_with("Other.md cannot be read");
     assert!(t.problems.iter().any(named), "{:?}", t.problems);
+
+    // Two marks at one value: the first one gives the words, as in the notice.
+    let plain = "    - {at: 20, say: Elapsed race time reached 20.}";
+    race.edit_note(|note| {
+        note.replacen(
+            ">     - at: 40\n",
+            &format!("> {plain}\n>     - at: 40\n"),
+            1,
+        )
+    });
+    let row = &race.trackers.due_rows[0].words;
+    assert!(row.contains("A Brown Bear enters the Pit"), "{row}");
+
+    // The file has a hyphen, and the screen a minus sign.
+    let below = plain.replace("20", "-2");
+    race.edit_note(|note| note.replacen(plain, &below, 1));
+    let rules = &race.trackers.rules;
+    let words = plain_reminder(rules, "race_clock", None, -2);
+    assert_eq!(words.as_deref(), Some("Elapsed race time reached −2"));
 
     // No note in play: the ledger is not read, and nothing shows.
     put_in_play(&race.campaign, &[]);
