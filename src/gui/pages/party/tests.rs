@@ -2586,31 +2586,135 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
     assert_eq!(hero.hp(), sheet, "the rest came after the DM's number");
 }
 
+/// A party with the member Nim Tansy, made by hand, and three sessions. The second one shows.
+fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
+    use crate::sessions::page::FormField;
+    let mut shell = party(name);
+    shell.new_member("Nim Tansy", "14", "41");
+    shell.press("ctrl-s");
+    let nim = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    let sessions = ["2025-12-30", "2026-01-01", "2026-02-01"].map(|date| {
+        let session = shell.update_app(|app| {
+            app.sessions.gv_start_new_session();
+            app.sessions.gv_form_set(FormField::Date, date);
+            app.sessions.gv_form_create(&app.timeline);
+            app.sessions.gv_selected().unwrap()
+        });
+        shell.settle();
+        session
+    });
+    (shell, nim, sessions)
+}
+
+/// Starts a fight, or opens this saved one, in Setup.
+fn open_setup(shell: &mut Shell, saved: Option<&std::path::Path>) {
+    shell.update_app(|app| match saved {
+        Some(path) => {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters.open_saved_run(path, &campaign);
+        }
+        None => app.start_fight_with(&crate::world::StartFight {
+            name: "Rats".into(),
+            creature: None,
+            npc: false,
+            count: 1,
+        }),
+    });
+    shell.settle();
+    let phase = shell.read_app(|app| app.encounters.run().unwrap().state().phase.clone());
+    assert!(matches!(phase, crate::encounter_run::Phase::Setup));
+}
+
+/// The setup goes to its file, which this gives.
+fn close_setup(shell: &mut Shell) -> std::path::PathBuf {
+    use crate::encounter_run::Command;
+    let path = shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        for row in 0..run.state().participants.len() {
+            run.apply(Command::Initiative(row, Some(10))).unwrap();
+        }
+        run.save().unwrap();
+        let path = run.path().unwrap().to_owned();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.encounters.close_shown_run(&campaign, false);
+        path
+    });
+    shell.settle();
+    path
+}
+
+/// The row and the HP of the member in the open fight.
+fn in_setup(shell: &mut Shell, name: &str) -> (usize, Option<i64>) {
+    shell.read_app(|app| {
+        let rows = &app.encounters.run().unwrap().state().participants;
+        let row = rows.iter().position(|p| p.name == name).unwrap();
+        (row, rows[row].hp())
+    })
+}
+
+fn set_party_hp(shell: &mut Shell, member: uuid::Uuid, hp: i64) {
+    shell.update_app(|app| {
+        let value = splat_party::party::Health::Hp;
+        app.party.set_own(member, value, hp);
+        app.party.end_edit();
+    });
+    shell.settle();
+}
+
+/// A setup has the HP that Party shows, in the window and when it opens again. A number that the DM
+/// sets in it stays until something newer gives that player HP.
+#[test]
+fn a_setup_follows_party_until_the_dm_sets_its_hp() {
+    use crate::encounter_run::Command;
+    let (mut shell, nim, [_, page, _]) = nim_and_sessions("party-setup-follows");
+    let hp = |shell: &mut Shell| in_setup(shell, "Nim Tansy").1.unwrap();
+    set_party_hp(&mut shell, nim, 12);
+    open_setup(&mut shell, None);
+    let mut seen = vec![("the DM's number", 12, hp(&mut shell))];
+    let saved = close_setup(&mut shell);
+    set_party_hp(&mut shell, nim, 13);
+    open_setup(&mut shell, Some(&saved));
+    seen.push(("a newer number on Party", 13, hp(&mut shell)));
+    rests(&mut shell, page);
+    seen.push(("a rest beside the open setup", 41, hp(&mut shell)));
+    close_setup(&mut shell);
+    open_setup(&mut shell, Some(&saved));
+    seen.push(("that setup opens again", 41, hp(&mut shell)));
+    close_setup(&mut shell);
+    set_party_hp(&mut shell, nim, 15);
+    open_setup(&mut shell, Some(&saved));
+    seen.push(("a number on Party after the rest", 15, hp(&mut shell)));
+    let (row, _) = in_setup(&mut shell, "Nim Tansy");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.apply(Command::Health(row, Some(20), Some(41))).unwrap();
+    });
+    shell.settle();
+    close_setup(&mut shell);
+    // The rest waits, so a number of another member gives it a later order.
+    let other = shell.read_app(|app| {
+        let mut all = app.party.reader.members.iter();
+        let sheet = all.find_map(|member| app.party.sheet(&member.id));
+        sheet.unwrap().definition.splat_id
+    });
+    set_party_hp(&mut shell, other, 3);
+    open_setup(&mut shell, Some(&saved));
+    seen.push(("the DM's number in the setup", 20, hp(&mut shell)));
+    shell.capture("party-setup-follows__saved");
+    let wrong: Vec<_> = seen.iter().filter(|(_, want, has)| want != has).collect();
+    assert_eq!(
+        wrong,
+        [] as [&(&str, i64, i64); 0],
+        "what happened, Party, the setup"
+    );
+}
+
 /// Party, a saved setup, the setup of a fight that starts without Play, Play and the fight have one
 /// number for one session.
 #[test]
 fn party_setup_and_play_give_one_number() {
-    use crate::encounter_run::{Command, Phase, Run};
-    use crate::sessions::page::FormField;
-    let nim_in = |run: &Run| {
-        let mut all = run.state().participants.iter();
-        all.find(|p| p.name == "Nim Tansy").unwrap().hp()
-    };
-    let start = |app: &mut crate::Splat, name: &str| {
-        app.start_fight_with(&crate::world::StartFight {
-            name: name.into(),
-            creature: None,
-            npc: false,
-            count: 1,
-        });
-        let run = app.encounters.run_mut().expect("the setup");
-        assert!(matches!(run.state().phase, Phase::Setup));
-    };
-    let close = |app: &mut crate::Splat| {
-        app.encounters.run_mut().unwrap().save().unwrap();
-        let campaign = app.campaigns.active_campaign().unwrap();
-        app.encounters.close_shown_run(&campaign, false);
-    };
+    use crate::encounter_run::Command;
+    let nim_in = |shell: &mut Shell| in_setup(shell, "Nim Tansy").1;
     let mut wrong = Vec::new();
     for (at, (rest_in, hp)) in [
         ("the same session", 41),
@@ -2625,20 +2729,8 @@ fn party_setup_and_play_give_one_number() {
     .into_iter()
     .enumerate()
     {
-        let mut shell = party(&format!("party-one-number-{at}"));
-        shell.new_member("Nim Tansy", "14", "41");
-        shell.press("ctrl-s");
-        let nim = shell.read_app(|app| app.party.by_hand.members()[0].id);
-        let [older, page, newer] = ["2025-12-30", "2026-01-01", "2026-02-01"].map(|date| {
-            let session = shell.update_app(|app| {
-                app.sessions.gv_start_new_session();
-                app.sessions.gv_form_set(FormField::Date, date);
-                app.sessions.gv_form_create(&app.timeline);
-                app.sessions.gv_selected().unwrap()
-            });
-            shell.settle();
-            session
-        });
+        let (mut shell, nim, [older, page, newer]) =
+            nim_and_sessions(&format!("party-one-number-{at}"));
         if at == 4 {
             rests(&mut shell, page);
         }
@@ -2647,11 +2739,8 @@ fn party_setup_and_play_give_one_number() {
                 assert!(app.sessions.play_shown(older).is_ok());
                 assert!(app.sessions.gv_end_play());
             }
-            let value = splat_party::party::Health::Hp;
-            app.party.set_own(nim, value, 12);
-            app.party.end_edit();
         });
-        shell.settle();
+        set_party_hp(&mut shell, nim, 12);
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(page));
         let on_page = |shell: &mut Shell| {
             let party = shell.read_app(|app| app.party.glances(&Default::default()));
@@ -2659,42 +2748,25 @@ fn party_setup_and_play_give_one_number() {
             nim.unwrap().hp
         };
         assert_eq!(on_page(&mut shell), Some(12), "the DM's number");
-        let saved = shell.update_app(|app| {
-            start(app, "Saved");
-            let run = app.encounters.run_mut().unwrap();
-            for row in 0..run.state().participants.len() {
-                run.apply(Command::Initiative(row, Some(10))).unwrap();
-            }
-            close(app);
-            let mut all = app.encounters.paused_runs();
-            let saved = all.find(|run| run.encounter == "Fight with Saved");
-            saved.unwrap().path.clone()
-        });
-        shell.settle();
+        open_setup(&mut shell, None);
+        let saved = close_setup(&mut shell);
         rests(&mut shell, [page, older, older, newer, older][at]);
         let before = on_page(&mut shell);
-        let [setup, reopened] = shell.update_app(|app| {
-            let campaign = app.campaigns.active_campaign().unwrap();
-            [None, Some(&saved)].map(|saved| {
-                match saved {
-                    Some(path) => app.encounters.open_saved_run(path, &campaign),
-                    None => start(app, "New"),
-                }
-                let hp = nim_in(app.encounters.run().unwrap());
-                close(app);
-                hp
-            })
+        let [setup, reopened] = [None, Some(&*saved)].map(|saved| {
+            open_setup(&mut shell, saved);
+            let hp = nim_in(&mut shell);
+            close_setup(&mut shell);
+            hp
         });
         shell.update_app(|app| assert!(app.sessions.play_shown(page).is_ok()));
         shell.settle();
         let played = on_page(&mut shell);
-        let fight = shell.update_app(|app| {
-            let campaign = app.campaigns.active_campaign().unwrap();
-            app.encounters.open_saved_run(&saved, &campaign);
+        open_setup(&mut shell, Some(&saved));
+        shell.update_app(|app| {
             let run = app.encounters.run_mut().unwrap();
             run.apply(Command::Begin).unwrap();
-            nim_in(run)
         });
+        let fight = nim_in(&mut shell);
         let all = [before, setup, reopened, played, fight];
         if all != [Some(hp); 5] {
             wrong.push((rest_in, hp, all));

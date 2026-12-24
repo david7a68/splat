@@ -1,10 +1,10 @@
 //! Random play against a small model: one list of what happened, in the order of play. The last
-//! thing that gave a hero HP wins.
+//! thing that gave a hero HP wins, on Party and in each setup of a fight.
 use super::*;
-use splat_campaign::party_hp::{Hp, Own, Sheet, Story};
+use splat_campaign::party_hp::{Carry, Health, Hp, Mark, Own, Sheet, Story};
 
 const SHEET: Sheet = Sheet {
-    max: Some(40),
+    max: Some(2_000_000),
     hp: Some(30),
     temp: 0,
 };
@@ -18,12 +18,21 @@ enum What {
     /// The run, and the HP of each hero who was in it.
     Fight(usize, [Option<i64>; HEROES]),
     /// The DM sets a hero's HP. After a rest that waits it goes where the rest goes.
-    Set(usize, i64, Option<String>),
+    Set(Where, usize, i64, Option<String>),
+}
+
+/// On Party, or in this setup only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Where {
+    Party,
+    Setup(usize),
 }
 use What::{Fight, Rest, Set};
 
 #[derive(Clone, Debug)]
 struct Did {
+    /// A later act of the DM has a larger number.
+    time: usize,
     event: String,
     sessions: Vec<usize>,
     what: What,
@@ -34,6 +43,7 @@ struct Did {
 impl Did {
     fn new(event: String, session: usize, what: What) -> Self {
         Self {
+            time: 0,
             event,
             sessions: vec![session],
             what,
@@ -45,8 +55,8 @@ impl Did {
         matches!(&self.what, Rest) || matches!(&self.what, Fight(_, hp) if hp[hero].is_some())
     }
 
-    fn sets(&self, hero: usize) -> bool {
-        matches!(&self.what, Set(of, ..) if *of == hero)
+    fn sets(&self, at: Where, hero: usize) -> bool {
+        matches!(&self.what, Set(own, of, ..) if (*own, *of) == (at, hero))
     }
 }
 
@@ -57,6 +67,7 @@ struct Model {
     waiting: Vec<Did>,
     /// The newest session with play.
     played: Option<usize>,
+    time: usize,
 }
 
 impl Model {
@@ -72,9 +83,9 @@ impl Model {
         let mut view = self.list.clone();
         view.retain(|did| !did.out);
         view.extend(self.waits(page));
-        for hero in 0..HEROES {
-            if let Some(at) = view.iter().position(|did| did.sets(hero))
-                && let Set(.., Some(rest)) = &view[at].what
+        for did in self.list.iter().filter(|did| !did.out) {
+            if let Set(own, hero, _, Some(rest)) = &did.what
+                && let Some(at) = view.iter().position(|did| did.sets(*own, *hero))
                 && let Some(rest) = view.iter().position(|did| did.event == *rest)
                 && rest > at
             {
@@ -84,11 +95,17 @@ impl Model {
         view
     }
 
-    fn hp(&self, page: usize, hero: usize) -> Option<i64> {
+    /// What a setup or Party shows. A setup shows Party's number until it has its own.
+    fn hp(&self, page: usize, at: Where, hero: usize) -> Option<i64> {
         let (mut given, mut own) = (SHEET.hp, None);
+        let mut time = 0;
         for did in self.view(page) {
-            if let (Set(_, to, _), true) = (&did.what, did.sets(hero)) {
-                own = Some(*to);
+            if let Set(.., to, _) = did.what
+                && (did.sets(at, hero) || did.sets(Where::Party, hero))
+            {
+                if own.is_none() || did.time > time {
+                    (own, time) = (Some(to), did.time);
+                }
             } else if did.gives(hero) {
                 own = None;
                 if did.sessions.contains(&page) {
@@ -110,26 +127,36 @@ impl Model {
         self.played = Some(session);
     }
 
-    fn set(&mut self, page: usize, hero: usize, to: i64) {
+    fn set(&mut self, page: usize, own: Where, hero: usize, to: i64) {
         let last = self.view(page).into_iter().rfind(|did| did.gives(hero));
-        self.list.retain(|did| !did.sets(hero));
+        self.list.retain(|did| !did.sets(own, hero));
         let list = self.list.iter();
         let at = last.as_ref().map_or(0, |last| {
             let before = list.take_while(|did| did.event != last.event);
             (before.count() + 1).min(self.list.len())
         });
         let rest = last.filter(|last| last.what == Rest).map(|last| last.event);
-        let set = Did::new(String::new(), page, Set(hero, to, rest));
+        self.time += 1;
+        let set = Did {
+            time: self.time,
+            ..Did::new(String::new(), page, Set(own, hero, to, rest))
+        };
         self.list.insert(at, set);
     }
 }
 
-/// The parts of Splat that decide on the number, joined as in `Splat::update_carry`.
+/// A setup keeps the HP of the heroes in its file, each with how far it read the story.
+type Setup = [(Health, Mark); HEROES];
+
+/// The parts of Splat that decide on the number.
 #[derive(Default)]
 struct Desk {
     book: Book,
     files: BTreeMap<Uuid, (Option<usize>, BTreeMap<Uuid, Hp>)>,
     own: [Option<Own>; HEROES],
+    setups: Vec<Setup>,
+    /// The setup in the window.
+    open: Option<usize>,
     model: Model,
     said: Vec<String>,
     random: u64,
@@ -152,16 +179,51 @@ impl Desk {
     }
 
     fn hp(&mut self) -> i64 {
-        self.below(39) as i64 + 1
+        // So many that the DM does not set the same number two times.
+        self.below(1_000_000) as i64 + 1
     }
 
     fn story(&mut self, page: usize) -> Story {
         let mut plays = self.model.waits(page);
         plays.dedup_by_key(|rest| rest.sessions[0]);
         let plays = plays.iter().map(|rest| id(rest.sessions[0])).collect();
-        self.book.plays_next = (Some(id(page)), plays);
+        let played: Vec<_> = (0..self.model.played.map_or(0, |at| at + 1))
+            .map(id)
+            .collect();
+        let own = self.own.iter().flatten().map(Own::order);
+        let marks = self.setups.iter().flatten().map(|(_, mark)| mark.order());
+        let remembered = own.chain(marks).max().unwrap_or(0);
         let saved = |run| self.files.get(&run).map(|(played, party)| (*played, party));
-        self.book.hp_story(Some(id(page)), rest_id, saved)
+        self.book
+            .play_story(Some(id(page)), (&played, plays), remembered, rest_id, saved)
+    }
+
+    /// Party with this session on the page. The setup in the window follows it.
+    fn look(&mut self, page: usize) -> Carry {
+        let party = [0, 1].map(|hero| (id(hero), SHEET, [self.own[hero], None]));
+        let carry = self.story(page).carry(party.into_iter());
+        if let Some(at) = self.open {
+            for (hero, (now, mark)) in self.setups[at].iter_mut().enumerate() {
+                let given = carry.follow(id(hero), SHEET.max, *now, mark);
+                *now = given.unwrap().shown;
+            }
+        }
+        carry
+    }
+
+    /// Opens a setup, or a new one. The one in the window goes to its file.
+    fn open(&mut self) -> String {
+        let at = self.below(3);
+        if at >= self.setups.len() {
+            let sheet = [SHEET.hp, Some(SHEET.temp)];
+            let mark = Mark::new(sheet, SHEET.max, [true; 2]);
+            self.setups.push([(sheet, mark); HEROES]);
+        }
+        let at = at.min(self.setups.len() - 1);
+        let file = serde_yaml_ng::to_string(&self.setups[at]).unwrap();
+        self.setups[at] = serde_yaml_ng::from_str(&file).unwrap();
+        self.open = Some(at);
+        format!("setup {at} opens")
     }
 
     fn fight(&mut self, page: usize, run: usize) {
@@ -221,6 +283,7 @@ impl Desk {
     /// One act of the DM.
     fn act(&mut self) {
         let page = self.below(SESSIONS);
+        self.look(page);
         let list = self.model.list.iter().enumerate();
         let fights = list.filter_map(|(at, did)| match did.what {
             Fight(run, _) => Some((at, run)),
@@ -228,12 +291,14 @@ impl Desk {
         });
         let fights: Vec<_> = fights.collect();
         let old = (!fights.is_empty()).then(|| fights[self.below(fights.len())]);
-        let words = match (self.below(8), old) {
+        let words = match (self.below(12), old) {
             (0, _) => {
+                self.open = None;
                 self.fight(page, 100 + self.files.len());
                 "a fight".to_owned()
             }
             (1, Some((at, run))) if !self.model.list[at].out => {
+                self.open = None;
                 self.fight(page, run);
                 "a fight goes on".to_owned()
             }
@@ -250,9 +315,23 @@ impl Desk {
             (3 | 4, _) => {
                 let (hero, to) = (self.below(HEROES), self.hp());
                 self.own[hero] = Some(self.story(page).own(id(hero), Some(to)));
-                self.model.set(page, hero, to);
+                self.model.set(page, Where::Party, hero, to);
                 format!("hero {hero} gets {to} HP")
             }
+            (8, _) => self.open(),
+            (9, _) => {
+                self.open = None;
+                "the setup closes".to_owned()
+            }
+            (10 | 11, _) => match self.open {
+                Some(at) => {
+                    let (hero, to) = (self.below(HEROES), self.hp());
+                    self.setups[at][hero].0[0] = Some(to);
+                    self.model.set(page, Where::Setup(at), hero, to);
+                    format!("hero {hero} gets {to} HP in setup {at}")
+                }
+                None => self.open(),
+            },
             (5, _) => {
                 self.model.play(page);
                 "Play".to_owned()
@@ -263,10 +342,7 @@ impl Desk {
             }
         };
         self.said.push(format!("session {page}: {words}"));
-        let orders = self.own.iter().flatten().map(Own::order);
-        self.book.remembered_order = orders.max().unwrap_or(0);
-        let played = self.model.played.map_or(0, |played| played + 1);
-        self.book.play(&(0..played).map(id).collect::<Vec<_>>());
+        self.look(page);
     }
 }
 
@@ -281,15 +357,19 @@ fn the_last_thing_that_happened_gives_the_hp() {
         for _ in 0..3 + seed / 300 {
             desk.act();
             for (page, hero) in (0..SESSIONS).flat_map(|page| [(page, 0), (page, 1)]) {
-                let story = desk.story(page);
-                let hp = story.start(id(hero), SHEET, [desk.own[hero], None]).hp;
-                let (model, said) = (&desk.model, &desk.said);
-                assert_eq!(
-                    hp,
-                    model.hp(page, hero),
-                    "seed {seed}, hero {hero} in session {page} after {said:#?}\n{:#?}",
-                    model.view(page)
-                );
+                let carry = desk.look(page);
+                let party = carry.hp(id(hero), None).map(|((hp, _), _)| hp);
+                let setup = desk.open.map(|at| (at, desk.setups[at][hero].0[0]));
+                let setup = setup.map(|(at, hp)| (Where::Setup(at), hp));
+                for (at, hp) in [Some((Where::Party, party)), setup].into_iter().flatten() {
+                    let (model, said) = (&desk.model, &desk.said);
+                    assert_eq!(
+                        hp,
+                        model.hp(page, at, hero),
+                        "seed {seed}, {at:?}, hero {hero} in session {page} after {said:#?}\n{:#?}",
+                        model.view(page)
+                    );
+                }
             }
         }
     }

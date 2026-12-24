@@ -118,6 +118,7 @@ impl Files {
             seen.party = SavedParty {
                 hp: party_hp(state),
                 played: (!run.ended()).then_some(state.log.len()),
+                order: run.party_order(),
             };
             let bytes = run.storage.as_ref().and_then(|file| file.bytes());
             seen.print = bytes.map(|bytes| Print::of(bytes));
