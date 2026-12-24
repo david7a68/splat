@@ -548,8 +548,10 @@ impl Encounters {
                 FoundBy::Creature
             }
         };
-        // The longest word has the fewest rows. The other words are looked up in those only.
-        let Some(&rare) = terms.iter().max_by_key(|term| term.len()) else {
+        // Only the rows of the rarest word are looked at for the other words.
+        let reach =
+            |term: &&&str| self.row_words.at_most(term) + self.note_words.texts.at_most(term);
+        let Some(&rare) = terms.iter().min_by_key(reach) else {
             return BTreeMap::new();
         };
         let in_row = |at: usize, term: &str| self.row_words.holds(&ledger.rows[at].id, term);
@@ -567,13 +569,16 @@ impl Encounters {
             if found.contains_key(&at) {
                 continue;
             }
-            if terms.iter().all(|term| in_row(at, term)) {
-                found.insert(at, by_name(at));
-            } else if terms
-                .iter()
-                .all(|term| in_row(at, term) || in_note(at, term))
-            {
-                found.insert(at, FoundBy::Notes);
+            let mut noted = false;
+            let mut holds = |term: &&str| {
+                in_row(at, term) || {
+                    noted = true;
+                    in_note(at, term)
+                }
+            };
+            if terms.iter().all(&mut holds) {
+                let by = if noted { FoundBy::Notes } else { by_name(at) };
+                found.insert(at, by);
             }
         }
         found

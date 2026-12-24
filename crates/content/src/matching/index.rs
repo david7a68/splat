@@ -109,6 +109,11 @@ impl<const RANKED: bool> Index<RANKED> {
         self.rows.pop_back();
     }
 
+    /// How many rows can hold this part. It reads no text.
+    pub(super) fn at_most(&self, part: &str) -> u64 {
+        self.possible(part).len()
+    }
+
     fn possible(&self, part: &str) -> RoaringBitmap {
         let bytes = part.as_bytes();
         if bytes.len() < 4 {
