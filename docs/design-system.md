@@ -972,6 +972,7 @@ shows them. A page keeps no second active row or scroll for such a list.
   Enter after an arrow key, opens the row that the DM chose at once, and that object stays open.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
   object and the list does not scroll. If it goes, take the next object or the last one left.
+  When the open object goes and the page opens the next one, a row that the DM chose stays active.
   `Keys::new` asks for the key of each row: an id, a path, or words with their number among equal words. A key
   such as `row-3` belongs to the place, and Enter then takes another object. In the tests a list with such keys
   stops, when a row moves and its key does not. The check knows a row by its first control with a name. It does not
@@ -1671,11 +1672,13 @@ entry close the menu. `Markdown` is read only for a book. The line of the file s
 reasons to wait, so the DM can act on an entry that is not open. Its order is that of each row menu. It adds
 `Copy link` and the ways to the file, and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both
 places (`library/acts.rs`). `Rename…` (F2) is for an entry of the campaign whose file has its name. It uses
-the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. `Delete
-entry` is for the campaign and the packages of the DM. Its result names who used the entry, and its Undo puts
-the file back while the package is still in Splat. After it the next row opens, or the one before it at the
-end of the list, and the list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent`
-until the DM reads it. When no row is left, the search has it.
+the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. When the
+file has another name, `Rename…` goes to the name of the entry in `Edit`. When another program gives the file
+of the open entry another name, the list and the reader stay on that entry. `Delete entry` is for the campaign
+and the packages of the DM. Its result names who used the entry, and its Undo puts the file back while the
+package is still in Splat. After it the next row opens, or the one before it at the end of the list, and the
+list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
+When no row is left, the search has it.
 
 **A draft waits for its entry.** Back, a press in the list, a copy, New entry and `Open in Library` open the
 other entry in place of an unsaved one (`Library::leave_draft`). The row keeps the `Unsaved` mark, the drafts

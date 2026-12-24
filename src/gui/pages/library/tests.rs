@@ -68,6 +68,15 @@ fn search(shell: &mut Shell, words: &str) {
     assert_eq!(shell.library_search(), words);
 }
 
+/// The entry of the row that the keys act on.
+fn ring(shell: &mut Shell) -> Option<String> {
+    shell.read(|root| {
+        let library = &root.app.library;
+        let row = root.pages.library.keys.active(library.found()?.len())?;
+        Some(library.entry_row(row, None, &[])?.name)
+    })
+}
+
 fn open_row(shell: &mut Shell, start: &str) {
     let row = crate::gui::kit::probe::unique_name(|name| name.starts_with(start))
         .unwrap_or_else(|| panic!("no row starts with {start:?}"));
@@ -1355,9 +1364,38 @@ fn library_scope() {
     shell.world_entry("NPCs/Rook Ambry Junior.md", "npc", "");
     reload(&mut shell);
     shell.expect_words("Press Enter to open “Rook Ambry the Elder”.");
+    // Only the text holds one of the words, so the names alone do not find the row.
+    search(&mut shell, "Ambry tonight");
+    shell.press("down down");
+    assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
+    shell.update_and_notify(|root| root.app.library.hold_search(true));
+    reload(&mut shell);
+    shell.expect_words("Searching…");
+    assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
+    shell.update_and_notify(|root| root.app.library.hold_search(false));
+    assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
     shell.press("enter");
     assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(elder));
     library(&mut shell);
+    // The open file goes, while the ring is on a row that opens on Enter only.
+    let folder = shell.campaign().path;
+    let [hawk, owl] = ["Hawk", "Owl"].map(|name| folder.join(format!("Rook Ambry {name}.md")));
+    for file in [&hawk, &owl] {
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        let text = crate::library::note_text(name, "creature", None);
+        std::fs::write(file, text).unwrap();
+    }
+    reload(&mut shell);
+    search(&mut shell, "Rook Ambry");
+    open_row(&mut shell, "Rook Ambry Hawk");
+    shell.press("down");
+    assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry Junior"));
+    std::fs::remove_file(hawk).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Rook Ambry Owl"));
+    assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry Junior"));
+    std::fs::remove_file(owl).unwrap();
+    reload(&mut shell);
     search(&mut shell, "Rook Ambry");
     open_row(&mut shell, "Rook Ambry · NPC · In World");
     assert_eq!(shell.page(), Page::World);
@@ -1366,10 +1404,21 @@ fn library_scope() {
     let conflict = encounter.with_file_name("Sync conflict copy.md");
     std::fs::copy(&encounter, &conflict).unwrap();
     reload(&mut shell);
-    search(&mut shell, run);
-    shell.press("enter");
-    assert_eq!(shell.page(), Page::Library);
-    let open = open_file(&mut shell).expect("one of the two files");
+    let open_one = |shell: &mut Shell| {
+        search(shell, run);
+        shell.press("enter");
+        assert_eq!(shell.page(), Page::Library);
+        open_file(shell).expect("one of the two files")
+    };
+    // Two files have its id, so Splat does not choose one when the open file gets another name.
+    let open = open_one(&mut shell);
+    let moved = open.with_file_name("Moved by hand.md");
+    std::fs::rename(&open, &moved).unwrap();
+    reload(&mut shell);
+    assert_eq!(open_file(&mut shell), None, "the reader opens no copy");
+    std::fs::rename(&moved, &open).unwrap();
+    reload(&mut shell);
+    let open = open_one(&mut shell);
     let other = [encounter, conflict].into_iter().find(|file| *file != open);
     shell.screen_reader();
     let blocked = shell.accessible("Button", "Open in Encounters");
@@ -3357,13 +3406,6 @@ fn the_active_row_shows_when_the_keyboard_comes() {
     }
 
     // A sync takes the open file away: the next row has the ring and the reader.
-    let ring = |shell: &mut Shell| {
-        shell.read(|root| {
-            let library = &root.app.library;
-            let row = root.pages.library.keys.active(library.found()?.len())?;
-            Some(library.entry_row(row, None, &[])?.name)
-        })
-    };
     scroll_over(&mut shell, "Entries", px(5000.));
     open(&mut shell, "Ash Warden 05");
     std::fs::remove_file(root.join("Ash Warden 05.md")).unwrap();
@@ -3946,8 +3988,6 @@ fn an_entry_of_the_campaign_gets_a_new_name() {
         std::fs::rename(from, to).unwrap();
         reload(shell);
         shell.reload_index(Some(id));
-        // Another file is another row, so the ring and the reader went to the next one.
-        open_row(shell, "Captain Varra · ");
     };
     rename(&mut shell, &old, &moved);
     shell.tab_to_active_row("id:library-search");

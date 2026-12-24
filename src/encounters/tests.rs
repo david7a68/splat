@@ -1835,6 +1835,9 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     assert_eq!(desk.undo("Undo delete group"), None);
     assert_eq!(desk.group_names(), ["Changed", "Second"]);
     assert_eq!(desk.draft().groups[1].notes.as_str(), "Later words.");
+    desk.page.delete_owned(id);
+    assert_eq!(desk.undo("Undo delete group"), None);
+    assert_eq!(desk.group_names(), ["Changed", "Second"], "its old place");
 
     // A saved group joins the roster with its side.
     let mut desk = Desk::patrol();

@@ -277,14 +277,17 @@ impl Library {
         let (words, filter) = (self.view.words(), self.view.filter());
         let plain = self.view.section == Section::All && words.is_empty() && filter.is_empty();
         let index = loaded.index();
-        let keep = old.is_some_and(|(_, found)| found.of(index));
+        let current = old.is_some_and(|(_, found)| found.of(index));
+        // The rows of the same search stay until its answer after a change of the files. An open
+        // entry that they do not show comes first with the names.
+        let keep = current || asked && (self.open.is_none() || self.selected_row().is_some());
         // A load ends the rows, but the DM still looks at the same list.
         let same_list = self.recent_shown.0.as_ref() == Some(&query);
         // The rows stay in their places while the DM opens them.
         if !same_list {
             self.recent_shown = (Some(query.clone()), self.recent.as_slice().into());
         }
-        if !(asked && keep) || self.search.busy() {
+        if !(asked && current) || self.search.busy() {
             let ((place, _), sort) = &query;
             let other = old.map_or(!same_list, |(((old, _), _), _)| old.0 != place.0);
             // The DM did not choose a preview, so the groups show from the first.

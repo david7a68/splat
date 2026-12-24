@@ -480,7 +480,22 @@ impl Library {
             }
             same
         });
-        let open = self.open_note().map(Note::file);
+        let open = self.open_note().map(|note| {
+            let (owner, path) = note.file();
+            let id = note.entry.as_ref().map(|entry| entry.id);
+            let id = id.filter(|_| loaded.file(owner, &path).is_none());
+            // Another program can give the file another name. Its entry has the same id. An entry of
+            // another source can have that id too.
+            let of_owner = |id| {
+                let mut files = loaded.files_with_id(id);
+                files.retain(|&at| loaded.notes[at].owner.key() == owner);
+                files
+            };
+            match id.map(of_owner).as_deref() {
+                Some(&[at]) => loaded.notes[at].file(),
+                _ => (owner, path),
+            }
+        });
         let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
         let edit_as = self.fields.edit_as;
@@ -494,8 +509,16 @@ impl Library {
             let next = |at| self.previews(at) && stays(at).is_some();
             stays(self.found()?.beside(at, next)?)
         });
+        let rows = self.found.take().filter(|_| self.view.searching());
+        let files = self.loaded.as_ref().map(|loaded| loaded.index().files());
+        let old = self.open;
         self.set_loaded(Some(loaded));
-        let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
+        let open = open.and_then(|(owner, path)| self.file_at(owner, &path));
+        if let (Some(loaded), Some((query, rows)), Some(files)) = (&self.loaded, rows, files) {
+            let rows = rows.after_load(&files, loaded.index(), old.zip(open));
+            self.found = Some((query, Arc::new(rows)));
+        }
+        let Some(at) = open else {
             self.start_draft("");
             self.source = false;
             if let Some(at) = next.and_then(|(owner, path)| self.file_at(owner, &path)) {

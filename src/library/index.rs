@@ -206,6 +206,36 @@ impl Found {
         self.rows.get(note)?.map(|row| row as usize)
     }
 
+    /// These rows after a load, while the search has no new answer. `files`: those before the load.
+    /// A file that is gone has no row. `open`: the open entry before and after. When its file has
+    /// another name now, its row stays.
+    pub fn after_load(
+        &self,
+        files: &Files,
+        index: &LibraryIndex,
+        open: Option<(usize, usize)>,
+    ) -> Self {
+        let is_new = |at: usize| Some(files.note(&index.files.key(at)?).is_none());
+        let open = open.filter(|&(_, new)| is_new(new) == Some(true));
+        let now = |at: usize| match open {
+            Some((old, new)) if old == at => Some(new),
+            _ => index.files.note(&files.key(at)?),
+        };
+        let kept = |&at: &u32| Some(number(now(at as usize)?));
+        let sure = self.notes.iter().take(self.typo_from);
+        let typo_from = sure.filter_map(kept).count();
+        let notes = self.notes.iter().filter_map(kept).collect();
+        let excerpts = self.excerpts.iter();
+        let excerpts = excerpts.filter_map(|(at, words)| Some((now(*at)?, words.clone())));
+        Self {
+            excerpts: excerpts.collect(),
+            hidden: self.hidden,
+            kinds: self.kinds.clone(),
+            revision: self.revision,
+            ..index.found(notes, None, typo_from)
+        }
+    }
+
     /// The first row that only a close name brought in.
     pub fn typo_from(&self) -> usize {
         self.typo_from

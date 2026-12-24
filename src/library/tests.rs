@@ -866,6 +866,13 @@ fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
     assert_eq!(bench.library.open_file().as_ref(), Some(&own), "Back");
     bench.watch();
     assert_eq!(bench.library.open_file().as_ref(), Some(&own), "a reload");
+    let moved = own.with_file_name("Moved.md");
+    for (from, to) in [(&own, &moved), (&moved, &own)] {
+        fs::rename(from, to).unwrap();
+        bench.library.reload(&bench.ctx, &bench.campaigns);
+        bench.frame();
+        assert_eq!(bench.library.open_file().as_ref(), Some(to), "another name");
+    }
 
     let mut drafts = Drafts::new(Some(bench.campaign.id));
     let draft = package.clone() + "My words.\n";
