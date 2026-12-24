@@ -999,10 +999,57 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.expect_no_target("Plan in Session 8", "it is in the plan");
     shell.press("ctrl-z");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
+    // The Undo keeps the words that came from outside, and refuses when its line is another.
+    let line = "- [[Encounters/Mill Raid|Mill Raid]]";
+    shell.click("Plan in Session 8");
+    std::fs::write(&session, format!("{planned}Outside.\n")).unwrap();
+    shell.press("ctrl-z");
+    let kept = std::fs::read_to_string(&session).unwrap();
+    assert_eq!(kept, format!("{plan}Outside.\n"));
+    std::fs::write(&session, &plan).unwrap();
+    reload(&mut shell);
+    shell.click("Plan in Session 8");
+    let outside = planned.replace(line, "- At dusk: [[Encounters/Mill Raid|Mill Raid]]");
+    assert_ne!(outside, planned);
+    std::fs::write(&session, &outside).unwrap();
+    shell.press("ctrl-z");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), outside);
+    shell.expect_contains("Cannot put the text back in “## Plan for tonight”. The text changed.");
+    std::fs::write(&session, &plan).unwrap();
+    reload(&mut shell);
+
     shell.resize(960., 640.);
     shell.expect_unclipped("Plan in Session 8");
     shell.expect_unclipped("Start fight");
     shell.capture("encounter-row-acts__07-editor__960x640");
+    // The plan waits for the save in its place, so Save stays under the pointer.
+    let save = |shell: &mut Shell| shell.expect_unclipped("Save encounter").center();
+    let saved = save(&mut shell);
+    shell.replace_in("Encounter name", "Mill Raid at dusk");
+    assert_eq!(save(&mut shell), saved);
+    shell.expect_unclipped("Plan in Session 8");
+    shell.click("Plan in Session 8");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
+    shell.capture("encounter-row-acts__08-unsaved__960x640");
+    // The same before the first save. A fight in progress has one more button, and no plan.
+    shell.click("Discard");
+    shell.click("Back to encounters");
+    shell.click("New encounter");
+    shell.expect_unclipped("Cancel");
+    let first = save(&mut shell);
+    shell.replace_in("Encounter name", "Toll Bridge");
+    shell.expect_unclipped("Discard");
+    assert_eq!(save(&mut shell), first);
+    shell.expect_unclipped("Plan in Session 8");
+    shell.click("Save encounter");
+    assert_eq!(save(&mut shell), first);
+    shell.capture("encounter-row-acts__09-new__960x640");
+    shell.click("Back to encounters");
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Encounter name", "Bridge Ambush at dawn");
+    shell.expect_unclipped("Save encounter");
+    shell.expect_no_target("Plan in Session 8", "its fight is in progress");
+    shell.capture("encounter-row-acts__10-fight__960x640");
 }
 
 fn ledger_menu_fits(shell: &mut Shell) {

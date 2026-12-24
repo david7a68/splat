@@ -153,14 +153,31 @@ impl Snapshot {
     }
 
     fn search(&self, asked: &Asked, rows: &[Row]) -> Found {
-        let mut ranked = self.ranked(&asked.words, &asked.filter);
+        // Only `Fits the party` has no low end, and a creature with no rating is not too strong.
+        let mut filter = asked.filter.clone();
+        let most = match filter.challenge {
+            (None, Some(most)) => {
+                filter.challenge = (None, None);
+                most
+            }
+            _ => f64::INFINITY,
+        };
+        let ranked = |words: &str| {
+            let mut found = self.ranked(words, &filter);
+            found.retain(|(_, creature)| creature.cr.is_none_or(|cr| cr <= most));
+            found
+        };
+        let mut found = ranked(&asked.words);
         // A name that starts with the number has first say.
-        let named = |(_, c): &(Rank, &Arc<Creature>)| c.lower.contains(&asked.words);
-        let counted = counted(&asked.words).filter(|_| !ranked.iter().any(named));
+        let first = |words: &str| words.split_whitespace().next().map(str::to_owned);
+        let number = first(&asked.words);
+        let named = |(_, c): &(Rank, &Arc<Creature>)| first(&c.lower) == number;
+        let counted = counted(&asked.words).filter(|_| !found.iter().any(named));
         let words = counted.map_or(asked.words.as_str(), |(_, rest)| rest);
         if counted.is_some() {
-            ranked = self.ranked(words, &asked.filter);
+            found = ranked(words);
         }
+        let mut ranked = found;
         ranked.retain(|(_, creature)| {
             !(asked.unlinked && creature.linked)
                 && (!asked.words.is_empty() || !creature.party || !creature.in_rows(rows, self))

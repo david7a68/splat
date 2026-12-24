@@ -2960,7 +2960,10 @@ new name in the editor does the same, but the save goes on.
 Two sessions with one number also show their files. The
 encounters of the nearest one stand first under `This session` or `Next session`, then `Other encounters` by the
 day of the last change of the file. The nearest ones stand in the order of the plan. A search has no such headings.
-While a saved encounter is in no plan, its editor offers the same act for the nearest session beside the save row.
+While an encounter is in no plan, its editor offers the same act for the nearest session beside the save row. With
+unsaved words the act stays in its place and says `Save the encounter first.` A new encounter shows it before its
+first save, unless it came from a plan: its first save adds it there. While its fight is in progress, only the menu
+of its row has the act.
 
 **The details.** An encounter or a group shows its actions, its roster by side with CR, HP and AC, its text and
 its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. A row of a
@@ -3067,9 +3070,11 @@ quarter of the window. The two columns scroll together.
 The rating stays in view above them. With Lookup open, the page and Lookup share the width so that the roster,
 the finder and Lookup stay side by side.
 
-**The finder.** `6 ghoul` finds the ghoul and adds six: `6 ×` stands at the button. A creature whose own name starts
-with that number has first say. The `CR` menu starts with `Fits the party`, which hides each creature that is
-above High when it fights the party alone. It does not count how many the DM adds, and its hint says `Hides only what is too strong alone.` At the same match, book creatures with no challenge rating come last.
+**The finder.** `6 ghoul` finds the ghoul and adds six: `6 ×` stands at the button. While the search finds a
+name that starts with that number, the number is part of the name. The `CR` menu starts with `Fits the party`,
+which hides each creature that is above High when it fights the party alone. A creature with no rating stays.
+It does not count how many the DM adds, and its hint says `Hides only what is too strong alone.` At the same
+match, book creatures with no challenge rating come last.
 
 **The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name, and one save
 row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,

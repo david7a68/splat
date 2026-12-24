@@ -3191,6 +3191,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ("6 scout", "Scout", 6),
         ("2x guard", "Guard", 2),
         ("3 blind", "3 Blind Mice", 1),
+        ("3 mice", "3 Blind Mice", 1),
         ("2 3 blind mice", "3 Blind Mice", 2),
         ("scout", "Scout", 1),
     ] {
@@ -3203,6 +3204,30 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
             "{words}"
         );
     }
+    // `Fits the party` hides only what is too strong: a creature with no rating stays.
+    for (name, rating) in [
+        ("Zorvath King", "20 (XP 25000; PB +6)"),
+        ("Zorvath Shade", ""),
+    ] {
+        creature(desk.dir.path(), name);
+        let file = format!("{name}.md");
+        let text = desk.text(&file).replace("1/4 (XP 50; PB +2)", rating);
+        desk.write(&file, &text);
+    }
+    desk.read();
+    let mut found = |challenge| {
+        desk.page.search = "zorvath".to_owned();
+        let filter = Filter {
+            challenge,
+            ..Filter::default()
+        };
+        let found = desk.page.results(Roster::Encounter, &filter);
+        let names = found.rows.iter().map(|row| row.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(found((None, None)), ["Zorvath King", "Zorvath Shade"]);
+    assert_eq!(found((None, Some(1.))), ["Zorvath Shade"]);
+    assert_eq!(found((Some(20.), Some(20.))), ["Zorvath King"]);
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

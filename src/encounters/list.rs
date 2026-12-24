@@ -1101,7 +1101,8 @@ impl Snapshot {
                         .planned
                         .links_of(template.id, &template.name, &template.path, names);
                 let kept = runs.any_of(template.id);
-                let place = near.and_then(|next| {
+                let in_near = |next: &&NextSession| plans.1.iter().any(|(_, id)| *id == next.id);
+                let place = near.filter(in_near).and_then(|next| {
                     let (name, path) = (&template.name, &template.path);
                     story
                         .planned
