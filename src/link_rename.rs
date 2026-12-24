@@ -2,7 +2,7 @@
 //! a file that changed or cannot be written is kept and named.
 use crate::file_act::{self, WriteUndo};
 use splat::content::{
-    links::{Edit, Inside, LinkText, with_edits},
+    links::{Edit, Inside, LinkText, same_name, with_edits},
     uses::link_spans,
 };
 use std::{
@@ -293,6 +293,20 @@ pub fn rename_links_with(
     new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
     let edits = link_edits(words, &Marks::of(words).without_links(), new_name);
+    (with_edits(words, &edits), edits.len())
+}
+
+/// The words with each `[[link]]` to `old` at the file `target`. A link with no label keeps the
+/// words that the DM reads.
+pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
+    let to_old = |name: &str| same_name(name, old).then(|| target.to_owned());
+    let mut edits = link_edits(words, &Marks::of(words).without_links(), to_old);
+    for (at, new) in &mut edits {
+        if words[at.end..].trim_start().starts_with("]]") {
+            new.push('|');
+            new.push_str(&words[at.clone()]);
+        }
+    }
     (with_edits(words, &edits), edits.len())
 }
 

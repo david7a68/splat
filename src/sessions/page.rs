@@ -270,6 +270,7 @@ pub struct Sessions {
     pub notices: Vec<Notice>,
     pub event_act: Option<design::ResultOrder>,
     pub(super) planned_encounter: Option<String>,
+    near: journey::Near,
     pub reading: Option<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
@@ -1125,6 +1126,11 @@ mod tests {
             assert_eq!(day.as_deref(), Some(expected[usize::from(next)]), "{note}");
             sessions.form = None;
         }
+        let next = |sessions: &mut Sessions, book: &Book| -> Vec<Uuid> {
+            let near = sessions.next_sessions(book);
+            near.iter().map(|next| next.id).collect()
+        };
+        assert_eq!(next(&mut sessions, &book), [today, later]);
         // Splat guesses no year for a date that stands in the file.
         sessions.select(Some(someday));
         sessions.gv_edit_details();
@@ -1151,6 +1157,25 @@ mod tests {
         sessions.select(Some(newest));
         assert!(sessions.gv_start_play(newest));
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
+        // Many later sessions do not hide it. A copy with its number shows its file too.
+        for more in 0..30 {
+            let new = NewNote {
+                number: if more == 0 { number } else { number + more },
+                title: "Later",
+                date: "2027-01-01",
+                campaign: "Test",
+                template: "",
+            };
+            create_note(&folder, &new).unwrap();
+        }
+        sessions.refresh();
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
+        let near = sessions.next_sessions(&book);
+        let file = path(&mut sessions, newest);
+        let file = file.file_name().unwrap().to_str().unwrap();
+        assert!(near[0].words.ends_with(file), "{}", near[0].words);
+        assert!(!near[1].words.contains(".md"), "{}", near[1].words);
         // Its file goes, and comes back later.
         let file = path(&mut sessions, newest);
         let bytes = fs::read(&file).unwrap();

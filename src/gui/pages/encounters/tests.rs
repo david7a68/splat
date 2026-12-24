@@ -706,6 +706,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     // The next row of the group takes the place of a deleted one, else the one before it.
     shell.click("Select Mill Raid");
     let mill = std::fs::read(shell.note(&note("Mill Raid"))).unwrap();
+    let post = std::fs::read(shell.note(&note("Watch Post"))).unwrap();
     shell.press("delete");
     assert_eq!(active(&mut shell).as_deref(), Some("Watch Post"));
     shell.press("delete");
@@ -760,6 +761,60 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert!(renamed.contains("splat_name: Burned Mill"), "{renamed}");
     shell.click("Undo rename Burned Mill");
     assert_eq!(std::fs::read(&mill_file).unwrap(), mill);
+    shell.press("ctrl-shift-z");
+    assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
+    // A plan that says the visible name keeps the fight and the DM's words after a new name.
+    let session = crate::sessions::folder(&campaign)
+        .unwrap()
+        .join("Session 8.md");
+    let plan = std::fs::read_to_string(&session).unwrap();
+    let with = |link: &str| {
+        let after = plan.replacen(
+            "## Plan for tonight\n",
+            &format!("## Plan for tonight\n\n- {link}\n"),
+            1,
+        );
+        assert_ne!(after, plan);
+        after
+    };
+    std::fs::write(&session, with("[[Burned Mill]]")).unwrap();
+    reload(&mut shell);
+    let planned = |shell: &mut Shell, name: &str| {
+        let ledger = ledger(shell);
+        let row = ledger.rows.iter().find(|row| row.name == name);
+        row.unwrap().sessions.contains("Session 8")
+    };
+    assert!(planned(&mut shell, "Burned Mill"));
+    shell.click("Select Burned Mill");
+    shell.press("f2");
+    shell.type_text("Old Mill");
+    shell.press("enter");
+    shell.settle();
+    let moved = with("[[Encounters/Mill Raid|Burned Mill]]");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), moved);
+    reload(&mut shell);
+    assert!(planned(&mut shell, "Old Mill"));
+    // Two notes have the old name, so the link can mean either of them.
+    let other = std::fs::read_to_string(shell.note(&note("Watch Post"))).unwrap();
+    let other = other.replace("splat_name: Watch Post", "splat_name: Old Mill");
+    std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
+    std::fs::write(&session, with("[[Old Mill]]")).unwrap();
+    reload(&mut shell);
+    shell.click_starting("Select Old Mill");
+    shell.press("f2");
+    shell.type_text("New Mill");
+    shell.press("enter");
+    shell.expect_contains("Nothing was renamed. A session plan links “Old Mill” by its name.");
+    assert_eq!(
+        std::fs::read_to_string(&session).unwrap(),
+        with("[[Old Mill]]")
+    );
+    shell.press("escape");
+    std::fs::write(&session, &plan).unwrap();
+    std::fs::write(shell.note(&note("Watch Post")), &post).unwrap();
+    std::fs::write(&mill_file, &mill).unwrap();
+    reload(&mut shell);
+    shell.click("Select Mill Raid");
     // An outside change after the list was read keeps the file.
     shell.press("f2");
     let outside = [mill.as_slice(), b"\nMy words.\n"].concat();
@@ -780,10 +835,6 @@ fn a_row_is_deleted_renamed_and_planned() {
     };
     assert_eq!(under(&mut shell, "Shrine of Cinders"), "Next session");
     assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
-    let session = crate::sessions::folder(&campaign)
-        .unwrap()
-        .join("Session 8.md");
-    let plan = std::fs::read_to_string(&session).unwrap();
     shell.click("Select Mill Raid");
     shell.press("shift-f10");
     shell.capture("encounter-row-acts__04-row-menu__1200x800");
@@ -799,6 +850,29 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.click("Undo add Mill Raid to the plan");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
     assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
+    // The list and the Add menu of the plan refuse the same link, with the same reason.
+    for (path, kind) in [
+        (
+            "Ash.md",
+            "encounter:\n  roster: []\n  sides: {}\n  assumptions: []\n  completion: {mode: manual}\n  limits: {rounds: 1, resolution_events: 1}\n",
+        ),
+        (
+            "Encounters/Ash.md",
+            "encounter_group:\n  side: enemies\n  members:\n  - creature: {key: 'dnd2024:creatures/goblin_warrior'}\n",
+        ),
+    ] {
+        let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
+        let (key, _) = kind.split_once(':').unwrap();
+        let fields = format!("splat_id: {id}\nsplat_kind: {key}\nsplat_name: Ash\nsplat_{kind}");
+        let text = splat::content::formats::fixture(path, &fields, "").unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, path, None, &text).unwrap();
+    }
+    reload(&mut shell);
+    shell.click("Select Ash");
+    shell.press("shift-f10");
+    shell.click("Plan in Session 8");
+    shell.expect_contains("More than one fight or group is named Ash");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
 
     // A double click acts as Enter.
     let row = shell.expect_bounds("Select Mill Raid", "its row");

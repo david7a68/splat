@@ -8,7 +8,7 @@ use crate::encounter_run::{
 use crate::file_batch::{FileAct, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
 pub use splat_session_records::encounters::NextSession;
-use splat_session_records::encounters::{PlanNames, PlannedIn, file_link};
+use splat_session_records::encounters::{PlanNames, PlannedIn};
 use splat_session_records::rewards::Rewards;
 use std::borrow::Cow;
 
@@ -26,8 +26,8 @@ pub struct Shown {
 #[derive(Clone, Debug)]
 pub struct ForPlan {
     pub encounter: Uuid,
+    pub path: String,
     pub name: String,
-    pub link: Result<String, String>,
     pub session: Uuid,
 }
 
@@ -795,12 +795,13 @@ impl Encounters {
         Ok(())
     }
 
-    /// A new name in the note of an encounter. The file keeps its path, so each link still leads
-    /// to it.
+    /// A new name in the note of an encounter. The file keeps its path. `planned` says that a plan
+    /// links the old name, and such a link must have one file to go to.
     pub fn rename_note(
         &mut self,
         shown: &Shown,
         name: &str,
+        planned: bool,
         active: &Campaign,
     ) -> Result<(), String> {
         let name = name.trim();
@@ -820,12 +821,23 @@ impl Encounters {
         name.clone_into(&mut draft.name);
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let act = draft.save(active, snapshot)?;
+        let file = (shown.id, &*shown.path);
+        let links = old_links(active.id, snapshot, file, &shown.name, name);
+        if let Some(Err(why)) = &links
+            && planned
+        {
+            return Err(format!("Nothing was renamed. {why}"));
+        }
+        let mut act = draft.save(active, snapshot)?;
+        if let Some(links) = links {
+            let asked = Ask::EncounterRenamed(shown.name.clone(), links);
+            self.asks.push(asked);
+        }
         let words = format!("Renamed “{}” to “{name}”.", shown.name);
         let undo = format!("Undo rename {name}");
         self.acts
-            .done(format!("note:{}", shown.id), words, undo, move |world| {
-                act.undo()?;
+            .swap(format!("note:{}", shown.id), words, undo, move |world| {
+                act.swap()?;
                 world.read_after_write();
                 Ok(())
             });
@@ -1305,8 +1317,8 @@ impl Snapshot {
         items.extend(next.iter().filter(free).map(|next| {
             let plan = ListAction::Plan(ForPlan {
                 encounter: template.id,
+                path: template.path.clone(),
                 name: template.name.clone(),
-                link: file_link(path, &template.name),
                 session: next.id,
             });
             item(format!("Plan in {}", next.words), plan, None)

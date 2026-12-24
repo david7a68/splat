@@ -1100,14 +1100,38 @@ pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShow
     insert_in_plan(body, &format!("- [ ] {words}"))
 }
 
-pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
-    let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
-    let (renamed, count) = crate::world::rename_links_with(body, named);
+/// Where the links to an old name go.
+#[derive(Clone, Copy)]
+pub enum NewName<'a> {
+    Name(&'a str),
+    /// The path of the file. A later name leaves the link as it is.
+    File(&'a str),
+}
+
+impl<'a> From<&'a str> for NewName<'a> {
+    fn from(name: &'a str) -> Self {
+        Self::Name(name)
+    }
+}
+
+pub fn rename_links<'a>(body: &mut String, old: &str, new: impl Into<NewName<'a>>) -> bool {
+    let named = |new: &str| {
+        let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
+        crate::world::rename_links_with(body, named)
+    };
+    let (renamed, count) = match new.into() {
+        NewName::Name(new) => named(new),
+        NewName::File(path) => crate::world::relink(body, old, path),
+    };
     *body = renamed;
     count > 0
 }
 
-pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
+pub fn rename_links_in_file<'a>(
+    path: &Path,
+    old: &str,
+    new: impl Into<NewName<'a>>,
+) -> Result<bool, String> {
     let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
     let mut renamed = body.to_owned();
@@ -2038,6 +2062,14 @@ mod tests {
             let written = fs::read_to_string(&path).unwrap();
             assert_eq!(written, format!("{front}{expected}"));
         }
+        // A link to a file keeps the words that the DM reads.
+        let mut words = "- [[burned mill]] [[Burned Mill|the mill]] [[Burned Mills]]".to_owned();
+        let file = NewName::File("Encounters/Mill");
+        assert!(rename_links(&mut words, "Burned Mill", file));
+        assert_eq!(
+            words,
+            "- [[Encounters/Mill|burned mill]] [[Encounters/Mill|the mill]] [[Burned Mills]]"
+        );
     }
 
     fn scanned(folder: &Path) -> folder_read::SessionFolder {
