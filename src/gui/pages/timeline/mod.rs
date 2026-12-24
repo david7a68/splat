@@ -98,9 +98,9 @@ fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
 pub(super) fn copy_words(done: bool, kind: Kind) -> &'static str {
     match (done, kind == Kind::Day) {
         (false, false) => "Copy link",
-        (false, true) => "Copy link · Splat only",
+        (false, true) => "Copy day link for Splat",
         (true, false) => "Copied",
-        (true, true) => "Copied · Splat only",
+        (true, true) => "Copied for Splat",
     }
 }
 
@@ -218,6 +218,11 @@ fn follow(root: &mut SplatRoot) {
     page.follow_choices(listing, || sessions.note_choices(), &app.timeline);
 }
 
+fn open_event(root: &SplatRoot) -> Option<String> {
+    let id = root.app.timeline_page.selected.as_ref()?;
+    root.app.timeline.position(id).map(|_| id.clone())
+}
+
 fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     if root.app.campaigns.active_campaign().is_none() {
         return div().into_any_element();
@@ -256,7 +261,16 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     if unreadable {
         page = page.children(unread_message(root, cx));
     } else if root.app.timeline.conflict() {
-        return page.child(conflict(root, cx)).into_any_element();
+        let refusal = root
+            .app
+            .timeline
+            .acts
+            .refusal()
+            .map(|why| kit::Message::new(kit::Tone::Error, why.to_owned()));
+        return page
+            .children(refusal)
+            .child(conflict(root, cx))
+            .into_any_element();
     }
     let empty = root.app.timeline.events().is_empty() && !unreadable;
     page = page.child(add_controls(root, empty, width, window, cx));
@@ -267,11 +281,9 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         return page.child(pane.messages(footer)).into_any_element();
     }
     let narrow = width < TWO_COLUMNS_FROM;
-    let state = &mut root.app.timeline_page;
-    state.narrow = narrow;
+    root.app.timeline_page.narrow = narrow;
     let details = kit::pane_step::form(Default::default(), kit::on_window_act(cx, escape_details));
-    let open = state.selected.clone();
-    let open = open.filter(|id| root.app.timeline.position(id).is_some());
+    let open = open_event(root);
     if narrow && let Some(id) = &open {
         let back = kit::Button::quiet("timeline-back", "Events")
             .name("All events")
@@ -872,7 +884,9 @@ fn add_controls(
             Page::Timeline,
             icons::TIMELINE,
             "Nothing on the timeline yet",
-            Some("The first day starts the clock. Fights you run appear here automatically."),
+            Some(
+                "Day 1 starts the story clock. Days count time in your story, not the date you play. Fights you run appear here automatically.",
+            ),
             kit::v_flex()
                 .items_start()
                 .gap(S)

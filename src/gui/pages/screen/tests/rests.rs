@@ -12,6 +12,13 @@ const REFUSED: &str = "This sign-in cannot edit this character on D&D Beyond.";
 /// Signed in to D&D Beyond with every sheet read, tonight's session in play and no fight open.
 fn resting(name: &str) -> Shell {
     let mut shell = at(name, SIZES[1]);
+    connect(&mut shell);
+    new_session(&mut shell);
+    write_screen(&mut shell, FILE);
+    shell
+}
+
+fn connect(shell: &mut Shell) {
     shell.update_app(|app| app.settings.simulate(Connected));
     shell.wait_until("the party's sheets", |root| {
         let reader = &root.app.party.reader;
@@ -20,9 +27,6 @@ fn resting(name: &str) -> Shell {
             && !reader.members.is_empty()
             && members.all(|member| reader.sheets.contains_key(&member.id))
     });
-    new_session(&mut shell);
-    write_screen(&mut shell, FILE);
-    shell
 }
 
 fn members(shell: &mut Shell) -> Vec<(String, String)> {
@@ -40,6 +44,20 @@ fn count(shell: &mut Shell, kind: Event) -> usize {
         let events = app.timeline.events().iter();
         events.filter(|event| event.kind == kind).count()
     })
+}
+
+/// The long rests of the Timeline, the oldest first.
+fn long_rests(shell: &mut Shell) -> Vec<String> {
+    shell.read_app(|app| {
+        let events = app.timeline.events().iter();
+        let rests = events.filter(|event| event.kind == Event::LongRest);
+        rests.map(|event| event.id.clone()).collect()
+    })
+}
+
+/// How many times the page says `words`.
+fn said(shell: &mut Shell, words: &str) -> usize {
+    painted(shell).matches(words).count()
 }
 
 fn rests(shell: &mut Shell) -> usize {
@@ -86,8 +104,14 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
     assert_eq!(painted(&mut shell).matches(&fault).count(), 1);
     shell.capture("screen-rests__02-result__1920x1080");
+    let took = format!(
+        "D&D Beyond took the long rest for {} of {sheets} sheets.",
+        sheets - 1
+    );
+    shell.expect_painted(&took, "the count");
     shell.click("Dismiss this message");
     shell.expect_absent(&fault, "the DM read it");
+    shell.expect_painted(&took, "the sheet that refused stays in the count");
     // A, an unrelated B, and Undo of A.
     let before = count(&mut shell, Event::Day);
     shell.update_and_notify(|root| {
@@ -97,10 +121,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     shell.click("Undo add Long rest");
     let now = (rests(&mut shell), count(&mut shell, Event::Day));
     assert_eq!(now, (0, before + 1));
-    shell.expect_painted(
-        "D&D Beyond took the long rest",
-        "what the sheets said stays",
-    );
+    shell.expect_painted(&took, "what the sheets said stays");
     // The DM writes in the event: its Undo ends.
     shell.click_through(&[LONG, "Take long rest"]);
     answer(&mut shell, None);
@@ -155,7 +176,24 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Take long rest");
     assert!(rests(&mut shell) == 0);
     shell.expect_painted(&format!("Skip {other} on D&D Beyond."), "the new list");
+    // Then no sheet can take it: the reason has the place of the question.
+    let sheets = shell.update_app(|app| std::mem::take(&mut app.party.reader.sheets));
+    shell.click("Take long rest");
+    let stopped = "No player’s sheet can take a rest now.";
+    shell.expect_painted(stopped, "the reason");
+    shell.expect_no_target("Take long rest", "only Cancel is left");
+    shell.capture("screen-rest-one__03-stopped__1920x1080");
+    // The reason goes when it is no longer true. Until then it stays, and Cancel ends it.
+    shell.update_app(|app| app.party.reader.sheets = sheets.clone());
+    shell.expect_absent(stopped, "a sheet can take the rest again");
+    shell.click(LONG);
+    shell.update_app(|app| app.party.reader.sheets.clear());
+    shell.click("Take long rest");
+    shell.expect_painted(stopped, "the reason");
     shell.click("Cancel");
+    shell.expect_absent(stopped, "Cancel");
+    assert!(rests(&mut shell) == 0);
+    shell.update_app(|app| app.party.reader.sheets = sheets);
 
     shell.update_app(|app| app.settings.simulate(NotConnected));
     let last = row_press(&mut shell, "table", "narrow", 4);
@@ -163,8 +201,21 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     let rest = shell.expect_unclipped(in_table("narrow", "Long rest"));
     let gap = rest.top() - last.bottom();
     assert!((px(0.)..=crate::gui::theme::L).contains(&gap), "{gap:?}");
+    // A tile with little more room than the two buttons still has them.
+    shell.resize(1010., 800.);
+    shell.expect_unclipped(in_table("narrow", "Short rest"));
+    let long = shell.expect_unclipped(in_table("narrow", "Long rest"));
+    let spare = tile_box(&mut shell, "narrow").right() - long.right();
+    assert!(spare < px(16.), "{spare:?}");
+    shell.capture("screen-rest-one__04-narrow__1010x800");
+    shell.resize(1920., 1080.);
     let at = shell.expect_unclipped(LONG).center();
     shell.hint_at(at, "Rest party (long, full HP) · Splat only");
+    click_in(&mut shell, "wide", "Tab actions for Party");
+    let goes = shell.visible_words().filter(|words| words == "Splat only");
+    assert_eq!(goes.count(), 2, "each rest in the menu says where it goes");
+    shell.capture("screen-rest-one__04-tab-menu__1920x1080");
+    shell.press("escape");
     // The rest ticks its reminder in the session in play, not in the one that the DM reads.
     load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
     let played = session_file(&mut shell);
@@ -198,6 +249,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.expect_words(old);
     shell.capture("screen-rest-one__03-lookup__1920x1080");
     shell.click("Undo add Long rest");
+    assert_eq!(rests(&mut shell), 0);
     hp(&mut shell, "58");
     shell.expect_contains("HP from the sheet");
     assert!(!shell.shows_text(old));
@@ -205,14 +257,175 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Party");
     assert!(!shell.has_text(|words| words.contains("A long rest in Splat")));
     shell.click("DM screen");
-    playing(&mut shell);
+    // A double click is one rest. A later press is one more, and the line counts them.
+    shell.click(LONG);
+    let at = shell.expect_unclipped(LONG).center();
+    shell.click_at_count(at, 2);
+    let first = long_rests(&mut shell);
+    assert_eq!(first.len(), 1, "the second click of a double click");
+    tab_within(&mut shell, 32, "alt-1", LONG);
+    shell.press("enter enter");
+    let made = long_rests(&mut shell);
+    assert!(made.starts_with(&first), "{made:?}");
+    let one = "Added “Long rest” to Session 1.";
+    for (left, line) in [
+        (3, "Added 3 long rests to Session 1."),
+        (2, "Added 2 long rests to Session 1."),
+        (1, one),
+    ] {
+        let stay = long_rests(&mut shell);
+        assert_eq!(stay, made[..left], "each Undo takes the last one back");
+        assert_eq!(said(&mut shell, line), 1, "{line}");
+        if left == 2 {
+            shell.capture("screen-rest-one__05-two-rests__1920x1080");
+            shell.press("ctrl-z");
+        } else {
+            shell.click("Undo add Long rest");
+        }
+    }
+    assert_eq!((rests(&mut shell), said(&mut shell, "Added ")), (0, 0));
+    shell.click(LONG);
+    shell.click(&LONG.replace("long", "short"));
+    let short = "Added “Short rest” to Session 1.";
+    assert_eq!(said(&mut shell, short), 1, "each kind has its own count");
+    shell.press("ctrl-z");
+    assert_eq!(count(&mut shell, Event::LongRest), 1);
+    // The line of the long rest went, so the first press names it.
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(rests(&mut shell), 0);
+    // A rest that goes outside Splat has no Undo, and the next one does not count it.
+    let path = shell.update_app(|app| {
+        app.timeline.save();
+        app.timeline.path().unwrap().to_owned()
+    });
+    let without = fs::read(&path).unwrap();
+    shell.click(LONG);
+    let gone = long_rests(&mut shell);
+    shell.update_app(|app| app.timeline.save());
+    fs::write(&path, without).unwrap();
+    shell.update_and_notify(|root| {
+        root.app.timeline.read_if_changed();
+    });
+    let undo = "Undo add Long rest";
+    shell.expect_no_target(undo, "the event is gone");
+    shell.press("ctrl-z ctrl-z");
+    let why = "The event is no longer in the Timeline.";
+    let lines = |shell: &mut Shell| [why, one].map(|line| said(shell, line));
+    assert_eq!(lines(&mut shell), [1, 0], "the refusal alone");
+    shell.expect_no_target(undo, "it was refused");
+    shell.click(LONG);
+    assert_eq!(lines(&mut shell), [0, 1], "one rest is there");
+    let new = long_rests(&mut shell);
+    assert!(new.len() == 1 && new != gone, "{new:?}");
+    shell.click(undo);
+    assert_eq!((rests(&mut shell), lines(&mut shell)), (0, [0, 0]));
+    let redo_in_fight = |shell: &mut Shell| {
+        playing(shell);
+        shell.show_page(Page::Timeline);
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Close the open fight before a rest.");
+        assert_eq!(rests(shell), 0, "Redo also checks the open fight");
+    };
+    redo_in_fight(&mut shell);
+    shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
     let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
     assert_eq!(
         blocked.as_deref(),
-        Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        Some("Close the open fight before a rest.")
     );
+
+    let mut shell = resting("screen-rest-short");
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.click("id:screen-table-4:wide-view-party-short");
+    assert_eq!(count(&mut shell, Event::ShortRest), 1);
+    shell.click("Undo add Short rest");
+    assert_eq!(rests(&mut shell), 0);
+    redo_in_fight(&mut shell);
+
+    // Restoring an old rest is not taking a new one.
+    let id = shell.update_app(|app| {
+        app.timeline
+            .add_long_rest(app.sessions.gv_played().unwrap())
+    });
+    shell.click(&format!("id:timeline-row-{id}"));
+    shell.press("delete");
+    assert_eq!(rests(&mut shell), 0);
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&id).is_some()));
+}
+
+/// `Choose Hit Dice…` goes to an editor that has not started. The dice open after its first read,
+/// but not after the DM has left the tab or turned Combat sync off. A rest that a restart brings
+/// back keeps its amounts.
+#[test]
+fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
+    let name = "screen-rest-dice";
+    let mut shell = resting(name);
+    let party = members(&mut shell);
+    let ask = |shell: &mut Shell, at: usize| {
+        shell.click("DM screen");
+        let row = row_press(shell, "table", "narrow", at);
+        shell.right_click(&row);
+        shell.click(&format!("Short rest for {}…", party[at].1));
+    };
+    let read = |shell: &mut Shell, at: usize| {
+        let id = party[at].0.clone();
+        shell.wait_until("the editor of the sheet", move |root| {
+            let party = &root.app.party;
+            party.selected_sheet() == Some(id.as_str()) && party.combat().is_some()
+        });
+        shell.expect_no_target("Take short rest", "the sheet is not read yet");
+        shell.update_app(crate::gui::pages::party::tests::receive_sheet);
+    };
+    let ways: [&[&str]; 3] = [&[], &["Background"], &["Combat sync", "Combat sync"]];
+    for (at, leave) in (1..).zip(ways) {
+        let id = &party[at].0;
+        assert!(shell.read_app(|app| app.party.combat_for(id).is_none()));
+        ask(&mut shell, at);
+        shell.click("Choose Hit Dice…");
+        assert_eq!(shell.page(), Page::Party);
+        shell.click_through(leave);
+        read(&mut shell, at);
+        if leave.is_empty() {
+            shell.expect_unclipped("Increase Fighter (d10)");
+            shell.expect_unclipped("Take short rest");
+            shell.capture("screen-rest-dice__01-dice__1920x1080");
+            shell.click("Cancel");
+        } else {
+            shell.click("Sync");
+            shell.expect_no_target("Take short rest", "the wait ended");
+        }
+    }
+    shell.click("Short rest…");
+    shell.replace_in("Fighter (d10)", "12");
+    let drafts = |shell: &mut Shell| {
+        shell.advance_clock(std::time::Duration::from_secs(2));
+        shell.settle();
+    };
+    drafts(&mut shell);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    connect(&mut shell);
+    ask(&mut shell, 3);
+    shell.click("Choose Hit Dice…");
+    read(&mut shell, 3);
+    // Before the next second's checkpoint.
+    shell.click("Reset the maximum HP modifier to 0");
+    drafts(&mut shell);
+    shell.expect_words("Enter 0 to 4.");
+    let blocker = shell.read_app(|app| app.party.combat().unwrap().form_blocker());
+    let wrong = "Correct the Hit Dice amounts or cancel this rest.";
+    assert_eq!(blocker, Some(wrong), "the amount stays wrong");
+    // The editor of a sheet does not start while Combat sync is off.
+    shell.update_app(|app| app.party.request_combat_sync(false));
+    ask(&mut shell, 3);
+    let dice = shell.expect_unclipped("Choose Hit Dice…").center();
+    shell.hint_at(dice, "Turn on Combat sync in Party to choose Hit Dice.");
+    shell.capture("screen-rest-dice__02-sync-off__1920x1080");
+    shell.click("Choose Hit Dice…");
+    assert_eq!(shell.page(), Page::Screen);
 }
 
 /// Rolls that arrive as the live stream sends them.

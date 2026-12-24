@@ -173,6 +173,7 @@ impl Splat {
         self.sessions.recover(drafts);
         self.timeline.recover(drafts);
         self.world_page.recover(drafts, &campaign);
+        pages.canvas.recover_text(drafts, campaign.id);
         pages.world.recover_threads(drafts, campaign.id);
         self.lookup.recover(drafts);
         pages.editor_drafts.recover(drafts);
@@ -189,6 +190,20 @@ impl Splat {
         pages.screen.recover(drafts);
         self.trackers.recover(drafts);
         self.tracker_forms.recover(drafts);
+    }
+
+    /// The part of [`Self::collect_drafts`] that brings back a rest form, for a new form that would
+    /// take its place.
+    pub(crate) fn recover_rests(&mut self) {
+        let campaign = self.campaigns.active_id();
+        let drafts = self.recovery.drafts_mut();
+        let Some(drafts) = drafts.filter(|drafts| drafts.campaign() == campaign) else {
+            return;
+        };
+        if let Some(run) = self.encounters.run_mut() {
+            run.recover(drafts);
+        }
+        self.party.recover(drafts);
     }
 
     pub(crate) fn flush_for_close(&mut self) {
@@ -642,7 +657,8 @@ impl Splat {
     }
 
     pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
-        self.world_page.reader.unsaved_in(id, Place::World)
+        self.world_page.reader.link_draft(id).is_some()
+            || self.world_page.reader.unsaved_in(id, Place::World)
             || self.lookup.reader.unsaved_in(id, Place::Lookup)
     }
 }

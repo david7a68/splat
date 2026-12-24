@@ -720,6 +720,13 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     elements
 }
 
+const ROW: &str = "row-actions";
+
+/// Marks a row whose buttons can wait for the pointer ([`super::IconButton::on_row_hover`]).
+pub fn shows_on_hover<E: InteractiveElement>(row: E) -> E {
+    row.group(ROW)
+}
+
 impl super::IconButton {
     pub fn overflow(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self::new(id, icons::EXPAND, name)
@@ -733,6 +740,12 @@ impl super::IconButton {
 
     pub fn row_menu(self, menu: &ElementId, window: &Window, cx: &App) -> Self {
         self.expanded(is_open(menu, window, cx)).row_shortcut()
+    }
+
+    /// Shows only under the pointer on its row ([`shows_on_hover`]), and is no Tab stop.
+    pub fn on_row_hover(self) -> Div {
+        let slot = div().child(self.listed()).invisible();
+        slot.group_hover(ROW, |slot| slot.visible())
     }
 
     pub fn row_shortcut(self) -> Self {
@@ -889,11 +902,16 @@ impl MenuButton {
         self.made = Some(Box::new(make));
         self
     }
+
+    /// For items that need the app: build them only when this is true.
+    pub fn is_open(&self, window: &Window, cx: &App) -> bool {
+        is_open(&self.id, window, cx)
+    }
 }
 
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
+        let open = self.is_open(window, cx);
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);

@@ -1128,7 +1128,7 @@ fn a_link_card_names_what_its_press_opens() {
         ),
         (
             "Lantern of Quiet",
-            &["Magic item", "Rarity: Rare", "Its light makes no sound."],
+            &["Wondrous Item, Rare", "Its light makes no sound."],
         ),
         ("Verori", &[]),
     ] {

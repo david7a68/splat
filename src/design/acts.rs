@@ -126,6 +126,13 @@ pub struct ResultLine<W: ?Sized> {
     run: Option<UndoFn<W>>,
 }
 
+impl<W: ?Sized> ResultLine<W> {
+    /// Nothing changed the object after this act, so its Undo can work.
+    pub fn stands(&self) -> bool {
+        !self.replaced
+    }
+}
+
 /// Keep the result and its step together. Call swap once after a change. Capture the object
 /// and its old and expected values. Check before writing, then exchange those values on
 /// success. Register a new store in the window's table so both keys can reach it.

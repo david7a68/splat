@@ -81,7 +81,7 @@ pub(super) fn render(
     };
     let field_width = (width - SCROLL_BAR_WIDTH - M).min(FORM_WIDTH);
     let form = form(root, id, index, field_width, notes, window, cx);
-    let inside = div().pr(M).pt(M).child(form);
+    let inside = kit::pane_step::reader(div().pr(M).pt(M).child(form));
     let scroll = &root.pages.timeline.form;
     let scroller = kit::scroll_column(part(id, "form"), inside).tracked(scroll);
     let aside_width = width - FORM_WIDTH - SCROLL_BAR_WIDTH - L - M;
@@ -109,7 +109,6 @@ fn header(
     root.pages.timeline.menu_focus = Some(menu_focus.clone());
     let book = &root.app.timeline;
     let (event, day) = (&book.events()[index], book.shape().days[index]);
-    let open_run = event.run.is_some() && event.run == book.open_id();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
     let menu = kit::MenuButton::icon(part(id, "menu"), more)
@@ -123,7 +122,7 @@ fn header(
         .item(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(open_run.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(id))
                 .on_click(cx.listener(move |root, _, window, cx| {
                     super::list::delete_event(root, &removed, window, cx);
                 })),
@@ -256,6 +255,15 @@ fn form(
         form = form.child(kit::reveal::revealed(line, align));
     }
     form = form.children(clock(&event, start));
+    let tables = root.app.timeline_page.tables.as_ref();
+    let offered = |tables: &std::sync::Arc<splat_campaign::loot::Sources>| {
+        crate::timeline::checks::offered(&event, &tables.tables)
+    };
+    if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
+        form = form.child(checks::render(root, id, cx));
+    } else {
+        form = form.children(checks::setup_hint(root, id));
+    }
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
         let assigned = event.session.is_some();
@@ -273,15 +281,6 @@ fn form(
         true => form.child(session).child(after),
         false => form.child(pair(session, after)),
     };
-    let tables = root.app.timeline_page.tables.as_ref();
-    let offered = |tables: &std::sync::Arc<splat_campaign::loot::Sources>| {
-        crate::timeline::checks::offered(&event, &tables.tables)
-    };
-    if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
-        form = form.child(checks::render(root, id, cx));
-    } else {
-        form = form.children(checks::setup_hint(root, id));
-    }
     let mentions = root.app.sessions.mentioning(id);
     if !mentions.is_empty() {
         let links = mentions.iter().map(|(target, label)| {

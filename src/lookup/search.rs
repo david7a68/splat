@@ -3,6 +3,7 @@ use super::filters::{Op, Query};
 use super::*;
 use creature_filter::{Facet, Filter};
 use matching::Postings;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 const KIND_TAGS: [&str; 5] = [
     " [action]",
@@ -119,6 +120,7 @@ pub(super) struct Matches {
     pub terms: Vec<String>,
     pub hits: Vec<Hit>,
     lines: std::cell::RefCell<HashMap<usize, Option<Excerpt>>>,
+    first_lines: std::cell::RefCell<HashMap<usize, String>>,
     pub new_name: bool,
 }
 
@@ -161,6 +163,7 @@ impl Snapshot {
             query,
             hits,
             lines: Default::default(),
+            first_lines: Default::default(),
             new_name,
         }
     }
@@ -176,12 +179,32 @@ impl Matches {
             Hit::Entry(at) => index.match_excerpt(at, &self.terms),
             Hit::Heading(..) => None,
             Hit::Written(at) => {
-                let words = self.source.written.notes[at].visible_words();
-                Some((matching::match_line(words.lines(), &self.terms)?, None))
+                let note = &self.source.written.notes[at];
+                let words = note.visible_words();
+                let lines = words.lines().filter(|line| !note.says(line));
+                Some((matching::match_line(lines, &self.terms)?, None))
             }
         };
         let mut lines = self.lines.borrow_mut();
         lines.entry(row).or_insert_with(read).clone()
+    }
+
+    /// The line under the title of a row: its words with a match, else its facts or its first words.
+    pub fn second_line(&self, row: usize) -> Option<String> {
+        if let Some((words, _)) = self.excerpt(row) {
+            return Some(words);
+        }
+        let hit = *self.hits.get(row)?;
+        let read = || match hit {
+            Hit::Entry(at) => super::card::result_line(&self.source.index.items[at]),
+            Hit::Heading(at, n) => {
+                super::card::line_under(&self.source.index.items[at], n).unwrap_or_default()
+            }
+            Hit::Written(at) => super::card::written_line(&self.source.written.notes[at]),
+        };
+        let mut lines = self.first_lines.borrow_mut();
+        let line = lines.entry(row).or_insert_with(read).clone();
+        Some(line).filter(|line| !line.is_empty())
     }
 }
 
@@ -369,6 +392,47 @@ impl ContentIndex {
         });
         let total = found.len();
         (self.first(found, best), total)
+    }
+
+    /// The items with a name that the words can be in. When `best` different names start with the
+    /// words, only the campaign's own can have them later in the name.
+    pub fn named_with(&self, words: &str, best: usize) -> Vec<usize> {
+        let own = |at: &usize| self.items[*at].is_private();
+        let starts = self.name_words.holding_phrase(&format!("\n{words}"));
+        let enough = |campaign: bool| {
+            let mut names = HashSet::new();
+            let mut starts = starts.iter().filter(|at| !campaign || own(at));
+            starts.any(|&at| names.insert(&self.items[at].lower) && names.len() >= best)
+        };
+        if enough(true) {
+            return starts;
+        }
+        let mut found = self.name_words.holding_phrase(words);
+        if enough(false) {
+            found.retain(|at| own(at) || starts.binary_search(at).is_ok());
+        }
+        found
+    }
+
+    /// The notes that have the words in another way, the best first: in another order, with a typing
+    /// fault, in a heading or in the text. The campaign's own come first.
+    pub fn written_with(&self, words: &str, named: &[usize]) -> impl Iterator<Item = usize> {
+        let wanted = |item: &Item| item.note_role() != Some(Role::Transcript);
+        let found = match one_letter(words) {
+            true => Vec::new(),
+            false => self.rank(&Typed::new(words), words, wanted),
+        };
+        let found = found.into_iter().filter(|(.., at)| !named.contains(at));
+        let found = found.map(|(rank, origin, at)| {
+            let book = !self.items[at].is_private();
+            Reverse((book, rank, origin, self.place_in_order(at), at))
+        });
+        let mut found: BinaryHeap<_> = found.collect();
+        std::iter::from_fn(move || found.pop()).map(|Reverse((.., at))| at)
+    }
+
+    pub fn place_in_order(&self, at: usize) -> u32 {
+        self.tables.order[at]
     }
 
     pub(super) fn first<R: Ord>(
