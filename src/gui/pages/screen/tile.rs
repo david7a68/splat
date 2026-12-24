@@ -161,7 +161,6 @@ pub(super) struct Slot<'a> {
     pub tile: &'a Tile,
     pub number: usize,
     pub rect: Rect,
-    pub reading: Rect,
     pub headings: &'a HashMap<&'a str, usize>,
     pub titles: Option<&'a Rc<super::Titles>>,
 }
@@ -197,7 +196,6 @@ pub(super) fn render(
         tile,
         number,
         rect,
-        reading,
         ..
     } = slot;
     let c = colors();
@@ -247,7 +245,7 @@ pub(super) fn render(
         && actions < theme::MIN_TARGET + S * 2.
         && {
             let left = height - above - kit::IconButton::SIZE;
-            let size = (px(reading.width), left);
+            let size = (width, left);
             left >= body_least(false) && tiles::party::fits(root, size, window)
         };
     // With no room for a second line, the party's rest takes the place of `Add tab`, which is in
@@ -278,7 +276,7 @@ pub(super) fn render(
             let mut room = Room {
                 key: tab.clone(),
                 arranging,
-                width: px(reading.width),
+                width,
                 height: match arranging {
                     true => height.min(window.viewport_size().height),
                     false => height,
@@ -334,9 +332,8 @@ pub(super) fn render(
         }
     } else {
         let removed = key.clone();
-        let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
-            let done = root.app.screen.remove_tile(&removed);
-            super::taken(root, done);
+        let remove = super::on_grid(cx, &key.grid, false, move |root, window, cx| {
+            super::arrange::remove(root, &removed, window, cx);
         });
         let id = ElementId::Name(format!("screen-remove-empty-{}", key.tile).into());
         let button = kit::IconButton::new(id, icons::REMOVE, "Remove empty tile");
@@ -445,15 +442,21 @@ pub(super) fn render(
     let scroll = scroll.filter(|_| !matches!(view.body, Body::Fills(_)));
     let mut content = body(view.body);
     if let Some(titles) = slot.titles {
-        let preview = div().h_full().ml(px(reading.x - rect.x));
-        let preview = preview
-            .w(px(reading.width) - theme::MIN_TARGET)
-            .child(content);
+        // The words are where they are in play.
+        if let Some((tab, Kind::CurrentScene | Kind::Section(_))) = &active {
+            let at = root.pages.screen.tab(tab, cx).body.offset().y;
+            content = div().relative().top(at).child(content).into_any_element();
+        }
+        // The width that the words have in play, beside their scroll bar.
+        let preview = div().h_full().w(line).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }
     let scope = scope_of(key);
     let mut pane = kit::Pane::new(scope.name().clone()).flush().header(header);
+    if let Some((tab, _)) = &active {
+        pane = pane.rolls_of(part(&format!("rolls-{}", tab.tab)));
+    }
     if let Some(handle) = &find {
         pane = pane.find(handle, "Find in tile");
     }
@@ -494,7 +497,7 @@ pub(super) fn render(
         .arrange
         .drag
         .as_ref()
-        .is_some_and(|drag| drag.key == *key);
+        .is_some_and(|drag| drag.moves(key));
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
         .aria_label(format!("{title}, tile {number}"))
@@ -738,16 +741,38 @@ pub(super) struct RowControls {
 }
 
 impl RowControls {
+    /// Words that say what the press does.
     pub fn link(
+        &self,
+        words: impl Into<SharedString>,
+        act: RowAct,
+        room: &Room,
+    ) -> Option<AnyElement> {
+        self.draw_link(words.into(), None, act, room, kit::Link::act)
+    }
+
+    /// The name of the object that the press opens.
+    pub fn name_link(
         &self,
         words: impl Into<SharedString>,
         to: Option<crate::lookup::card::Destination>,
         act: RowAct,
         room: &Room,
     ) -> Option<AnyElement> {
+        self.draw_link(words.into(), to, act, room, |link| link)
+    }
+
+    fn draw_link(
+        &self,
+        words: SharedString,
+        to: Option<crate::lookup::card::Destination>,
+        act: RowAct,
+        room: &Room,
+        look: fn(kit::Link) -> kit::Link,
+    ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         self.linked.set(true);
-        let link = kit::Link::object(row_id("link", &self.name), words, to).cut();
+        let link = look(kit::Link::object(row_id("link", &self.name), words, to)).cut();
         let link = link.keyboard(focus, None, None).on_click(press(act, room));
         Some(in_row(link).into_any_element())
     }
@@ -964,7 +989,7 @@ impl Room<'_, '_> {
         let row = if given.below {
             let button = button.map(|button| match given.under.is_some() {
                 true => in_row(button),
-                false => in_row(kit::button::inset_toolbar(button)).ml(-XS),
+                false => in_row(kit::button::flush_toolbar(button)),
             });
             let line = kit::h_flex().flex_none().gap(XS).children(given.under);
             let line = line.children(button).children(asides);
@@ -1008,19 +1033,9 @@ impl Room<'_, '_> {
             }
             layer.on_row()
         });
-        let keyed = menu.clone();
-        line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            kit::menu::open_popup(menu.clone(), window, cx);
-        })
-        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-            let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-            if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
-                cx.stop_propagation();
-                kit::menu::open_popup(keyed.clone(), window, cx);
-            }
-        })
-        .children(open)
-        .into_any_element()
+        kit::menu::row_shortcuts(line, menu)
+            .children(open)
+            .into_any_element()
     }
 }
 

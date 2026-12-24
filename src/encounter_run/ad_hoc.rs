@@ -408,7 +408,7 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.arrives("run", Command::Join(group, total, Joins::Creature)) {
+        if self.arrives(super::ON_RUN, Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
     }
@@ -469,10 +469,10 @@ impl Run {
             }
         };
         let left = join.absent.filter(|row| !self.state.has(*row));
-        if self.arrives("run", command) {
+        if self.arrives(super::ON_RUN, command) {
             self.take_typed(&key, Field::Total);
         } else if let Some(row) = left {
-            // Correct needs a row for what is missing. The creature comes back absent.
+            // Edit needs a row for what is missing. The creature comes back absent.
             let why = self.error.take();
             self.run_command(Command::Presence(row, false));
             self.error = self.error.take().or(why);

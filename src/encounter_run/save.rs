@@ -298,14 +298,15 @@ impl Run {
         file.bytes().cloned()
     }
 
-    pub(super) fn push_step(&mut self, label: String, step: Step) {
+    pub(super) fn push_step(&mut self, label: command::StepWords, mut step: Step) {
         self.steps.retain(RunStep::applied);
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
-        let undo = format!("Undo: {label}");
+        let undo = Some(format!("Undo: {}", label.whole));
+        step.short = label.short;
         self.steps
-            .push(RunStep::new(ResultOrder::step(), label, Some(undo), step));
+            .push(RunStep::new(ResultOrder::step(), label.whole, undo, step));
         self.count_change();
     }
 
@@ -370,7 +371,15 @@ impl Run {
         let waits = self.still_waits(&state);
         let written = match waits.clone() {
             Some(why) => Err(why),
-            None => self.write_state(&state, step.file.clone()),
+            None => {
+                // Travel keeps the current outcomes, but a cached file can predate an ending.
+                let target = &step.rest[usize::from(forward)];
+                let kept = step
+                    .file
+                    .clone()
+                    .filter(|_| target.past_outcomes == state.past_outcomes);
+                self.write_state(&state, kept)
+            }
         };
         if let Err(why) = written {
             let why = format!("“{}” was not {act}. {why}", step.words);
@@ -389,7 +398,7 @@ impl Run {
         let keyboard = self.keyboard_in(&state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
-        self.notice = None;
+        (self.notice, self.kept_temp) = (None, None);
         self.waiting = None;
         self.travel_numbers(&step, forward);
         self.count_change();
@@ -430,6 +439,8 @@ impl Run {
 
     /// A typed total goes when its row gets another one.
     pub(super) fn install(&mut self, state: State) -> Phase {
+        // Both commands and Undo start with the current state. Only End adds to the set.
+        debug_assert!(self.state.past_outcomes.is_subset(&state.past_outcomes));
         let old = std::mem::replace(&mut self.state, state);
         for (was, now) in old.participants.iter().zip(&self.state.participants) {
             let total = (now.key.clone(), Field::Total);
@@ -442,6 +453,10 @@ impl Run {
             && self.outcome.is_empty()
         {
             self.outcome.clone_from(outcome);
+        }
+        if self.state.phase != Phase::Running {
+            // Only a fight that runs has several targets.
+            self.page.also.clear();
         }
         old.phase
     }
@@ -469,7 +484,7 @@ impl Run {
         let what = if let Some(number) = numbers.first() {
             format!("Apply or clear {}", dock::amount_words(&number.words))
         } else if typed(Field::Note) {
-            "Save or clear the DM note".into()
+            "Save or clear the note".into()
         } else if typed(Field::Effect) {
             "Add or clear the effect".into()
         } else if sync.is_some_and(|sync| sync.preparing_rest()) {
@@ -526,6 +541,12 @@ impl Run {
         self.next_step(false)
             .and_then(|step| step.undo.clone())
             .unwrap_or_else(|| "Undo".into())
+    }
+
+    /// The act and the creature of [`Self::undo_label`], for a place with little room.
+    pub fn undo_short(&self) -> [&str; 2] {
+        let step = self.next_step(false);
+        step.map_or([""; 2], |step| step.short.each_ref().map(String::as_str))
     }
 
     pub fn redo_label(&self) -> Option<String> {

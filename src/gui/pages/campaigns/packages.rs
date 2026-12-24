@@ -518,7 +518,7 @@ fn lists(
         let detail = row.detail();
         let what = match checked {
             true => format!("Stop using {}.", row.name),
-            false => "Choose the whole package, including future additions.".to_owned(),
+            false => "Choose the whole package, also the entries that you add later.".to_owned(),
         };
         let check = Checkbox::new(id("content-use", package), "", checked)
             .name(format!("Use {}", row.name))
@@ -599,16 +599,9 @@ fn lists(
 /// The open package: what the campaign uses of it, and the choices for the whole.
 fn package_head(row: &PackageRow, found: Option<usize>, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let package = row.id;
-    let state = match (row.total, row.checked, row.chosen) {
-        (0, true, _) => "No entries yet. Future additions included.",
-        (_, true, _) => "Whole package, including future additions",
-        (_, _, true) => "Current choices only",
-        _ if row.required > 0 => "Required entries only",
-        _ => "Not used",
-    };
     let choose = Button::secondary("content-choose-all", "Choose whole package")
         .density(Density::Read)
-        .hint("Every entry, including future additions")
+        .hint("Every entry, also the ones that you add later")
         .on_click(kit::clicked(cx, move |root| {
             content(root).toggle_package(package, true)
         }));
@@ -620,7 +613,7 @@ fn package_head(row: &PackageRow, found: Option<usize>, cx: &mut Context<SplatRo
         }));
     let found = found.map(|count| format!("{count} of {} match", row.total));
     list_head(row.name.clone(), row.total)
-        .child(kit::secondary_text(state))
+        .child(kit::secondary_text(row.uses()))
         .children(found.map(kit::secondary_text))
         .children((!row.checked).then_some(choose))
         .child(clear)
@@ -728,6 +721,7 @@ fn entries(
         content(root).search = words.to_owned();
         root.pages.campaigns.entries.reset();
     };
+    let none = (total > 0).then(|| kit::NoMatches::new(field.clone(), "entries", &search));
     let field = TextField::search_for(field, search, find, "Find entries…", cx, typed)
         .clearable(clear, "Clear package search");
     let column = kit::v_flex()
@@ -737,11 +731,8 @@ fn entries(
         .child(head)
         .child(keys.field(field, cx));
     if ids.is_empty() {
-        let words = match total {
-            0 => empty.to_owned(),
-            _ => crate::design::no_matches("entries"),
-        };
-        return column.child(kit::help(words)).into_any_element();
+        let empty = none.is_none().then(|| kit::help(empty.to_owned()));
+        return column.children(empty).children(none).into_any_element();
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;

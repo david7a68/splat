@@ -276,7 +276,7 @@ impl<'a> Sheet<'a> {
             "Search",
         ];
         kit::wrapping_row().gap_x(M).children(names.map(|name| {
-            Link::new(id(self.key(name)), name)
+            Link::object(id(self.key(name)), name, None)
                 .name(format!("Look up {name}"))
                 .small()
                 .hint(format!("Find {name} in Lookup"))
@@ -393,7 +393,8 @@ impl<'a> Sheet<'a> {
             (index.items[at].entry.kind == "spell").then(|| to.clone())
         });
         let lookup = lookup.map(|to| {
-            let link = Link::object(part("lookup"), "Read in Lookup", Some(to.clone())).small();
+            let link = Link::object(part("lookup"), "Read in Lookup", Some(to.clone()));
+            let link = link.act().small();
             if let Host::Reader { open, .. } = self.host {
                 let open = open.clone();
                 return link.on_click(move |_, window, cx| open(&to, window, cx));
@@ -413,7 +414,7 @@ impl<'a> Sheet<'a> {
                 close(root, &key, &held);
                 root.pages.party.close_spell(key.clone())
             }));
-        let text = kit::spell::compact(part("description"), &spell.display, None, false);
+        let text = kit::spell::compact(part("description"), &spell.display, None, None);
         let words = kit::v_flex()
             .gap(XS)
             .child(kit::markdown::select::entry(part("text"), None))
@@ -431,7 +432,7 @@ impl<'a> Sheet<'a> {
     fn fold_link(&self, key: String, name: &str, cx: &Context<SplatRoot>) -> Link {
         let open = self.open(&key);
         let show = toggle(key.clone(), self.host.held(&key), cx);
-        let link = Link::new(id(key), name.to_owned()).small();
+        let link = Link::object(id(key), name.to_owned(), None).small();
         link.on_click(move |_, window, cx| show(&!open, window, cx))
     }
 
@@ -446,7 +447,9 @@ impl<'a> Sheet<'a> {
         let entries = entries(self.root, self.record, EQUIPMENT_PAGE);
         let found = self.search.is_empty() || entries.iter().any(|e| self.entry_matches(e));
         let shows = self.filter.is_none() && found;
-        let items = || equipment(self.root, self.record, self.host, &self.search, cx);
+        let values = self.party().then(|| Values::new(self.root, cx)).flatten();
+        let host = (self.host, values.as_ref());
+        let items = || equipment(self.root, self.record, host, &self.search, cx);
         let column = kit::v_flex().child(self.title("Equipment"));
         shows.then(|| kit::target(column.child(items()), "Party equipment"))
     }
@@ -527,7 +530,7 @@ pub(super) fn spells(
 ) -> gpui::Div {
     let sheet = Sheet::new(root, record, host);
     let spells = entries(root, record, SPELLS_PAGE);
-    let none = || kit::secondary_text(crate::design::no_matches("spells"));
+    let none = || div().child(none_found(root, record, host, "spells"));
     let casting = sheet.casting(sheet.groups(&spells).1, cx);
     casting.unwrap_or_else(none)
 }
@@ -573,8 +576,7 @@ pub(super) fn body(
     let column = || kit::v_flex().flex_1().min_w_0().gap(M);
     let mut content = kit::flex_row().gap(L);
     if none {
-        let words = crate::design::no_matches(searches);
-        content = content.child(kit::secondary_text(words));
+        content = content.child(none_found(root, record, host, searches));
     } else {
         let columns = columns.into_iter();
         content =

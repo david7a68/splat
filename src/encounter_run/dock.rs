@@ -1,6 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
-use super::rolling::{Cast, RowChoice, Share, ask_ruling};
+use super::rolling::{Cast, RowChoice, SAVE_NEEDED, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,6 +115,9 @@ pub struct Number {
     /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
+    /// The attack or the save that it comes from, for its line in the Log.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    from: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,13 +180,14 @@ impl Run {
         let armed = self.armed().filter(|armed| {
             armed.can_target(self.page.selected) && self.number_of(armed.id).is_none()
         });
-        let own = armed.map(|armed| (armed.id, self.spell_of(armed)));
-        let (id, spell) = own.unwrap_or_else(|| (self.next_id(), None));
+        let own = armed.map(|it| (it.id, self.spell_of(it), Some(self.source_of(it))));
+        let (id, spell, from) = own.unwrap_or_else(|| (self.next_id(), None, None));
         self.hold(Number {
             id,
             whole,
             typed,
             spell,
+            from,
             ..Number::default()
         });
     }
@@ -338,7 +342,7 @@ impl Run {
         let free = free.map(|words| format!("{words} with no target"));
         let rows: Vec<_> = free.into_iter().chain(rows).collect();
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&rows);
+        let words = splat_combat::encounter_run::some_names(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
     }
 
@@ -427,11 +431,21 @@ impl Run {
         let own = from.all().iter().any(|it| self.is_own(it, press));
         let cast = own.then(|| self.cast_now());
         let mut commands = Vec::new();
+        let mut kept = None;
         let (mut cast_now, mut spells) = (Vec::new(), Vec::new());
         for number in shares {
             let (act, amount) = Amount::read(&number.words)?.act(press)?;
             let row = number.row.as_deref().and_then(|key| self.row_of(key));
-            commands.extend(row.map(|row| act.command(self, row, share.of(amount))));
+            // Temporary HP does not add up: the higher value stays.
+            let has = row.filter(|_| act == Act::TempHp);
+            if let Some(row) = has.filter(|row| self.rows()[*row].temporary_hp > amount) {
+                kept.get_or_insert((Vec::new(), amount)).0.push(row);
+                continue;
+            }
+            commands.extend(row.map(|row| match (act, number.from.clone()) {
+                (Act::Damage, Some(from)) => Command::Hit(row, share.of(amount), from),
+                _ => act.command(self, row, share.of(amount)),
+            }));
             if act == Act::Damage && !self.is_cast(number.id) {
                 cast_now.push(number.id);
                 spells.extend(&number.spell);
@@ -441,7 +455,13 @@ impl Run {
             .iter()
             .filter_map(|(caster, spell)| self.concentration_command(self.row_of(caster)?, spell));
         commands.splice(..0, starts.collect::<Vec<_>>());
+        if commands.is_empty() && kept.is_some() {
+            self.let_go(from.all());
+            self.kept_temp = kept;
+            return Ok(());
+        }
         self.apply(Command::Several(commands))?;
+        self.kept_temp = kept;
         self.let_go(from.all());
         if let Some(step) = self.steps.last_mut() {
             (step.cast, step.spells, step.numbers) = (cast, cast_now, from);
@@ -591,6 +611,7 @@ impl Run {
         if !self.is_own(&number, press) {
             // Healing is not the damage of the action, so the action can still have a number.
             (number.id, number.spell) = (self.next_id(), None);
+            number.from = None;
         }
         let from = Applied::Field {
             number,
@@ -605,9 +626,13 @@ impl Run {
         self.spend(from, &shares, press, Share::Full)
     }
 
-    pub fn amount_refusal(&self) -> Option<&str> {
-        let (words, reason) = self.dock.refused.as_ref()?;
-        (*words == self.amount()).then_some(reason)
+    pub fn amount_refusal(&self) -> Option<String> {
+        let refused = self.dock.refused.as_ref();
+        let (_, reason) = refused.filter(|(words, _)| *words == self.amount())?;
+        // It names first the row that F and H act on, also after an arrow key.
+        let saves = reason.starts_with(SAVE_NEEDED);
+        let saves = saves.then(|| self.pending_save()).flatten();
+        Some(saves.unwrap_or_else(|| reason.clone()))
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {
@@ -638,7 +663,14 @@ impl Run {
                 Some(Enter::RollDamage) => "rolls the damage",
                 _ => "deals damage",
             };
-            many.then(|| format!("{count} targets. Enter {does}. H halves one share."))
+            let row = self.key_row();
+            let share = self.can_toggle_half(row).then(|| {
+                let share = if self.takes_half(row) { "full" } else { "half" };
+                format!("H: {share} for {}.", self.rows()[row].shown_name())
+            });
+            let keys = self.save_keys().or(share);
+            let keys = keys.map(|keys| format!(" {keys}")).unwrap_or_default();
+            many.then(|| format!("{count} targets. Enter {does}.{keys}"))
         }
     }
 
@@ -701,6 +733,40 @@ mod tests {
             );
         }
         assert_eq!(Amount::read(" ").unwrap_err(), "Type an amount first.");
+    }
+
+    #[test]
+    fn a_higher_temporary_hp_stays_until_the_dm_says_so() {
+        let mut run = started();
+        let temps = |run: &super::Run| [0, 1].map(|row| run.row(row).temporary_hp);
+        let kept = |run: &super::Run| {
+            let mut notes = run.notes().into_iter();
+            notes.find_map(|note| note.words.starts_with("Kept").then_some(note.words))
+        };
+        (
+            run.fixture_row(0).temporary_hp,
+            run.fixture_row(1).temporary_hp,
+        ) = (9, 0);
+        run.page.select_row(0);
+        run.page.add_target(1);
+        run.edit_amount("4".into());
+        run.use_amount(Some(Act::TempHp));
+        assert_eq!((temps(&run), run.amount()), ([9, 4], ""));
+        let words = format!("Kept the higher temporary HP: 9 on {}.", run.row(0).name);
+        assert_eq!(kept(&run), Some(words));
+        run.fix(super::super::notes::Fix::LowerTempHp);
+        assert_eq!((temps(&run), kept(&run)), ([4, 4], None));
+        run.undo();
+        assert_eq!(temps(&run), [9, 4]);
+        // With no row that takes it there is no step.
+        let steps = run.step_count();
+        run.page.select_row(0);
+        run.edit_amount("4".into());
+        run.use_amount(Some(Act::TempHp));
+        assert_eq!((run.step_count(), run.amount()), (steps, ""));
+        assert!(kept(&run).is_some());
+        run.play(super::Command::Damage(1, 1));
+        assert_eq!(kept(&run), None, "it ends with the next act");
     }
 
     #[test]

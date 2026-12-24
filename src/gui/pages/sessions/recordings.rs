@@ -40,6 +40,7 @@ fn preview_button(key: &str, cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet(id(format!("preview-{key}")), "Preview notes and events")
         .density(Density::Read)
         .fit()
+        .flush()
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             if let Some((_, words)) = app.sessions.processing_context(&app.timeline) {
@@ -231,17 +232,36 @@ fn row(
         column = column.children(notes.map(sentence));
     }
     if !recording.made.is_empty() {
-        let views = recording.made.iter().map(|made| {
-            let made = *made;
+        let read = |made: Made| {
+            on(cx, path, move |root, path| {
+                root.app.sessions.read_made(path, made)
+            })
+        };
+        // The summary and the best transcript. The others are steps on the way to them.
+        let (main, steps): (Vec<_>, Vec<_>) =
+            (recording.made.iter().copied()).partition(|made| recording.is_result(*made));
+        let views = main.into_iter().map(|made| {
             let link = id(format!("recording-read-{key}-{}", made as usize));
             kit::Link::new(link, made.word())
                 .wrap()
                 .hint(format!("Read this for {}", recording.name))
-                .on_click(on(cx, path, move |root, path| {
-                    root.app.sessions.read_made(path, made)
-                }))
+                .on_click(read(made))
         });
-        column = column.child(kit::flex_row().flex_wrap().gap(S).children(views));
+        let button = id(format!("recording-files-{key}"));
+        let button = kit::Button::quiet(button, "Working files")
+            .name(format!("Working files of {}", recording.name))
+            .density(Density::Read)
+            .icon_after(icons::DOWN);
+        let menu = kit::MenuButton::new(id(format!("recording-files-menu-{key}")), button);
+        let menu = (!steps.is_empty()).then(|| {
+            let item = |made: Made| kit::MenuItem::new(made.word()).on_click(read(made));
+            steps
+                .into_iter()
+                .map(item)
+                .fold(menu, kit::MenuButton::item)
+        });
+        let views = kit::wrapping_row().gap_x(S).children(views).children(menu);
+        column = column.child(views);
     }
     let button = |words: &'static str, primary| {
         kit::Button::primary_when(primary, id(format!("recording-{words}-{key}")), words)
@@ -596,7 +616,7 @@ fn reading(
     let title = &reading.title;
     let owner = id(format!("reading-{title}-{}-{part}", made as usize));
     let search = find.clone();
-    let head = kit::button::inset_toolbar(back)
+    let head = kit::button::flush_toolbar(back)
         .flex_wrap()
         .max_w(READER_MEASURE)
         .child(kit::secondary_text(title.clone()).min_w_0().flex_grow(1.0))

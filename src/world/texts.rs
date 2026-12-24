@@ -364,12 +364,29 @@ impl WorldNotes {
     pub fn reader(&self) -> super::Reader {
         super::Reader::new(self.texts.clone())
     }
+
+    pub fn link_uses(&self, campaign: Uuid) -> Vec<DraftUse> {
+        let mut uses = Vec::new();
+        for (&(owner, source), draft) in self.texts.links.borrow().iter() {
+            if owner == campaign {
+                uses.push(DraftUse::of(None, Some(source), ""));
+                if let Some(place) = draft.creation.place {
+                    uses.push(DraftUse::of(None, Some(place), ""));
+                }
+            }
+        }
+        uses
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
+    /// One proposed link per campaign and source note, shared by World and Lookup.
+    pub(super) links: Rc<RefCell<LinkDrafts>>,
 }
+
+type LinkDrafts = BTreeMap<(Uuid, Uuid), super::LinkDraft>;
 
 #[derive(PartialEq)]
 struct TextStamp {
@@ -763,10 +780,11 @@ impl Texts {
     }
 
     /// The first file with unsaved words that an act on a note cannot leave alone: the words name
-    /// the note, or the act writes the file. The path is empty for words that have no file yet.
+    /// the note `target`, or the act writes the file. The path is empty for words that have no file
+    /// yet.
     pub(super) fn unsaved_file(
         &self,
-        target: &super::files::Target,
+        target: Option<&super::files::Target>,
         index: &ContentIndex,
         campaign: Uuid,
         writes: &HashSet<&str>,
@@ -777,13 +795,15 @@ impl Texts {
             let at = note.and_then(|note| index.position(note));
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
             let written = !draft.words.is_empty() && writes.contains(path);
-            (written || target.in_draft(draft)).then_some(path)
+            (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
         });
         let texts = store.unsaved(campaign).filter(|text| {
-            text.id == target.id
-                || text.relative == target.path
-                || writes.contains(&*text.relative)
-                || target.linked(&text.relative, text.draft.body.as_str())
+            writes.contains(&*text.relative)
+                || target.is_some_and(|target| {
+                    text.id == target.id
+                        || text.relative == target.path
+                        || target.linked(&text.relative, text.draft.body.as_str())
+                })
         });
         let mut paths = drafts.chain(texts.map(|text| &*text.relative));
         paths.next().map(str::to_owned)
@@ -828,6 +848,13 @@ impl Texts {
         let store = self.store.borrow();
         let mut texts = store.texts.iter();
         texts.any(|text| text.draft.unsaved() && text.id == id && text.place == place)
+    }
+
+    /// The file did not take the words: it changed, went away or cannot be written.
+    pub fn stuck_at(&self, id: Uuid, place: Place) -> bool {
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.needs_attention() && text.id == id && text.place == place)
     }
 
     pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {

@@ -3,6 +3,7 @@ use crate::gui::kit::{v_flex, wrapping_row};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
 };
+use splat_content::content::creature_filter::{Facet, Filter};
 use theme::{L, S};
 
 mod layouts;
@@ -55,6 +56,7 @@ pub(crate) struct Gallery {
     pub name: String,
     pub remember: bool,
     pub sync: bool,
+    filter: Filter,
     pub tab: usize,
     pub kind: Option<&'static str>,
     pub dialog: bool,
@@ -358,7 +360,11 @@ fn controls<V: Host>(
     // would use focus_typed() for that frame so the field can undo the letter too.
     let name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
+        .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
+        .on_enter(kit::on_act(cx, |root| {
+            root.gallery_mut().record("Submitted name")
+        }))
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
@@ -440,6 +446,24 @@ fn controls<V: Host>(
             *value = !*value;
         })
     };
+    let values = || {
+        std::sync::Arc::new(std::collections::BTreeMap::from([
+            (Facet::Challenge, vec![("1/4".into(), 3), ("1".into(), 2)]),
+            (Facet::Type, vec![("Fey".into(), 3), ("Dragon".into(), 2)]),
+            (Facet::Size, vec![("Small".into(), 5)]),
+        ]))
+    };
+    let filter = kit::FilterBar::with_shortcuts(
+        "g-filter",
+        &gallery.filter,
+        values,
+        &[Facet::Challenge, Facet::Type],
+        window,
+        cx,
+    )
+    .on_change(kit::on_edit(cx, |root: &mut V, filter: &Filter| {
+        root.gallery_mut().filter = filter.clone()
+    }));
     let choices = row()
         .child(
             // A popup blocks pane steps. For actions that stay beside a selection,
@@ -470,9 +494,14 @@ fn controls<V: Host>(
                 )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {
                     root.gallery_mut().tab = *index;
+                }))
+                .on_rename(kit::on_edit(cx, |root, index: &usize| {
+                    root.gallery_mut().tab = *index;
+                    root.gallery_mut().record("Rename tab");
                 })),
             ),
         )
+        .child(filter)
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
                 .on_click(toggle(|g| &mut g.remember)),
@@ -496,6 +525,13 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
+        .child(kit::pane_step::held_form(
+            "g-held",
+            "character",
+            "Mira",
+            press(cx, "Show draft"),
+        ))
+        .child(kit::help("Completed actions appear above the page for eight seconds. Recent actions opens them again."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(
@@ -510,8 +546,8 @@ fn controls<V: Host>(
                 "D&D Beyond has not confirmed changes to Mira.",
             )
             .action(
-                kit::Button::destructive("g-lose", "Close and lose changes")
-                    .on_click(press(cx, "Close and lose changes")),
+                kit::Button::destructive("g-lose", "Stop and close")
+                    .on_click(press(cx, "Stop and close")),
             )
             .action(
                 kit::Button::secondary("g-keep", "Keep running")
@@ -522,23 +558,36 @@ fn controls<V: Host>(
             div().w(px(320.0)).child(
                 kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
                     .action(
-                        kit::Button::secondary("g-narrow-keep", "Keep editing")
-                            .on_click(press(cx, "Keep editing")),
+                        kit::Button::secondary("g-narrow-keep", "Go back")
+                            .on_click(press(cx, "Go back")),
                     )
                     .action(
-                        kit::Button::destructive("g-narrow-lose", "Close and discard changes")
-                            .on_click(press(cx, "Close and discard changes")),
+                        kit::Button::destructive("g-narrow-lose", "Close without saving")
+                            .on_click(press(cx, "Close without saving")),
                     ),
             ),
         );
+    let players = gallery.layouts.players;
+    let set_players = || {
+        kit::on_edit(cx, |root: &mut V, n: &i64| {
+            root.gallery_mut().layouts.players = *n
+        })
+    };
+    let (shown, set) = (kit::body_text(format!("{players} players")), set_players());
+    let value = kit::Value::new("g-value-press", "Change the players", shown);
+    let value = kit::MenuButton::value("g-value", value, move |window, cx| {
+        let first = kit::menu::takes_keyboard(window, cx);
+        let number = kit::Stepper::new("g-value-number", "Players at the table", players, 1..=12);
+        let number = number.focus_selected(first).on_enter_or_leave(set);
+        div().p(S).child(number).into_any_element()
+    });
     let controls = v_flex()
         .gap(S)
         .child(
-            kit::Stepper::new("g-number", "Players", gallery.layouts.players, 1..=12)
-                .on_enter_or_leave(kit::on_edit(cx, |root, n: &i64| {
-                    root.gallery_mut().layouts.players = *n
-                })),
+            kit::Stepper::new("g-number", "Players", players, 1..=12)
+                .on_enter_or_leave(set_players()),
         )
+        .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(
             div().h(px(160.)).child(
@@ -577,13 +626,10 @@ fn controls<V: Host>(
                 ))
                 .lead(kit::Button::quiet("g-compare", "Compare").on_click(close("Compare")))
                 .action(
-                    kit::Button::destructive("g-discard", "Close and lose changes")
-                        .on_click(close("Discard")),
+                    kit::Button::destructive("g-discard", "Close without saving")
+                        .on_click(close("Close without saving")),
                 )
-                .action(
-                    kit::Button::secondary("g-keep-editing", "Keep editing")
-                        .on_click(close("Keep editing")),
-                )
+                .action(kit::Button::secondary("g-go-back", "Go back").on_click(close("Go back")))
                 .action(
                     kit::Button::primary("g-save", "Save and close")
                         .on_click(close("Save and close")),

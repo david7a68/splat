@@ -72,10 +72,7 @@ impl EntryText {
             .map(|section| section.body.to_owned().into());
         let summary = reading.as_ref().map(|reading| reading.summary.clone());
         let document = entry.map(NoteFile::of);
-        let rolls = match (source.folder, &document) {
-            (Some(folder), Some(file)) => RollSource::file(name, folder, file.clone()),
-            _ => RollSource::text(name),
-        };
+        let rolls = RollSource::text(name);
         Self {
             document,
             rolls,

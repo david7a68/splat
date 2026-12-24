@@ -16,11 +16,7 @@ fn roll_source(doc: &Markdown) -> RollSource {
             .to_str()
     };
     let name = doc.entry.as_ref().map(|name| name.as_ref());
-    let name = name.or_else(stem).unwrap_or("Note");
-    match &doc.file {
-        Some(file) => RollSource::file(name, crate::lookup::Folder::Campaign, file.clone()),
-        None => RollSource::text(name),
-    }
+    RollSource::text(name.or_else(stem).unwrap_or("Note"))
 }
 
 pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {
@@ -47,6 +43,11 @@ pub(super) fn follow(
     window.refresh();
     if let Some(on_target) = &doc.on_target {
         return on_target(target, window, cx);
+    }
+    let keys = window.modifiers();
+    let ours = !doc.keeps_ctrl && !matches!(target, LinkTarget::Roll(_));
+    if ours && crate::gui::kit::link::beside(to, keys, window, cx) {
+        return;
     }
     match (target, &doc.on_note, &doc.on_own_note, &doc.on_named) {
         (LinkTarget::Note(words), Some(on_note), ..) => {

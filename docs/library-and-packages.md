@@ -18,14 +18,28 @@ Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
 
+In the Library, in Lookup, in World, and in the lists that add a creature or an item to an encounter:
+
+- An entry must have every word, each in its name, its facts or its text. `ooze that splits`
+  finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read
+  the text.
+- `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
+  `cr 3-5` finds a range.
+- `type:spells`, or another kind, leaves out the other entries. `type:undead` does the same with a
+  creature type.
+- A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
+- Small words such as `the`, and the words of a question such as `how does`, count only when
+  the name or the text has your whole search.
+- Names come first, then facts, then text.
+
 Splat keeps a search index in its user cache, outside the campaign and package
 folders. You can delete the index with Splat closed. Splat builds it again from
 the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
-to see where the entry comes from. Use **Edit Markdown** to work
-on local entries or **Source** to read the Markdown of a built-in entry.
+to see where the entry comes from. Use **Markdown** to work
+on local entries or to read the text of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.
@@ -39,23 +53,23 @@ the open entry. In either place, **Start fight** starts a fight with the creatur
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 
-## Register or create a package
+## Add or create a package
 
 1. To start a new package, open **Library** and choose **Manage packages…** in the **⋯** menu at the end of
    its header. With no campaign open, it stands beside **New entry…**. To enter a folder, open
    **Campaign → Packages → Add package…**.
-2. To register a package, choose a folder with one manifest. Keep package and
+2. To add a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
    to choose its parent folder. **Discard** offers Undo and leaves Package folder alone.
 
-On a package’s About page, **Use whole package now** saves the choice immediately and
-includes future additions. **Undo package choice** puts the earlier choices back.
+On a package’s About page, **Use whole package now** saves the choice immediately and includes the entries
+that you add later. **Undo package choice** puts the earlier choices back.
 
-Splat writes a package manifest to `Package.md`. **Unregister** keeps the files
-and offers **Undo unregister**.
+Splat writes a package manifest to `Package.md`. **Remove from Splat** keeps the files,
+names the encounters that lose creatures, and has an Undo.
 If a package moves, use **Find the folder…** from Campaign to locate it. If
-you copied the folder, use **Register as a new package** to keep both packages.
+you copied the folder, use **Add as a new package** to keep both packages.
 
 ### Repair a manifest
 
@@ -74,7 +88,7 @@ Splat leaves the note in place until you move it.
 - Select **New entry…** and check the kind and path before saving. Use **Choose
   for this campaign** to make the entry available from encounter search.
 - In **Campaign → Packages**, choose the whole package or individual entries.
-  A whole package includes future additions. Required entries appear with the
+  A whole package includes the entries that you add later. Required entries appear with the
   entries that need them. Select **Save selections** to update `Campaign.md`.
   Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
   to change your choice. If you untick an entry in a whole package, new entries

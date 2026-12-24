@@ -90,9 +90,9 @@ join, repair the group before copying it.
    apply to the whole fight. Clear **Here** for an absent participant. Enter or
    roll initiative for everyone present. Use the arrows to order tied participants
    when the campaign allows it. A **Shared roll** needs no tie ruling.
-3. Use **Correct** in the row menu to fill in missing HP. An absent
+3. Use **Edit** in the row menu to fill in missing HP. An absent
    participant needs neither HP nor initiative to begin. Before they arrive,
-   set their current and maximum HP in **Correct**; Splat refuses to mark them
+   set their current and maximum HP in **Edit**; Splat refuses to mark them
    present without it. A missing initiative puts them last until you set it.
    To heal before the fight, for example after a short rest, use **Heal** in
    the row menu, type the amount and press Enter. Healing stops at the
@@ -110,7 +110,7 @@ join, repair the group before copying it.
    again. Absent participants keep their initiative and state when they return.
 
 To match a miniature, give a row a short tag: **Tag** in the row
-menu, or the **Tag** field in **Correct**. The roster shows the
+menu, or the **Tag** field in **Edit**. The roster shows the
 tag after the name, the Log records it, and Undo takes it away.
 
 To change initiative during combat, select the total, type the new value and
@@ -141,8 +141,10 @@ Moving the current participant takes effect after **Next turn**.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   You can include the caster. Click again to remove a target.
   Select **Roll damage** to see each target's share. A successful save can
-  halve the damage or prevent it. If Splat needs a ruling or a player rolls
-  at the table, use the row menu to record it. Click a mark or
+  halve the damage or prevent it. When a player rolls at the table, select
+  **Failed** or **Saved** on the row, or press F or H. The panel names the row
+  that the key answers for, and then goes to the next one. **Others
+  failed** records the rest. If Splat needs a ruling, use the row menu. Click a mark or
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.
@@ -158,7 +160,7 @@ Moving the current participant takes effect after **Next turn**.
   The last creature that can take a turn stays: end the fight, or mark another
   one present.
 - Select **Conditions** to set official conditions. Select a condition's
-  name on the row to open its rule. Use **Correct** for HP and initiative
+  name on the row to open its rule. Use **Edit** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
   saves on their cards. Any HP above zero, from a heal, a typed value or a
   D&D Beyond sheet, clears the death saves.
@@ -174,16 +176,17 @@ Moving the current participant takes effect after **Next turn**.
 - A creature's stat block gives its counters when it joins the run: its
   legendary actions, which come back at the start of its turn; each
   `(Recharge 5–6)` action, which rolls at the start of its turn when spent and
-  says the result; and each `(2/Day)` action, which only goes down. A counter
+  says the result beside the turn; and each `(2/Day)` action, which only goes
+  down. The first roll of such an action spends it. A counter
   at 0 stays at 0 until its turn gives the uses back or you select **Refill**
   in the row's menu (Shift+F10), which also spends, marks and rolls them. You
   can change each one as any other effect.
-- Each hit on a row marked Conc gives it one more save, and you make them in
+- Each hit on a concentrating row gives it one more save, and you make them in
   order: the row shows the oldest DC, and its menu says how many more are due.
   A failed save ends the rest. The saves stay when you close and reopen the
   fight.
 - A fall to 0 HP ends concentration, and no save is due.
-- Damage to a row marked Conc gives its save's DC on the row. Select the DC to
+- Damage to a concentrating row gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it
   on the first roll or ruling. With physical dice, choose **Record hit** or
@@ -212,7 +215,7 @@ Dice rolls again, even when Amount still contains a number.
 | --- | --- |
 | Ctrl+Enter | Next turn |
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed, Enter goes on: roll against the keyboard's row, roll a save's damage, apply it, or end a miss |
-| Alt+T | Replace temporary HP with the amount |
+| Alt+T | Give the amount as temporary HP. A higher value stays, and a message offers the lower one |
 | A | Focus the amount |
 | 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
 | Ctrl+Z | Undo. After you type in Amount, it edits the field |
@@ -220,12 +223,13 @@ Dice rolls again, even when Amount still contains a number.
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
 | Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
-| H | Switch that target between half and full damage |
+| H | Switch that target between half and full damage. While a save is open: it is made |
+| F | The open save fails |
 | Shift+F10 or Menu | The row's menu |
 | Shift+click | With an action armed, roll with advantage |
-| Escape | Leave the amount on its row, close Conditions, stop the armed action, or select the current turn |
+| Escape | Leave the amount on its row, close Edit or Conditions, stop the armed action, or select the current turn |
 | C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
-| Alt+C | Mark or clear concentration on the keyboard's row |
+| Alt+C | Mark or clear concentration on the keyboard's row. With several targets, choose one creature first |
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present. For a monster at 0 HP: skip or keep its turns |
 | Delete | Remove the keyboard's row from the fight, when the keyboard is in the list |
@@ -241,7 +245,7 @@ Dice rolls again, even when Amount still contains a number.
 In setup, Enter in an initiative field goes to the next participant without a
 total, and after the last one to **Start round 1**. Type a whole number.
 During combat, select an initiative number to change it. Enter applies the
-change. Escape or a click away cancels it. **Correct** keeps its own unfinished
+change. Escape or a click away cancels it. **Edit** keeps its own unfinished
 entry for each participant.
 
 ### Add a creature or group
@@ -357,7 +361,7 @@ For a test or flashback, turn the encounter option off. The run then starts
 from local copies and starting overrides. In a run, select **Start combat sync**
 to start sync for all linked players or **Stop sync** to stop it for everyone.
 **Sync on · Not connected** means the fight will sync when you connect.
-Use **Correct** to check a player's values. This leaves the fight's sync setting
+Use **Edit** to check a player's values. This leaves the fight's sync setting
 unchanged. An ended run can finish pending sync
 work. If you continue the fight, sync resumes if it was on.
 

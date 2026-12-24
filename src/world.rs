@@ -326,7 +326,7 @@ pub(crate) fn plain_note(
             .map(crate::lookup::text_hash),
         session_links: front
             .filter(|front| role == Role::Session && front.contains("[["))
-            .map(str::to_lowercase),
+            .map(|front| crate::link_rename::names_as_read(front).to_lowercase()),
         properties,
     })
 }
@@ -748,6 +748,11 @@ fn fact_word(words: &str) -> Option<String> {
     (!normal.is_none()).then(|| type_label(&normal))
 }
 
+/// The status as Splat shows it: `alive` in the file is `Alive` on every page.
+pub fn status_words(entry: &Entry) -> String {
+    crate::design::reader::human_label(status(entry).trim())
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -819,6 +824,11 @@ impl StartFight {
             stat_block: self.creature?,
             npc: self.npc,
         })
+    }
+
+    /// Why no fight can take the creature: several files have its id.
+    pub fn refused(&self, index: &ContentIndex) -> Option<String> {
+        index.one_file(self.creature?).err()
     }
 }
 
@@ -1037,20 +1047,31 @@ fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'
     if kind.is_none() {
         return None;
     }
-    index
-        .world_lists
-        .templates
-        .get(&type_label(kind).to_ascii_lowercase())
-        .map(String::as_str)
+    let templates = &index.world_lists.templates;
+    templates.get(&template_name(kind)).map(String::as_str)
+}
+
+/// The name of the template for this type, in lower case.
+pub(crate) fn template_name(kind: &WorldType) -> String {
+    type_label(kind).to_ascii_lowercase()
+}
+
+/// The new notes of a type that this campaign has of its own start from the template `name`.
+pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
+    let names = &index.world_lists.own_templates;
+    names.contains(&name.to_ascii_lowercase())
+}
+
+/// The template of the campaign, by name.
+pub fn own_template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
+    campaign_template(index, kind).map(|name| format!("Template · {name}"))
 }
 
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    if let Some(name) = campaign_template(index, kind) {
-        Some(format!("Template · {name}"))
-    } else {
+    own_template_hint(index, kind).or_else(|| {
         kind.definition()
             .map(|_| format!("Built-in {} headings", type_label(kind)))
-    }
+    })
 }
 
 fn entry_fields(
@@ -1183,7 +1204,7 @@ pub struct NoteFaults {
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups_filtered("", &Default::default());
+        let groups = index.world_groups(index.world_pages().iter().copied());
         let notes = groups.values().flatten().enumerate();
         let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
         let faults = rows.iter();
@@ -1385,6 +1406,23 @@ fn default_folder(kind: &WorldType) -> String {
 
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
+}
+
+/// A note with headings only, or with nothing.
+pub fn has_no_words(body: &str) -> bool {
+    body.lines().all(|line| {
+        let words = line.trim_start_matches('#');
+        line.trim().is_empty() || words.len() < line.len() && !words.starts_with(|c| c != ' ')
+    })
+}
+
+fn plain_body(name: &str, details: &str) -> String {
+    let mut text = new_body(name);
+    if !details.is_empty() {
+        text.push('\n');
+        text.push_str(details);
+    }
+    text
 }
 
 fn is_unwritten(entry: &Entry) -> bool {
@@ -1652,7 +1690,7 @@ fn create_at(
     let path = note_path(&campaign.path, &relative)?;
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
-        new_body(name)
+        plain_body(name, details)
     } else {
         let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
         match field {
@@ -1670,9 +1708,6 @@ fn create_at(
             details.strip_suffix('\n').unwrap_or(details)
         };
         text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
-    } else if !details.is_empty() {
-        text.push('\n');
-        text.push_str(details);
     }
     let failed = file_fault::write_error(&relative);
     fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;

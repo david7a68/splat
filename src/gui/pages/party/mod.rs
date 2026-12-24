@@ -10,6 +10,7 @@ pub(crate) mod sheet;
 pub(crate) mod sync_editor;
 #[cfg(test)]
 pub(crate) mod tests;
+mod values;
 
 use crate::design::Tone;
 use crate::design::memo::{Memo, Revised, Revision};
@@ -23,8 +24,7 @@ use crate::rests::AskedIn;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
-use splat_campaign::encounter_run::FightRow;
-use splat_party::combat_sync::editor::Editor;
+use splat_combat::encounter_run::FightRow;
 use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
@@ -43,11 +43,13 @@ pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
-    last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Widths>>,
     focus_name: bool,
-    /// The keyboard goes back to `New character…` when the form closes.
-    form_origin: kit::pane_step::Detour<()>,
+    /// The state of the open sheet's sync opens with the page.
+    open_state: bool,
+    /// The sheet whose Hit Dice open after its read.
+    dice_for: Option<splat_party::party::SheetOwner>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -75,10 +77,16 @@ impl State {
     }
 }
 
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if !kit::menu::any_open(window, cx) {
+        root.app.party.end_edit();
+    }
+    values::open_state(root, window, cx);
     inventory::poll(root);
     sheet::poll(root);
+    rest::open_dice(root);
     let here = root.app.page == crate::Page::Party;
+    root.pages.party.open_state &= here;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
 }
 
@@ -132,11 +140,10 @@ fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
     cx.notify();
 }
 
+/// The open sheet, with the state of its sync open.
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
-    if root.app.party_sheet_open {
-        root.pages.party.page = sheet::SYNC_PAGE;
-    }
+    root.pages.party.open_state = root.app.party_sheet_open;
 }
 
 pub(super) const NEW_CHARACTER: &str = "New character";
@@ -159,6 +166,13 @@ pub(super) fn new_item(root: &mut SplatRoot) {
         && party.stopping.is_none()
         && (party.has_members() || (party.by_hand.form.is_none() && !party.reader.loading()))
     {
+        by_hand::add(root);
+    }
+}
+
+pub(crate) fn show_held(root: &mut SplatRoot) {
+    if root.app.party.by_hand.held_name().is_some() {
+        uncover(root);
         by_hand::add(root);
     }
 }
@@ -218,6 +232,7 @@ pub(crate) fn open_fight(app: &crate::Splat) -> FightParty {
 /// Before each draw, so that every page and reader has the same HP and conditions of a member.
 pub(crate) fn begin_draw(root: &mut SplatRoot) {
     root.pages.party.fight.set(open_fight(&root.app));
+    root.app.party.follow_fight(&root.pages.party.fight);
 }
 
 type Stamp = (Revision, Revision, Revision, Revision);
@@ -278,7 +293,7 @@ fn conditions(
 }
 
 fn condition_lines(
-    fight: Option<&[splat_campaign::encounter_run::effect::Condition]>,
+    fight: Option<&[splat_combat::encounter_run::effect::Condition]>,
     sheet: Option<&splat_character::character::EntitySnapshot>,
 ) -> Vec<String> {
     let saved = sheet.map_or_else(Vec::new, splat_party::party::sheet_conditions);
@@ -390,14 +405,14 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let form = root.app.party.by_hand.opened_new();
-    let page = root.focus.clone();
+    root.pages.party.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.party.by_hand.opened_new(),
+        &root.focus,
+        window,
+        cx,
+    );
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
-    let state = &mut root.pages.party;
-    if form {
-        state.form_origin.stands_for(&add);
-    }
-    state.form_origin.show((), form, &page, window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -414,13 +429,15 @@ pub(crate) fn render(
         })
     });
     let from = from.words();
+    let run = root.app.encounters.run();
+    let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());
     let (icon, words) =
-        splat_party_page::page_status(party, connected, linked, showing_sheet, from);
+        splat_party_page::page_status(party, (connected, linked, apart), showing_sheet, from);
     let context = kit::status(&kit::Status::new(icon, words, c.muted));
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
     let context = kit::v_flex()
-        .w((room * 0.25).clamp(px(184.), READER_MEASURE))
+        .w((room * 0.23).clamp(px(184.), READER_MEASURE))
         .flex_none()
         .min_h(Type::Small.line_px() * 2.)
         .justify_center()
@@ -437,7 +454,6 @@ pub(crate) fn render(
                 splat_party::combat_sync::COMBAT_SYNC,
                 live,
             )
-            .blocked((!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.party.request_combat_sync(!live);
             }))
@@ -450,20 +466,35 @@ pub(crate) fn render(
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
-            actions.push(new_character("party-add", false, &add, cx).into());
+            actions.push(
+                new_character("party-add", false, &add, cx)
+                    .new_key(window, cx)
+                    .into(),
+            );
         }
     }
     actions.push(context.into());
     let jump = !reviewing && (narrow(room) || list::Fit::of(root, room).hides(members.len()));
     let jump = (jump && root.app.party.has_members()).then(|| list::jump(root, window, cx));
+    let held = root
+        .app
+        .party
+        .by_hand
+        .held_name()
+        .filter(|_| !reviewing)
+        .map(|name| {
+            kit::pane_step::held_form("party-held", "character", name, kit::clicked(cx, show_held))
+        });
     let page = kit::v_flex()
         .size_full()
-        .child(kit::page_header_with("Party", jump, actions));
+        .child(kit::page_header_with("Party", jump, actions))
+        .children(held);
     let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
-        empty_page(root, &add, connected, linked, cx)
+        kit::pane_step::home(add.clone(), window, cx);
+        empty_page(root, &add, (connected, linked), window, cx)
     } else {
         body(root, connected, room, window, cx)
     };
@@ -523,9 +554,9 @@ const NO_CHARACTERS: &str = "No characters yet";
 fn empty_page(
     root: &SplatRoot,
     add: &gpui::FocusHandle,
-    connected: bool,
-    linked: bool,
-    cx: &Context<SplatRoot>,
+    (connected, linked): (bool, bool),
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &root.app.party.reader;
     let title = if linked && reader.loading() {
@@ -535,7 +566,8 @@ fn empty_page(
     } else {
         NO_CHARACTERS
     };
-    let steps = kit::empty::steps([new_character("party-empty-add", true, add, cx)]);
+    let new = new_character("party-empty-add", true, add, cx).new_key(window, cx);
+    let steps = kit::empty::steps([new]);
     let inventory = (connected && linked).then(|| {
         Button::secondary("party-empty-inventory", "Party inventory")
             .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))

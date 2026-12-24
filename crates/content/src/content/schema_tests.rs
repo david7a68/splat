@@ -4,7 +4,7 @@
 )]
 use super::Entry;
 
-const UNSUPPORTED: &str = "Unsupported content schema; expected 2";
+const UNSUPPORTED: &str = "splat_schema must be 2, the format that Splat reads.";
 
 #[test]
 fn a_saved_copy_with_schema_one_is_unreadable() {

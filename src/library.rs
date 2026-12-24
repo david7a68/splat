@@ -23,7 +23,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
-pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
+pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
@@ -97,6 +97,8 @@ enum Wanted {
         id: Uuid,
     },
     Repair(PathBuf),
+    /// Unsaved changes that `recover` takes back.
+    Draft(WaitingSource),
 }
 
 /// An entry to show beside the open draft.
@@ -135,7 +137,10 @@ pub struct Library {
     recent: Vec<FileId>,
     /// The ones that the list shows, from when the DM asked for its rows.
     recent_shown: (Option<list::Query>, Arc<[FileId]>),
-    body_search: index::BodySearch,
+    search: index::Search,
+    /// Enter waits for rows, and this is what the DM saw at the press.
+    enter: Option<list::Seen>,
+    entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -186,7 +191,8 @@ pub enum Focus {
     Kept,
     Body,
     Line(usize),
-    ArmorClass,
+    /// The place of what a creature does not have yet.
+    Gap(&'static str),
 }
 
 fn not_there(file: &EntryFile) -> String {
@@ -330,12 +336,12 @@ impl Library {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.body_search.busy()
+        self.pending.is_some() || self.search.busy() && !self.search.held
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        self.body_search.wait();
+        self.search.wait();
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
         }
@@ -368,7 +374,7 @@ impl Library {
     }
 
     /// The frame starts: take a finished load, start one that waits, and open what was asked for.
-    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
+    pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns, pending: Option<&str>) {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
@@ -407,7 +413,7 @@ impl Library {
         self.look_at_new_file(campaigns);
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
-        self.find_rows();
+        self.find_rows(pending);
     }
 
     fn set_loaded(&mut self, loaded: Option<Loaded>) {
@@ -600,7 +606,13 @@ impl Library {
         }
         self.form = Form::Closed;
         self.reveal = None;
-        self.show(at, OpenedBy::Dm);
+        // The rows that come can leave out this one, which the DM chose from the rows before them.
+        let by = if self.rows_wait() {
+            OpenedBy::Link
+        } else {
+            OpenedBy::Dm
+        };
+        self.show(at, by);
         true
     }
 
@@ -721,6 +733,11 @@ impl Library {
         });
     }
 
+    /// The entry that another page asked for is still to come.
+    pub fn waits_to_read(&self) -> bool {
+        matches!(self.wanted, Some(Wanted::Read { .. }))
+    }
+
     pub fn cancel_lookup(&mut self) {
         if matches!(self.wanted, Some(Wanted::Read { .. })) {
             self.wanted = None;
@@ -741,11 +758,13 @@ impl Library {
     fn open_wanted(&mut self, campaign: Option<Uuid>) {
         let Some(loaded) = &self.loaded else { return };
         let dirty = self.dirty();
-        if dirty && matches!(self.wanted, Some(Wanted::Repair(_))) {
-            return;
+        match self.wanted {
+            Some(Wanted::Repair(_)) if dirty => return,
+            Some(Wanted::Draft(_)) => return,
+            _ => {}
         }
         match self.wanted.take() {
-            None => {}
+            None | Some(Wanted::Draft(_)) => {}
             Some(Wanted::Read {
                 campaign: asked, ..
             }) if dirty || asked != campaign => {}
@@ -797,8 +816,10 @@ impl Library {
     }
 
     pub fn place(&self) -> Option<Place> {
+        let note = self.open_note()?;
         Some(Place {
-            file: self.open_note()?.file(),
+            file: note.file(),
+            id: note.entry.as_ref().map(|entry| entry.id),
             view: self.view.clone(),
             sort: self.kind_sort(),
             preview: self.opened_by == OpenedBy::Preview,
@@ -807,8 +828,17 @@ impl Library {
         })
     }
 
+    /// The file of a place, unless another entry stands in it now.
+    fn place_at(&self, place: &Place) -> Option<usize> {
+        let at = self.file_at(place.file.0, &place.file.1)?;
+        let now = self.note(at)?.entry.as_ref().map(|entry| entry.id);
+        now.zip(place.id)
+            .is_none_or(|(now, then)| now == then)
+            .then_some(at)
+    }
+
     fn placed(&self, place: &Place) -> Option<&Note> {
-        self.note(self.file_at(place.file.0, &place.file.1)?)
+        self.note(self.place_at(place)?)
     }
 
     pub fn place_name(&self, place: &Place) -> Option<&str> {
@@ -833,7 +863,7 @@ impl Library {
             || self.open_note().is_none_or(Note::is_manifest) || self.selected_row().is_some();
         self.loaded.is_some()
             && !matches!(self.reveal, Some(Reveal::Place(_)))
-            && (!self.body_search.busy() || listed())
+            && (!self.search.busy() || listed())
     }
 
     pub fn shows(&self, place: &Place) -> bool {
@@ -848,8 +878,26 @@ impl Library {
                 .is_some_and(|note| note.file() == place.file)
     }
 
+    /// A kept place, with the search and the order that the page has now. A search that stays shows
+    /// its first hit itself.
+    pub fn arriving(&self, kept: &Place) -> Option<Place> {
+        if kept.preview && self.view.searching() {
+            return None;
+        }
+        let mut place = kept.clone();
+        place.view = View {
+            scope: kept.view.scope,
+            section: kept.view.section,
+            ..self.view.clone()
+        };
+        let sort = self.sorts.get(&place.view.section);
+        place.sort = sort.copied().unwrap_or_default();
+        place.recent = self.recent.as_slice().into();
+        Some(place)
+    }
+
     pub fn open_place(&mut self, place: &Place) -> bool {
-        let Some(at) = self.file_at(place.file.0, &place.file.1) else {
+        let Some(at) = self.place_at(place) else {
             return false;
         };
         if self.dirty() {
