@@ -68,7 +68,7 @@ pub(super) fn render(
     let mut top = kit::v_flex().flex_none();
     if live {
         if panel != Panel::Groups {
-            top = top.child(super::dock::render(run, panel, inner, turn, cx));
+            top = top.child(super::dock::render(run, panel, inner, turn, window, cx));
         }
         if panel == Panel::Reference {
             let chips = || !run.chips(index).is_empty();

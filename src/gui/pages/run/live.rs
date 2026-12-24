@@ -119,7 +119,7 @@ pub(crate) fn beside(
         .px(theme::M)
         .pt(theme::S);
     let head = super::page_keys(head, cx)
-        .child(dock::render(run, Panel::Reference, inner, turn, cx))
+        .child(dock::render(run, Panel::Reference, inner, turn, window, cx))
         .child(panel::compact_actions(run, inner, turn, window, cx))
         .children(dice)
         .child(kit::rule());

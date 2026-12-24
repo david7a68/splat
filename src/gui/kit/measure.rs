@@ -47,6 +47,28 @@ pub(crate) fn baseline(window: &Window, ty: Type) -> Pixels {
     (line.ascent - line.descent) / 2.
 }
 
+/// The same for a size of a `RunScale`.
+pub(crate) fn baseline_at(window: &Window, ty: Type, size: Pixels) -> Pixels {
+    baseline(window, ty) * (size / ty.size_px())
+}
+
+/// How far a part goes down to stand on the baseline of `on`, both in a `line` of one height. GPUI
+/// lines up the boxes of two sizes, not their letters, and draws a letter on a whole pixel.
+pub(crate) fn onto_baseline(
+    window: &Window,
+    line: Pixels,
+    on: (Type, f32),
+    part: (Type, f32),
+) -> Pixels {
+    let scale = window.scale_factor();
+    // GPUI rounds a half down.
+    let at = |(ty, size)| {
+        let at = line.round() / 2. + baseline_at(window, ty, px(size));
+        (at * scale - px(0.5)).ceil() / scale
+    };
+    at(on) - at(part)
+}
+
 pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[TextRun]) -> Pixels {
     let text = words.to_owned().into();
     if !words.contains('\n') {

@@ -1718,12 +1718,75 @@ impl Shell {
     /// Whether the dots of a link to no note are in this part of the window.
     pub(crate) fn has_missing_mark(&mut self, part: Bounds<Pixels>) -> bool {
         let picture = self.screenshot();
-        let color = crate::gui::theme::colors().result.warning;
+        self.paints(&picture, part, crate::gui::theme::colors().result.warning)
+    }
+
+    /// The maximum HP `max`, and the temporary HP after it, stand on the line of the current HP.
+    #[track_caller]
+    pub(crate) fn expect_hp_on_one_line(&mut self, max: &str) {
+        let picture = self.screenshot();
+        let texts = self.texts();
+        let scale = picture.width() as f32 / f32::from(self.size().width);
+        // The part of the bar for temporary HP reaches up to the current HP.
+        let bar = gpui::Rgba::from(crate::gui::theme::colors().hp.temp);
+        let bar = [bar.r, bar.g, bar.b].map(|channel| (channel * 255.0) as u8);
+        // The lowest ink of the first digit, below the current HP's line box nothing counts.
+        let foot = |at: &Bounds<Pixels>, now: &Bounds<Pixels>, from: f32| {
+            let pixel = |x: f32, y: f32| picture.get_pixel((x * scale) as u32, (y * scale) as u32);
+            let (left, bottom) = (f32::from(at.left()), f32::from(now.bottom()));
+            let ground = *pixel(left - 1.0, f32::from(now.top()) + 1.0);
+            let ink = |y: f32| {
+                (0..8).any(|x| {
+                    let ink = pixel(left + from + x as f32, y);
+                    let of_bar = at == now && (0..3).all(|part| ink[part].abs_diff(bar[part]) < 9);
+                    !of_bar && (0..3).any(|part| ink[part].abs_diff(ground[part]) > 90)
+                })
+            };
+            (1..14).map(|up| bottom - up as f32).find(|y| ink(*y))
+        };
+        let mut readings = 0;
+        for (_, whole) in texts.iter().filter(|(words, _)| words == max) {
+            let beside = |at: &&(String, Bounds<Pixels>)| {
+                at.0.parse::<i64>().is_ok()
+                    && (at.1.right() - whole.left()).abs() < px(1.5)
+                    && whole.intersects(&at.1.dilate(px(1.)))
+            };
+            let Some((_, now)) = texts.iter().find(beside) else {
+                continue;
+            };
+            readings += 1;
+            let line = foot(now, now, 1.0).expect("the current HP has ink");
+            let temp = texts.iter().find(|(words, at)| {
+                let gap = at.left() - whole.right();
+                words.starts_with('+')
+                    && gap > px(-1.)
+                    && gap < px(12.)
+                    && at.intersects(&now.dilate(px(60.)))
+                    && (at.center().y - now.center().y).abs() < px(8.)
+            });
+            for part in [Some(whole), temp.map(|(_, at)| at)].into_iter().flatten() {
+                let foot = foot(part, now, 6.0).expect("each part has ink");
+                assert!(
+                    (foot - line).abs() < 1.0,
+                    "{max}: {foot} beside {line} at {now:?}"
+                );
+            }
+        }
+        assert!(readings > 0, "no HP reading with {max}");
+    }
+
+    /// Whether this part of the picture has `color`.
+    pub(crate) fn paints(
+        &mut self,
+        picture: &image::RgbaImage,
+        part: Bounds<Pixels>,
+        color: gpui::Hsla,
+    ) -> bool {
         let part = part.intersect(&Bounds::new(Point::default(), self.size()));
         let [left, top, right, bottom] =
             [part.left(), part.top(), part.right(), part.bottom()].map(|at| f32::from(at) as u32);
         let mut places = (left..right).flat_map(|x| (top..bottom).map(move |y| (x, y)));
-        places.any(|(x, y)| self.has_ink(&picture, point(px(x as f32), px(y as f32)), color))
+        places.any(|(x, y)| self.has_ink(picture, point(px(x as f32), px(y as f32)), color))
     }
 
     /// Settling can draw more frames, so take both samples around the draws.

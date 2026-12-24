@@ -123,7 +123,7 @@ fn fireball_matches(shell: &mut Shell) {
 
 #[test]
 fn library_search_layout() {
-    use crate::gui::theme::{READER_MEASURE, SCROLL_BAR_WIDTH, XL};
+    use crate::gui::theme::{READER_MEASURE, SCROLL_BAR_WIDTH, XL, XS};
     #[derive(Debug)]
     struct Results {
         rows: usize,
@@ -161,7 +161,13 @@ fn library_search_layout() {
                 cut: None,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
-                reader: shell.read(|root| root.pages.library.scroll.bounds()),
+                reader: {
+                    // The column starts before its text edge, for the hover of a heading.
+                    let mut reader = shell.read(|root| root.pages.library.scroll.bounds());
+                    reader.origin.x += XS;
+                    reader.size.width -= XS;
+                    reader
+                },
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
                 last_paragraph: shell.text_bounds(|s| s.contains("telepathic call")),
             };

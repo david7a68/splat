@@ -1,4 +1,4 @@
-use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, TypeFace, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH, TypeFace, XS, colors};
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div,
@@ -58,10 +58,12 @@ impl RenderOnce for ScrollColumn {
         let handle = self.handle;
         let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
         let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
-        let content = div().w_full().pr(SCROLL_BAR_WIDTH).child(self.content);
+        // The hover of a heading reaches a little out of the text edge.
+        let content = div().w_full().pl(XS).pr(SCROLL_BAR_WIDTH);
+        let content = content.child(self.content);
         let column = div()
             .id(self.id.clone())
-            .w_full()
+            .ml(-XS)
             .overflow_y_scroll()
             .track_scroll(&handle)
             .child(content);

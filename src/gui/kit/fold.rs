@@ -15,7 +15,23 @@ pub fn caret(open: bool) -> &'static str {
     if open { icons::DOWN } else { icons::NEXT }
 }
 
-fn row(press: &Press, open: bool, slot: Pixels) -> Stateful<Div> {
+const GROUP: &str = "fold-heading";
+
+/// The hover has room before the caret, which stays at the text edge. It is a part of its own, so a list
+/// that cuts at the text edge cuts only this room and no control.
+fn ground() -> Div {
+    let hover = colors().hover;
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(-XS)
+        .right_0()
+        .rounded(RADIUS_CONTROL)
+        .group_hover(GROUP, move |ground| ground.bg(hover))
+}
+
+fn row(press: &Press, open: bool, slot: Pixels, ground: Option<Div>) -> Stateful<Div> {
     let arrow = div()
         .icon_font(Type::Small)
         .w(slot)
@@ -29,6 +45,7 @@ fn row(press: &Press, open: bool, slot: Pixels) -> Stateful<Div> {
         .rounded(RADIUS_CONTROL)
         .text_color(colors().muted)
         .aria_expanded(open)
+        .children(ground)
         .child(arrow)
 }
 
@@ -70,7 +87,7 @@ impl FoldHeading {
     /// The caret alone, in a list's row.
     pub(super) fn in_row(self) -> Stateful<Div> {
         let (open, on_toggle) = (self.open, self.on_toggle);
-        let row = row(&self.press, open, Type::Small.size_px()).justify_center();
+        let row = row(&self.press, open, Type::Small.size_px(), None).justify_center();
         let press = Press {
             on_click: Some(Rc::new(move |_, window, cx| {
                 cx.stop_propagation();
@@ -99,26 +116,26 @@ impl RenderOnce for FoldHeading {
         } else {
             ICON_SLOT
         };
-        let heading = row(&self.press, open, slot)
-            .children(self.body)
-            .min_h(Density::Read.control());
         let toggle = self.on_toggle.filter(|_| self.press.blocked.is_none());
+        let heading = row(&self.press, open, slot, toggle.is_some().then(ground))
+            .children(self.body)
+            .group(GROUP)
+            .relative()
+            .pr(XS)
+            .min_h(Density::Read.control());
         let heading = heading.when_some(toggle.clone(), |heading, toggle| {
-            let hover = colors().hover;
-            heading
-                .hover(move |s| s.bg(hover))
-                .on_key_down(move |event, window, cx| {
-                    let to = match event.keystroke.key.as_str() {
-                        _ if event.keystroke.modifiers.modified() => return,
-                        "left" => false,
-                        "right" => true,
-                        _ => return,
-                    };
-                    cx.stop_propagation();
-                    if to != open {
-                        toggle(&to, window, cx);
-                    }
-                })
+            heading.on_key_down(move |event, window, cx| {
+                let to = match event.keystroke.key.as_str() {
+                    _ if event.keystroke.modifiers.modified() => return,
+                    "left" => false,
+                    "right" => true,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if to != open {
+                    toggle(&to, window, cx);
+                }
+            })
         });
         self.press.on_click = toggle.map(|toggle| -> super::OnClick {
             Rc::new(move |_, window, cx| toggle(&!open, window, cx))

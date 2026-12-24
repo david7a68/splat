@@ -56,6 +56,9 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.click(WOLF);
     let bite = shell.target_starting("Bite");
     let (place, target) = (shell.expect_unclipped(&bite), shell.expect_unclipped(OTHER));
+    // Undo has its room from the start, and a frame when there is an act to take back.
+    let undo = shell.expect_unclipped("id:run-undo");
+    assert!(!shell.has_target("framed:Undo"));
     shell.capture("run-rolls__01-tiles-in-the-stat-block__1200x800");
     shell.click(&bite);
     assert_eq!(armed(&mut shell), Some(Mode::Normal));
@@ -92,6 +95,8 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.press("enter");
     let dealt: i64 = dealt.parse().unwrap();
     assert!(dealt > 0 && row(&mut shell, OTHER).temporary_hp == 0);
+    let framed = shell.target_starting("framed:Undo: ");
+    assert_eq!(shell.expect_unclipped(&framed).dilate(px(1.)), undo);
     assert_eq!(hp(&mut shell, OTHER), left - dealt);
     let trace = format!("\u{2212}{dealt} HP for {OTHER}");
     shell.expect_unclipped(Query::under("run-roster", &trace));
@@ -1076,6 +1081,18 @@ fn fight_layouts() {
         select(shell, "Cinder Wolf 4");
         let still = shell.expect_unclipped("id:run-undo");
         assert_eq!(still, undo, "no notice and no step moves Undo");
+        shell.expect_hp_on_one_line("/62");
+        // Blue names the creature that has the turn, not the one that the DM chose.
+        let picture = shell.screenshot();
+        let turn = shell.read_run(|run| run.rows()[run.current().unwrap()].shown_name());
+        assert_ne!(turn, "Cinder Wolf 4");
+        for (name, blue) in [(&*turn, true), ("Cinder Wolf 4", false)] {
+            let at = shell.expect_unclipped(&*format!("Name of {name}"));
+            let turn = theme::colors().turn.current;
+            assert_eq!(shell.paints(&picture, at, turn), blue, "{name}");
+        }
+        let chosen = shell.expect_unclipped("Selected: Cinder Wolf 4");
+        assert!(!shell.paints(&picture, chosen, theme::colors().accent));
         // The chosen row keeps its face beside its menu, and no mark stands without its word.
         let list = roster(shell);
         let chosen = ["Side mark of", "Name of", "More actions for"];

@@ -69,8 +69,8 @@ impl Quote {
         match self {
             Self::Plain | Self::Callout => (c.rule, None),
             Self::ReadAloud => (c.text, Some(c.raised)),
-            Self::Secret => (c.faint, Some(c.well)),
-            Self::Warning => (c.result.warning, Some(c.result.warning.alpha(0.1))),
+            Self::Secret => (c.faint, Some(c.raised)),
+            Self::Warning => (c.result.warning, Some(c.raised)),
         }
     }
 }

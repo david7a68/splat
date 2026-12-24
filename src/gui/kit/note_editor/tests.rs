@@ -2059,6 +2059,24 @@ fn find_and_replace_in_the_note() {
     };
     let picture = bench.screenshot();
     let plain = inks(&mut bench, &picture);
+    // The three kinds have one ground, with air above the first line and below the last.
+    for [first, last] in [
+        ["Dusk", "A reed bends"],
+        ["Key", "One reed"],
+        ["Ice", "No reed"],
+    ] {
+        let [first, last] = [first, last].map(|words| {
+            let at = bench.text_bounds(|drawn: &str| drawn.contains(words));
+            at.unwrap_or_else(|| panic!("{words} is drawn"))
+        });
+        for y in [first.top() - px(2.), last.bottom() + px(2.)] {
+            let ground = crate::gui::theme::colors().raised;
+            assert!(
+                bench.has_ink(&picture, point(first.left(), y), ground),
+                "{first:?}"
+            );
+        }
+    }
     let mut covered = Vec::new();
     for mark in ["passage", "match", "selection"] {
         match mark {
