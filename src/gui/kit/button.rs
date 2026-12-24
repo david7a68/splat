@@ -154,7 +154,7 @@ impl Button {
     }
 
     properties! { icon_after(&'static str), icon(&'static str), }
-    properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
+    properties! { in press: name(words), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
     properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, warns, }
 
     pub fn density(mut self, density: Density) -> Self {
@@ -345,9 +345,12 @@ pub(super) struct Press {
 
 impl Press {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, role: gpui::Role) -> Self {
+        let name = name.into();
+        #[cfg(test)]
+        super::key_list::keys_move::named("", &name);
         Self {
             id: id.into(),
-            name: name.into(),
+            name,
             role,
             keyboard: None,
             ring: Ring::Border,

@@ -636,18 +636,47 @@ pub(super) mod keys_move {
     type Names = HashMap<SharedString, Option<SharedString>>;
 
     thread_local! {
+        /// The first control of the row that is drawn now.
+        static NAMED: RefCell<Option<SharedString>> = RefCell::default();
         static BOUND: RefCell<HashMap<(usize, usize), SharedString>> = RefCell::default();
         static DRAWN: RefCell<HashMap<(EntityId, ElementId), [Names; 2]>> = RefCell::default();
     }
+
+    /// The list that draws now, for a row that does not say its list.
+    const DRAWING: usize = 0;
 
     pub fn bind(list: usize, at: usize, name: SharedString) {
         BOUND.with_borrow_mut(|bound| bound.insert((list, at), name));
     }
 
+    /// A control has a name now. `old`: its name before.
+    pub fn named(old: &str, name: &SharedString) {
+        NAMED.with_borrow_mut(|first| {
+            if !name.is_empty() && first.as_ref().is_none_or(|first| *first == old) {
+                *first = Some(name.clone());
+            }
+        });
+    }
+
+    /// Draws one row. Its first control names it.
+    pub fn row<R>(at: usize, draw: impl FnOnce() -> R) -> R {
+        NAMED.take();
+        let row = draw();
+        if let Some(name) = NAMED.take() {
+            bind(DRAWING, at, name);
+        }
+        row
+    }
+
+    /// The names of another list end.
+    pub fn start() {
+        BOUND.with_borrow_mut(|bound| bound.retain(|(list, _), _| *list != DRAWING));
+    }
+
     pub fn drawn(view: EntityId, id: &ElementId, (list, at): (usize, usize), key: &SharedString) {
-        let Some(name) = BOUND.with_borrow_mut(|bound| bound.remove(&(list, at))) else {
-            return;
-        };
+        let name = |list| BOUND.with_borrow_mut(|bound| bound.remove(&(list, at)));
+        let (own, drawing) = (name(list), name(DRAWING));
+        let Some(name) = own.or(drawing) else { return };
         DRAWN.with_borrow_mut(|drawn| {
             let [_, now] = drawn.entry((view, id.clone())).or_default();
             let names = now.entry(name).or_insert_with(|| Some(key.clone()));
@@ -1451,6 +1480,8 @@ impl<V: 'static> Keys<V> {
         let stop = self.tab_row(view, active);
         let rows = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
             let stop = stop(range.clone());
+            #[cfg(test)]
+            keys_move::start();
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
@@ -1623,6 +1654,11 @@ impl<V: 'static> Keys<V> {
         let decorate = self.decorate(&id, view, cx);
         let rows =
             super::virtual_list::measured_column(id.clone(), state, move |at, window, cx| {
+                #[cfg(test)]
+                let row = |at, window: &mut Window, cx: &mut App| {
+                    keys_move::start();
+                    keys_move::row(at, || row(at, window, cx))
+                };
                 let mut cell = |at| decorate(at, row(at, window, cx), stop, window, cx);
                 let Some(line) = columns.as_ref().and_then(|lines| lines.get(at)) else {
                     return cell(at);
