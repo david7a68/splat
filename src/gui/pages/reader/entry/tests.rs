@@ -212,12 +212,16 @@ fn creature_stat_block_and_its_dice() {
     ] {
         dragon.body = format!("{whole}\n\nSnap. {hidden} {printed}\n").into();
         let (scroll, _) = show(&mut shell, READER, vec![dragon.clone()]);
-        for name in ["Snap", "+5"] {
+        // The name rolls the attack and its damage, the number the attack only.
+        for (name, count) in [("Snap", 2), ("+5", 1), ("Snap", 2)] {
             scroll_to(&mut shell, &scroll, name);
             shell.click(name);
             let (said, totals) = rolled(&mut shell);
             assert_eq!(said, "Adult Black Dragon · Snap", "{hidden}: {name}");
+            assert_eq!(totals.len(), count, "{hidden}: {name}: {totals:?}");
             assert!(totals[0].1.ends_with(" + 5"), "{hidden}: {totals:?}");
+            shell.click("Hide roll");
+            shell.expect_no_target("Roll result", "each press makes its own answer");
         }
         assert!(!shell.has_text(|text| text.contains("+7")), "{hidden}");
     }
@@ -359,6 +363,29 @@ fn printed_rules_roll_and_link() {
     shell.expect_unclipped("Roll result");
     shell.expect_words("Fireball · 8d6");
     shell.capture("reader-rules__01-fireball__1200x800");
+    // Dice in a table have the mark of a roll too.
+    let ring = vec![builtin("items/ring_of_shooting_stars")];
+    let (scroll, _) = show(&mut shell, READER, ring);
+    let die = scroll_to(&mut shell, &scroll, "4d12");
+    let picture = shell.capture_pixels("reader-rules__01b-table__1200x800");
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    // The ground of a box: the colour that most of its points have.
+    let ground = |bounds: gpui::Bounds<gpui::Pixels>| {
+        let at = |v: gpui::Pixels| (f32::from(v) * scale) as u32;
+        let mut points = std::collections::BTreeMap::<_, usize>::new();
+        for x in at(bounds.left())..at(bounds.right()) {
+            for y in at(bounds.top())..at(bounds.bottom()) {
+                *points.entry(picture.get_pixel(x, y).0).or_default() += 1;
+            }
+        }
+        points
+            .into_iter()
+            .max_by_key(|(_, count)| *count)
+            .unwrap()
+            .0
+    };
+    let beside = die + point(die.size.width + px(8.0), px(0.0));
+    assert_ne!(ground(die), ground(beside), "4d12 looks like plain text");
     let rules = ["glossary/unconscious_condition", "glossary/hazard"].map(builtin);
     show(&mut shell, READER, rules.to_vec());
     // The text can name one rule more than once, each time as a link.
@@ -375,6 +402,33 @@ fn printed_rules_roll_and_link() {
     shell.click_at(prone.center());
     assert!(shell.lookup_open());
     shell.expect_words("Prone [Condition]");
+    // Two chapters have “Actions”. The words say which one.
+    shell.click("Close Lookup");
+    show(&mut shell, READER, vec![builtin("glossary/bonus_action")]);
+    shell.click("Actions");
+    let index = shell.read_app(|app| app.lookup.index()).unwrap();
+    let actions = index.position(builtin("rules/actions").id).unwrap();
+    let shown = shell.read_app(|app| app.lookup.showing());
+    assert_eq!(shown, crate::lookup::panel_view::Showing::Entry(actions));
+    let named = |text: &str| -> Vec<String> {
+        let links = index.rule_links(text, None).into_iter();
+        links.map(|(at, _)| text[at].to_owned()).collect()
+    };
+    for (text, links) in [
+        (
+            "See also “Equipment” (“Armor” and “Weapons”).",
+            &["Armor", "Weapons"][..],
+        ),
+        ("See also “Spells.”", &[]),
+        ("See also “Speed.”", &["Speed"]),
+        ("See also “Character Creation” (“Actions”).", &[]),
+    ] {
+        assert_eq!(
+            named(text),
+            links,
+            "{text}: no link when two rules stay possible"
+        );
+    }
     let fireball = builtin("spells/fireball").id;
     shell.update_app(|app| app.lookup.open_id(fireball));
     for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {

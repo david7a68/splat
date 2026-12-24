@@ -712,10 +712,7 @@ impl Draw {
         let shown = SharedString::from(text.clone());
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
-        let fills = looks
-            .iter()
-            .filter_map(|(range, look)| Some((range.clone(), look.ground?)));
-        part.fills = (fills.collect(), self.grounds.clone());
+        part.fills = self.fills(looks);
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -726,6 +723,12 @@ impl Draw {
         }
         let part = self.linked_words(&paragraph.links, &shown, part, window, cx);
         kit::target(block.child(part), shown).into_any_element()
+    }
+
+    /// The words that have their own ground, for the label that shows them.
+    pub fn fills(&self, looks: &[(Range<usize>, parse::Look)]) -> select::Fills {
+        let own = |(range, look): &(Range<usize>, parse::Look)| Some((range.clone(), look.ground?));
+        (looks.iter().filter_map(own).collect(), self.grounds.clone())
     }
 
     pub fn linked_words(

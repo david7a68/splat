@@ -50,11 +50,16 @@ pub(super) fn render(
         initiative: p.initiative_bonus,
         speed,
     };
+    // Its book, when the campaign still has the file. The names of rules in printed words are links.
+    let folder = run.content.as_ref().and_then(|index| {
+        let at = index.at_file(definition.id, &definition.path)?;
+        Some(index.items[at].folder)
+    });
     let revision = run.revision().revision();
     let shared = std::sync::Arc::clone(definition);
     let view = EntryView::new(
         super::named(format!("run-stat-block-{}", p.key)),
-        (revision, revision),
+        (revision, links.revision()),
         move || {
             entry::EntryText::new(
                 &shared.name,
@@ -63,7 +68,7 @@ pub(super) fn render(
                 Source {
                     path: shared.path.clone(),
                     owner: OWNER.to_owned(),
-                    folder: None,
+                    folder,
                 },
             )
         },

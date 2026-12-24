@@ -424,8 +424,10 @@ pub(crate) struct Label {
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
-    pub(super) fills: (Vec<(Range<usize>, parse::Ground)>, super::draw::Grounds),
+    pub(super) fills: Fills,
 }
+
+pub(super) type Fills = (Vec<(Range<usize>, parse::Ground)>, super::draw::Grounds);
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 

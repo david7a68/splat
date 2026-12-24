@@ -413,7 +413,7 @@ impl<'a> Sheet<'a> {
                 close(root, &key, &held);
                 root.pages.party.close_spell(key.clone())
             }));
-        let text = kit::spell::compact(part("description"), &spell.display, None, false);
+        let text = kit::spell::compact(part("description"), &spell.display, None, None);
         let words = kit::v_flex()
             .gap(XS)
             .child(kit::markdown::select::entry(part("text"), None))

@@ -380,7 +380,8 @@ pub(super) fn draw(
                 });
         }
         let index = row * table.columns + position;
-        let label = select::Label::new(words.clone(), styled, Some((at, index)));
+        let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
+        label.fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
                 let label = draw.linked_words(&cell.links, &words, label, window, cx);

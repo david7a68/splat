@@ -484,7 +484,7 @@ fn expanded_spell(
             out.child(format!("{id}-description")),
             &spell.display,
             actions,
-            true,
+            Some(&|rules| out.spell_rules(rules, spell)),
         ))
         .child(out.link(
             format!("{id}-lookup"),

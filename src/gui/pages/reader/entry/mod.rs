@@ -14,7 +14,7 @@ use crate::gui::kit;
 use crate::gui::kit::{event_handler, markdown::FOCUSED};
 use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
-use crate::library::spells::Resolved;
+use crate::library::spells::{Resolved, SpellTile};
 use crate::library::view::{Links, RunValues};
 use crate::library::{class, presentation};
 use crate::lookup::{ContentIndex, Folder, Item, NoteFile, card::Destination};
@@ -585,6 +585,22 @@ impl Out<'_> {
             .when_some(view.on_named.clone(), |markdown, on_named| {
                 markdown.on_named(move |words, window, cx| on_named(words, window, cx))
             })
+    }
+
+    /// The rules of a spell that is open in this entry. Its dice are the buttons above them: those
+    /// of this cast.
+    fn spell_rules(&self, markdown: kit::Markdown, spell: &SpellTile) -> kit::Markdown {
+        let file = self.links.entry(spell.open).map(NoteFile::of);
+        let index = self.ctx.as_ref();
+        let index = index.and_then(|ctx| ctx.get(crate::requests::LINK_INDEX));
+        let printed = file.as_ref().zip(index).is_some_and(|(file, index)| {
+            let at = index.at_file(file.id(), file.path());
+            at.is_some_and(|at| !index.items[at].is_private())
+        });
+        self.linked(markdown)
+            .rules(printed.then_some(kit::markdown::Rules::Names))
+            .document(file)
+            .entry(spell.name.clone())
     }
 
     /// Opens an entry by the host's own way, else as a link in the text.
