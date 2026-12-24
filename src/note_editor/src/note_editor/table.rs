@@ -310,6 +310,13 @@ impl NoteModel {
             .then(|| Table::read(&self.source, segment.text.clone()))?
     }
 
+    /// The table at `at`, when a press opens a cell of it. One that is open as Markdown stays so.
+    pub(super) fn cells_at(&self, at: usize) -> Option<Table> {
+        self.table_at(at).filter(|table| {
+            !self.source_view && self.seat().is_none_or(|seat| seat.range() != table.range)
+        })
+    }
+
     pub fn active_table(&self) -> Option<Range<usize>> {
         Some(self.owner(self.active_cell()?.table).text.clone())
     }
@@ -336,10 +343,7 @@ impl NoteModel {
     pub fn jump_to(&mut self, at: usize) {
         let caret = self.caret(at);
         let at = caret.head.0;
-        let table = self.table_at(at).filter(|table| {
-            !self.source_view && self.seat().is_none_or(|seat| seat.range() != table.range)
-        });
-        let opened = table.is_some_and(|table| {
+        let opened = self.cells_at(at).is_some_and(|table| {
             let cell = if at == table.range.start {
                 Some(table.cell(0, 0))
             } else {
@@ -373,7 +377,7 @@ impl NoteModel {
 
     /// The last cell of a table, for a place past its final pipe.
     pub(in crate::note_editor) fn open_last_cell(&mut self, past: usize) -> bool {
-        let table = self.table_at(past);
+        let table = self.cells_at(past);
         let table = table.filter(|table| table.rectangular() && table.range.end <= past);
         table.is_some_and(|table| {
             let last = table.cell(table.rows() - 1, table.columns() - 1);
@@ -552,6 +556,16 @@ impl NoteModel {
         }
     }
 
+    /// A press selects words where they are drawn: in their cell, or in a table that is open as
+    /// Markdown. An act that needs the words as formatted opens the cell (`resume_cell`).
+    pub fn select_in_cell(&mut self, selection: Selection) {
+        let cell = self.cells_at(selection.head.0).is_some();
+        self.set_selection(selection);
+        if cell {
+            self.resume_cell();
+        }
+    }
+
     pub fn resume_cell(&mut self) {
         if let Some(selection) = self.selection()
             && let Some(table) = self.table_at(selection.head.0)
@@ -573,6 +587,32 @@ mod tests {
             panic!("an edit of the cell")
         };
         edit
+    }
+
+    #[test]
+    fn a_drag_in_a_cell_opens_it_and_keeps_a_table_open_as_markdown() {
+        let words = "Ash\n\n| Post | Signal |\n| --- | --- |\n| North gate | Bell |";
+        let at = words.find("gate").unwrap();
+        let hold = |note: &mut NoteModel| {
+            note.hold(NoteByte(at), NoteByte(at + 4));
+            note.end_hold(None);
+            assert_eq!(note.selection().unwrap().range(), at..at + 4);
+        };
+        let mut note = NoteModel::new(words);
+        hold(&mut note);
+        assert_eq!(
+            note.active_cell().map(|cell| (cell.row, cell.column)),
+            Some((1, 0))
+        );
+        note.table_source();
+        hold(&mut note);
+        assert_eq!(note.active_cell(), None);
+        // The menu of a right click goes there too.
+        note.select_in_cell(note.caret(at));
+        assert_eq!(note.active_cell(), None);
+        note.jump_to(0);
+        note.select_in_cell(note.caret(at));
+        assert!(note.active_cell().is_some());
     }
 
     #[test]

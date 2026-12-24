@@ -672,21 +672,23 @@ fn unhead(
         let node = &reading.nodes[i];
         line_start(words, node.start)..line_end(words, node.end)
     };
+    let lead = |i: usize| &words[lines(i).start..reading.nodes[i].start];
+    // The mark of an item parts it from the words above.
+    let marked = |i: usize| !after_indent(lead(i)).is_empty();
     let mut cuts = Cuts::new();
     for (nth, &i) in headings.iter().enumerate() {
         let (own, title, start) = (lines(i), title(reading, i), reading.nodes[i].start);
-        let lead = &words[own.start..start];
-        let blank = format!("{}\n", as_blanks(lead).trim_end());
-        // The mark of an item parts it from the words above.
-        let marked = !after_indent(lead).is_empty();
-        if own.start > 0 && !marked && !bare_line(words, own.start - 1) {
+        let blank = format!("{}\n", as_blanks(lead(i)).trim_end());
+        if own.start > 0 && !marked(i) && !bare_line(words, own.start - 1) {
             cuts.push((own.start..own.start, blank.clone()));
         }
         cuts.push((start..title.start, String::new()));
         cuts.push((title.end..own.end, String::new()));
         let below = own.end + 1;
-        let next = headings.get(nth + 1).map(|&next| lines(next).start);
-        if own.end < words.len() && next != Some(below) && !bare_line(words, below) {
+        // A heading directly below brings its own blank line, or is the next item.
+        let parted = |&next: &usize| lines(next).start == below && (marked(i) || !marked(next));
+        let parted = headings.get(nth + 1).is_some_and(parted);
+        if own.end < words.len() && !parted && !bare_line(words, below) {
             cuts.push((below..below, blank));
         }
     }
@@ -827,6 +829,18 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     let made = plain_lines(words, lines, &words[start..node.start], &text);
     let inside = node.start..node.end;
     Some((made, Declared::QuoteGone { inside, mark }))
+}
+
+impl Proposal {
+    /// The edit with the right numbers. A key that only takes a mark away writes no digit.
+    pub(super) fn with_numbers(self, words: &str) -> Option<Edit> {
+        match self.declared {
+            Declared::HeadingGone | Declared::TaskGone | Declared::QuoteGone { .. } => {
+                Some(self.edit)
+            }
+            _ => numbered(words, &self.edit),
+        }
+    }
 }
 
 /// The edit with the numbers that the note shows. A list that held another number is the DM's: its

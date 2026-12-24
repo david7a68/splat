@@ -356,27 +356,58 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
             before[at].char = '•';
         }
         HeadingGone => {
-            for shown in &mut before {
-                let heading = matches!(shown.kind, Some(TagEnd::Heading(_)));
-                if heading && edit.range.contains(&shown.at) {
-                    shown.kind = None;
+            let (mut at, mut made) = (0, 0);
+            while at < before.len() {
+                let block = before[at].block;
+                let more = before[at..].iter().take_while(|shown| shown.block == block);
+                let mut end = at + more.count();
+                let mut heading = false;
+                for shown in &mut before[at..end] {
+                    // The address of a link in a heading stays an address.
+                    let own = matches!(shown.kind, Some(TagEnd::Heading(_)));
+                    if own && edit.range.contains(&shown.at) {
+                        (shown.kind, heading) = (None, true);
+                    }
                 }
+                if heading {
+                    // Words that start with the mark of an item are that item, as typed words are.
+                    if after.get(at).is_some_and(Shown::mark) {
+                        let mark = after.remove(at);
+                        // The letters that go are its mark as the DM wrote it. With another
+                        // number, the list would count past the DM's.
+                        let number = mark
+                            .number
+                            .map_or(String::new(), |number| number.to_string());
+                        let own = at..at + number.len() + 1;
+                        let letters = before[at..end].iter().map(|shown| shown.char);
+                        let letters: String = letters.take(own.len()).collect();
+                        let ends = letters.strip_prefix(&number)?;
+                        if !matches!(
+                            (mark.number, ends),
+                            (Some(_), "." | ")") | (None, "-" | "*" | "+")
+                        ) {
+                            return None;
+                        }
+                        end -= own.len();
+                        before.drain(own);
+                        let nth = before[..at].iter().filter(|shown| shown.mark()).count() + made;
+                        made += 1;
+                        for shown in &mut before[at..end] {
+                            (shown.depth, shown.item) = (shown.depth + 1, Some(nth));
+                        }
+                        let items = before.iter_mut().enumerate();
+                        let items = items.filter(|(place, _)| !(at..end).contains(place));
+                        for item in items.filter_map(|(_, shown)| shown.item.as_mut()) {
+                            *item += usize::from(*item >= nth);
+                        }
+                    }
+                }
+                at = end.max(at + 1);
             }
-            // Words that start with the mark of an item are that item, as typed words are.
-            let marks = |all: &[Shown]| all.iter().filter(|shown| shown.mark()).count();
-            let made = nth_mark(&after, items).filter(|_| marks(&after) > marks(&before));
-            if let Some(at) = made.filter(|&at| own.contains(&after[at].at)) {
-                let mark = after.remove(at);
-                let digits = mark.number.map_or(0, |number| number.to_string().len());
-                before.drain(at..at + digits + 1);
-                for shown in &mut before[at..] {
-                    let inside = edit.range.contains(&shown.at);
-                    shown.depth += usize::from(inside);
-                    shown.item = match shown.item {
-                        _ if inside => Some(items),
-                        item => item.map(|item| item + usize::from(item >= items)),
-                    };
-                }
+            // The items around it count as before.
+            let numbers = |all: &[Shown]| all.iter().map(|shown| shown.number).collect::<Vec<_>>();
+            if numbers(&before) != numbers(&after) {
+                return None;
             }
         }
         Heading(level) => {

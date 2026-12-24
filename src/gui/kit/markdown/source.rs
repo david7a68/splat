@@ -645,7 +645,22 @@ impl Presses {
         above.map(|hit| hit.range.end).or(first).or(Some(0))
     }
 
+    /// The letters of `range` in the one drawn cell that holds it.
+    fn cell_letters(&self, range: &Range<usize>) -> Option<Vec<Bounds<Pixels>>> {
+        let cells = self.editable.borrow();
+        let hit = cells.iter().find(|hit| {
+            let end = hit.map.at(hit.words.len(), true).unwrap_or(hit.start);
+            hit.start <= range.start && range.end <= end
+        })?;
+        let (lines, shown) = (Line::of(&hit.layout), hit.map.shown_span(range));
+        let parts = Line::parts(&lines, &shown).map(|part| part.intersect(&hit.visible));
+        Some(parts.filter(|part| !part.is_empty()).collect())
+    }
+
     pub fn tint(&self, source: &str, range: &Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+        if let Some(letters) = self.cell_letters(range) {
+            return letters;
+        }
         let space = kit::measure::width(window, Type::Prose, " ").max(px(3.0));
         let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
         let line_break = |line: &Range<usize>| {

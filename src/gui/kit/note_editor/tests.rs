@@ -72,6 +72,8 @@ struct Bench {
     draft: Rc<RefCell<Draft>>,
     size: Rc<Cell<(f32, f32)>>,
     tile: Rc<Cell<Option<ProseSize>>>,
+    /// The note is a field with these rows, on a page that scrolls.
+    rows: Rc<Cell<Option<usize>>>,
 }
 
 impl Deref for Bench {
@@ -122,7 +124,9 @@ impl Bench {
         let note = shell.update(|_, window, cx| note(window, cx));
         let (shown, edits, sized) = (note.clone(), draft.clone(), size.clone());
         let words = tile.clone();
-        shell.show_preview(Rc::new(move |root, _, cx| {
+        let rows: Rc<Cell<Option<usize>>> = Rc::default();
+        let field = rows.clone();
+        shell.show_preview(Rc::new(move |root, window, cx| {
             let links = crate::gui::links::note_links(root, cx, Host::Session(None));
             let (snapshot, steps, edits) =
                 (edits.borrow().snapshot(), edits.clone(), edits.clone());
@@ -147,6 +151,18 @@ impl Bench {
                 None => editor,
             };
             let (width, height) = sized.get();
+            if let Some(rows) = field.get() {
+                let space = || gpui::div().h(px(600.));
+                let page = kit::v_flex().child(space()).child(editor.rows(rows));
+                let page = kit::scroll_column("note-page", page.child(space()));
+                // The page has a margin of 8 px above and below.
+                let view = window.viewport_size().height - px(16.);
+                return gpui::div()
+                    .w(px(width))
+                    .h(view)
+                    .child(page)
+                    .into_any_element();
+            }
             let editor = gpui::div().w(px(width)).h(px(height)).child(editor);
             let next = kit::Button::quiet("next-control", "Next control");
             let page = kit::v_flex().gap(px(16.)).child(editor);
@@ -158,6 +174,7 @@ impl Bench {
             draft,
             size,
             tile,
+            rows,
         }
     }
 
@@ -452,6 +469,12 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ),
         ("«ash\nelm»", "ctrl-2 ctrl-0", "«ash\n\nelm»"),
         ("- «## ash\n- ## elm»", "ctrl-0", "- «ash\n- elm»"),
+        ("«## Oak\n2. ## Asp»", "ctrl-0", "«Oak\n\n2. Asp»"),
+        (
+            "«## 1. Gate\n\nIt is wet.\n\n## 2. Hall»",
+            "ctrl-0",
+            "«1. Gate\n\nIt is wet.\n\n2. Hall»",
+        ),
         ("«ash\n\n- [ ] elm»", "ctrl-1", "«ash\n\n- [ ] elm»"),
         // Backspace takes the mark of an item: the task box, then a level, then the bullet.
         (
@@ -1483,6 +1506,16 @@ fn the_caret_stays_in_view() {
         assert!((line..line + 24).contains(&now), "{key}: {now} for {line}");
         assert!(in_view(&mut bench));
     }
+    // A page that gets lower keeps the whole field in view, with the free room below the caret.
+    let mut field = Bench::new("note-view-field");
+    field.rows.set(Some(10));
+    field.resize(1200., 1080.);
+    field.set(&format!("{}‸", "Hold the bridge.\n".repeat(40)));
+    field.press("ctrl-end");
+    let before = field.expect_unclipped("Note editor").bottom();
+    field.resize(1200., 800.);
+    assert!(before > px(800.), "the lower page has to scroll");
+    field.expect_unclipped("Note editor");
     let mut short = Bench::new("note-pages-short");
     short.set("Ash one.\n\nAsh‸ two.\n\nAsh three.");
     short.press("pagedown");
@@ -1541,7 +1574,8 @@ fn the_caret_stays_in_view() {
     // New lines at the end of a note, formatted and as source.
     for _ in 0..2 {
         bench.set("First‸");
-        for n in 0..30 {
+        let mut moves = 0;
+        for n in 0..60 {
             let before = offset(&mut bench);
             bench.press("enter");
             bench.insert_text(&format!("Bell {n}"));
@@ -1550,8 +1584,23 @@ fn the_caret_stays_in_view() {
                 // The view moves one time for each quarter of the window.
                 let free = middle.y * 2. - caret(&mut bench).y;
                 assert!(free > middle.y * 0.4, "line {n}: {free:?} below the caret");
+                moves += 1;
+                if moves == 2 {
+                    break;
+                }
             }
         }
+        assert_eq!(moves, 2);
+        // The text keeps its place when the keyboard goes to Find or to another control.
+        let end = bench.selection().start;
+        let place = bench.at(end);
+        bench.press("ctrl-f");
+        let find = bench.at(end);
+        bench.press("escape");
+        let back = bench.at(end);
+        bench.click("Next control");
+        assert_eq!([find, back, bench.at(end)], [place; 3]);
+        bench.click_at(place);
         bench.press("ctrl-e");
     }
     // A page's jump: the caret goes there, or the passage shows its mark for a moment.
@@ -3267,7 +3316,21 @@ fn tables_by_the_mouse() {
     // A drag over letters of a closed cell selects them.
     bench.click_at(dawn);
     let north = bench.text_bounds(|drawn| drawn == "North gate").unwrap();
-    bench.drag(point(north.left() + px(1.), gate.y), gate);
+    let bell = bench.text_bounds(|drawn| drawn == "Bell").unwrap();
+    let ground = |bench: &mut Bench, shot: &str| {
+        let picture = bench.capture_pixels(shot);
+        let scale = picture.width() as f32 / 960.;
+        [north, bell].map(|cell| {
+            let at = cell.origin + point(px(2.), px(2.));
+            let [x, y] = [at.x, at.y].map(|at| (f32::from(at) * scale) as u32);
+            *picture.get_pixel(x, y)
+        })
+    };
+    let rest = ground(&mut bench, "note-table-mouse__01-rest__960x800");
+    bench.hold_and_move(point(north.left() + px(1.), gate.y), gate);
+    let held = ground(&mut bench, "note-table-mouse__02-drag-in-a-cell__960x800");
+    assert!(held[0] != rest[0] && held[1] == rest[1], "only its letters");
+    bench.release(gate);
     let (from, letters) = (bench.of("North gate"), bench.selection());
     assert!(
         letters.start == from && (from + 6..from + 10).contains(&letters.end),
@@ -3598,8 +3661,9 @@ fn menus_of_a_link_and_of_selected_words() {
         if word == "Nowhere" {
             bench.right(word);
         } else {
-            let at = bench.cell_at(word);
-            bench.right_at(at);
+            // On the word itself: the cell can be wider.
+            let drawn = bench.text_bounds(|drawn| drawn == word).unwrap();
+            bench.right_at(point(drawn.left() + px(6.), drawn.center().y));
         }
         for row in ["Edit label", "Change link", "Remove link"] {
             assert!(bench.has_target(row), "{row} for {word}");
@@ -3615,6 +3679,15 @@ fn menus_of_a_link_and_of_selected_words() {
         }
         bench.expect_words(&words.replace(&format!("[[{word}]]"), after));
     }
+    // The empty space after a link at the end of its line is not the link.
+    bench.set("Ask at [[Nowhere]]\n\nAt dusk\n\nRain‸");
+    let end = bench.cell_at("At dusk");
+    let line = bench.of("Ask") + 1;
+    let line = bench.at(line);
+    bench.right_at(point(end.x, line.y));
+    bench.expect_unclipped("Paste");
+    bench.expect_no_target("Remove link", "the press is far from the link");
+    bench.press("escape");
     // F1 lists the note's keys.
     bench.press("f1");
     for row in super::KEYS.iter() {

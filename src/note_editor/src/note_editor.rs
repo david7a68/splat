@@ -887,7 +887,7 @@ impl NoteModel {
     }
 
     pub fn set_typing_caret(&mut self, at: NoteByte) {
-        if !self.uses_cells() || !self.open_last_cell(at.0) {
+        if !self.open_last_cell(at.0) {
             self.set_selection(self.caret(at.0));
         }
         self.since = Since::TypingPosition;
@@ -1051,7 +1051,7 @@ impl NoteModel {
             key,
             markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
         ) {
-            proposal.edit = markdown_keys::numbered(&self.source, &proposal.edit)?;
+            proposal.edit = proposal.clone().with_numbers(&self.source)?;
         }
         proposal.edit.before = before;
         Some(proposal)
@@ -1343,7 +1343,7 @@ impl NoteModel {
             let anchor = open.selection.anchor.0;
             let head = head.unwrap_or(open.selection.head).0;
             // Letters of one closed cell open it, as a press there does.
-            let table = self.table_at(anchor).filter(|_| !self.source_view);
+            let table = self.cells_at(anchor);
             let cell = table.as_ref().and_then(|table| table.holding(anchor, head));
             let table = table.filter(|_| cell.is_some());
             let seat = cell.or(open.seat.map(Seat::range));

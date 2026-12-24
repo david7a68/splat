@@ -5,9 +5,8 @@ use crate::gui::kit::{PickerRow, picker::Detail};
 use crate::lookup::card::first_words;
 use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
 use crate::timeline::EventNames;
-use crate::world::{Role, lines::lines};
+use crate::world::{Role, lines::linked_notes};
 use std::cmp::Reverse;
-use std::collections::HashMap;
 
 pub(crate) const BEST: usize = 8;
 
@@ -235,14 +234,9 @@ pub(crate) fn near(
     let Some(index) = app.lookup.index() else {
         return Vec::new();
     };
-    let linked = |text: &str| -> Vec<usize> {
-        let lines = lines(text, "", &HashMap::new());
-        let targets = lines.iter().map(|line| line.resolved_targets(&index, from));
-        targets.flatten().collect()
-    };
-    let mut found = linked(before);
+    let mut found = linked_notes(before, &index, from);
     found.reverse();
-    found.extend(linked(after));
+    found.extend(linked_notes(after, &index, from));
     let session = session_file(root, app.sessions.current());
     for file in from.into_iter().chain(&session) {
         let item = index.at_file(file.id(), file.path());
@@ -608,7 +602,8 @@ mod tests {
                 root,
                 None,
                 (
-                    "[[Keep]] [[Fireball]] [him](Wayferry.md) ",
+                    "# [[Goblin Toll]]\n\n| [[Siege of Reedmere]] |\n| --- |\n\n\
+                     [[Keep]] [[Fireball]] [him](Wayferry.md) ",
                     " [[Places/Bran]]",
                 ),
             )
@@ -616,6 +611,8 @@ mod tests {
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
         let rows = Offers::new(&index, None, &near, None, "").rows;
         let rows: Vec<_> = rows.iter().map(|row| row.words.to_string()).collect();
-        assert_eq!(rows, ["Wayferry", "Keep", "Bran", "Ferryman Oll", "Ferry"]);
+        let text = ["Wayferry", "Keep", "Siege of Reedmere", "Goblin Toll"];
+        let others = ["Bran", "Ferryman Oll", "Ferry"];
+        assert_eq!(rows, [&text[..], &others].concat());
     }
 }

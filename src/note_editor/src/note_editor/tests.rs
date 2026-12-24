@@ -47,11 +47,14 @@ impl Doc {
             self.hand(edit);
         }
         self.model.settle();
-        // Only the open block changes. A blank line can go in above its own line.
+        // Only the open block changes. A blank line can go in above its own line. The indent of an
+        // empty line can go.
         let (new, line) = (self.words.as_str(), line_start(&old, seat.start));
         assert!(new.starts_with(&old[..line]) && new.ends_with(&old[seat.end..]));
         let own = new[line..].trim_start_matches('\n');
-        assert!(own.starts_with(&old[line..seat.start]), "its mark stays");
+        let mark = &old[line..seat.start];
+        let blank = seat.is_empty() && mark.trim().is_empty();
+        assert!(own.starts_with(mark) || blank, "its mark stays");
     }
 
     pub fn type_words(&mut self, words: &str) {
@@ -143,6 +146,11 @@ fn rest_stays(old: &str, new: &str, chosen: &Range<usize>) -> Result<[String; 2]
         inside(&before[head..tail]),
         inside(&after[head..end.unwrap()]),
     ])
+}
+
+/// The words of the file without blanks and without the letters that mark a heading or a quote.
+fn unmarked(words: &str) -> String {
+    words.replace(|c: char| c.is_whitespace() || "#=->".contains(c), "")
 }
 
 /// The bytes of the item at `at` with all that it holds, and where its list ends.
@@ -376,6 +384,18 @@ impl Doc {
         Ok(())
     }
 
+    /// A key that only takes marks writes no digit, and takes no letter but its marks.
+    fn kept_from(&self, old: &str, declared: &Declared) -> Result<(), TestCaseError> {
+        let new = self.words.as_str();
+        if *declared == Declared::HeadingGone {
+            prop_assert_eq!(unmarked(old), unmarked(new), "{:?} to {:?}", old, new);
+        } else if matches!(declared, Declared::TaskGone | Declared::QuoteGone { .. }) {
+            let digits = |words: &str| words.replace(|c: char| !c.is_ascii_digit(), "");
+            prop_assert_eq!(digits(old), digits(new), "{:?} to {:?}", old, new);
+        }
+        Ok(())
+    }
+
     /// Enter, Tab, a space, then one or `two` items: they are one level in, and all else is as
     /// without Tab.
     fn nest_a_new_item(&mut self, own: char, two: bool, marks: &str) -> Result<(), TestCaseError> {
@@ -467,6 +487,14 @@ impl Doc {
                     moved.start..end
                 }
                 (Declared::NewItem, Some((item, _))) => item,
+                // On an empty line the item is the one that holds the line.
+                (Declared::ItemGone { .. }, _) if matches!(key, Level(_)) => {
+                    let words = self.words.as_str();
+                    let own = |shown: &Shown| shown.mark() && edit.range.contains(&shown.at);
+                    let first = read(words).into_iter().find(own).unwrap();
+                    let end = held(words, first.at + 1).unwrap().1;
+                    edit.range.start..end.max(edit.range.end)
+                }
                 // The items after an empty one are a list of their own, or go with it.
                 (Declared::ItemGone { .. } | Declared::ItemOut, Some((item, end))) => {
                     item.start..end
@@ -474,8 +502,12 @@ impl Doc {
                 (Declared::QuoteLine, _) => seat(self.words.as_str(), edit.before).range(),
                 _ => edit.range.clone(),
             };
+            let old = self.words.to_string();
             let [was, is] = self.hand_kept(edit, &chosen)?;
-            if declared != Declared::Pair && (key != Enter || range.is_empty()) {
+            self.kept_from(&old, &declared)?;
+            // Words that start with the mark of an item are that item.
+            if declared == Declared::HeadingGone {
+            } else if declared != Declared::Pair && (key != Enter || range.is_empty()) {
                 prop_assert_eq!(was, is);
             }
         }
@@ -593,6 +625,72 @@ fn managed(block: &str) -> Option<String> {
         .iter()
         .any(|start| block.starts_with(start))
         .then(|| "Splat data".to_owned())
+}
+
+/// Each note of three blocks, with one or two selected or all: Ctrl+0 keeps each digit and letter
+/// of the file, or does nothing.
+#[test]
+fn ctrl_0_keeps_the_numbers_of_the_dm() {
+    let blocks = [
+        "## 1. Gate",
+        "## 3. Vault",
+        "## 1492. Fall",
+        "## 1499. Siege",
+        "## 02) Elm",
+        "## - Oak",
+        "Wet.",
+        "1. Rope\n1. Hook",
+        "3. Map\n5. Key",
+    ];
+    let mut wrong = Vec::new();
+    let mut taken = 0;
+    for nth in 0..blocks.len().pow(3) {
+        let own = [nth / 81, nth / 9 % 9, nth % 9].map(|at| blocks[at]);
+        for part in ["\n", "\n\n"] {
+            let words = own.join(part);
+            let second = own[0].len() + part.len();
+            let last = second + own[1].len();
+            for range in [0..words.len(), 0..last, second..words.len(), second..last] {
+                let mut note = NoteModel::new(words.clone());
+                note.set_selection(select(range, false));
+                let headings = words.matches("## ").count();
+                if note.markdown_key(Level(0)).flatten().is_some()
+                    && note.source().matches("## ").count() < headings
+                {
+                    taken += 1;
+                    if unmarked(note.source()) != unmarked(&words) {
+                        wrong.push((words.clone(), note.source().to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    // `None`: a number would not stay, so nothing changes.
+    for (words, after) in [
+        ("## 1. Gate\n## 2. Hall", Some("1. Gate\n\n2. Hall")),
+        ("## 1. Gate\n\n## 2. Hall", Some("1. Gate\n\n2. Hall")),
+        ("## 1. Gate\n\n## 3. Vault", None),
+        ("## 1492. Fall\n\n## 1499. Siege", None),
+        (
+            "## 1. Gate\n\nWet.\n\n1. Rope\n1. Hook\n\nDry.\n\n## 2. Hall",
+            Some("1. Gate\n\nWet.\n\n1. Rope\n1. Hook\n\nDry.\n\n2. Hall"),
+        ),
+        (
+            "## 1. Gate\n\nWet.\n\n3. Rope\n5. Hook\n\nDry.\n\n## 5. Hall",
+            Some("1. Gate\n\nWet.\n\n3. Rope\n5. Hook\n\nDry.\n\n5. Hall"),
+        ),
+    ] {
+        let mut note = NoteModel::new(words);
+        note.set_selection(select(0..words.len(), false));
+        note.markdown_key(Level(0));
+        if note.source() != after.unwrap_or(words) {
+            wrong.insert(0, (words.to_owned(), note.source().to_owned()));
+        }
+    }
+    let count = wrong.len();
+    wrong.truncate(8);
+    assert!(wrong.is_empty(), "{count} of {taken}: {wrong:#?}");
+    assert!(taken > 1000, "{taken}");
 }
 
 #[test]
@@ -713,10 +811,14 @@ proptest! {
                     let parts = segments(&words);
                     let start = parts[pick.0 % parts.len()].text.start;
                     doc.model.set_selection(doc.model.caret(start));
+                    let made = doc.model.markdown_proposal(Unmark);
                     if doc.model.takes_mark()
                         && let Some(edit) = doc.model.markdown_key(Unmark).flatten()
                     {
                         doc.hand(edit);
+                        if let Some(made) = made {
+                            doc.kept_from(&words, &made.declared)?;
+                        }
                     }
                 }
                 9 => {
@@ -729,7 +831,10 @@ proptest! {
                     let marks = ["", "-", "*", "+", "1", ">", "#", "[", "`", "**"][pick.1 % 10];
                     doc.nest_a_new_item(own, flag, marks)?;
                 }
-                11 => doc.press([Enter, Strong, Emphasis, Nest, Unnest][pick.0 % 5])?,
+                11 => {
+                    let level = Level((pick.1 % 5) as u8);
+                    doc.press([Enter, Strong, Emphasis, Nest, Unnest, level][pick.0 % 6])?;
+                }
                 _ if flag => doc.wait_for_words([Strong, Emphasis][pick.0 % 2], pick.1 % 2 == 0, own)?,
                 _ => {
                     doc.words.act(&words[..boundary(&words, a)]);

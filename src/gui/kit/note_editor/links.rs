@@ -1194,9 +1194,14 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
     let stroke = gpui::Keystroke::parse(stroke).expect("a key");
     if enter && matches!(open.stage, Stage::Link) {
         let links = open.view.read(cx).links.clone();
-        if matches!(links.names(), IndexRead::Failed(_)) {
-            links.read_again(cx);
-            return true;
+        match links.names() {
+            IndexRead::Current => {}
+            // A second press waits for the names too.
+            IndexRead::Reading => return true,
+            IndexRead::Failed(_) => {
+                links.read_again(cx);
+                return true;
+            }
         }
     }
     // Enter writes no new line into the typed words, also while the notes are still loading.

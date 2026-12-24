@@ -734,14 +734,17 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), NoteModel::new(""), window, cx)
             }),
         };
-        let frame = state.update(cx, |s, cx| Ed { s, window, cx }.frame(&self));
+        let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
+        let (frame, room) = state.update(cx, |s, cx| {
+            let mut editor = Ed { s, window, cx };
+            (editor.frame(&self), editor.room_below(scrolls))
+        });
         let above = self.above.take();
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
         let scroll = editor.scroll.clone();
         let (focused, at_rest) = (editor.owns_keys(window, cx), editor.model.seat().is_none());
         let empty = editor.words.is_empty() && at_rest;
-        let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let in_page = self.scroll.is_some() && !scrolls;
         let line = self.size.line(Type::Prose);
         let menu = spelling::context_layer(&state, &frame.tables, self.in_tile, window, cx);
@@ -757,9 +760,9 @@ impl RenderOnce for NoteEditor {
             self.document_view(&state, frame, &find, area, cx)
         };
         let view = scroll.bounds().size.height;
-        let room = match (in_page, scrolls && focused && !at_rest) {
+        let room = match (in_page, scrolls) {
             (true, _) => px(0.),
-            (_, true) => page::writing_room(view).max(line),
+            (_, true) => room.max(line),
             _ => line,
         };
         let below = div().flex_1().min_h(room);
@@ -873,12 +876,18 @@ impl RenderOnce for NoteEditor {
             Height::Rows(rows) => frame.h(line * rows as f32 + S).flex_none(),
         };
         let frame = frame.items_start().w_full().child(column);
-        // The page shows the whole field while the DM types in it.
+        // The page shows the whole field while the DM types in it. After a resize the text area asks
+        // for the line of the caret only, and the room below that line is a part of the field too.
         let rows = matches!(self.height, Height::Rows(_));
-        let shown = focused && rows && state.read(cx).reveal.is_some();
-        let shown = shown.then(|| {
-            super::on_prepaint(|inside, window, _| {
-                window.request_autoscroll(inside.dilate(HAIRLINE_WIDTH));
+        let typed = state.read(cx).reveal.is_some();
+        let shown = (focused && rows).then(|| {
+            super::on_prepaint(move |inside, window, _| {
+                let asked = window.take_autoscroll();
+                let own = asked.is_some_and(|part| part.intersects(&inside));
+                let whole = (typed || own).then(|| inside.dilate(HAIRLINE_WIDTH));
+                if let Some(target) = whole.or(asked) {
+                    window.request_autoscroll(target);
+                }
             })
         });
         let frame = frame.children(shown);
