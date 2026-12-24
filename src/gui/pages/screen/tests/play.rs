@@ -111,7 +111,8 @@ fn play_shows_the_party_and_the_fight() {
         names(&second)[..kept],
         "the others move up"
     );
-    let summary = shell.expect_unclipped("turn of Cinder Wolf 2").center();
+    let (last, _) = second.last().unwrap();
+    let summary = shell.expect_unclipped(&*format!("turn of {last}")).center();
     assert!(fight.contains(&summary));
     shell.click_at(summary);
     assert_eq!(shell.page(), Page::Run, "the summary opens the fight");

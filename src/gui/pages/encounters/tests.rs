@@ -183,7 +183,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     let left = shell.read_app(|app| app.encounters.saved_names());
     assert_eq!(left, encounters, "Delete takes no other row");
 
-    let mut other = splat_campaign::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
+    let mut other = splat_combat::encounter_run::SavedRun::reopen(&before[2], None).unwrap();
     other.source = uuid::Uuid::from_u128(17);
     other.id = uuid::Uuid::from_u128(18);
     std::fs::write(&copy, serde_json::to_vec(&other).unwrap()).unwrap();
@@ -757,10 +757,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.capture("encounter-row-acts__01-section-emptied__1200x800");
     for name in ["Shrine of Cinders", "Watch Post", "Mill Raid"] {
         let undo = format!("Undo delete encounter {name}");
-        if !shell.has_target(&undo) {
-            older(&mut shell);
-        }
-        shell.click(&undo);
+        undo_recent(&mut shell, &undo);
         assert_eq!(
             active(&mut shell).as_deref(),
             Some(name),
@@ -782,7 +779,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(runs(&mut shell), saved - 1);
     assert_eq!(active(&mut shell).as_deref(), Some("Ambush at the Ropes"));
     shell.expect_words("Deleted the saved fight of “Bridge Ambush”.");
-    shell.click("Undo delete fight “Bridge Ambush”");
+    undo_recent(&mut shell, "Undo delete fight “Bridge Ambush”");
     assert_eq!(runs(&mut shell), saved);
     assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
 
@@ -797,7 +794,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.expect_words("Renamed “Mill Raid” to “Burned Mill”.");
     let renamed = std::fs::read_to_string(&mill_file).unwrap();
     assert!(renamed.contains("splat_name: Burned Mill"), "{renamed}");
-    shell.click("Undo rename Burned Mill");
+    undo_recent(&mut shell, "Undo rename Burned Mill");
     assert_eq!(std::fs::read(&mill_file).unwrap(), mill);
     shell.press("ctrl-shift-z");
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
@@ -841,7 +838,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     reload(&mut shell);
     let old_mill = std::fs::read_to_string(&mill_file).unwrap();
     let kept = "Nothing was renamed. A session plan links “Old Mill” by its name.";
-    shell.click("Undo rename Old Mill");
+    undo_recent(&mut shell, "Undo rename Old Mill");
     shell.expect_contains(kept);
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), old_mill);
     shell.click("Select Old Mill");
@@ -856,7 +853,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     // With one note of that name, Undo moves the link as the rename does.
     std::fs::remove_file(&place).unwrap();
     reload(&mut shell);
-    shell.click("Undo rename Old Mill");
+    undo_recent(&mut shell, "Undo rename Old Mill");
     shell.settle();
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
     let moved = with("[[Encounters/Mill Raid|Old Mill]]");
@@ -870,7 +867,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
     std::fs::write(&session, with("[[Old Mill]]")).unwrap();
     reload(&mut shell);
-    shell.click_starting("Select Old Mill");
+    shell.click("Select Old Mill · Encounters/Mill Raid.md");
     shell.press("f2");
     shell.type_text("New Mill");
     shell.press("enter");
@@ -917,7 +914,7 @@ fn a_row_is_deleted_renamed_and_planned() {
         "{planned}"
     );
     shell.capture("encounter-row-acts__05-planned__1200x800");
-    shell.click("Undo add Mill Raid to the plan");
+    undo_recent(&mut shell, "Undo add Mill Raid to the plan");
     assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
     assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
     // The list and the Add menu of the plan refuse the same link, with the same reason.
@@ -1138,6 +1135,14 @@ fn other_side(shell: &mut Shell, id: &str, words: &str) {
     shell.click(&choice);
     shell.type_in("Other…", words);
     shell.press("enter");
+}
+
+/// Press an Undo that the newest result can have taken from the foot of the window.
+fn undo_recent(shell: &mut Shell, undo: &str) {
+    if !shell.has_target(undo) {
+        shell.click("Recent actions");
+    }
+    shell.click(undo);
 }
 
 fn older(shell: &mut Shell) {
@@ -2577,7 +2582,7 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
     let campaign = shell.campaign();
     shell.update_app(|app| {
         let page = &mut app.encounters;
-        page.carry = Some(splat_campaign::encounter_run::Carry {
+        page.carry = Some(splat_combat::encounter_run::Carry {
             rest_order: 0,
             full: false,
             from: "the bridge".into(),
@@ -3789,7 +3794,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.click("Back to encounters");
     let outside = saved + "\n## Loot\n\nIn the chest:\n- 30 gp\n";
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.click("Resume Shrine of Cinders");
+    shell.click("Show Shrine of Cinders");
     shell.expect_no_target("Overwrite with my draft", "finish the pending reward first");
     shell.expect_unclipped("Edit my draft");
     shell.click("Copy my draft");
@@ -4025,6 +4030,8 @@ fn encounter_comparison_layout() {
             std::fs::write(file, outside).unwrap();
             shell.click_through(&["Save encounter", "Use disk version", "Undo discard of Pit"]);
             shell.expect_unclipped("Overwrite with my draft");
+            // The Undo of the draft is newer than the delete of the group.
+            shell.click("Recent actions");
             shell.expect_words("Save to delete the group file.");
             let button = shell.expect_unclipped("Undo delete group");
             shell.capture_layout("encounter-delete-conflict");
@@ -4935,6 +4942,21 @@ fn an_npc_is_found_and_added_by_its_name() {
     let copy = campaign.path.join("NPCs/Rook copy.md");
     std::fs::write(&copy, &text).unwrap();
     shell.click_through(&["Save encounter", "id:encounter-back"]);
+    // In Obsidian the DM links the row to the note itself, which now has two files.
+    let file = campaign.path.join("Encounters/Rook's ambush.md");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let id = text
+        .lines()
+        .find_map(|line| line.strip_prefix("splat_id: "));
+    let link = format!(
+        "| [[NPCs/Rook Ambry\\|Rook Ambry]] %% splat id={} %% |  |",
+        id.unwrap()
+    );
+    let row = saved.lines().find(|line| line.contains("| Rook Ambry |"));
+    let row = row.expect("Rook's row uses the stat block of the guard");
+    let cells = &row[row.find("| [Guard]").unwrap()..];
+    let cells = &cells[..cells.find("| Rook Ambry |").unwrap() + "| Rook Ambry |".len()];
+    std::fs::write(&file, saved.replace(cells, &link)).unwrap();
     reload(&mut shell);
     reads_done(&mut shell);
     // The keyboard goes from a removed row to the next one, also when that one needs a repair.

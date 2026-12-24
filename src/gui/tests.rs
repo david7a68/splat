@@ -1667,6 +1667,14 @@ fn the_kit_parts_work() {
     assert!(!gallery(&mut shell, |g| g.remember));
     shell.click("Remember my sign-in");
     assert!(gallery(&mut shell, |g| g.remember));
+    // A press on a text field closes the menu and also puts the keyboard there.
+    shell.click_through(&["id:g-menu-button", "Name"]);
+    shell.expect_no_target("Rename", "the press closed the menu");
+    shell.type_text("?");
+    let typed = name(&mut shell);
+    assert!(typed.contains('?') && typed.starts_with("Reset"), "{typed}");
+    shell.press("backspace");
+    assert_eq!(name(&mut shell), "Reset!");
     for (opener, item, keys, acted) in [
         ("Row actions", "Skip the bite", "enter", "roll"),
         ("Row actions", "Skip the bite", "down enter", "skip"),
@@ -1966,7 +1974,8 @@ fn ctrl_s_saves_only_the_page_shown() {
             .contains("The ford.")
     };
     assert!(!saved());
-    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    // The roster takes the keyboard for its own scroll. The edge of the page is under it.
+    let blank = page_blank(&mut shell, Corner::BottomLeft) + gpui::point(px(0.), px(12.));
     shell.click_at(blank);
     shell.press("ctrl-s");
     assert!(

@@ -289,7 +289,13 @@ fn row(
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()
-        .child(kit::body_text(name.clone()).text_size(Type::Name.size_px()))
+        .child(kit::target(
+            // A long name takes a second line. The controls beside it stay clear.
+            kit::body_text(name.clone())
+                .text_size(Type::Name.size_px())
+                .min_w_0(),
+            format!("Name of {name}"),
+        ))
         .on_click(select(cx));
     let label = kit::target(kit::target(label, row_name), name.clone());
     let focus = kit::focus::own_stop(&id("row"), window, cx);

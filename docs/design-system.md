@@ -512,8 +512,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 **Opening and closing**
 
 - One press on another menu trigger closes the first menu and opens the second. A press on a list row closes
-  the menu or picker and opens the row. Another outside press only dismisses the layer. It changes no data and
-  moves no splitter.
+  the menu or picker and opens the row. A press on a text field closes it and puts the keyboard in the field.
+  Another outside press only dismisses the layer. It changes no data and moves no splitter.
 - A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back to the control that
   opened the layer. A close by the pointer leaves it where the pointer put it.
 - A menu acts on the row that it showed when it opened. It keeps that object's commands when rows move.
@@ -1586,10 +1586,15 @@ draft that was open opens again, and the others wait.
 
 **An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
 empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
-editor` opens the editor at the line of the error. A flagged value and a broken link have the same way to
-their line. A file that is not text, or that the system refuses, has no text to repair: the message names the
-cause and offers `Try again`, and there is no Source and no `Edit in Obsidian`. Splat never changes that file.
-When it stops reading under a draft, the draft stays, and no choice writes over the file.
+editor` opens the editor at the line of the error. When only property lines are missing, `Add the missing
+lines` writes them. It keeps each line that is there and has an Undo. The kind comes from `splat_kind`, from a
+property of one kind such as `splat_spell`, or from the folder, and the name from the first heading. There is
+no button when the property and the folder disagree. A lost id becomes a new one, and the result says so. When
+another file has the same id, Splat writes nothing and names that file. A wrong line stays for the DM. A
+flagged value and a broken link have the same way to their line. A file that is not text, or that the system
+refuses, has no text to repair: the message names the cause and offers `Try again`, and there is no Source and
+no `Edit in Obsidian`. Splat never changes such a file. When it stops reading under a draft, the draft stays,
+and no choice writes over the file.
 
 **The body.**
 
@@ -1801,7 +1806,8 @@ one has the keyboard. The search finds the rest. **New encounter** opens the edi
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as one row. Splat
 writes no file: the DM saves in the editor. The result has **Undo**, which takes out only that row and refuses
 if it changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
-fight** is for all these acts. An NPC joins only once.
+fight** is for all these acts. In the reader of the Library with an open draft, it is beside **Add to <name>**,
+the first act that uses it. An NPC joins only once.
 
 **A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
 alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
@@ -1843,8 +1849,8 @@ adds no line to the page. When a changed file blocks the form, give that reason 
 Discard names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the
 entry's reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor
 Class, its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`),
-and `Add` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown). Every
-reader shows `—` for an Armor Class or Hit Points that are not set.
+and `Add Armor Class` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown).
+Every reader shows `—` for an Armor Class or Hit Points that are not set.
 
 **Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
 has is a copy: say so, ask for a new name, and offer `Add as a new package`. Its result offers `Use the copy
@@ -2279,9 +2285,10 @@ list has no room for the row. An empty list says why: `No notes match “<words>
 **Rows.** A row starts with the picture of the note, else with the icon of its type (`world::type_icon`). The
 selected note has the selected fill only while its reader is open. Its words stay regular, so the name keeps its
 width (`Row::only_words`). An NPC who is alive has no status. For each other status, dim the name and show the
-status at the right end. It gets the room that the name leaves, or two fifths of the row. Such a row keeps the
-room of `⋯`, which never covers the status. A short detail follows the name when both fit. A longer one goes on
-the second line. A row shows its first fault in place of
+status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
+name starts the second line, and a name that needs the room of the picture or icon gets it. The unsaved mark
+changes neither choice, so the rows stay in place while the DM writes. A short detail follows the name when both
+fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
 `Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
 `File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
@@ -3370,6 +3377,8 @@ and an open spell keep these links. The dice of the spell are the buttons above 
 parentheses is a section of the chapter before it. When two rules stay possible, the name is plain text. Dice
 that no roll can have whole (`6d6 × 10`) are plain text too.
 
+- An action is a paragraph or an item of a list. The items of a list are actions when each starts with a bold
+  name and a full stop and one of them rolls: `- **Toll.** …`. Each then has its own roll and counter.
 - A spell list shows one tile for each spell under its label. The name opens the spell. `Roll` stands
   below it for each effect.
 - Resolve a spell from the creature's own references before its name. Two sources can hold spells of one name.
@@ -3690,7 +3699,7 @@ A key that adds, moves or takes away marks acts only when the note then shows th
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
 that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
 at a quote changes all blocks in that quote.
-`splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
+`splat_note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag

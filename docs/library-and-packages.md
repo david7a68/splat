@@ -117,8 +117,10 @@ Alt+Left to return to the review.
 ## Repair an entry or recover a draft
 
 - For invalid Markdown or YAML, select **Fix in editor** to go to the
-  error line. If Splat cannot read the file at all, use **Show file** and
-  **Try again**.
+  error line. If only some lines of the properties are gone, select **Add the
+  missing lines**: Splat keeps the lines that are there. If the note lost its
+  `splat_id`, it gets a new one, so choose the entry again where you used it.
+  If Splat cannot read the file at all, use **Show file** and **Try again**.
 - If a file changed on disk, compare the draft and disk versions. Choose
   **Overwrite with my draft** or **Use disk version**. **Discard**
   offers **Undo discard** until the next edit or disk change.

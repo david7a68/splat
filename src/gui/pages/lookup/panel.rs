@@ -857,7 +857,7 @@ fn result_commands(
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })

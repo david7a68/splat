@@ -632,7 +632,7 @@ impl Reading {
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let text = &*splat::content::uses::without_comments(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
-    for (at, paragraph) in text.split("\n\n").map(str::trim).enumerate() {
+    for (at, (.., paragraph)) in dice_text::paragraphs(text).enumerate() {
         if paragraph.starts_with(['>', '|', '#', '<'])
             || paragraph.starts_with("Spellcasting")
             || crate::library::spells::spellcasting(paragraph)
@@ -1369,7 +1369,7 @@ mod tests {
 
     #[test]
     fn a_tile_is_one_action_in_its_place_and_says_where_it_lands() {
-        let text = "> Bite. Melee Attack Roll: +9, reach 5 ft.\n\nSpellcasting. The mage casts a spell (spell save DC 14, +6 to hit with spell attacks).\n\nGrab. *Melee or Ranged Attack Roll:* +4, reach 5 ft. or range 20/60 ft. *Hit:* 9 (2d6 + 2) Bludgeoning damage. The target must succeed on a Constitution Saving Throw: DC 10 or be stunned.\n\nGaze. One of these rays:\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13, each creature in a 90-foot-long, 5-foot-wide Line. *Failure:* 9 (2d8) Cold damage. *Success:* Half damage.\n\n2. **Slow Ray.** *Wisdom Saving Throw:* DC 13. *Failure:* The target is slowed.\n\nFireball. Each creature in a 20-foot-radius Sphere must make a DC 15 Dexterity saving throw, taking 28 (8d6) fire damage on a failed save, or half as much damage on a successful one.\n\nCharge. If it moved 20+ feet, the target takes 7 (2d6) damage.";
+        let text = "> Bite. Melee Attack Roll: +9, reach 5 ft.\n\nSpellcasting. The mage casts a spell (spell save DC 14, +6 to hit with spell attacks).\n\nGrab. *Melee or Ranged Attack Roll:* +4, reach 5 ft. or range 20/60 ft. *Hit:* 9 (2d6 + 2) Bludgeoning damage. The target must succeed on a Constitution Saving Throw: DC 10 or be stunned.\n\nGaze. One of these rays:\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13, each creature in a 90-foot-long, 5-foot-wide Line. *Failure:* 9 (2d8) Cold damage. *Success:* Half damage.\n\n2. **Slow Ray.** *Wisdom Saving Throw:* DC 13. *Failure:* The target is slowed.\n\nFireball. Each creature in a 20-foot-radius Sphere must make a DC 15 Dexterity saving throw, taking 28 (8d6) fire damage on a failed save, or half as much damage on a successful one.\n\nCharge. If it moved 20+ feet, the target takes 7 (2d6) damage.\n\n- **Toll.** *Melee Attack Roll:* +5, reach 5 ft. *Hit:* 7 (1d8 + 3) Thunder damage.\n- **Echo (Recharge 5–6).** *Wisdom Saving Throw:* DC 12, each creature in a\n  15-foot Cone.\n\n- **At Will:** Light\n- **1/Day:** Bless";
         let all = actions_of(text);
         let tiles = all.iter().map(|(_, chip)| {
             let facts = tile_facts(chip).unwrap_or_default();
@@ -1381,9 +1381,17 @@ mod tests {
             "Slow Ray DC 13: ",
             "Fireball DC 15: 20-ft-radius sphere · half on a success",
             "Charge 2d6: ",
+            "Toll +5: Reach 5 ft",
+            "Echo DC 12: 15-ft cone",
         ];
         assert_eq!(tiles.collect::<Vec<_>>(), expected);
         assert!(all[0].1.text.contains("or be stunned"));
+        let (_, item, spells) = dice_text::paragraphs(text).last().unwrap();
+        assert_eq!(
+            (item, spells),
+            (0, "- **At Will:** Light\n- **1/Day:** Bless"),
+            "a list of spells stays whole"
+        );
         // One section of the body keeps the whole body's numbers.
         let section = actions_of(&text[text.find("Fireball").unwrap()..]);
         assert_eq!(place_of(&all, &section[0].1), Some(3));

@@ -4,7 +4,7 @@ use crate::design::memo::Revision;
 use crate::gui::kit::markdown::{HeadingFolds, HiddenSections, hidden_sections};
 use splat_content_ui::note_editor::folds::NoteFolds;
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::{Selection, Stamped};
+use splat_note_editor::{Selection, Stamped};
 use std::ops::Range;
 use std::rc::Rc;
 

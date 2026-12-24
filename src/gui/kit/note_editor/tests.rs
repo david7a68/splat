@@ -16,7 +16,7 @@ use gpui::{
     px,
 };
 use splat_content_ui::note_draft::NoteBody;
-use splat_content_ui::note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
+use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -1841,7 +1841,7 @@ fn no_act_takes_the_words_of_a_closed_callout_unseen() {
 /// A view of one section, and a block that Splat writes, leave the words around them.
 #[test]
 fn a_part_of_a_note_keeps_the_rest() {
-    use splat_content_ui::note_editor::PartRule;
+    use splat_note_editor::PartRule;
     let section = |words: &str| {
         let start = words
             .find("## Open\n")

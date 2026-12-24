@@ -3,7 +3,7 @@
 use super::linked::{At, Place};
 use super::{CurrentHp, Party};
 use serde::{Deserialize, Serialize};
-use splat_campaign::encounter_run::FightRow;
+use splat_combat::encounter_run::FightRow;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 

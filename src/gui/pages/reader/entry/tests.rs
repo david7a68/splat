@@ -14,7 +14,7 @@ use crate::gui::theme::{L, MIN_TARGET, colors};
 use crate::library::view::{Links, NoLinks};
 use gpui::{IntoElement, ParentElement, ScrollHandle, Styled, div, point, px};
 use splat::content::Entry;
-use splat::content::dice_text::{D20, RollLink};
+use splat::content::dice_text::{self, D20, RollLink};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -652,7 +652,7 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let mut damage = 0;
     for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
         for (at, chip) in plain::actions_of(&body).iter() {
-            let source = body.split("\n\n").nth(*at).unwrap().trim();
+            let (.., source) = dice_text::paragraphs(&body).nth(*at).unwrap();
             let source = plain::numbered(source).1;
             let words = super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link));
             let whole = printed(&words);

@@ -9,7 +9,7 @@ use gpui::{
     App, Bounds, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, SharedString, Styled,
     TextLayout, Window, point, px, size,
 };
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::{self, RefCell};
 use std::ops::Range;
 use std::rc::Rc;

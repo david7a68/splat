@@ -44,7 +44,7 @@ impl Prose {
         let here = plain::actions_of(text);
         let mut steps = Vec::new();
         let mut spellcasting: Option<String> = None;
-        for (at, paragraph) in text.split("\n\n").map(str::trim).enumerate() {
+        for (at, (.., paragraph)) in dice_text::paragraphs(text).enumerate() {
             if paragraph.is_empty() {
                 continue;
             }

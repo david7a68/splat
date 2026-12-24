@@ -32,8 +32,9 @@ mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
+use splat_canvas as canvas;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    art, campaigns, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
     lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
     roll_table, rolls,
 };
@@ -1149,6 +1150,8 @@ impl Splat {
                 self.timeline.open(None);
             }
             Ask::CampaignWritten => {
+                // The encounters show the plans of the session notes.
+                self.sessions.check_files();
                 if let Some(campaign) = active {
                     self.folder_changed(&campaign.path);
                 }

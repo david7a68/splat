@@ -99,11 +99,13 @@ struct Tool {
     item: kit::MenuItem,
 }
 
-/// A tool for an act on the open entry. The pin is also a source to drag.
+/// A tool for an act on the open entry. The pin is also a source to drag. With `counts`, the number
+/// of creatures stands beside it.
 fn tool(
     root: &SplatRoot,
     target: &acts::Target,
     offer: Offer,
+    counts: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Tool {
@@ -141,9 +143,7 @@ fn tool(
         .open_note()
         .and_then(|note| note.entry.as_ref())
     {
-        Some(entry) if act == Act::Fight => {
-            add_to::counted(root, add_to::From::Library, entry.id, button, cx)
-        }
+        Some(entry) if counts => add_to::counted(root, add_to::From::Library, entry.id, button, cx),
         _ => (button, px(0.)),
     };
     Tool {
@@ -181,13 +181,16 @@ fn toolbar(
     let mut last = Vec::new();
     if let (Some(at), Some(note)) = (library.selected(), library.open_note()) {
         let target = acts::target(note);
+        // The first act that uses the number has it: a later one can go into the menu.
+        let mut number = true;
         for offer in acts::offers(root, at) {
             let act = offer.act;
             // The ways to show the entry stand before the tools.
             if act == Act::Edit {
                 continue;
             }
-            let tool = tool(root, &target, offer, window, cx);
+            let counts = matches!(act, Act::AddToDraft | Act::Fight) && std::mem::take(&mut number);
+            let tool = tool(root, &target, offer, counts, window, cx);
             match act {
                 Act::Rename => last.push(tool.item),
                 Act::Delete => last.push(tool.item.removal()),
@@ -333,7 +336,12 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     }
     let words = library.problem()?;
     let Some(repair) = library.manifest_repair() else {
-        let message = kit::Message::new(kit::Tone::Error, words);
+        let mut message = kit::Message::new(kit::Tone::Error, words);
+        if library.lost_lines() {
+            let add = |root: &mut SplatRoot| root.app.library.add_lost_lines();
+            let label = "Add the missing lines";
+            message = message.action(quiet_choice("library-add-lines", label, None, add, cx));
+        }
         let fix = |root: &mut SplatRoot| root.app.library.set_source(true);
         let fix = quiet_choice("library-repair", "Fix in editor", None, fix, cx);
         return Some(match library.source {
@@ -505,8 +513,8 @@ fn head(
         let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
         let add = (!library.source).then(|| {
             let label = match library.opens_form() {
-                true => "Add",
-                false => "Add in Markdown",
+                true => format!("Add {}", parsed.gaps[0]),
+                false => "Add in Markdown".into(),
             };
             kit::Link::new("library-add-gap", label)
                 .small()

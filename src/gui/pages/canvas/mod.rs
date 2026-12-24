@@ -796,7 +796,7 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                files.make_from_card(&mut tab.board, &id, &words)?;
+                tab.board.make_note(files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Rename, Some(tab)) => {
