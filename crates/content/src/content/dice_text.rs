@@ -219,7 +219,7 @@ pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
         if rest.starts_with('×') {
             return None;
         }
-        let Some(term) = rest.strip_prefix(['+', '-', '−']) else {
+        let Some(term) = rest.strip_prefix(['+', '-', '−', '–']) else {
             return Some(end);
         };
         let term = term.trim_start_matches(' ');
@@ -865,6 +865,10 @@ mod tests {
                 "12 (2d6 + 1d4 + 3) = 2d6+1d4+3",
             ),
             ("It takes 2d8 + 5 Fire damage.", "2d8 + 5 = 2d8+5"),
+            (
+                "Hit: 1 (1d4 \u{2013} 1) Piercing damage.",
+                "1 (1d4 \u{2013} 1) = 1d4-1",
+            ),
             ("Roll 1d6 - the lowest wins.", "1d6 = 1d6"),
         ] {
             assert_eq!(rolls(text), [roll], "{text}");
