@@ -994,7 +994,8 @@ A link to an object, and a row of a search result, shows a card with the object'
   and never replaces what is open. When several notes match the link, Lookup shows the choices.
   In a pin on the DM screen, Ctrl+click makes a new tab.
 - After a plain click in World, the choices among several notes come in the fixed area under the note, where
-  its results are. The keyboard goes to the first choice. Escape or Cancel closes them and returns to the link.
+  its results are. The keyboard goes to the first choice. Escape or Cancel closes them and returns to
+  the link, or to the words when the DM was writing.
 
 ### Columns and side panels
 
@@ -2905,8 +2906,8 @@ the named note. Keep the other forms and the files they started from.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 
-Each row, group and file owns its last result with its Undo. An edit of the row ends it. The result of a split
-or a duplicate stays when the new row moves, so Ctrl+Z takes back the move and then the row. Save ends the
+Each row, group and file owns its last result with its Undo. An edit of the row ends it. A later act on
+the same object takes its place on screen, and Ctrl+Z still takes back both, one press each. Save ends the
 results of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
 dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
@@ -4701,7 +4702,7 @@ The group stands under the account, above About Splat. **Text and display** has 
 once and are kept on this computer.
 
 - **Text size** is 100%, 115%, 130% or 150%. Ctrl+= and Ctrl+- step through the sizes, and Ctrl+0 goes back to
-  100%. On a canvas these keys zoom the board, and in a note outside the DM screen Ctrl+0 makes the line plain text. The whole window grows with the text, so every size, space and
+  100%. On a canvas these keys zoom the board, and in a note outside a tile Ctrl+0 makes the line plain text. The whole window grows with the text, so every size, space and
   control comes from the same tokens and a line keeps its shape. Layouts follow the room that is left. Splat
   never leaves less room than the smallest window has: in a small window the text grows as far as that allows,
   and the line under the setting gives the size in use. A larger window then uses the size that the DM chose.

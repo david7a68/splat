@@ -1611,24 +1611,38 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 
-    // Ctrl+Z takes back the move of a new row, then the row. The act before both stays.
+    // Ctrl+Z takes back each act on a new row, then the row. The act before them stays.
     desk.page.set_count(&scout, &Ok(4));
     desk.page.duplicate_row(&guard);
+    desk.draft().add_to = None;
     let before = desk.draft().rows.clone();
-    for split in [true, false] {
-        if split {
-            desk.page.change_one(&scout).unwrap();
-        } else {
-            desk.page.duplicate_row(&scout);
+    let back = |desk: &mut Desk| {
+        let step = desk.page.open.row_acts.next(false).unwrap().id;
+        acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step)
+    };
+    for made_by in ["split", "duplicate", "add", "three adds"] {
+        let (mut steps, mut at) = (2, 1);
+        match made_by {
+            "split" => drop(desk.page.change_one(&scout).unwrap()),
+            "duplicate" => desk.page.duplicate_row(&scout),
+            _ => {
+                let adds = if made_by == "add" { 1 } else { 3 };
+                for add in 0..adds {
+                    let id = desk.scout;
+                    desk.page.add_creature(Roster::Encounter, id, add == 0);
+                }
+                (steps, at) = (adds + 1, 3);
+            }
         }
-        let made = desk.keys()[1].clone();
-        desk.page.move_row(&made, &RowMove::Down);
+        let made = desk.keys()[at].clone();
+        let to = if at == 1 { RowMove::Down } else { RowMove::Up };
+        desk.page.move_row(&made, &to);
         assert_eq!(desk.keys()[2], made);
-        for _ in 0..2 {
-            let step = desk.page.open.row_acts.next(false).unwrap().id;
-            acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
+        for _ in 0..steps {
+            assert_eq!(back(&mut desk), None, "{made_by}");
         }
-        assert_eq!(desk.draft().rows, before, "split: {split}");
+        assert_eq!(desk.draft().rows, before, "{made_by}");
+        assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
     }
     let made = desk.page.change_one(&scout).unwrap();
     desk.page.move_row(&made, &RowMove::Down);
@@ -1675,7 +1689,6 @@ fn undo_puts_back_only_what_its_act_left() {
     assert_eq!(desk.undo("Undo remove Guard"), None);
     assert_eq!(desk.page.typed(&guard, "count"), Some("2d"));
     // One more of the same creature leaves the unfinished row alone.
-    desk.draft().add_to = None;
     desk.page.add_creature(Roster::Encounter, spare, false);
     assert_eq!(desk.keys().len(), 4);
     assert_eq!(desk.undo("Undo add Guard"), None);
@@ -1753,6 +1766,8 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
 
     // A saved group joins the roster with its side.
     let mut desk = Desk::patrol();
+    let guard = desk.guard;
+    desk.page.add_creature(Roster::Group, guard, true);
     let team = &mut desk.alone().more;
     team.side = "rivals".into();
     team.sides.set("rivals", false);
@@ -1779,6 +1794,13 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     desk.page.set_side(&own, "rivals");
     assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
     assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
+    // The rows of a group go with the results that they got since.
+    desk.page.add_saved_group(&group);
+    let last = desk.keys()[2].clone();
+    desk.page.move_row(&last, &RowMove::Up);
+    assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
+    assert_eq!(desk.keys(), [own]);
+    assert!(desk.page.open.row_acts.is_empty(), "nothing moved is left");
 
     // A group that was read again is found by its identity, not by its place.
     let mut desk = Desk::arena();

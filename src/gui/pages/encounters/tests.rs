@@ -4910,6 +4910,18 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.click_through(&["Save encounter", "id:encounter-back"]);
     reload(&mut shell);
     reads_done(&mut shell);
+    // The keyboard goes from a removed row to the next one, also when that one needs a repair.
+    shell.click_starting("id:edit:Encounters/Rook");
+    let rows = shell.roster_lines();
+    let [.., rook, guard] = &rows[..] else {
+        panic!("Rook and a guard")
+    };
+    let menu = format!("id:roster-menu:{}-button", guard.key);
+    shell.scroll_into_view(&menu);
+    shell.click(&menu);
+    shell.press("end enter");
+    shell.expect_focus(&format!("id:roster-repair:{}", rook.key));
+    shell.click_through(&["Discard", "id:encounter-back"]);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
     let read = splat_content::matching::POSTINGS_READ.get();
     shell.type_text("Rook");

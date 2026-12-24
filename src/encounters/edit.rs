@@ -72,12 +72,6 @@ impl Row {
     }
 }
 
-/// The object of a split or a duplicate. A move of the new row has a result of its own, so
-/// Ctrl+Z takes back the move and then the row. An edit of the row ends both.
-fn made_by_copy(key: &str) -> String {
-    format!("copy:{key}")
-}
-
 fn new_row(table: Table, id: Uuid, party: bool) -> Row {
     match table {
         Table::Roster => Row::slot(id, if party { "party" } else { "enemies" }),
@@ -155,8 +149,9 @@ impl Encounters {
             .shown(move |owner| open.iter().any(|key| key == owner))
     }
 
-    /// The one way to leave a result of the open editor. `undo` answers `None` when the object
-    /// changed since.
+    /// The one way to leave a result of the open editor. A later act on the object takes the
+    /// place of the result on screen, and Ctrl+Z still goes back through both. So `undo` compares
+    /// the object with what this act left, and answers `None` when it changed since.
     pub(super) fn row_done(
         &mut self,
         owner: Owner,
@@ -174,16 +169,21 @@ impl Encounters {
             done.ok_or_else(|| CHANGED.into())
         };
         let object = format!("{key}:{object}");
-        self.open.row_acts.done(object, words, label, undo);
+        self.open.row_acts.checked(object, words, label, undo);
         self.open.row_acts.owned_by(key);
     }
 
     /// The object changed by other means: its result ends.
     pub(super) fn row_changed(&mut self, owner: Owner, object: &str) {
         if let Some(key) = self.result_owner(owner) {
-            for object in [object, &made_by_copy(object)] {
-                self.open.row_acts.changed(format!("{key}:{object}"));
-            }
+            self.open.row_acts.changed(format!("{key}:{object}"));
+        }
+    }
+
+    /// The row is gone with the act that made it: no step of it can work.
+    fn row_gone(&mut self, table: Table, row: &str) {
+        if let Some(key) = self.result_owner(Owner::Rows(table)) {
+            self.open.row_acts.end(format!("{key}:{row}"));
         }
     }
 
@@ -390,6 +390,10 @@ impl Encounters {
                 }
             }
             typed.extend(half.clone());
+            let gone = made.iter().filter(|row| index(rows, &row.key).is_none());
+            for key in Vec::from_iter(gone.map(|row| &row.key)) {
+                world.row_gone(table, key);
+            }
             if let Some(draft) = &mut world.open.draft {
                 draft.doc.drop_sides(&brought);
             }
@@ -437,10 +441,10 @@ impl Encounters {
         });
     }
 
-    /// Take out a row that Splat made, with its result.
+    /// Take out a row that Splat made, with its results.
     pub(super) fn drop_row(&mut self, key: &str) {
         if let Some(table) = self.table_of(key) {
-            self.row_changed(Owner::Rows(table), key);
+            self.row_gone(table, key);
             let (rows, _) = self.rows_mut(table).expect("the table of the row");
             rows.retain(|row| row.key != key);
         }
@@ -472,7 +476,7 @@ impl Encounters {
         let count = copy.number();
         let made = copy.key.clone();
         let said = if split {
-            // The source keeps its own previous step.
+            // The split belongs to the new row. The source keeps its own result.
             copy.count = RowCount::ONE;
             (
                 format!("Separated one “{name}” from {count}."),
@@ -486,8 +490,7 @@ impl Encounters {
             };
             (format!("Added {what}."), format!("Undo add {name}"))
         };
-        let object = made_by_copy(&made);
-        self.row_act(table, &object, said, &Sides::default(), |rows| {
+        self.row_act(table, &made, said, &Sides::default(), |rows| {
             if split {
                 rows[at].count = RowCount::new(count - 1);
             }
