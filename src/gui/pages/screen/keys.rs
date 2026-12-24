@@ -39,16 +39,6 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
         &[Chord::Alt("up"), Chord::Alt("down")],
         "Pan the grid up or down, also with Alt+wheel",
     ),
-    KeyRow::new(
-        Act::Pan,
-        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
-        "Pan the grid left or right, also with Alt+Shift+wheel",
-    ),
-    KeyRow::new(
-        Act::Pan,
-        &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
-        "Pan left or right outside text fields",
-    ),
 ];
 
 pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
@@ -96,14 +86,28 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
 ];
 
 pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
+        "Pan a narrow grid left or right, also with Alt+Shift+wheel",
+    ),
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
+        "Pan left or right outside text fields",
+    ),
     KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
     KeyRow::new(
         Act::Arrange,
         &[Chord::ShiftArrows],
-        "Change the tile\u{2019}s size",
+        "Change the tile\u{2019}s size, or move its edge",
     ),
-    KeyRow::new(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
+    KeyRow::new(
+        Act::Arrange,
+        &[Chord::Plain("delete")],
+        "Remove the tile, or the tab with the keyboard",
+    ),
     KeyRow::new(Act::Arrange, &[Chord::Plain("enter")], "Done"),
     KeyRow::new(
         Act::Arrange,

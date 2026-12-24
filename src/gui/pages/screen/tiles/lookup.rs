@@ -77,14 +77,7 @@ pub(super) fn duplicate(room: &Room, words: String) -> View {
     };
     let id = room.id("extra-lookup");
     let remove = room.on(move |root, _, window, cx| {
-        if alone {
-            let done = root.app.screen.remove_tile(&key.tile);
-            if super::super::taken(root, done).is_some() {
-                window.focus(&root.focus, cx);
-            }
-        } else {
-            tabs::remove(root, &key, window, cx);
-        }
+        tabs::remove(root, &key, window, cx);
     });
     let button = kit::Button::secondary(id, label);
     let button = button.density(Density::Read).on_click(remove);
@@ -140,12 +133,36 @@ pub(crate) fn take_keyboard(
     if root.app.page != crate::Page::Screen {
         return false;
     }
-    let Some(key) = super::super::shown(root).and_then(|shown| shown.lookup_tab()) else {
+    let Some(grid) = super::super::shown(root) else {
+        return false;
+    };
+    let Some(key) = grid.lookup_tab() else {
         return false;
     };
     if root.pages.screen.arranging {
         root.pages.screen.arrange.hint = Some(arrange::Hint::Lookup);
-    } else if tabs::choose(root, &key, window, cx) {
+    } else {
+        let from = (!lookup::has_keyboard(root, window, cx))
+            .then(|| kit::pane_step::Origin::here(window, cx))
+            .flatten()
+            .map(|origin| {
+                let here = grid.tiles().into_iter().find(|(tile, _)| {
+                    root.pages
+                        .screen
+                        .tile_if(tile)
+                        .is_some_and(|t| t.focus.contains_focused(window, cx))
+                });
+                (
+                    here.and_then(|(tile, _)| super::super::current_tab(root, &tile)),
+                    origin,
+                )
+            });
+        if !tabs::choose(root, &key, window, cx) {
+            return true;
+        }
+        if let Some((tab, origin)) = from {
+            root.pages.screen.lookup_trip = super::super::LookupTrip::Searching(tab, origin);
+        }
         root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile);
         root.app.lookup.take_keyboard();
     }

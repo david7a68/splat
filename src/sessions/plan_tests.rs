@@ -437,7 +437,8 @@ impl Road {
             let id = book.add(Kind::Encounter, session);
             let event = book.event_mut(&id).unwrap();
             event.title = fight.name.clone();
-            event.run = Some(Uuid::from_u128(run));
+            event.run = Some(Uuid::from_u128(run.into()));
+            event.record_play(session, run);
         }
         book.touch();
         book.save();
@@ -549,6 +550,7 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     assert_eq!(road.page.file(0), before);
     // The note waits for the DM's choice.
     let mut road = Road::new("");
+    road.open(0);
     let outside = road.page.conflict();
     let why = road.plan("Shrine").unwrap_err();
     assert_eq!(why, format!("Plan line not added. {WAITS}"));
@@ -665,6 +667,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         name: "Bridge".into(),
         round: 1,
         state: timeline::RunState::Setup,
+        past_outcomes: Default::default(),
         steps: 1,
     };
     let mut running = setup.clone();

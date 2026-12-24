@@ -238,7 +238,7 @@ pub(crate) fn render(
             icons::WORLD,
             "No world notes yet",
             Some("Choose a type or start with a plain note."),
-            new_menu("world-empty-new", false, true, cx),
+            new_menu("world-empty-new", false, true, false, cx),
         );
         if footer.is_empty() {
             return page.child(body).into_any_element();
@@ -312,8 +312,13 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut header = kit::Header::new("World").count(count);
     let canvases = root.app.world_page.view() == View::Canvases;
+    let count = if canvases {
+        super::canvas::count(root)
+    } else {
+        count
+    };
+    let mut header = kit::Header::new("World").count(count);
     // Ctrl+N starts a plain note. The New menu has the other types.
     let (words, make): (_, fn(&mut SplatRoot)) = match canvases {
         true => ("Add a note to the canvas", super::canvas::add_note),
@@ -355,8 +360,8 @@ fn header(
             })),
         );
     }
-    if !empty && !canvases {
-        header = header.main(new_menu("world-new", index.is_none(), false, cx));
+    if !empty {
+        header = header.main(new_menu("world-new", index.is_none(), false, canvases, cx));
     }
     if let (Some(fixing), Some(index)) = (fixing, index) {
         let id = "world-fixing";
@@ -404,6 +409,7 @@ fn new_menu(
     id: &'static str,
     loading: bool,
     first: bool,
+    canvases: bool,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
     let mut menu = kit::MenuButton::new(
@@ -424,11 +430,21 @@ fn new_menu(
             cx.notify();
         }))
     };
-    let note = kit::MenuItem::new("Note…").key(kit::new_key::CHORD.words());
+    let note = kit::MenuItem::new("Note…");
+    let note = if canvases {
+        note
+    } else {
+        note.key(kit::new_key::CHORD.words())
+    };
     menu = menu.item(choice(note, "note"));
     for entry in crate::world::BUILTINS {
         let name = crate::world::type_label(&entry.kind());
         menu = menu.item(choice(kit::MenuItem::new(format!("{name}…")), entry.key));
     }
-    menu.item(choice(kit::MenuItem::new("Generate NPC"), "generate"))
+    let canvas = kit::MenuItem::new("Canvas…").on_click(kit::clicked(cx, |root| {
+        root.app.world_page.open_view(View::Canvases);
+        super::canvas::new_canvas(root);
+    }));
+    menu.item(canvas)
+        .item(choice(kit::MenuItem::new("Generate NPC"), "generate"))
 }

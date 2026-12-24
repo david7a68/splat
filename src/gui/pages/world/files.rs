@@ -28,7 +28,7 @@ impl Command {
             root.pages.world.focus_rename = true;
         } else {
             protect(root);
-            root.app.world_page.files.delete(&self.note);
+            root.app.world_page.files.delete(&self.note, false);
         }
     }
 }
@@ -87,6 +87,11 @@ pub(super) fn commands(
                 cx.notify();
             })
         }));
+        if let Some(campaign) = root.app.campaigns.active_campaign() {
+            rows.extend(kit::OpenFile::commands(
+                campaign.path.join(&commands[0].note.path),
+            ));
+        }
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {
@@ -104,10 +109,13 @@ pub(super) fn title_menu(
     host: Host,
     item: &Item,
     campaign: &Campaign,
+    first: Vec<kit::MenuItem>,
+    trigger: &gpui::FocusHandle,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::MenuButton> {
     let id = item.entry.id;
-    if !item.is_private() || !(item.entry.kind == "world" || item.is_world_note()) {
+    let own = item.is_private() && (item.entry.kind == "world" || item.is_world_note());
+    if !own && first.is_empty() {
         return None;
     }
     let commands = match host {
@@ -115,7 +123,12 @@ pub(super) fn title_menu(
         Host::Lookup => None,
     };
     let menu = host.id(("world-file-menu", id.as_u128() as u64));
-    let mut menu = kit::MenuButton::more(menu, host.id("world-file-more"), &item.entry.name);
+    let more = kit::IconButton::more(host.id("world-file-more"), &item.entry.name);
+    let mut menu = kit::MenuButton::icon(menu, more.track(trigger));
+    menu = first.into_iter().fold(menu, kit::MenuButton::item);
+    if !own {
+        return Some(menu);
+    }
     let choice = |label, press: Box<dyn Fn(&mut SplatRoot)>| {
         kit::MenuItem::new(label).on_click(kit::clicked(cx, press))
     };

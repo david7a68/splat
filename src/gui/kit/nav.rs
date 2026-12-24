@@ -1,9 +1,11 @@
 use super::{button::Press, h_flex, target};
-use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
+
+const ICON_WIDTH: Pixels = px(22.);
 
 /// A page of the rail, or, with a key, a panel beside the page.
 #[derive(IntoElement)]
@@ -15,6 +17,7 @@ pub struct NavItem {
     selected: bool,
     waiting: bool,
     count: Option<super::Button>,
+    room: Pixels,
 }
 
 impl NavItem {
@@ -32,10 +35,18 @@ impl NavItem {
             selected: false,
             waiting: false,
             count: None,
+            room: Pixels::MAX,
         }
     }
 
-    properties! { key(text), selected(bool), waiting(bool), count(Option<super::Button>), }
+    /// `count` is a button of its own before the key. In a narrow rail (`room`) the key gives way,
+    /// and the hint still has it.
+    pub fn count(mut self, count: Option<super::Button>, room: Pixels) -> Self {
+        (self.count, self.room) = (count, room);
+        self
+    }
+
+    properties! { key(text), selected(bool), waiting(bool), }
     properties! { in press: hint(text), on_click(fn(&gpui::ClickEvent)), }
 }
 
@@ -45,27 +56,28 @@ impl RenderOnce for NavItem {
         let (open, waiting) = (self.selected, self.waiting);
         let panel = self.key.is_some();
         let words = if open { c.text } else { c.muted };
-        // Keep the whole word beside the key even when the count grows to 99+.
-        let count = self.count.as_ref().map(|count| count.width(window));
-        let ty = if count.is_some_and(|width| width > Density::Read.control()) {
-            Type::Small
-        } else if open && !panel {
+        let ty = if open && !panel {
             Type::Strong
         } else {
             Type::Body
         };
+        if let (Some(count), Some(key)) = (&self.count, &self.key) {
+            use super::measure::width;
+            let words = width(window, ty, &self.label) + width(window, Type::Small, key);
+            let needed = ICON_WIDTH + words + count.width(window) + XS * 2.;
+            self.key.take_if(|_| needed > self.room);
+        }
         let icon = if waiting {
             crate::gui::icons::EDIT
         } else {
             self.icon
         };
-        let icon = super::icon(icon, Type::Body, words).w(px(22.)).pl(XS);
-        let edge = if count.is_some() { XS } else { px(0.) };
-        let mut mark = (open || waiting).then(|| {
+        let icon = super::icon(icon, Type::Body, words).w(ICON_WIDTH).pl(XS);
+        let mark = (open || waiting).then(|| {
             div()
                 .absolute()
                 .top_0()
-                .left(edge)
+                .left_0()
                 .h_full()
                 .w(MARK_WIDTH)
                 .rounded(px(1.))
@@ -75,7 +87,14 @@ impl RenderOnce for NavItem {
             let color = if open { c.text } else { c.faint };
             super::text(Type::Small, color, key).flex_none().pr(XS)
         });
+        let (key, key_after) = match self.count {
+            None => (key, None),
+            Some(_) => (None, key),
+        };
         let label = div().flex_1().min_w_0().ty(ty).truncate();
+        // A test compares these places while a count or a key beside them changes.
+        let icon = super::target(icon, format!("icon of {}", self.label));
+        let label = super::target(label, format!("word of {}", self.label));
         let item = h_flex()
             .id(self.press.id.clone())
             .relative()
@@ -86,11 +105,11 @@ impl RenderOnce for NavItem {
             .text_color(words)
             .when(open, |item| item.bg(c.selected))
             .when(!open, |item| item.hover(|s| s.bg(c.hover)))
-            .children(count.is_none().then_some(icon))
+            .child(icon)
             .child(label.child(self.label.clone()))
             .children(key)
-            .children(mark.take_if(|_| count.is_none()))
-            .when(!panel, |item| item.pr(S).aria_selected(open))
+            .children(mark)
+            .when(!panel, |item| item.aria_selected(open))
             .when(panel, |item| super::expanded(item, &self.label, open));
         let item = if waiting {
             self.press.name = format!("{} (waiting)", self.label).into();
@@ -116,16 +135,24 @@ impl RenderOnce for NavItem {
                 quiet.write(cx, false);
             }
         });
+        let click = self.press.on_click.clone();
+        let after = ElementId::from((self.press.id.clone(), "key"));
         let item = self.press.on(item, window, cx);
-        match self.count {
-            Some(count) => h_flex()
-                .relative()
-                .ml(-XS)
-                .child(count)
-                .child(div().flex_1().min_w_0().child(item))
-                .children(mark)
-                .into_any_element(),
-            None => item.into_any_element(),
-        }
+        let Some(count) = self.count else {
+            return item.into_any_element();
+        };
+        let key = key_after.map(|key| {
+            let key = div().id(after).child(key);
+            key.when_some(click, |key, click| {
+                key.on_click(move |event, window, cx| click(event, window, cx))
+            })
+        });
+        h_flex()
+            .rounded(RADIUS_CONTROL)
+            .when(open, |row| row.bg(c.selected))
+            .child(div().flex_1().min_w_0().child(item))
+            .child(count)
+            .children(key)
+            .into_any_element()
     }
 }

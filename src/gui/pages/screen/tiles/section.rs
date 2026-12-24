@@ -161,10 +161,11 @@ pub(crate) fn poll_editor(
     })
 }
 
-/// What had the keyboard before Ctrl+J. A tab of the same tile has its editor or its search again.
+/// What had the keyboard before Ctrl+J. In another tab of the same tile, `focus` is the tile, and
+/// the control has the keyboard again when its tab draws it.
 struct Back {
     focus: gpui::FocusHandle,
-    tab: Option<(TabKey, bool)>,
+    tab: Option<(TabKey, Option<kit::pane_step::Origin>)>,
 }
 
 fn kept_editor<'a>(
@@ -488,8 +489,8 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
         .map(|_| (added, caret))
 }
 
-fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
-    splat_content_ui::note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
+fn window_of(heading: String) -> splat_note_editor::PartRule {
+    splat_note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
         let found = unique_section(&crate::sessions::headings(words), &heading);
         found
             .ok()
@@ -653,10 +654,11 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     let populated = editing.is_some() || matches!(found, Found::Words(_));
     if room.arranging && populated {
         let words = match found {
-            Found::Words(range) => &text[range],
-            _ => "",
+            Found::Words(range) => range,
+            _ => 0..0,
         };
-        return View::body(Body::Content(room.preview(words)));
+        let prose = kit::TileProse::new(room.id("still"), text);
+        return View::body(Body::Content(prose.still(words, editing.is_some())));
     }
     if editing.is_none() {
         keyboard_to_tile(room);
@@ -693,10 +695,13 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             View::empty(REPEATED, action).warned(REPEATED)
         }
         (Found::Missing { add }, ..) => missing(room, section, draft.map(|_| add), source.name),
-        (Found::Empty { .. }, ..) if draft.is_some() => View::empty(
-            format!("Nothing under “{}” yet.", section.heading),
-            open_link(room, section, "write-here", "Write here"),
-        ),
+        (Found::Empty { .. }, ..) if draft.is_some() => {
+            let write = open_link(room, section, "write-here", "Write here");
+            let links = kit::wrapping_row().gap_x(theme::L).children(write);
+            let links = links.children(add_events(room, section, session));
+            let words = format!("Nothing under “{}” yet.", section.heading);
+            View::empty(words, Some(links.into_any_element()))
+        }
         (Found::Empty { .. }, ..) if session.is_some() => {
             View::empty(format!("Nothing under “{}” yet.", section.heading), None)
         }
@@ -742,6 +747,18 @@ fn missing(room: &Room, section: &Section, add: Option<bool>, name: Option<Strin
     let choose = (!room.root.app.screen.temporary()).then_some(choose);
     let row = kit::wrapping_row().gap_x(theme::L).children(first);
     View::empty(words.clone(), Some(row.children(choose).into_any_element())).warned(words)
+}
+
+/// The events of the session, for its empty What happened.
+fn add_events(room: &Room, section: &Section, session: Option<Uuid>) -> Option<AnyElement> {
+    let session = session.filter(|_| section.heading == crate::sessions::WHAT_HAPPENED)?;
+    let link = room.link("add-events", "Add the events so far", move |root, _, _| {
+        let app = &mut root.app;
+        let added = app.sessions.add_events(session, &app.timeline);
+        super::super::taken(root, added);
+    });
+    let any = room.root.app.timeline.shape().eventful(session);
+    any.then(|| link.into_any_element())
 }
 
 fn open_link(
@@ -1098,13 +1115,12 @@ pub(crate) fn notes_key(
         let back = root.pages.screen.tab(key, cx).kind.section.back.take();
         if let Some(Back { focus, tab }) = back.filter(|_| inside) {
             window.focus(&focus, cx);
-            if let Some((tab, wrote)) = tab
+            if let Some((tab, Some(control))) = tab
                 && tabs::choose(root, &tab, window, cx)
-                && wrote
             {
-                match kept_editor(root, &tab) {
+                match kept_editor(root, &tab).filter(|_| control.writing()) {
                     Some((_, editor)) => editor.clone().focus(window, cx),
-                    None => root.app.lookup.take_keyboard(),
+                    None => root.pages.screen.returns = Some((focus, control)),
                 }
             }
             return true;
@@ -1118,12 +1134,7 @@ pub(crate) fn notes_key(
         let goes = switch && tile.contains_focused(window, cx);
         let focus = if goes { Some(tile) } else { window.focused(cx) };
         let tab = super::super::current_tab(root, &key.tile).filter(|_| goes);
-        let tab = tab.map(|tab| {
-            let editor = kept_editor(root, &tab).map(|(_, editor)| editor.clone());
-            let searches = grid.lookup_tab().as_ref() == Some(&tab) && kit::field::typing(window);
-            let wrote = editor.map_or(searches, |editor| editor.focused(window, cx));
-            (tab, wrote)
-        });
+        let tab = tab.map(|tab| (tab, kit::pane_step::Origin::here(window, cx)));
         let back = focus.map(|focus| Back { focus, tab });
         if switch && !tabs::choose(root, key, window, cx) {
             return false;
@@ -1334,9 +1345,8 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
         return Vec::new();
     }
     let mut seen = std::collections::HashSet::new();
-    let (best, _) = index.search_best(&query.trim().to_lowercase(), 32);
-    best.into_iter()
-        .filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
+    let best = index.search_best(query, 32).into_iter();
+    best.filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
         .filter(|&at| index.at_path(&index.items[at].entry.path) == Some(at))
         .map(|at| index.items[at].entry.path.clone())
         .take(4)

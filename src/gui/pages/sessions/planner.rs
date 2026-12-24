@@ -1,6 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
-use super::super::screen::Paused;
+use super::super::screen::{Paused, placement};
 use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
@@ -637,28 +637,13 @@ fn outline_actions(
             cx.notify();
         }));
     let mut actions = vec![link, story];
-    if let Some(at) = at
-        && let Some(active) = root.app.campaigns.active_campaign()
-        && let Some(note) = root.app.sessions.gv_note_of(id)
-    {
-        let path = crate::world::indexed_path(&active.path, &note.path);
-        let name = model.headings.as_slice()[at].words.clone();
-        let blocked = if root.app.screen.screen().is_err() {
-            Some("Fix DM screen.json before pinning.")
-        } else {
-            let unique = model.twins(at).len() == 1;
-            (!unique).then_some("Give this section a unique name before pinning.")
-        };
+    if let Some((section, blocked)) = at.and_then(|at| section_pin(root, id, model, at)) {
         let pin = action("outline-pin", "Pin")
             .icon(icons::PIN)
             .blocked(blocked);
         actions.push(pin.on_click(cx.listener(move |root, _, window, cx| {
-            let section = crate::screen::Section {
-                target: crate::screen::Target::Note(path.clone()),
-                heading: name.clone(),
-            };
-            let kind = crate::screen::Kind::Section(section);
-            super::super::screen::placement::open(root, kind, window, cx)
+            let kind = crate::screen::Kind::Section(section.clone());
+            placement::open(root, kind, window, cx)
         })));
     }
     if show {
@@ -669,6 +654,29 @@ fn outline_actions(
         })));
     }
     actions
+}
+
+/// The section of a heading to pin, and why it cannot be pinned.
+fn section_pin(
+    root: &mut SplatRoot,
+    session: Uuid,
+    model: &Outline,
+    at: usize,
+) -> Option<(crate::screen::Section, Option<&'static str>)> {
+    let active = root.app.campaigns.active_campaign()?;
+    let note = root.app.sessions.gv_note_of(session)?;
+    let path = crate::world::indexed_path(&active.path, &note.path);
+    let section = crate::screen::Section {
+        target: crate::screen::Target::Note(path),
+        heading: model.headings.as_slice()[at].words.clone(),
+    };
+    let blocked = if root.app.screen.screen().is_err() {
+        Some("Fix DM screen.json before pinning.")
+    } else {
+        let unique = model.twins(at).len() == 1;
+        (!unique).then_some("Give this section a unique name before pinning.")
+    };
+    Some((section, blocked))
 }
 
 pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -690,6 +698,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     let actions = outline_actions(root, &model, at, show, cx);
 
     let (acted, source, index) = (model.clone(), from.clone(), model.index.clone());
+    let pinned = model.clone();
     let keys = kit::Keys::new(
         model.rows.len(),
         8,
@@ -701,9 +710,6 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
-                    if !root.pages.lookup.keep_open {
-                        root.app.lookup.close();
-                    }
                     jump_to_heading(root, super::NoteView::Page, base, *at, window, cx);
                 }
                 Line::Link(name) => {
@@ -717,7 +723,18 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         },
     )
     .start_at(at.map(|at| format!("heading-{at}")))
-    .indexed(move |_| index.clone());
+    .rows(
+        move |_| index.clone(),
+        move |root, row| {
+            let Some(at) = row.strip_prefix("heading-").and_then(|at| at.parse().ok()) else {
+                return Vec::new();
+            };
+            let pin = section_pin(root, id, &pinned, at);
+            let pin = pin.map(|(section, blocked)| placement::section_command(section, blocked));
+            pin.into_iter().collect()
+        },
+    )
+    .menus_on(|row| row.starts_with("heading-"));
     // Keep Link and the other actions near a short outline. A longer one
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
@@ -739,7 +756,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         };
         let selected = heading.is_some() && heading == at;
-        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let color = [colors().text, colors().muted][usize::from(to.is_some())];
         let ty = if selected { Type::Strong } else { Type::Body };
         let is_live = heading.is_some() && heading == live;
         let words = kit::h_flex()
@@ -880,7 +897,15 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 }
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_end_play() {
+    let app = &mut root.app;
+    let place = app.sessions.live_place().or(app.sessions.resume_offer());
+    let ended = place.map(|place| place.session);
+    if app.sessions.gv_end_play() {
+        if let Some(ended) = ended {
+            let index = app.lookup.index();
+            app.sessions
+                .offer_evening(ended, &app.timeline, index.as_deref());
+        }
         root.show_page(crate::Page::Sessions, cx);
     }
 }

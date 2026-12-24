@@ -351,7 +351,9 @@ impl EntryView {
         }
         out.items
             .extend(related.map(|related| out.measured(related)));
-        if text.entry.is_some() {
+        // A tile shows who a person is. The file of a note is in Lookup.
+        let world = text.entry.as_ref().is_some_and(|e| e.kind == "world");
+        if text.entry.is_some() && !(world && out.view.layout == Layout::Tile) {
             out.push(kit::gap(L));
             out.push_wide(parts::rule());
             out.end_sections();
@@ -612,6 +614,7 @@ impl Out<'_> {
         let open = self.opener(target);
         kit::Link::object(self.child(name), words, to)
             .keyboard(keys.focus, keys.reveal, ring)
+            .keeps_ctrl(self.view.layout == Layout::Tile)
             .on_click(move |_, window, cx| open(window, cx))
     }
 
@@ -785,13 +788,15 @@ pub(super) fn prose_text(text: &str) -> SharedString {
     presentation::printed_prose(text).into()
 }
 
+/// The name of an entry in Lookup, with what it is beside it.
+pub(crate) fn name_line(name: &str, kind: Option<String>) -> gpui::Div {
+    let name = kit::text(Type::Display, colors().text, name.to_owned()).min_w_0();
+    let line = kit::wrapping_row().items_baseline().gap_x(S);
+    line.child(name).children(kind.map(kit::secondary_text))
+}
+
 /// `member` is the line of a party member. Another sheet says when Splat read it.
-pub(crate) fn lookup_head(
-    item: &Item,
-    title: &str,
-    member: Option<String>,
-    cx: &App,
-) -> AnyElement {
+pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement {
     let external = item.entry.fields.get("splat_external");
     let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
     let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
@@ -806,10 +811,9 @@ pub(crate) fn lookup_head(
         subtitle.push_str(&format!(" · {}", item.owner));
     }
     let subtitle = member.or(read).unwrap_or(subtitle);
-    div()
-        .max_w(READER_MEASURE)
-        .child(title_with_art(title, &subtitle, Some(&item.entry), cx))
-        .into_any_element()
+    let words = subtitle_words(&subtitle, Some(&item.entry));
+    let words = (!subtitle.is_empty()).then(|| parts::help(words));
+    div().children(words).into_any_element()
 }
 
 /// The picture of an entry, and the size that it has beside the title.
@@ -823,7 +827,15 @@ pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App)
     kit::measure::width(window, Type::Display, title) + picture.unwrap_or_default()
 }
 
-pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
+/// The picture of an entry, for the end of its first lines.
+pub(crate) fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
+    let (path, size) = art(entry, cx)?;
+    let art = img(path).size(size).object_fit(ObjectFit::Contain);
+    let art = div().size(size).mr(S).flex_none().child(art);
+    Some(kit::target(art, entry.name.clone()).into_any_element())
+}
+
+fn subtitle_words(subtitle: &str, entry: Option<&Entry>) -> String {
     let mut words: Vec<&str> = subtitle.split(" · ").collect();
     if let Some(entry) = entry {
         if !entry.flags.is_empty() && subtitle.starts_with(crate::design::icons::WARN) {
@@ -840,7 +852,10 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         }
         words.retain(|part| Some(*part) != rarity.as_deref());
     }
-    let art = entry.and_then(|entry| art(entry, cx));
+    words.join(" · ")
+}
+
+pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let words = kit::v_flex()
         .flex_1()
         .min_w(XXL)
@@ -849,16 +864,12 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
             colors().text,
             title.to_owned(),
         )))
-        .children((!subtitle.is_empty()).then(|| parts::help(words.join(" · "))));
+        .children((!subtitle.is_empty()).then(|| parts::help(subtitle_words(subtitle, entry))));
     kit::flex_row()
         .items_start()
         .gap(M)
         .child(words)
-        .children(art.map(|(path, size)| {
-            let art = img(path).size(size).object_fit(ObjectFit::Contain);
-            let art = div().size(size).mr(S).flex_none().child(art);
-            kit::target(art, title.to_owned())
-        }))
+        .children(entry.and_then(|entry| art_beside(entry, cx)))
         .into_any_element()
 }
 

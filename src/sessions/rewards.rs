@@ -128,11 +128,6 @@ fn event_of(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
     }
 }
 
-pub(super) fn is_played(book: &Book, id: &str) -> bool {
-    book.position(id)
-        .is_some_and(|at| book.events()[at].run.is_some())
-}
-
 /// The note's list item: the fight, then under it its XP and each line of loot.
 fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
     let mut block = format!("- {reference}\n");
@@ -236,7 +231,7 @@ impl Sessions {
         }
         let text = draft.map(|draft| draft.body.as_str());
         let text = text.or_else(|| self.folder_read.body_of(note));
-        let usual = rewards_with_xp([text], &|id| is_played(book, id))
+        let usual = rewards_with_xp([text], &|id| book.is_played_fight(id))
             .or_else(|| self.folder_read.prior_xp(note, book))
             .unwrap_or(true);
         self.rewards.usual_xp = Some((key, usual));

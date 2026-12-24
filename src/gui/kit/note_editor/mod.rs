@@ -15,7 +15,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::Textarea;
 use pointer::{Dropped, Press};
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{Managed, NoteModel};
+use splat_note_editor::{Managed, NoteModel};
 use state::{Ed, Frame, NoteState, edit, event};
 use std::ops::Range;
 use std::rc::Rc;
@@ -472,6 +472,14 @@ impl NoteEditor {
             reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
         }
         match (seat, area) {
+            // The text area has the keys, and the page draws its block.
+            (None, Some(area)) if model.covered() => {
+                let keys = div().absolute().w_full().h_0().overflow_hidden();
+                let page = div().relative().w_full();
+                page.child(keys.child(area))
+                    .child(reader)
+                    .into_any_element()
+            }
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
                 let line = div().w_full().max_w(self.prose_measure).child(area);
@@ -508,10 +516,11 @@ impl NoteEditor {
             .ty(Type::Prose)
             .text_color(colors().text)
             .on_mouse_down(MouseButton::Left, press_beside(state))
-            .capture_any_mouse_down(move |event, window, cx| {
-                if event.button == MouseButton::Right
-                    && edit(&right, window, cx, |ed| {
-                        ed.context_menu(Some(event.position))
+            .capture_any_mouse_down(move |down, window, cx| {
+                if down.button == MouseButton::Right
+                    && event(&right, window, cx, |ed| {
+                        ed.land();
+                        ed.context_menu(Some(down.position))
                     })
                 {
                     claim_press(window, cx);
@@ -524,7 +533,8 @@ impl NoteEditor {
             .on_action(move |_: &find::FindReplace, window, cx| {
                 replace.in_editor(&editing, true, window, cx);
             });
-        keys::keys(part, state).children(link_layer::layer(state, &self.id, window, cx))
+        keys::keys(part, state, self.in_tile)
+            .children(link_layer::layer(state, &self.id, window, cx))
     }
 
     fn with_search(&self, frame: Div, find: &find::FindHandle) -> Div {
@@ -693,12 +703,12 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
         let scroll = editor.scroll.clone();
-        let empty = editor.words.is_empty() && frame.hole.is_none();
-        let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
+        let (focused, at_rest) = (editor.owns_keys(window, cx), editor.model.seat().is_none());
+        let empty = editor.words.is_empty() && at_rest;
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let in_page = self.scroll.is_some() && !scrolls;
         let line = Type::Prose.line_px();
-        let menu = spelling::context_layer(&state, &frame.tables, window, cx);
+        let menu = spelling::context_layer(&state, &frame.tables, self.in_tile, window, cx);
         let words = if empty {
             super::secondary_text(EMPTY_HINT).into_any_element()
         } else {
@@ -842,11 +852,12 @@ pub enum NoteKeyAct {
     Open,
     TableMenu,
     Insert,
+    Level,
     /// Another binding has the key: for the shortcut list only.
     Other,
 }
 
-use Chord::{Ctrl, CtrlAltArrows, CtrlShift, Plain, Shift};
+use Chord::{Ctrl, CtrlAltArrows, CtrlShift, CtrlZeroToFour, Plain, Shift};
 use NoteKeyAct as Act;
 
 const NOTE_EDITOR: &str = "NoteEditor";
@@ -866,6 +877,11 @@ const OPEN_KEYS: &[Chord] = &[
 pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     KeyRow::new(Act::Other, &[Ctrl("b")], "Toggle bold"),
     KeyRow::new(Act::Other, &[Ctrl("i")], "Toggle italic"),
+    KeyRow::new(
+        Act::Level,
+        &[CtrlZeroToFour],
+        "Plain text, or heading 1 to 4",
+    ),
     KeyRow::new(Act::Other, &[Ctrl("k")], "Link words or change a link"),
     KeyRow::new(Act::Other, &[Ctrl("enter")], "Open the link at the caret"),
     KeyRow::new(
@@ -880,7 +896,11 @@ pub const KEYS: &[KeyRow<NoteKeyAct>] = &[
     KeyRow::new(Act::Other, &[Plain("tab"), Ctrl("]")], "Nest the list item"),
     KeyRow::new(Act::Other, &[Shift("tab"), Ctrl("[")], "Move the item out"),
     KeyRow::new(Act::Other, &[Plain("escape")], "Let Tab leave the note"),
-    KeyRow::new(Act::Other, &[Plain("/")], "Add a link, NPC, image or table"),
+    KeyRow::new(
+        Act::Other,
+        &[Plain("/")],
+        "Add a link, note, image or format",
+    ),
     KeyRow::new(Act::Other, &[Plain("[[")], "Find a note to link"),
     KeyRow::new(Act::Other, &[CtrlShift("v")], "Paste as plain text"),
     KeyRow::new(Act::Other, &[CtrlShift("z")], "Redo the last edit"),

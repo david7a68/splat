@@ -140,6 +140,18 @@ impl NoteState {
             (Some(Reveal::Keep(at, top)), _) => {
                 place += (self.top_of(at, cx)).map_or(px(0.), |now| column.top() + top - now);
             }
+            (Some(Reveal::Passage(at)), page) => {
+                if let Some(now) = self.top_of(at, cx) {
+                    let below = now - column.top() - offset.y;
+                    let first =
+                        page.is_none() && below + Type::Prose.line_px() < column.size.height;
+                    place = if first {
+                        px(0.)
+                    } else {
+                        place + column.top() - now
+                    };
+                }
+            }
             (_, Some(page)) => {
                 place = page.place - self.moved(page, typing, cx);
                 if page.roomy {
@@ -148,7 +160,7 @@ impl NoteState {
             }
             _ => {}
         }
-        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
+        let caret = self.caret_line(cx).filter(|_| !self.model.dragging());
         if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
             let (line, by) = (Type::Prose.line_px(), place - drawn);
             let over = column.top() - (caret.top() - line + by);

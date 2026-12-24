@@ -821,14 +821,21 @@ impl ProcessingSettings {
         }
     }
 
-    /// Asks before any write that would replace a saved key.
-    fn save_form(&mut self, repair: bool) {
+    /// The saved keys that a save now replaces, or nothing while a question or a key holds the save.
+    fn replaced_keys(&self) -> Option<Vec<KeyRow>> {
         if self.question.is_some() || self.key_wait().is_some() {
-            return;
+            return None;
         }
         let pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
         let replaced = pasted.filter_map(|slot| self.shown_key(slot));
-        let keys: Vec<_> = replaced.map(|key| self.key_row(key)).collect();
+        Some(replaced.map(|key| self.key_row(key)).collect())
+    }
+
+    /// Asks before any write that would replace a saved key.
+    fn save_form(&mut self, repair: bool) {
+        let Some(keys) = self.replaced_keys() else {
+            return;
+        };
         if keys.is_empty() {
             self.commit(repair);
         } else {
@@ -1217,11 +1224,34 @@ impl ProcessingSettings {
         }
     }
 
-    pub fn key_close_warning(&self) -> Option<String> {
+    pub fn changing_keys(&self) -> bool {
         let changing = |keys: &Keys| !matches!(keys.errand, None | Some((Errand::List, _)));
-        if self.keys.iter().any(changing) {
+        self.keys.iter().any(changing)
+    }
+
+    /// A pasted key that takes the place of a saved one needs an answer first.
+    pub fn can_save_on_close(&self) -> bool {
+        self.save_state().can_save() && self.replaced_keys().is_some_and(|keys| keys.is_empty())
+    }
+
+    /// The keys go to the password manager after this.
+    pub fn save_for_close(&mut self) -> bool {
+        if self.can_save_on_close() {
+            self.save_form(false);
+        }
+        !self.settings_unsaved()
+    }
+
+    pub fn key_close_warning(&self) -> Option<String> {
+        if self.changing_keys() {
             return Some("Closing now may interrupt saving or removing an API key.".into());
         }
+        let names = self.unsaved_keys();
+        (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
+    }
+
+    /// The keys that no password manager has.
+    pub fn unsaved_keys(&self) -> Vec<String> {
         let mut names = Vec::new();
         for slot in SLOTS {
             let keys = &self.keys[slot as usize];
@@ -1236,7 +1266,7 @@ impl ProcessingSettings {
             );
         }
         names.dedup();
-        (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
+        names
     }
 
     pub fn problem(&self, plan: AudioPlan) -> Option<SettingsLink> {
@@ -1368,6 +1398,17 @@ impl ProcessingSettings {
         self.set_prompt(Prompt::Clean, mine);
         self.saved.clean_prompt = theirs.to_owned();
         self.file = FileState::Conflict;
+    }
+
+    pub fn lock_keyring(&mut self, slot: Option<KeySlot>) {
+        let service = slot.and_then(|slot| self.draft.key_service(slot));
+        self.vault.lock(service.as_ref());
+    }
+
+    /// Counts the keys of a service in the test's keyring, also after the app has closed.
+    pub fn key_count(&self, slot: KeySlot) -> impl Fn() -> usize + use<> {
+        let keyring = self.vault.clone();
+        move || keyring.list(slot).map_or(0, |keys| keys.len())
     }
 
     pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
