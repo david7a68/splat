@@ -2524,7 +2524,9 @@ presses Down. With no matches, Enter creates a plain note for a valid unfiltered
 If the latest read failed, the empty search says why. Choose **Create note** to create it anyway.
 An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
 a name in the field, offer **Create note** for a plain note and a menu of World types, with the same place
-picker as the World form. In World, Ctrl+N opens **Add note**, or **New canvas** when there is none.
+picker as the World form. In World, Ctrl+N opens **Add note**, or **New canvas** when there is none or a note
+waits for a canvas. That note is then the first card. An open **New canvas** form gets the keyboard and keeps its
+words.
 
 A World note's menu names the canvas in **Add to canvas**, and **Choose canvas…** offers another or a new one.
 When the canvas has the note, go to its card.

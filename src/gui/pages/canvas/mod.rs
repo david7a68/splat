@@ -530,8 +530,12 @@ impl State {
         move |owner| here.as_deref() == Some(owner) || !open.contains(owner)
     }
 
-    pub(super) fn has_tab(&self) -> bool {
-        self.tab().is_some()
+    /// Whether `add_note` is about a new canvas: none is open, or a note waits for one.
+    pub(super) fn makes_canvas(&self) -> bool {
+        let named = |form: &Form| matches!(form.field, Field::Name(_));
+        self.tab().is_none()
+            || matches!(self.mode, Mode::Destination { .. })
+            || matches!(&self.mode, Mode::Form(form) if named(form))
     }
 
     fn tab(&self) -> Option<&Tab> {
@@ -1239,11 +1243,21 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     state.finish_text();
     if state.adding() {
         state.search().refocus();
-    } else if let Some(tab) = state.tab_mut() {
+    } else if !state.makes_canvas()
+        && let Some(tab) = state.tab_mut()
+    {
         let site = tab.suggest(viewport::PICKER, Default::default());
         search(root, Placement::Add { site, from: None });
-    } else if !matches!(state.mode, Mode::Form(_)) {
-        state.open_form(Field::Name(None), String::new());
+    } else {
+        let note = match &mut state.mode {
+            Mode::Form(form) => {
+                form.focus = true;
+                return;
+            }
+            Mode::Destination { note, .. } => Some(note.clone()),
+            _ => None,
+        };
+        state.open_form(Field::Name(note), String::new());
     }
 }
 

@@ -300,9 +300,9 @@ fn header(
     };
     let mut header = kit::Header::new("World").count(count);
     // Ctrl+N starts a plain note. The New menu has the other types. `add_note` makes a canvas when
-    // there is none, and leaves an open form with its words.
+    // there is none or a note waits for one, and leaves an open form for one with its words.
     let (words, make): (_, fn(&mut SplatRoot)) = match canvases {
-        true if !root.pages.canvas.has_tab() => ("New canvas", super::canvas::add_note),
+        true if root.pages.canvas.makes_canvas() => ("New canvas", super::canvas::add_note),
         true => ("Add a note to the canvas", super::canvas::add_note),
         false => ("New note", |root| {
             if let Some(index) = root.app.lookup.index() {

@@ -1643,7 +1643,11 @@ fn world_fields_are_written_in_place() {
         }
         expect_disk(&file, &pilot, "the letters went back to the first value");
         assert_eq!(acts(shell), 0, "so there is no act");
-        shell.press("enter");
+        shell.press("enter ctrl-z");
+        let before = pilot.replace("Pilot", "Sailor");
+        expect_disk(&file, &before, "the step before the letters goes back");
+        shell.press("ctrl-shift-z");
+        expect_disk(&file, &pilot, "and comes again");
 
         // A press beside a field saves it and lands, and the keyboard comes back to the value.
         shell.reload_index(None);

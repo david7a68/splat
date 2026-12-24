@@ -1003,6 +1003,8 @@ mod tests {
         (0..6).for_each(|_| run.step_exhaustion(0, false));
         assert_eq!(level(&run), None);
         assert_eq!(exhaustion("Exhaustion 3"), Some(3), "a level typed by hand");
+        let march = exhaustion("Exhaustion (2) from the march");
+        assert_eq!(march, Some(2), "the words after it are not its level");
     }
 
     #[test]

@@ -3892,8 +3892,14 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     let menu = ["id:world-view-Notes", "More actions for Mara Venn"];
     shell.click_through(&menu);
     shell.click("Choose canvas…");
-    shell.type_in("New canvas…", "Cave of newts");
+    // With the list closed, Ctrl+N is the same choice. A second one gives the keyboard back to the
+    // form with its note and its words.
+    shell.press("escape ctrl-n");
+    shell.type_text("Cave of ");
+    shell.press("tab ctrl-n");
+    shell.type_text("newts");
     shell.press("enter");
+    assert_eq!(cards("Cave of newts"), 1, "the note came along");
     shell.click_through(&menu);
     shell.click("Choose canvas…");
     shell.insert_text("ne");

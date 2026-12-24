@@ -1882,6 +1882,10 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.press("ctrl-s");
     let card = shell.target_starting("Bex Hand · ");
     assert_eq!(has(&card), [false; 2], "{card}");
+    // A box that is not saved yet shows again after another page.
+    shell.click_through(&["Poisoned", "Session", "Party"]);
+    shell.scroll_into_view("Poisoned");
+    shell.click("Poisoned");
     focus_ribbon(&mut shell);
     shell.press("home enter");
     read_sheet(&mut shell);
