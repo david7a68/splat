@@ -116,12 +116,13 @@ Enter. To type a filter directly, put quotes around names with spaces.
 
 - `in:Ixdoash` finds notes whose **Place** is Ixdoash or a place inside it.
 - `type:npc` finds NPCs. Use quotes around a type with spaces, as in
-  `type:"River Pilot"`.
+  `type:"River Pilot"`. In Lookup, `type:` also takes a creature type or a kind:
+  `type:undead`, `type:spells`, `type:sessions`.
 - `mentions:"Mara Venn"` finds notes that name or link to Mara.
 
-Combine filters with text. The words must match as one phrase.
-For example, `in:Ixdoash type:npc reliquary`
-finds NPCs in the city or its districts whose notes match “reliquary”.
+Combine filters with text. A note must have every word, in any order: in its name,
+its facts or its text. For example, `in:Ixdoash type:npc reliquary`
+finds NPCs in the city or its districts whose notes have “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
 In World, open **Filter notes** to remove a typed condition under **Edit search**.
@@ -350,7 +351,9 @@ edit.
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
 result in Trackers or on the DM screen to record it as a Major event. You
 can edit the result in the event's Notes. Use **Undo** on a result to reverse
-that action while Splat is open. If later changes depend on it, select
+that action while Splat is open. Ctrl+Z takes back one press at a time.
+Ctrl+Shift+Z restores the same numbers and rolls. A separate Timeline event
+stays until you undo its own addition. If later changes depend on an action, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
 an older action, open the tracker's history in its house-rule note. Press
 Escape to return to the tracker.

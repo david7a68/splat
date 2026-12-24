@@ -35,9 +35,10 @@ pub(super) fn render(
         window.focus(&focus, cx);
     }
     let order = run.state().listed();
-    let chrome = if compact { 330.0 } else { 220.0 };
+    let chrome = if compact { 270.0 } else { 160.0 };
     let guess = f32::from(window.viewport_size().height) - chrome;
-    let plan = roster::Plan::new(run, &order, f32::from(width), guess, window);
+    let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
+    let plan = roster::Plan::new(run, &order, line, guess, window);
     let total = plan.height * order.len() as f32;
     let drawn = f32::from(handle.bounds().size.height);
     let shown = if drawn > 1.0 { drawn } else { guess };
@@ -61,7 +62,8 @@ pub(super) fn render(
         }
     }
     let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
-    let messages = footer::notes("run-messages", run.notes(), cx);
+    let mut messages = footer::notes("run-messages", run.notes(), cx);
+    messages.extend(header::alerts(run, width, window, cx));
     let list = arrivals::drop_zone(
         kit::v_flex().flex_1().min_h_0().track_focus(&focus),
         "run-roster-drop",
@@ -73,7 +75,7 @@ pub(super) fn render(
         .h_full()
         .w(width)
         .flex_none()
-        .child(header::live(run, &root.app.party.reader, width, window, cx))
+        .child(header::live(root, run, width, window, cx))
         .child(plan.labels(order.len()))
         .child(kit::layer::scroll_room_start(px(0.)))
         .child(list)

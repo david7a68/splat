@@ -1,5 +1,5 @@
 //! The link picker: `[[`, `/` and Ctrl+K at the caret, and what a pick writes into the note.
-use super::choices::{LinkKey, LinkView, Mode, Rows};
+use super::choices::{FIRST_KINDS, LinkKey, LinkView, Mode, Rows};
 use super::commands::{
     Command, command_owner, commands, link_words, name_command, saved_command, starts_command,
     table_command,
@@ -16,11 +16,11 @@ use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
 use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::{
+use splat_content_ui::npc_generator::{Generated, OpenCard};
+use splat_note_editor::markdown_keys::MarkdownKey;
+use splat_note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
-use splat_content_ui::npc_generator::{Generated, OpenCard};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -275,8 +275,10 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
         if let Some(open) = &self.s.picker.open {
-            let links = links.clone();
-            open.view.update(self.cx, |view, _| view.links = links);
+            let (links, from) = (links.clone(), self.host.links.from.clone());
+            open.view.update(self.cx, |view, _| {
+                (view.links, view.from) = (links, from);
+            });
         }
         self.picker.source = Some(links);
         self.links_check();
@@ -465,6 +467,7 @@ impl Ed<'_, '_> {
         let selection = matches!(stage, Stage::Selection { .. });
         let view = LinkView {
             links: links.clone(),
+            from: self.host.links.from.clone(),
             mode,
             local: selection.then(|| anchors(self.model.source())),
             subject: String::new(),
@@ -477,9 +480,9 @@ impl Ed<'_, '_> {
             let (words, view) = (self.model.source().to_owned(), view.clone());
             let (links, around) = (links.clone(), range.clone());
             self.cx.defer(move |cx| {
-                let near = links.near((&words[..around.start], &words[around.end..]), cx);
+                let around = (&words[..around.start], &words[around.end..]);
                 view.update(cx, |view, cx| {
-                    view.near = near;
+                    view.near = links.near(view.from.as_ref(), around, cx);
                     cx.notify();
                 });
             });
@@ -640,6 +643,15 @@ impl Ed<'_, '_> {
                 if let Some(open) = &self.s.picker.open {
                     open.view.update(self.cx, |view, _| view.subject = title);
                 }
+            }
+            Pick::Row(LinkKey::Make(kind)) => {
+                self.links_make(Made::Entry {
+                    kind,
+                    name: query.name.to_owned(),
+                    shown,
+                    place: None,
+                    summary: String::new(),
+                });
             }
             Pick::Row(LinkKey::Type(kind)) => {
                 let name = open.view.read(self.cx).subject.trim().to_owned();
@@ -1087,7 +1099,7 @@ fn links_list(
             picker.update(window, cx, |ed| ed.links_pick(pick, &words));
         });
     };
-    let types = act.clone();
+    let other = act.clone();
     let list = Hosted::new(
         id,
         name,
@@ -1101,9 +1113,17 @@ fn links_list(
     );
     match mode {
         Mode::Commands(_) => list.compact().wrap_arrows(cx),
-        Mode::Notes => list.create_alternate("Create by type…", move |_, words, window, cx| {
-            types(Pick::Row(LinkKey::ChooseType), words, window, cx);
-        }),
+        Mode::Notes => {
+            let list = FIRST_KINDS.iter().fold(list, |list, definition| {
+                let (make, kind) = (other.clone(), definition.kind());
+                list.create_kind(definition.command, move |_, words, window, cx| {
+                    make(Pick::Row(LinkKey::Make(kind.clone())), words, window, cx);
+                })
+            });
+            list.create_alternate("Create by type…", move |_, words, window, cx| {
+                other(Pick::Row(LinkKey::ChooseType), words, window, cx);
+            })
+        }
         Mode::Types | Mode::Create(_) => list.stacked(),
     }
 }

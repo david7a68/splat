@@ -287,7 +287,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
             let Some(index) = root.app.lookup.index() else {
                 return;
             };
-            if let Some(why) = root.app.add_from_reader(&index, &add) {
+            if let Err(why) = root.app.add_from_reader(&index, &add) {
                 return root.app.library.report_error(why);
             }
             if let Some(run) = root.app.encounters.run_mut() {

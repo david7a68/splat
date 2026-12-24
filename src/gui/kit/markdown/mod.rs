@@ -20,6 +20,7 @@ mod viewer;
 mod words;
 
 pub(crate) use card::{CardHits, card};
+pub(super) use draw::missing_mark;
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
@@ -57,7 +58,7 @@ use splat_content_ui::note_draft::headings::LinkHeading;
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -233,8 +234,12 @@ impl SourceProbe {
         Some((cell, at))
     }
 
-    pub(crate) fn on_cell_row(&self, position: gpui::Point<Pixels>) -> bool {
-        self.ask(|presses| Some(presses.on_cell_row(position))) == Some(true)
+    pub(crate) fn in_cell(
+        &self,
+        position: gpui::Point<Pixels>,
+        open: Option<gpui::Bounds<Pixels>>,
+    ) -> Option<gpui::Point<Pixels>> {
+        self.ask(|presses| presses.in_cell(position, open))
     }
 
     pub(crate) fn cell_caret(
@@ -255,6 +260,10 @@ impl SourceProbe {
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
         self.ask(source::Presses::document_extent)
+    }
+
+    pub(crate) fn rows_extent(&self) -> Option<(Pixels, Pixels)> {
+        self.ask(source::Presses::rows_extent)
     }
 
     pub(crate) fn open_row(&self) -> Option<Range<Pixels>> {
@@ -304,8 +313,8 @@ impl Markdown {
         }
     }
 
-    pub(crate) fn spelling(mut self, marks: super::spelling::Marks) -> Self {
-        self.spelling = Some(marks);
+    pub(crate) fn spelling(mut self, marks: Option<super::spelling::Marks>) -> Self {
+        self.spelling = marks;
         self
     }
 
@@ -552,6 +561,7 @@ struct Key {
     managed: bool,
     sections: Option<bool>,
     writing: Option<usize>,
+    start: usize,
     fold_headings: bool,
     file: Option<NoteFile>,
     chain: Vec<Uuid>,
@@ -660,6 +670,7 @@ impl Markdown {
             managed: self.managed.is_some(),
             sections: self.sections,
             writing: self.writing,
+            start: self.start,
             fold_headings: self.heading_folds.is_some(),
             file: self.file.clone(),
             chain: self.chain.clone(),
@@ -682,6 +693,7 @@ impl Markdown {
                 managed: self.managed,
                 sections: self.sections,
                 source,
+                start: self.start,
                 // Find opens each callout, until the DM presses it.
                 pressed: Some(&|fold| {
                     let (open, finding) = key.pressed.get(&fold)?;
@@ -837,7 +849,6 @@ impl Markdown {
         words.find = self.find.clone();
         words.given = given;
         words.kept_in = Some(kept);
-        words.spelling = self.spelling.is_some().then(Default::default);
         Some(words.when(self.mode == Mode::Tile, Markdown::in_tile))
     }
 

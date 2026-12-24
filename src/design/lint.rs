@@ -214,7 +214,7 @@ const RULES: &[Rule] = &[
     Rule {
         name: "hand-link",
         within: GUI,
-        except: &["src/gui/kit/link.rs"],
+        except: &["src/gui/kit/link.rs", "src/gui/kit/value.rs"],
         find: Any(&[". underline ( )"]),
         fix: "Draw underlined words that a press follows with `kit::Link`: it has the card, the ring and the Tab stop",
         bad: &["fn f() { words.hover(|style| style.underline()); }"],
@@ -341,7 +341,7 @@ const RULES: &[Rule] = &[
         except: &[],
         find: Any(&[
             "\"Saved\"",
-            "\"Saving…\"",
+            "\"Edited\"",
             "\"Unsaved\"",
             "\"Not saved\"",
             "\"Changed on disk\"",
@@ -350,8 +350,14 @@ const RULES: &[Rule] = &[
             "\"Changes saved\"",
         ]),
         fix: "A draft’s state is `design::Save::word`, drawn by `kit::SaveBar`",
-        bad: &[r#"const A: &str = "Notes saved";"#],
-        good: &[r#"const A: &str = "Saved when this run began.";"#],
+        bad: &[
+            r#"const A: &str = "Notes saved";"#,
+            r#"const A: &str = "Edited";"#,
+        ],
+        good: &[
+            r#"const A: &str = "Saved when this run began.";"#,
+            r#"const A: &str = "Edited in another app.";"#,
+        ],
     },
     Rule {
         name: "xp-words",

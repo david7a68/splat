@@ -5,7 +5,7 @@ mod controls;
 mod note;
 mod properties;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod text;
 mod viewport;
 pub(crate) use viewport::{key_section, zoom_key};
@@ -529,7 +529,7 @@ impl State {
         self.names = names;
     }
 
-    fn empty_page(&self) -> bool {
+    pub(super) fn empty_page(&self) -> bool {
         self.names.is_empty() && self.read_error.is_none() && matches!(self.mode, Mode::Browse)
     }
 
@@ -796,7 +796,7 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                files.make_from_card(&mut tab.board, &id, &words)?;
+                tab.board.make_note(files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Rename, Some(tab)) => {

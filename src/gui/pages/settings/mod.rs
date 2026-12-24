@@ -121,7 +121,7 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
             |c| &mut c.acts,
             kit::acts::Guard {
                 blocked: campaign_list::list_lock(root),
-                allow: |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
+                allow: |r| r.leave_for_list().is_ok(),
             },
         ));
         if let Some(name) = c.added.and_then(|id| c.campaign_label(id)) {
@@ -215,7 +215,8 @@ pub(crate) fn render_account(
 }
 
 fn reload(root: &mut SplatRoot) {
-    let list_held = root.app.reload_from_disk();
+    let list_held = root.leave_campaign().is_err();
+    root.app.reload_from_disk(!list_held);
     archives::rescan(root);
     root.pages.settings.reload = Some(Reload {
         campaign: root.app.campaigns.active_id(),
@@ -250,11 +251,7 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let reload = kit::Button::secondary("settings-reload", "Reload from disk")
         .density(Density::Read)
         .icon(crate::gui::icons::REFRESH)
-        .on_click(kit::clicked(cx, |root| {
-            // The drafts on the pages go to their file first: they can hold the campaign.
-            root.can_leave_campaign();
-            reload(root);
-        }));
+        .on_click(kit::clicked(cx, reload));
     let words = reload_words(root);
     let status = kit::help(words.clone()).id("settings-reload-status");
     kit::v_flex()

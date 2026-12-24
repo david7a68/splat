@@ -5,7 +5,7 @@ use super::{NoteHandle, NoteRead};
 use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{FreshLine, NoteModel, PartRule, Toward};
+use splat_note_editor::{FreshLine, NoteModel, PartRule, Toward};
 use std::ops::Range;
 
 impl NoteHandle {
@@ -138,17 +138,27 @@ impl NoteHandle {
     }
 
     pub(crate) fn show_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
-        let to = Reveal::Keep(bytes.start, px(0.));
+        let to = Reveal::Passage(bytes.start);
         self.jump_to(bytes.start, window, cx);
         self.mark_passage(bytes, window, cx);
         self.0.update(cx, |state, _| state.reveal = Some(to));
+    }
+
+    /// A passage that a search found keeps its mark until the text changes or another search ends it.
+    pub(crate) fn show_match(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
+        self.show_passage(bytes.clone(), window, cx);
+        self.0.update(cx, |state, _| {
+            let reveal = state.reveal.take();
+            state.mark_passage(bytes, None);
+            state.reveal = reveal;
+        });
     }
 
     pub(crate) fn mark_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
         const MARK: std::time::Duration = std::time::Duration::from_secs(2);
         let until = cx.background_executor().now() + MARK;
         self.0.update(cx, |state, _| {
-            state.mark_passage(bytes, until);
+            state.mark_passage(bytes, Some(until));
         });
         window
             .spawn(cx, async move |cx| {
@@ -275,6 +285,10 @@ impl NoteHandle {
 
 #[cfg(test)]
 impl NoteHandle {
+    pub(crate) fn marked(&self, cx: &App) -> Option<Range<usize>> {
+        self.0.read(cx).passage(cx)
+    }
+
     pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
         self.0.read(cx).folded.owner()
     }
