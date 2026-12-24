@@ -94,7 +94,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
         );
         root.app.sessions.gv_note_set(&words);
         let id = root.app.sessions.gv_selected().unwrap();
-        assert!(root.app.sessions.gv_start_play(id));
+        assert!(root.app.sessions.play_shown(id).is_ok());
         root.app.sessions.flush();
     });
 }
@@ -225,8 +225,7 @@ fn the_first_house_rule() {
         "one draft after a folder move"
     );
     shell = shell.reopen("trackers-empty");
-    shell.open_draft("Tracker drafts");
-    shell.click("Draft · Suspicion");
+    shell.open_draft("Suspicion · Trackers");
     shell.press("ctrl-s");
     shell.expect_words("Enter a whole number for Start.");
     shell.replace_in("Start", "2");
@@ -1014,6 +1013,26 @@ fn a_notice_from_its_mark_to_done() {
         let rules = &root.app.trackers.rules;
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
+    // The count stands after the word. The bell and the word have one place with any count.
+    let rail = |shell: &mut Shell, due: usize| {
+        let row = shell.read_app(|app| app.trackers.due_rows[0].clone());
+        shell.update_app(|app| app.trackers.due_rows = vec![row.clone(); due]);
+        let parts = ["icon of Trackers", "word of Trackers"];
+        let places = parts.map(|part| shell.expect_unclipped(part));
+        if due == 0 {
+            shell.expect_no_target("First due notice", "nothing is due");
+        } else {
+            let count = shell.expect_unclipped("First due notice");
+            assert!(places[1].right() <= count.left() && count.size.width >= px(24.));
+            assert!(count.right() <= shell.expect_unclipped("id:nav-lookup").right());
+        }
+        shell.update_app(|app| app.trackers.due_rows = vec![row]);
+        places
+    };
+    let places = [0, 1, 99, 100].map(|due| rail(&mut shell, due));
+    // The word gives room to the count, so its right edge can move.
+    let starts = places.map(|places| places.map(|part| part.origin));
+    assert_eq!(starts, [starts[0]; 4]);
     shell.click("First due notice");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
@@ -1090,6 +1109,28 @@ fn a_notice_from_its_mark_to_done() {
     shell.capture("trackers__second-bell__960x640");
     shell.click("id:trackers-show-due");
     shell.expect_contains("The Cistern floods");
+
+    // A change that the DM unticked leads back to its notice, with the keyboard on it.
+    let note = shell.campaign().path.join("Tournament.md");
+    let text = fs::read_to_string(&note).unwrap();
+    let wagon = "> day_marks:\n>   wagon:\n>     name: Supply wagon\n>     at: 1\n>     \
+                 say: The wagon arrives.\n>     changes:\n>     - {tracker: favor, add: 1}\n";
+    let marked = text.replacen("> trackers:\n", &format!("{wagon}> trackers:\n"), 1);
+    shell.synced_change_of("Tournament.md", marked.as_bytes(), |root| {
+        root.app.trackers.rules.day_marks.len() == 1
+    });
+    shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+    assert_eq!(shell.due_count(), 3);
+    let change = shell.update_app(|app| {
+        let mut rows = app.trackers.due_rows.iter();
+        let (words, tick) = rows.find_map(|row| row.checks.first().cloned()).unwrap();
+        app.trackers.set_ticked(&tick, false);
+        words
+    });
+    shell.press("ctrl-t");
+    shell.open_draft("Changes left unchecked · Trackers");
+    shell.expect_unclipped(&*change);
+    shell.expect_focus(&*change);
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,

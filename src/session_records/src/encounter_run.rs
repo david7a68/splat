@@ -1,15 +1,16 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
 use crate::design::Tone;
-use crate::saved_runs::{Observations, SavedRuns};
-use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
+use crate::saved_runs::{Observation, SavedRuns};
 use splat_campaign::file_batch::{self, Print, Refusal};
+use splat_combat::encounter_run::{read_saved, read_saved_bytes};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
+pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";
 pub const SETUP_HEADING: &str = "## Setup (DM reference)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub(crate) fn check_run(
     directory: &Path,
     campaign: Uuid,
     id: Uuid,
-    known: &Observations,
+    known: &SavedRuns,
 ) -> Result<PathBuf, FindRunFault> {
     let mut found = Vec::new();
     for file in RunFolderFault::read(directory).map_err(FindRunFault::Folder)? {
@@ -43,10 +44,10 @@ pub(crate) fn check_run(
             continue;
         }
         let stamp = meta.as_ref().map(crate::stamp::Stamp::of);
-        let same = |seen: &&std::sync::Arc<crate::saved_runs::Observation>| {
+        let same = |seen: &&Observation| {
             seen.campaign == campaign && seen.stamp.is_some() && seen.stamp == stamp
         };
-        let holds = match known.get(&path).filter(same) {
+        let holds = match known.observed_file(&path).filter(same) {
             Some(seen) => seen.id == Some(id),
             None => read_saved(&path, campaign).is_ok_and(|run| run.id == id),
         };
@@ -54,18 +55,15 @@ pub(crate) fn check_run(
             found.push(path);
         }
     }
-    resolve_run(directory, id, found)
+    resolve_run(directory, id, found, known)
 }
 
 pub(crate) fn resolve_run(
     directory: &Path,
     id: Uuid,
     found: Vec<PathBuf>,
+    known: &SavedRuns,
 ) -> Result<PathBuf, FindRunFault> {
-    let files: Vec<_> = found
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect();
     match found.as_slice() {
         [path] => Ok(path.clone()),
         [] => Err(FindRunFault::File(format!(
@@ -73,8 +71,12 @@ pub(crate) fn resolve_run(
             directory.display()
         ))),
         _ => Err(FindRunFault::File(format!(
-            "Several files use run {id}: {}. Keep one file for this fight.",
-            files.join(", ")
+            "Several files use run {id}: {}. {KEEP_ONE_SAVE}",
+            found
+                .iter()
+                .map(|path| known.display_path(path))
+                .collect::<Vec<_>>()
+                .join(", ")
         ))),
     }
 }

@@ -841,7 +841,7 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     assert_eq!(acts::undo(t, |t| &mut t.deleted, redo), None);
     assert_eq!(
         t.ledger.changes,
-        [first.clone()],
+        std::slice::from_ref(&first),
         "Redo deletes the same three entries"
     );
     assert_eq!(undo_delete(t, "Crowd loves it"), None);

@@ -64,7 +64,56 @@ fn a_search_by_keys_and_the_way_back() {
     let first = shell.lookup_entry_name();
     assert!(first.is_some() && shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_no_target("id:lookup-new-0", "creation stays folded beside a match");
-    shell.capture("run-lookup__00b-best-match-and-results__1200x800");
+    let kinds = shell
+        .read_app(|app| app.lookup.kinds().to_vec())
+        .into_iter();
+    let kinds: Vec<_> = kinds
+        .map(|(kind, count)| format!("{} {count}", kind.label()))
+        .collect();
+    let mut fit = Vec::new();
+    for (width, height, size) in [
+        (960., 640., "960x640"),
+        (1200., 800., "1200x800"),
+        (1920., 1080., "1920x1080"),
+    ] {
+        shell.resize(width, height);
+        // The kinds have one line, so the entry keeps more than half of the height. The kinds with no
+        // room are in a menu.
+        let all = shell.expect_unclipped("id:lookup-show-all");
+        let menu = shell.expect_unclipped("Other kinds");
+        let (line, rest): (Vec<_>, Vec<_>) = kinds.iter().partition(|kind| shell.has_target(kind));
+        assert!(
+            !line.is_empty() && !rest.is_empty(),
+            "{size}: {line:?} {rest:?}"
+        );
+        fit.push(line.len());
+        for kind in line {
+            let kind = shell.expect_unclipped(kind);
+            assert_eq!(kind.center().y, all.center().y, "{size}");
+            assert!(
+                all.right() <= kind.left() && kind.right() <= menu.left(),
+                "{size}"
+            );
+        }
+        assert_eq!(menu.center().y, all.center().y, "{size}");
+        assert!(menu.right() <= gpui::px(width - 12.), "{size}: {menu:?}");
+        assert!(all.bottom() < gpui::px(height / 2.), "{size}: {all:?}");
+        shell.capture(&format!("run-lookup__00b-best-match-and-results__{size}"));
+        shell.click("Other kinds");
+        for kind in rest {
+            let kind = shell.expect_unclipped(kind);
+            let clear = gpui::point(gpui::px(width - 8.), gpui::px(height - 8.));
+            assert!(
+                kind.right() <= clear.x && kind.bottom() <= clear.y,
+                "{size}: {kind:?}"
+            );
+        }
+        shell.capture(&format!("run-lookup__00c-other-kinds__{size}"));
+        shell.press("escape");
+    }
+    assert!(fit[2] >= fit[0], "a wide window shows more kinds: {fit:?}");
+    shell.resize(1200., 800.);
+    shell.click(SEARCH_NAME);
     // The wheel reads the entry. It does not fold the results over it.
     let entry = |shell: &mut Shell| {
         shell.update(|root, _, _| {
@@ -324,7 +373,18 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     let mut shell = Shell::new("lookup-escape", Seed::Campaign);
     shell.press("ctrl-k");
     shell.expect_index();
-    shell.type_text("a");
+    shell.type_text("spell");
+    // A kind shows only its own. The chip takes the kind out again. The kinds with no room on the
+    // line are in its menu.
+    shell.click("Other kinds");
+    let spells = shell.target_starting("Spells ");
+    shell.click(&spells);
+    let found = shell.read_app(|app| (app.lookup.query().to_owned(), app.lookup.match_count()));
+    assert_eq!(found.0, "type:spells spell");
+    assert_eq!(format!("Spells {}", found.1), spells);
+    shell.expect_no_target(&spells, "one kind needs no choice");
+    let chip = shell.target_starting("Remove filter type:spells");
+    shell.click(&chip);
     crate::gui::kit::key_list::take_visits();
     shell.click("id:lookup-show-all");
     let count = shell.read_app(|app| app.lookup.result_count());
@@ -750,21 +810,63 @@ fn npc_in_lookup() {
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
     std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    shell.world_entry("NPCs/Mill Warden.md", "npc", "");
     shell.reload_index(None);
+    // A fight starts from the words of the note only where it has a stat block to fight with.
+    for (name, button) in [("Mill Warden", false), ("Rook Ambry", true)] {
+        shell.press("ctrl-k");
+        shell.replace_in(SEARCH_NAME, name);
+        shell.expect_entry(name, "the note");
+        let id = "id:lookup-world-start-fight";
+        assert_eq!(shell.has_target(id), button, "{name}");
+        shell.click("id:lookup-world-file-more");
+        let menu = Query::menu("Start fight").starting().is_some();
+        assert_ne!(menu, button, "{name}: one place");
+        shell.press("escape");
+    }
+    shell.update_and_notify(|root| root.app.lookup.close());
     open_run(&mut shell);
     shell.press("ctrl-k");
-    shell.type_text("Rook Ambry");
-    for name in [
+    shell.replace_in(SEARCH_NAME, "Rook Ambry");
+    for name in ["Guard", "Watch House", "Add to Log", "File and source"] {
+        shell.expect_bounds(name, "a part of the NPC");
+    }
+    shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
+    let changes = [
         "Change type",
         "Change Place",
         "Change Stat block",
         "Add field",
-        "Add to Log",
-        "File and source",
-    ] {
-        shell.expect_bounds(name, "a field of the NPC");
+        "Done",
+    ];
+    // The keys alone reach the fields, and each way out ends on the menu that opened them.
+    let tab_to = |shell: &mut Shell, name: &str| {
+        for _ in 0..30 {
+            if crate::gui::kit::probe::focused().map(|(at, _)| at) == shell.bounds(name) {
+                return;
+            }
+            shell.press("tab");
+        }
+        panic!("Tab does not reach {name}");
+    };
+    tab_to(&mut shell, "id:lookup-world-file-more");
+    for out in ["enter", "escape", "ctrl-s"] {
+        for name in changes {
+            shell.expect_no_target(name, "the values are only read");
+        }
+        shell.press("enter");
+        shell.expect_unclipped(Query::menu("Edit fields"));
+        shell.press("enter");
+        for name in changes {
+            shell.expect_bounds(name, "a field of the NPC");
+        }
+        tab_to(&mut shell, "Done");
+        shell.press(out);
+        let more = shell.bounds("id:lookup-world-file-more");
+        let now = crate::gui::kit::probe::focused().map(|(at, _)| at);
+        assert_eq!(now, more, "{out}");
+        assert!(shell.lookup_open(), "{out}");
     }
-    shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
     shell.click("Add Rook Ambry to the fight");
     assert_eq!(
         joined(&mut shell, "Rook Ambry").len(),
@@ -792,6 +894,7 @@ fn npc_in_lookup() {
     shell.click("Text");
     shell.press("ctrl-end enter");
     shell.type_text("Owes Nell a favour.");
+    shell.edit_fields();
     shell.type_in("Change Place", "North");
     shell.capture("npc-in-lookup__04-place-picker-in-lookup__1200x800");
     shell.click("North Gate");

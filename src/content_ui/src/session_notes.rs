@@ -188,7 +188,7 @@ pub fn known_notes(folder: &Path) -> BTreeMap<Uuid, PathBuf> {
         .unwrap_or_default()
 }
 
-pub(crate) const FORBIDDEN_IN_FILE: &str = r##"/\:*?"<>|#^[]"##;
+pub const FORBIDDEN_IN_FILE: &str = r##"/\:*?"<>|#^[]"##;
 
 pub fn file_safe(text: &str) -> String {
     text.chars()

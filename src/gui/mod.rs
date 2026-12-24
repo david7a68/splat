@@ -238,8 +238,8 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
-            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
+            let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
             }
@@ -310,7 +310,7 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
                 return true;
@@ -398,7 +398,7 @@ impl SplatRoot {
             pages::screen::tiles_hidden(self);
         }
         pages::end_heading_asks(self);
-        if self.close_after_apply(applied, window, cx) {
+        if self.close_after_wait(applied, window, cx) {
             window.remove_window();
             return;
         }
@@ -407,12 +407,27 @@ impl SplatRoot {
         self.remember(cx);
     }
 
-    fn close_after_apply(
+    fn close_after_wait(
         &mut self,
         applied: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let CloseState::AfterKeys(asked) = &mut self.app.close_state {
+            if self.app.processing.changing_keys() {
+                self.ctx.request_repaint();
+                return false;
+            }
+            let mut saved = std::mem::take(asked);
+            let left = self.app.processing.unsaved_keys();
+            saved.retain(|name| !left.contains(name));
+            self.app.close_state = CloseState::Open;
+            let closes = self.should_close(window, cx);
+            if let CloseState::Prompt(names) = &mut self.app.close_state {
+                *names = saved;
+            }
+            return closes;
+        }
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
@@ -571,19 +586,27 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.campaigns.active_id().is_none() {
-            self.app.lookup.close();
-            self.show_page(Page::Sessions, cx);
+        if self.app.campaigns.active_id().is_none() && self.app.page == Page::Sessions {
+            // The page itself asks for a campaign.
             if self.app.campaigns.all().is_empty() {
                 self.app.campaigns.focus_add();
+                cx.notify();
             } else {
                 kit::menu::open_popup("active-campaign", window, cx);
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -594,6 +617,7 @@ impl SplatRoot {
     }
 
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }
@@ -815,6 +839,30 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The way on from a panel that needs a campaign: the menu of campaigns, or the form for the
+    /// first one.
+    fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
+        let add = self.app.campaigns.all().is_empty();
+        let label = match add {
+            true => "Go to campaign setup",
+            false => self.app.campaigns.switcher_label(),
+        };
+        let go = cx.listener(move |root, _, window, cx| {
+            if !add {
+                return kit::menu::open_popup("active-campaign", window, cx);
+            }
+            root.app.lookup.close();
+            root.app.sessions.notes_open = false;
+            if root.app.content_page().is_none() {
+                root.app.campaigns.focus_add();
+                cx.notify();
+            } else {
+                root.add_campaign_in_settings(cx);
+            }
+        });
+        kit::Button::secondary(id, label.to_owned()).on_click(go)
+    }
+
     fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
         let library = kit::Button::quiet("no-campaign-library", "Open the Library")
@@ -968,7 +1016,8 @@ impl SplatRoot {
             self.review_dialog(window, cx),
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
+                CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },
@@ -1055,7 +1104,7 @@ impl Render for SplatRoot {
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
-        places::observe(self);
+        places::observe(self, window, cx);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
@@ -1195,7 +1244,7 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 /// it, so a timed result that the press starts is not born old.
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
-        root.places.pressed();
+        root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });

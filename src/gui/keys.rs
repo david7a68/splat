@@ -25,7 +25,7 @@ kit::key_table::actions! {
             "Search in Lookup, from every place. Escape closes the panel. \
              In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
+            "Open or close Notes. On the DM screen, write in the What happened tile, and press again to go back. On Session, go to What happened. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",

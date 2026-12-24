@@ -116,12 +116,13 @@ Enter. To type a filter directly, put quotes around names with spaces.
 
 - `in:Ixdoash` finds notes whose **Place** is Ixdoash or a place inside it.
 - `type:npc` finds NPCs. Use quotes around a type with spaces, as in
-  `type:"River Pilot"`.
+  `type:"River Pilot"`. In Lookup, `type:` also takes a creature type or a kind:
+  `type:undead`, `type:spells`, `type:sessions`.
 - `mentions:"Mara Venn"` finds notes that name or link to Mara.
 
-Combine filters with text. The words must match as one phrase.
-For example, `in:Ixdoash type:npc reliquary`
-finds NPCs in the city or its districts whose notes match “reliquary”.
+Combine filters with text. A note must have every word, in any order: in its name,
+its facts or its text. For example, `in:Ixdoash type:npc reliquary`
+finds NPCs in the city or its districts whose notes have “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
 In World, open **Filter notes** to remove a typed condition under **Edit search**.
@@ -155,6 +156,12 @@ onto the board with Ctrl+V. The words belong to the canvas. Double-click the
 text card or press Enter to edit it. Choose **Done** or press Escape to finish.
 Undo on the board takes back all the words from that visit.
 
+To use the idea elsewhere, right-click the text card or press Shift+F10.
+Choose **Make a World note…**. Keep the first line as the heading or type
+another name to keep all the words below a new heading. Press Enter.
+The card stays in place with its arrows. Undo restores the text card and
+removes the new note if both files are unchanged and nothing else uses the note.
+
 Drag empty space to pan. Select **Overview** to see how the cards connect.
 Choose a card to return to reading size, or use **Cards** to find it by
 name, type or file. Drag a title to move a card. With the title focused, use the arrow
@@ -162,6 +169,12 @@ keys to move it, or Shift and an arrow key to move it five steps. Hold
 the key to keep moving. Release it to save one move, or press Escape to
 cancel. Use
 Ctrl+Alt and an arrow key to go to the next card in that direction.
+
+Select a note or text card and drag its lower right corner to change its size.
+With the title focused, press Ctrl+Shift and an arrow key. Press Escape to cancel a drag.
+Right-click a card or press Shift+F10 and choose **Card colour…**.
+Choose one of six colours or **No colour**. On pictures, links and group
+titles the menu opens straight to the colours.
 
 Click the card’s text to edit at that point. Press Enter on its title to
 return to your last position on that card, or to start at the top on your

@@ -38,8 +38,9 @@ This reference describes how Splat behaves across pages. The
   If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows
-  the words around them in its text. One Latin letter finds only names that start with it. Your
-  words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
+  the words around them in its text. A person or a place comes before the sessions that only
+  name them, and the newest session comes first. One Latin letter finds only names with a word
+  that starts with it. Under the results, press a kind (**Creatures 12**) to see only that kind. Your words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
   words, Lookup lists the entries you opened last in this window. If a name or a link matches
   several notes, choose one by its type and path.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,
@@ -47,8 +48,8 @@ This reference describes how Splat behaves across pages. The
   Lookup they go through what you read there, with the search and the reading position. Unsaved
   work stays. Right-click a history arrow or press Shift+F10 on it to choose a visit.
 - Ctrl+S saves the form or document that has the keyboard. If Save is blocked, correct that form
-  first. **Drafts saved locally** in the sidebar means that the computer has a copy of words that
-  are not in their file yet. Its menu opens them.
+  first. **1 draft** in the sidebar counts work that waits for you, such as an unfinished form.
+  Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
   A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.
@@ -74,8 +75,9 @@ This reference describes how Splat behaves across pages. The
   a menu it finds only there. It ignores case by default and shows the position, such as
   `3 of 12`. **Find options** has **Match case** and **Whole word**, which reset when you close
   Find. Enter and Shift+Enter bring the next and the previous match into view. In a note,
-  Ctrl+Enter or **Find options → Edit match** puts the caret at the match. Escape closes the bar
-  and gives the keyboard back.
+  Escape closes the bar and selects the match, so the DM can write there. Ctrl+Enter or
+  **Find options → Edit match** does the same from each place. With no match to edit, Escape
+  gives the keyboard back.
 - In an editable note, Ctrl+H adds a `Replace with` row. Enter in it replaces the current match.
   Ctrl+Alt+Enter or `Replace all` replaces every editable match, and one Ctrl+Z in the note undoes
   it. Replace skips read-only previews and matches that cross formatting (`**bold** word`). It
@@ -115,7 +117,7 @@ This reference describes how Splat behaves across pages. The
 - Splat counts missing initiative and ties across the whole roster. Shared
   rolls need no tie ruling. Unread roster rows block **Start fight** and
   **Begin combat**, including starts from the plan and resumed setups.
-- **Correct** opens a participant's values and leaves sync as it was.
+- **Edit** opens a participant's values and leaves sync as it was.
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.

@@ -191,6 +191,11 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
+pub(crate) fn resume_draft(root: &mut SplatRoot, owner: &str) {
+    show(root, None);
+    form::resume(root, owner);
+}
+
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
@@ -441,26 +446,7 @@ fn setup(
 ) -> Option<(&'static str, &'static str, kit::Button)> {
     let app = &root.app;
     if app.campaigns.active_id().is_none() {
-        let add = app.campaigns.all().is_empty();
-        let label = if add {
-            "Go to campaign setup"
-        } else {
-            app.campaigns.switcher_label()
-        };
-        let button = kit::Button::secondary("trackers-campaign", label.to_owned()).on_click(
-            cx.listener(move |root, _, window, cx| {
-                if !add {
-                    return kit::menu::open_popup("active-campaign", window, cx);
-                }
-                root.app.lookup.close();
-                if root.app.content_page().is_none() {
-                    root.app.campaigns.focus_add();
-                    cx.notify();
-                } else {
-                    root.add_campaign_in_settings(cx);
-                }
-            }),
-        );
+        let button = root.campaign_first("trackers-campaign", cx);
         let words = "Open a campaign to use its trackers.";
         return Some(("No campaign open", words, button));
     }

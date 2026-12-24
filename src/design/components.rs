@@ -121,6 +121,18 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
     format!("{chosen} of {total}{space}{unit} chosen")
 }
 
+/// The first words of a text that has no name of its own, to name it in a list.
+pub fn short_name(words: &str, unnamed: &str) -> String {
+    const LONGEST: usize = 40;
+    let mut lines = words.lines().map(str::trim);
+    let line = lines.find(|line| !line.is_empty()).unwrap_or(unnamed);
+    let line = line.replace("[[", "").replace("]]", "");
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
+}
+
 /// `1 entry`, `2 entries`, and nothing for none.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     if n == 0 {
