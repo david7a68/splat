@@ -424,6 +424,11 @@ pub(super) fn render(
     let scroll = scroll.filter(|_| !matches!(view.body, Body::Fills(_)));
     let mut content = body(view.body);
     if let Some(titles) = slot.titles {
+        // The words are where they are in play.
+        if let Some((tab, Kind::CurrentScene | Kind::Section(_))) = &active {
+            let at = root.pages.screen.tab(tab, cx).body.offset().y;
+            content = div().relative().top(at).child(content).into_any_element();
+        }
         let preview = div().h_full().w(width - theme::MIN_TARGET).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
@@ -470,7 +475,7 @@ pub(super) fn render(
         .arrange
         .drag
         .as_ref()
-        .is_some_and(|drag| drag.key == *key);
+        .is_some_and(|drag| drag.moves(key));
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
         .aria_label(format!("{title}, tile {number}"))

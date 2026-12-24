@@ -3894,7 +3894,7 @@ one session that every tile reads:
   5. The rows keep the most height, so the other tiles keep theirs.
   6. It covers no pin, then takes no part of a tile: free room and an empty tile come first.
   7. The new tile is whole in the view, then as large as can be.
-- An empty grid says `This grid has no tiles. Choose Arrange to add one.`
+- An empty grid says `This grid has no tiles. Choose Arrange to add one.`, with an `Arrange this grid` button under it.
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
   opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
@@ -3915,30 +3915,38 @@ write names its target and changes the newest valid layout; a target that is gon
 - **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, and add or
   remove a tab. An empty tile offers `Remove empty tile`. A tile with content is moved, resized and removed in
   Arrange. When the control with the keyboard goes from a tile, the tile has the keyboard.
-- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Return to the tile last
+- **Arrange.** `Arrange` starts it, and the tile that had the keyboard in Play has it, else the first one in
+  view, so the arrows act at once. `Done`, Enter on a tile and Escape end it. Return to the tile last
   used in Arrange. Otherwise keep the last tile from Play if its title is in view, then the first title in view,
   or `Arrange` in a grid with no tiles. It works without a
   session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
-  as they were. A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
+  as they were. Current section and Section draw the words of Play at the same place (`TileProse::still`). A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
   The title line ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in
   Tile actions. Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs
   the grid's Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps
   its changes in a local draft.
   - **Move.** Drag the tile's body. An outline at whole cells follows the pointer with the tile's title: accent
-    where the tile can go, warning with `Taken by “Party”.` where it cannot. When each of two tiles fits the
+    where the tile can go, warning with `Taken by “Party” and “Fight”` where it cannot. When each of two tiles fits the
     other's place, the outline says `Swap with “Party”` and the release swaps them. A drag near the edge pans
     the grid. Escape, an outside change of the tile and a change of the grid's measures drop the drag without a
     write.
   - **Resize.** A 24 px handle at the bottom right corner changes the spans. It stops at the kind's least span,
-    at column 12 and at another tile.
+    at column 12 and at another tile, and says `Stops at “Lookup”`.
+  - **Edges.** The gap between tiles is a handle over the whole line where they meet. A drag moves the line, so
+    the tiles at one side get what the others give, as far as each keeps its least span (`Grid::slide`). One
+    Undo takes it back. Shift with Right or Down moves the line when the tile beside it is in the way.
+  - **Split.** Tile actions has `Split right` and `Split below`: an empty tile gets a half. In Play the pin map
+    offers the halves, and a drop of `Pin…` near the edge of a tile takes one.
   - **Keys.** On a focused tile the arrows move it, Shift with an arrow changes its span, and Delete removes it.
+    Delete on a tab of its title line removes only that tab.
     Name the obstacle or the least span when a key cannot act. F2 renames the grid.
   - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
     **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
-    leaves the grid as it was. The new tile gets the keyboard.
-  - **Grids.** `Add grid` makes `Grid N`, shows it and opens Rename (`Keep Grid N`, `Rename`). `⋯` holds
-    `Rename…` and `Remove grid`. The last grid cannot be removed (`A DM screen has at least one grid.`). `Row
-    height` has a stepper, a typed value that goes to the nearest step, and `Automatic`.
+    leaves the grid as it was. The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same
+    menu as `Add tile`, and the tile goes there; an empty grid shows it at its top.
+  - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
+    `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
+    removed (`A DM screen has at least one grid.`). `Row height` is a menu: `Automatic`, `Compact` and `Large`.
 - **Undo.** Each layout change has its own Undo (`DmScreen.acts`). A
   change ends the results of the objects it changes; a swap or split belongs to both tiles. When two results
   have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later

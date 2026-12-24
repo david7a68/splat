@@ -31,10 +31,6 @@ impl RowHeight {
     pub fn px(self) -> f32 {
         self.0.into()
     }
-
-    pub fn get(self) -> u16 {
-        self.0
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

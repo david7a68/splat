@@ -2,7 +2,7 @@
 use crate::encounter_run::RunTarget;
 use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
-use crate::gui::theme::{self, L, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
@@ -83,6 +83,8 @@ pub struct State {
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
     lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
+    /// The tile with the keyboard gives it to this control in the next frame.
+    returns: Option<(FocusHandle, kit::pane_step::Origin)>,
     lookup_trip: LookupTrip,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
@@ -984,6 +986,9 @@ fn grid(
             .arrange(shown.grid.end_row());
     }
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
+    if let Some((tile, control)) = root.pages.screen.returns.take() {
+        control.resume(&tile, window, cx);
+    }
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     if let Some((first, _)) = order.first() {
@@ -1047,7 +1052,15 @@ fn grid(
     } else if tiles.is_empty() {
         let words = "This grid has no tiles. Choose Arrange to add one.";
         let words = kit::text(Type::Body, colors().muted, words);
-        div().pt(S).child(words).into_any_element()
+        let words = kit::v_flex().items_start().gap(S).pt(S).child(words);
+        let start = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+            arrange::set(root, true, window, cx);
+        };
+        let start = kit::Button::secondary("screen-empty-arrange", "Arrange this grid")
+            .blocked(root.app.screen.temporary().then_some(ARRANGE_WAITS))
+            .density(Density::Read)
+            .on_click(cx.listener(move |root, _, window, cx| start(root, window, cx)));
+        words.child(start).into_any_element()
     } else {
         let tiles = div().relative().w_full().h(px(height)).children(tiles);
         tiles.into_any_element()
