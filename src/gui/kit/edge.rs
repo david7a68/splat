@@ -107,6 +107,10 @@ impl EdgeColumn {
         }
     }
 
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
     /// A list of a `ListDetail`.
     pub fn list(column: ColumnId, natural: Pixels, range: std::ops::Range<Pixels>) -> Self {
         let natural = natural.clamp(range.start, range.end);

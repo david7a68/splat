@@ -57,6 +57,7 @@ pub struct UiState {
     pub touchpad_speed: crate::touchpad::TouchpadSpeed,
     #[serde(deserialize_with = "or_default")]
     pub text_size: crate::text_size::TextSize,
+    pub less_motion: bool,
     pub party_bar: Option<bool>,
     pub party_sync_off: BTreeSet<Uuid>,
     pub party_member: BTreeMap<Uuid, String>,
@@ -224,6 +225,7 @@ mod tests {
             column_widths: BTreeMap::from([("navigation".to_owned(), 240.0)]),
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             text_size: crate::text_size::TextSize::Largest,
+            less_motion: true,
             party_bar: Some(false),
             party_sync_off: [Uuid::new_v4()].into(),
             party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),

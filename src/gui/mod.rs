@@ -14,6 +14,8 @@ pub(crate) mod keys;
 pub mod kit;
 mod links;
 mod live_rolls;
+#[cfg(test)]
+mod motion_tests;
 pub mod pages;
 mod places;
 mod rail;
@@ -143,6 +145,7 @@ fn default_bounds(cx: &App) -> WindowBounds {
 
 pub fn init(cx: &mut App) {
     theme::install(cx);
+    kit::motion::ask_system(cx);
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings(cx));
@@ -217,6 +220,7 @@ impl SplatRoot {
             probe_window: kit::probe::window(),
         };
         kit::edge::restore_column_widths(saved.column_widths, cx);
+        kit::motion::less(root.app.less_motion, cx);
         window.focus(&root.focus, cx);
         root.app.campaigns.focus_name = root.app.campaigns.all().is_empty()
             && (root.app.page.needs_campaign() || root.app.page == Page::Settings);
@@ -1056,6 +1060,18 @@ impl SplatRoot {
             .into_any_element()
     }
 
+    fn motion_control(&self, cx: &Context<Self>) -> AnyElement {
+        let less = self.app.less_motion;
+        kit::Switch::new("less-motion", "Less motion", less)
+            .hint("Each change shows at once. A computer that asks for less motion gets this too.")
+            .on_click(cx.listener(move |root, _, _, cx| {
+                root.app.less_motion = !less;
+                kit::motion::less(!less, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn campaign_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let entries = kit::Button::quiet("campaign-entries", "Open campaign entries")
             .icon(icons::DOCUMENT)
@@ -1207,15 +1223,37 @@ impl Render for SplatRoot {
         let page = self.page_area(window, cx);
         // On a very wide window the panel ends before the window does.
         let ends = room < window.viewport_size().width - self.rail_width(window, cx);
+        // The page has its new width in the first frame, so its lines break again once, not at
+        // each frame. The panel's edge stands too. What is in it comes over the width of its margin,
+        // so nothing is cut.
+        let which = column.as_ref().map(kit::EdgeColumn::key);
+        let away = kit::motion::follow(
+            "side-panel-motion",
+            &which,
+            0.0,
+            kit::motion::Length::Quick,
+            |was, _| f32::from(u8::from(was.is_none())),
+            window,
+            cx,
+        );
         let side = side.zip(column).map(|(side, column)| {
             let head = pages::run::beside(self, column.width(room, cx), window, cx);
-            let side = v_flex()
+            let inside = v_flex()
+                .relative()
                 .size_full()
+                .children(head)
+                .child(div().flex_1().min_h_0().child(side))
+                .when(away > 0.0, |inside| {
+                    let inside = inside.left(theme::M * away);
+                    inside.opacity(1.0 - 0.6 * away)
+                });
+            let side = div()
+                .size_full()
+                .when(away > 0.0, |side| side.overflow_hidden())
                 .border_l(theme::HAIRLINE_WIDTH)
                 .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
-                .children(head)
-                .child(div().flex_1().min_h_0().child(side));
+                .child(inside);
             column.render(room, side, window, cx)
         });
         pages::run::end_draw(self);

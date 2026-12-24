@@ -120,6 +120,8 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.7.0"
+# GPUI does not read the desktop's choice of less motion (`gui::kit::motion`). GPUI uses this too.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 [dev-dependencies]
 # Match the design lint's target features. Otherwise switching between gui-test
