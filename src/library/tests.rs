@@ -1563,6 +1563,10 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.library.save();
     let saved = bench.read("Wolf.md");
     assert!(saved.contains("| Gear | Rope |") && saved.contains("| Hit Points | 22 |"));
+    // The DM types on in the same field after the save.
+    bench.library.set_field("Gear", "Rope, see [[Cinder");
+    bench.library.drop_words("Gear");
+    assert_eq!(bench.library.draft_text(), saved, "the saved words stay");
 
     // The first visit after a restart opens one entry, and it has the draft that the DM left.
     let words = bench.draft("Ash.md", "Later.");

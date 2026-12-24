@@ -26,6 +26,13 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    /// The file has the draft now. The next key in the same field changes these words.
+    pub fn saved(&mut self, now: Arc<str>) {
+        if let Some(typed) = &mut self.typed {
+            typed.before = now;
+        }
+    }
+
     /// What only the Markdown can show does not choose the editor of the next entry.
     pub fn leave_line(&mut self) {
         if self.edit_as == EditAs::Line {

@@ -5013,7 +5013,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert_eq!(mode(&mut shell), Mode::Markdown);
     shell.expect_contains("A table cannot hold the words in “Gear”: ");
     shell.capture("library-form__03-words-outside-a-table__1200x800");
-    shell.click_through(&["Discard these words", "Discard"]);
+    shell.click("Discard these words");
     assert!(!shell.library_dirty());
     open(&mut shell, "Ashfall");
     shell.press("ctrl-e");
