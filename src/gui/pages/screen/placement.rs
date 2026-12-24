@@ -287,6 +287,17 @@ pub(super) fn best(scene: &Scene, zones: &[Zone], kind: Option<&Kind>) -> usize 
     costs.min().map_or(0, |(_, at)| at)
 }
 
+/// The place of a new tile at the free cell that the DM pressed, or why it has no room there.
+pub(super) fn place_here(
+    grid: &Grid,
+    at: super::arrange::FreeCell,
+    kind: Option<&Kind>,
+) -> Result<Place, String> {
+    let spec = spec(kind);
+    let place = grid.place_at(at, spec);
+    place.ok_or_else(|| super::arrange::minimum_size("This tile", spec.least))
+}
+
 /// Add a tab or an empty tile at the free cell that the DM pressed, else in the best zone of a grid.
 pub(super) fn add(
     root: &mut SplatRoot,
@@ -299,8 +310,8 @@ pub(super) fn add(
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
     let held = screen.grid(grid);
     let held = held.ok_or("This grid is no longer in DM screen.json.")?;
-    let here = at.and_then(|at| held.place_at(at, spec(kind.as_ref())));
-    let zone = here.map(Zone::free).unwrap_or_else(|| {
+    let here = at.map(|at| place_here(held, at, kind.as_ref()));
+    let zone = here.transpose()?.map(Zone::free).unwrap_or_else(|| {
         let scene = Scene::of(root, held, window, cx);
         let mut zones = zones(&scene, kind.as_ref());
         zones.swap_remove(best(&scene, &zones, kind.as_ref()))
@@ -451,6 +462,7 @@ pub(crate) fn open(
 pub(crate) const PIN: &str = "Pin…";
 pub(crate) const PIN_MENU: &str = "Pin to DM screen…";
 pub(crate) const PIN_NAME: &str = "Pin to DM screen";
+const PIN_SECTION: &str = "Pin section…";
 
 pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(element, PIN)
@@ -475,7 +487,7 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         cx,
     )?;
     let hint = format!("Pin “{}” to the DM screen", section.heading);
-    let button = kit::Button::quiet("lookup-pin-section", "Pin section…")
+    let button = kit::Button::quiet("lookup-pin-section", PIN_SECTION)
         .density(Density::Read)
         .hint(hint)
         .blocked(unreadable.or(issue))
@@ -515,11 +527,25 @@ pub(crate) fn pin_file(
 
 /// Pin the entry of a row, from its menu.
 pub(crate) fn pin_command(root: &SplatRoot, id: uuid::Uuid) -> Option<kit::RowCommand<SplatRoot>> {
-    let (file, blocked) = pins(root, id)?;
+    let (file, _) = pins(root, id)?;
+    file_command(root, &file)
+}
+
+/// Pin what a row names, from its menu: the entry, or the one section that the row shows.
+pub(crate) fn file_command(
+    root: &SplatRoot,
+    file: &crate::lookup::EntryFile,
+) -> Option<kit::RowCommand<SplatRoot>> {
+    let (_, blocked) = pins(root, file.id)?;
+    let label = match file.heading {
+        Some(_) => PIN_SECTION,
+        None => PIN_MENU,
+    };
+    let file = file.clone();
     let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         pin_file(root, &file, window, cx);
     };
-    Some(kit::RowCommand::menu(PIN_MENU, press).blocked(blocked))
+    Some(kit::RowCommand::menu(label, press).blocked(blocked))
 }
 
 /// Pin a section of a note, from the menu of its heading.

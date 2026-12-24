@@ -38,8 +38,8 @@ the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
-to see where the entry comes from. Use **Edit Markdown** to work
-on local entries or **Source** to read the Markdown of a built-in entry.
+to see where the entry comes from. Use **Markdown** to work
+on local entries or to read the text of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.

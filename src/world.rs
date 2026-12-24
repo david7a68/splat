@@ -748,6 +748,11 @@ fn fact_word(words: &str) -> Option<String> {
     (!normal.is_none()).then(|| type_label(&normal))
 }
 
+/// The status as Splat shows it: `alive` in the file is `Alive` on every page.
+pub fn status_words(entry: &Entry) -> String {
+    crate::design::reader::human_label(status(entry).trim())
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)

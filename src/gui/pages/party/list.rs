@@ -2,6 +2,7 @@
 use super::Stamp;
 use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
+use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
@@ -214,10 +215,12 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             copy_details(root, &member, window, cx);
         };
         let copy = kit::RowCommand::menu("Copy sheet details", copy);
-        let read = root.app.party.sheet(id).is_some();
+        let sheet = root.app.party.sheet(id);
+        let pin = sheet.and_then(|it| placement::pin_command(root, it.definition.splat_id));
+        let copy = sheet.is_some().then_some(copy);
         let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
         let delete = delete.blocked(Some(LEAVES_THERE));
-        return read.then_some(copy).into_iter().chain([delete]).collect();
+        return pin.into_iter().chain(copy).chain([delete]).collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -227,8 +230,9 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         root.app.party.by_hand.delete(id);
         cx.notify();
     };
+    let pin = placement::pin_command(root, id);
     let Some(member) = by_hand.member(id) else {
-        return Vec::new();
+        return pin.into_iter().collect();
     };
     let rename = kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
         if root.app.party.by_hand.member(id).is_some()
@@ -237,7 +241,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             root.pages.party.focus_name = true;
         }
     });
-    let mut commands = vec![rename];
+    let mut commands: Vec<_> = pin.into_iter().chain([rename]).collect();
     if let Some(campaign) = root.app.campaigns.active_campaign() {
         let path = campaign.path.join(&member.path);
         if let Some(index) = root.app.lookup.index()

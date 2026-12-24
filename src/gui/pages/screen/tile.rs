@@ -429,7 +429,8 @@ pub(super) fn render(
             let at = root.pages.screen.tab(tab, cx).body.offset().y;
             content = div().relative().top(at).child(content).into_any_element();
         }
-        let preview = div().h_full().w(width - theme::MIN_TARGET).child(content);
+        // The width that the words have in play, beside their scroll bar.
+        let preview = div().h_full().w(line).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }

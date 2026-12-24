@@ -717,6 +717,8 @@ fn paint(state: &State, window: &mut Window) {
             let part = part.map(|part| part.intersect(&hit.seen));
             if let Some(part) = part.filter(|part| !part.is_empty()) {
                 window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
+                #[cfg(test)]
+                kit::probe::note_selected(part, window);
             }
         }
     }

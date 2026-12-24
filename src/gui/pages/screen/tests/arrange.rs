@@ -301,6 +301,21 @@ fn a_drag_ends_with_its_grid_and_its_measures() {
     let stopped = scroll.offset();
     shell.asked_frames();
     assert_eq!(scroll.offset(), stopped);
+
+    // A sync takes away the tile that stops a resize.
+    write_screen(&mut shell, PLACES);
+    let grip = shell.expect_bounds("resize Party", "the grip").center();
+    let past = gpui::point(tile(&mut shell, "Fight").center().x, grip.y - row * 1.5);
+    shell.mouse(Down, grip, none);
+    shell.mouse(Move, past, none);
+    shell.expect_bounds("drag outline stopped", "Fight is in the way");
+    let lines = PLACES.lines().filter(|line| !line.contains("fight"));
+    let outside = lines.collect::<Vec<_>>().join("\n");
+    write_screen(&mut shell, &outside);
+    shell.expect_no_target("drag outline stopped", "the resize ends");
+    shell.mouse(Up, past, none);
+    let file = shell.screen_file();
+    file.expect_bytes(outside.as_bytes(), "and writes nothing");
 }
 
 #[test]
@@ -435,6 +450,20 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
         shell.read_app(|app| app.screen.screen().unwrap().grids.len()),
         1
     );
+    // The name of one new grid does not come back in the form of the next one.
+    shell.click("Add grid");
+    shell.type_text("Shop");
+    shell.press("enter");
+    shell.expect_grid("Shop", "the new grid shows");
+    shell.press("ctrl-1");
+    shell.click("Add grid");
+    shell.expect_no_target("Keep editing", "no edit waits");
+    shell.press("enter");
+    shell.expect_grid("Grid 3", "its own name");
+    for name in ["Grid 3", "Shop"] {
+        shell.press(&format!("ctrl-{}", if name == "Shop" { 2 } else { 3 }));
+        shell.choose_menu(&format!("More actions for grid “{name}”"), "Remove grid");
+    }
     add_grid(&mut shell);
     shell.expect_grid("Grid 2", "the new grid shows");
     shell.capture("screen-arrange-band__03-empty-grid__1920x1080");
@@ -535,6 +564,45 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     write_screen(&mut shell, &outside);
     shell.expect_no_target("id:arrange-entry-search", "the search ends");
     file.expect_bytes(outside.as_bytes(), "and adds nothing");
+
+    // A tile goes into the gap under the pointer or nowhere: a sync makes the gap too small.
+    let gap = |party: u16| {
+        format!(
+            r#"{{"version":2,"grids":[{{"id":"table","name":"Table","tiles":[
+            {{"id":"party","col":0,"row":0,"cols":{party},"rows":8,"tabs":[{{"id":"view","kind":"party"}}]}},
+            {{"id":"fight","col":8,"row":0,"cols":4,"rows":8,"tabs":[{{"id":"view","kind":"run"}}]}}]}}]}}"#
+        )
+    };
+    let narrow = gap(6);
+    let point = |shell: &mut Shell| {
+        let (left, right) = (tile(shell, "Party"), tile(shell, "Fight"));
+        let at = gpui::point((left.right() + right.left()) / 2., left.center().y);
+        shell.mouse(Move, at, Modifiers::default());
+    };
+    write_screen(&mut shell, &gap(5));
+    point(&mut shell);
+    shell.click_through(&["Add tile here", "Section"]);
+    write_screen(&mut shell, &narrow);
+    shell.click("What happened");
+    let small = "This tile needs at least 3 columns and 2 rows.";
+    shell.expect_painted(small, "why");
+    file.expect_bytes(narrow.as_bytes(), "it goes to no other place");
+    shell.click("Cancel");
+    point(&mut shell);
+    shell.click("Add tile here");
+    shell.expect_painted(small, "a kind that does not fit says so first");
+    shell.capture("screen-arrange-band__05-small-gap__1920x1080");
+    for kind in ["Entry", "Section", "Due", "Empty tile"] {
+        shell.click(Query::menu(kind));
+        file.expect_bytes(narrow.as_bytes(), kind);
+    }
+    shell.click(Query::menu("Quick actions"));
+    shell.click("Cancel");
+    point(&mut shell);
+    shell.click_through(&["Add tile here", "Party"]);
+    let new = focused_tile(&mut shell).expect("the new tile");
+    let new = place_of(&mut shell, &new).unwrap();
+    assert_eq!((new.col, new.span.cols), (6, 2), "in the gap");
 }
 
 /// A grid that is copied has the same tiles. A place in the row of grids is changed and put back.
@@ -587,10 +655,16 @@ fn a_grid_is_copied_and_moved() {
 #[test]
 fn a_section_looks_the_same_in_arrange() {
     let mut shell = plain_session_screen("screen-arrange-same", SIZES[1]);
-    write_screen(&mut shell, PLACES);
-    let lines = (1..60).map(|n| format!("- [ ] Step {n} of the *watch*\n\n"));
+    let scene = PLACES.replace(r#""kind": "run""#, r#""kind": "current-scene""#);
+    write_screen(&mut shell, &scene);
+    // Lines of each length, so that some of them wrap at another word when the width differs.
+    let lines = (1..60).map(|n| {
+        let more = " past the old gate".repeat(n % 7);
+        format!("- [ ] Step {n} of the *watch*{more}\n\n")
+    });
     let lines: String = lines.collect();
-    load_session(&mut shell, &format!("## What happened\n\n{lines}"));
+    let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
+    load_session(&mut shell, &note);
     let scroll = shell.update(|root, _, cx| {
         let key = super::super::shown(root)
             .unwrap()
@@ -600,23 +674,25 @@ fn a_section_looks_the_same_in_arrange() {
     });
     scroll.set_offset(gpui::point(px(0.), px(-400.)));
     shell.update_and_notify(|_| {});
-    let seen = |shell: &mut Shell| {
-        let tile = tile_box(shell, "what-happened");
+    let seen = |shell: &mut Shell, tile: &str| {
+        let tile = tile_box(shell, tile);
         let texts = shell.texts().into_iter();
         let steps = texts.filter(|(words, at)| {
             words.starts_with("Step ") && tile.contains(&at.origin) && at.bottom() < tile.bottom()
         });
-        steps
-            .map(|(words, at)| (words, at.origin))
-            .collect::<Vec<_>>()
+        steps.collect::<Vec<_>>()
     };
-    let play = seen(&mut shell);
+    let tiles = ["what-happened", "fight"];
+    let play = tiles.map(|tile| seen(&mut shell, tile));
+    let name = "The north wall";
+    assert!(words_in(&mut shell, "fight").contains(name), "in play");
     shell.capture("screen-arrange-same__01-play__1920x1080");
     shell.click("Arrange");
-    let arranged = seen(&mut shell);
+    let arranged = tiles.map(|tile| seen(&mut shell, tile));
     shell.capture("screen-arrange-same__02-arrange__1920x1080");
-    assert!(play.len() > 5, "{play:?}");
+    assert!(play[0].len() > 3 && !play[1].is_empty(), "{play:?}");
     assert_eq!(arranged, play);
+    assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
 }
 
 /// The band in half a window beside Lookup, with more grids than fit as tabs.

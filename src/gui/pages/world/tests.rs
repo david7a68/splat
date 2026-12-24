@@ -531,7 +531,7 @@ fn world_search_reads_place_and_type() {
 }
 
 fn list_tools(mut shell: Shell) {
-    let mill = shell.world_entry("NPCs/Mill Keeper.md", "npc", "  status: Missing\n");
+    let mill = shell.world_entry("NPCs/Mill Keeper.md", "npc", "  status: missing\n");
     shell.flat_note(
         "Places/Old Mill.md",
         "splat_type: location\ntags: [smugglers, river]",
@@ -563,6 +563,8 @@ fn list_tools(mut shell: Shell) {
     shell.click("Types");
     let npcs = shell.target_starting(Query::from("NPCs ").role(gpui::Role::Button));
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
+    // The file holds `missing`.
+    shell.expect_words("Missing");
     shell.click(Query::from(&npcs).role(gpui::Role::Button));
     assert!(
         !row_shown(&mut shell, "Mill Keeper"),
@@ -4241,7 +4243,7 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             above && at.left() >= view.left() && !buttons.contains(&&**words)
         });
         let head: std::collections::BTreeSet<_> = head.map(|(words, _)| words).collect();
-        for words in ["alive", "watch captain", "Emberfall Watch"] {
+        for words in ["Alive", "watch captain", "Emberfall Watch"] {
             assert!(head.contains(words), "{words} among {head:?}");
         }
         // Lookup keeps the name and the type over the text that scrolls.
@@ -5278,6 +5280,24 @@ fn world_file_commands() {
         focused.contains(&shell.expect_unclipped(&row(id)).center()),
         "Rename returns the focus ring to its own row"
     );
+    // From its text, F2 names the open note. From Lookup beside it, F2 does nothing.
+    let campaign = shell.campaign().id;
+    let writes = shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign, id, window, cx);
+        editor.focus(window, cx);
+        root.pages.world.jump.writing(window, cx)
+    });
+    assert_eq!(writes, Some((campaign, id)), "the keyboard is in the text");
+    shell.press("f2");
+    shell.expect_contains("Rename “Aryn”");
+    shell.press("escape");
+    shell.click(&row(id));
+    shell.press("ctrl-k");
+    let page = shell.update(|root, window, cx| root.focus.contains_focused(window, cx));
+    assert!(shell.lookup_open() && !page, "the keyboard is in Lookup");
+    shell.press("f2");
+    shell.expect_no_target("New name", "F2 in Lookup");
+    shell.press("escape");
     let root = shell.campaign().path;
     let path = root.join("NPCs/Aryn.md");
     let before = std::fs::read(&path).unwrap();

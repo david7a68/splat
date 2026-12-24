@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::memo::Revision;
+use crate::gui::pages::screen::placement;
 use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
@@ -369,6 +370,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
             cx.notify();
         },
     ));
+    commands.extend(placement::pin_command(root, id));
     if row.unavailable.is_some() {
         commands.push(kit::RowCommand::menu(
             "Open in World",

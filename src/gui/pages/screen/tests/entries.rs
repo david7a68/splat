@@ -403,7 +403,7 @@ fn pinned_people(size: (f32, f32), name: &str) {
         let at = shown.find(words);
         at.unwrap_or_else(|| panic!("missing {words:?} in {shown}"))
     };
-    for words in ["NPC", "toll keeper", "alive", "North Gate"] {
+    for words in ["NPC", "toll keeper", "Alive", "North Gate"] {
         assert!(at(words) < at("Counts every cart."), "{words}: {shown}");
     }
     assert!(!shown.contains("File and source"), "{shown}");

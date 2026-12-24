@@ -324,8 +324,15 @@ pub(super) fn render(
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
     if !matches!(body, Body::Empty(_)) {
-        actions.push(new_button(root, "encounters-new", false, cx).into());
-        actions.push(new_button(root, "encounters-new-group", true, cx).into());
+        // Ctrl+N makes what the tab shown lists.
+        let groups = root.app.encounter_section == crate::EncounterSection::Groups;
+        for (id, group) in [("encounters-new", false), ("encounters-new-group", true)] {
+            let button = new_button(root, id, group, cx);
+            actions.push(match group == groups {
+                true => button.new_key(window, cx).into(),
+                false => button.into(),
+            });
+        }
     }
     actions.push(reload.into());
     let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
@@ -342,7 +349,7 @@ pub(super) fn render(
         Body::Nothing => div().into_any_element(),
         Body::Empty(found) => {
             let first = new_button(root, "encounters-first", false, cx);
-            let first = first.name("Create a first encounter");
+            let first = first.name("Create a first encounter").new_key(window, cx);
             let group = new_button(root, "encounters-first-group", true, cx);
             let steps = kit::empty::steps([first, group]);
             let (page, icon) = (crate::Page::Encounters, icons::ENCOUNTERS);
