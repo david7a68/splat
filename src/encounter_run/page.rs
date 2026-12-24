@@ -18,7 +18,6 @@ pub enum NotesBeside {
 pub struct RunPage {
     pub keyboard_row: Option<String>,
     pub focus: Option<FocusTarget>,
-    pub started_by_click: bool,
     pub selected: usize,
     pub follows_turn: bool,
     pub also: BTreeSet<usize>,

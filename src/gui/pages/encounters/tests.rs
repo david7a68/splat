@@ -708,6 +708,17 @@ fn a_file_with_another_fight_keeps_its_own_state() {
     let mut shell = Shell::new("encounter-other-fight", Seed::Campaign);
     ready(&mut shell);
     let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    // A double click on the menu button of its row does not open the fight.
+    let more = shell.target_starting(&*format!("id:menu:{}", path.display()));
+    let more = shell.scroll_into_view(&more);
+    shell.click_at_count(more, 1);
+    shell.click_at_count(more, 2);
+    assert_eq!(
+        shell.page(),
+        Page::Encounters,
+        "a double click on the menu button"
+    );
+    shell.press("escape");
     shell.click_starting("id:resume:");
     assert_eq!(shell.page(), Page::Run);
     let bytes = std::fs::read(&path).unwrap();

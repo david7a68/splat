@@ -265,18 +265,7 @@ fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
         .icon(icons::NEXT)
         .density(Density::Glance)
         .blocked(run.state().no_turns())
-        .on_click(
-            cx.listener(|root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    if event.click_count() > 1 && run.page.started_by_click {
-                        return;
-                    }
-                    run.page.started_by_click = false;
-                    run.next_turn();
-                    cx.notify();
-                }
-            }),
-        );
+        .on_click(super::on_run(cx, Run::next_turn));
     match key {
         true => button.key("Ctrl+Enter"),
         false => button,

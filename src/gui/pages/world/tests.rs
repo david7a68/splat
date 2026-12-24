@@ -862,13 +862,14 @@ fn world_long_lists_layout() {
     const KEEPERS: usize = 82;
     let sizes = harness::layouts("world-long-lists", Seed::Campaign, |shell| {
         let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
-        for number in 1..=KEEPERS {
+        let keepers = (1..=KEEPERS).map(|number| {
             shell.flat_note(
                 &format!("NPCs/Keeper {number:02}.md"),
                 "splat_type: npc\nsplat_in: '[[Bell Hill]]'",
                 &format!("Guards the pier.\n\n- [ ] Where is chart {number:02}?\n"),
-            );
-        }
+            )
+        });
+        let keepers = Vec::from_iter(keepers);
         let missing = (1..=KEEPERS).map(|n| format!("Find [[Missing {n:02}]].\n\n"));
         let words: String = missing.collect();
         shell.flat_note("Trail.md", "splat_type: lore", &words);
@@ -896,9 +897,18 @@ fn world_long_lists_layout() {
             shell.capture_layout("world-list-groups-menu");
             shell.press("escape");
         }
-        let hill_row = format!("id:world-note-{}", hill.as_u128() as u64);
-        shell.right_click(&hill_row);
-        shell.click("Show only this place");
+        let row = |id: &Uuid| format!("id:world-note-{}", id.as_u128() as u64);
+        shell.right_click(&row(&hill));
+        // The menu lies over other rows. A double click on its item does not open the row there.
+        let item = Query::menu("Show only this place");
+        let at = shell.expect_unclipped(item).center();
+        shell.click_at_count(at, 1);
+        let mut rows = keepers.iter().map(row);
+        let below = rows
+            .any(|row| shell.has_target(&row) && shell.expect_bounds(&row, "a row").contains(&at));
+        assert!(below, "a row is under the item");
+        shell.click_at_count(at, 2);
+        shell.expect_world_note(hill, "a double click on an item of the menu");
         let inside = shell.whole_rows("world-note-");
         group_by(shell, "Show details");
         shell.expect_bounds(
@@ -1105,7 +1115,8 @@ fn world_facts_questions_tick_and_undo() {
     );
     shell.press("alt-left");
     assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
-    shell.click(question);
+    let at = shell.expect_unclipped(question).center();
+    shell.click_at_count(at, 1);
     assert_eq!(
         read_note(&path),
         open.replacen(
@@ -1118,6 +1129,10 @@ fn world_facts_questions_tick_and_undo() {
     shell.reload_index(None);
     shell.expect_focus(Query::link("Who chooses the ring?"));
     let ticked = read_note(&path);
+    let next = shell.expect_unclipped("Resolve: Who chooses the ring?");
+    assert!(next.contains(&at), "{next:?} is not at {at:?}");
+    shell.click_at_count(at, 2);
+    assert_eq!(read_note(&path), ticked, "a double click ticks one line");
     shell.press("ctrl-n");
     shell.expect_focus("Name");
     shell.press("ctrl-z");
@@ -1130,6 +1145,19 @@ fn world_facts_questions_tick_and_undo() {
     shell.click("Recent actions");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
+    // The same for the questions that the note shows above its text.
+    shell.reload_index(None);
+    shell.show_note(horn);
+    shell.click("Answer questions (2)");
+    let at = shell.expect_unclipped(question).center();
+    shell.click_at_count(at, 1);
+    assert_eq!(read_note(&path), ticked, "the box of the note's own list");
+    shell.reload_index(None);
+    let next = shell.expect_unclipped("Resolve: Who chooses the ring?");
+    assert!(next.contains(&at), "{next:?} is not at {at:?}");
+    shell.click_at_count(at, 2);
+    let after = read_note(&path);
+    assert_eq!(after, ticked, "a double click ticks one line of the note");
 }
 
 #[test]

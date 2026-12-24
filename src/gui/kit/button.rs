@@ -235,6 +235,13 @@ impl Button {
         self
     }
 
+    /// The id is a place in a list, and these words say which line stands there. When the act takes
+    /// the line out, a double click does not take the next line too. The keyboard stays at the place.
+    pub fn of_line(mut self, words: impl Into<SharedString>) -> Self {
+        self.press.line = Some(words.into());
+        self
+    }
+
     pub fn opens_form(mut self) -> Self {
         self.label = format!("{}…", self.label).into();
         self
@@ -353,6 +360,8 @@ pub(super) struct Press {
     pub hint: Option<SharedString>,
     pub blocked: Option<SharedString>,
     pub on_click: Option<OnClick>,
+    /// [`Button::of_line`].
+    pub line: Option<SharedString>,
 }
 
 impl Press {
@@ -370,6 +379,14 @@ impl Press {
             hint: None,
             blocked: None,
             on_click: None,
+            line: None,
+        }
+    }
+
+    pub fn element_id(&self) -> ElementId {
+        match &self.line {
+            Some(line) => (self.id.clone(), line.clone()).into(),
+            None => self.id.clone(),
         }
     }
 
@@ -444,7 +461,7 @@ impl RenderOnce for Button {
         let width = self.width(window);
         let glyph = |icon: &'static str| div().icon_font(Type::Body).flex_none().child(icon);
         let mut button = super::h_flex()
-            .id(self.press.id.clone())
+            .id(self.press.element_id())
             .flex_none()
             .when(self.fit, |button| button.flex_shrink(1.0))
             .min_h(self.height)

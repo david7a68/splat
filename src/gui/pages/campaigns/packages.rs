@@ -199,6 +199,7 @@ fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
         if let Some((label, folder)) = missing.suggested {
             line = line.action(
                 Button::secondary(("restore", at), label)
+                    .of_line(missing.reference.clone())
                     .on_click(kit::clicked(cx, move |root| find(root, at, &folder))),
             );
         }
@@ -215,7 +216,9 @@ fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
         line = line
             .action(Button::secondary(("find", at), "Find the folder…").on_click(browse))
             .action(
-                Button::destructive(("remove", at), "Remove from this campaign").on_click(remove),
+                Button::destructive(("remove", at), "Remove from this campaign")
+                    .of_line(missing.reference.clone())
+                    .on_click(remove),
             )
             .detail(details.child(kit::secondary_text(missing.reference)));
         lines.push(line.into_any_element());

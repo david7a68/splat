@@ -117,6 +117,7 @@ pub(super) fn conditions(
             }
             let id = named(format!("run-effect-remove-{at}"));
             let remove = kit::Button::quiet(id, "Remove")
+                .of_line(words.clone())
                 .density(Density::Read)
                 .on_click(on_command(cx, view::on_each(removes)));
             kit::h_flex()

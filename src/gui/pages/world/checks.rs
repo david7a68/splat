@@ -607,6 +607,7 @@ pub(super) fn question_row(
     ));
     let action = if resolved { "Reopen" } else { "Resolve" };
     let tick_box = kit::Checkbox::new(("world-tick", at), "", resolved)
+        .of_line(line.words.clone())
         .name(format!("{action}: {}", line.words));
     // The box stays beside an answer that is open, and waits for it.
     let waits = answer

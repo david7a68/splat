@@ -228,6 +228,7 @@ fn draft_warning(
                 None => warning(format!("{subject} is gone from the folder. Your draft is still here. Choose where to save it, or discard it.")),
             };
             let discard = kit::Button::destructive(id(at, "Discard"), "Discard")
+                .of_line(subject.clone())
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
                     root.app

@@ -622,7 +622,15 @@ fn carry_whole_scenes_and_open_threads() {
     shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
     // The open form leaves the act in reach.
-    shell.click_through(&["Edit date", "Carry over", "Cancel", "Play session"]);
+    let play = shell.expect_unclipped("Play session");
+    shell.click_through(&["Edit date", "Carry over"]);
+    // `Play session` comes back under `Cancel`, and a double click there starts no play.
+    let at = shell.expect_unclipped("Cancel").intersect(&play).center();
+    shell.click_at_count(at, 1);
+    assert!(shell.expect_unclipped("Play session").contains(&at));
+    shell.click_at_count(at, 2);
+    assert!(shell.played_session().is_none(), "a double click on Cancel");
+    shell.click("Play session");
     let body = note_words(&mut shell);
     let plan = crate::sessions::section_text(&body, "Plan for tonight");
     assert_eq!(plan.as_deref(), Some(dusk), "once and whole");

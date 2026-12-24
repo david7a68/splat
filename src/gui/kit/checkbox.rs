@@ -64,6 +64,12 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
         self
     }
 
+    /// [`super::Button::of_line`].
+    pub fn of_line(mut self, words: impl Into<SharedString>) -> Self {
+        self.press.line = Some(words.into());
+        self
+    }
+
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
         self.press.ring_always = true;
         self.press.keyboard = Some(handle.clone());
@@ -131,7 +137,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             words = words.child(value.clone());
         }
         let line = super::h_flex()
-            .id(self.press.id.clone())
+            .id(self.press.element_id())
             .gap(S)
             .min_h(MIN_TARGET)
             .pr(XS)

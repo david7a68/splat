@@ -265,6 +265,7 @@ fn offers(
             let copy = copy.clone();
             let id = name_id(format!("separate-copy:{at}:{n}"));
             let button = kit::Button::secondary(id, label.clone())
+                .of_line(label.clone())
                 .density(Density::Read)
                 .on_click(page_act(cx, move |page| page.separate_copy(&copy)));
             let help = help.clone().map(kit::help);
@@ -286,6 +287,7 @@ fn offers(
         let (package, entry, name) = (creature.package, creature.entry, creature.name);
         let id = name_id(format!("choose-creature:{at}"));
         let button = kit::Button::quiet(id, "Choose for this campaign")
+            .of_line(name.clone())
             .density(Density::Read)
             .name(format!("Choose for this campaign: {name}"))
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
