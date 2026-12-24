@@ -111,7 +111,8 @@ impl Sessions {
             None => self.places.remove(&campaign.id),
         };
         let last = last.map(|place| place.resume.session);
-        self.ended.extend(last.filter(|last| Some(*last) != next));
+        let last = last.filter(|last| Some(*last) != next);
+        self.ended.extend(last.map(|last| (campaign.id, last)));
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
@@ -232,7 +233,9 @@ impl Sessions {
             return Some(Stage::InPlay);
         }
         let written = self.folder_read.was_played(id);
-        if book.shape().fought(id) || self.ended.contains(&id) || written == Some(true) {
+        let campaign = self.campaign.as_ref();
+        let ended = campaign.is_some_and(|campaign| self.ended.contains(&(campaign.id, id)));
+        if book.shape().fought(id) || ended || written == Some(true) {
             return Some(Stage::Played);
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;

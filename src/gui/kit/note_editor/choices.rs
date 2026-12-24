@@ -182,7 +182,7 @@ impl PickerSource<LinkView> for Rows {
 }
 
 fn notes(view: &LinkView, query: &str, creates: bool) -> Found {
-    let offers = view.links.offers(&view.near, query);
+    let offers = view.links.offers(&view.near, view.from.as_ref(), query);
     view.more.set(offers.more);
     let enter = offers.enter(creates);
     let rows = offers.rows.into_iter().map(|row| {

@@ -317,10 +317,10 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let filler = "A line of the keep.\n\n".repeat(60);
     let keep = format!("# Keep\n\n{filler}## Vault\n\nThe vault is under the keep.\n");
     fs::write(folder.join("Keep.md"), keep).unwrap();
-    let gate = "# Gate\n\nThe **Goblin Boss** waits. See [[Keep#Vault|the vault]].\n";
-    fs::write(folder.join("Gate.md"), gate).unwrap();
+    let gate = "# Portcullis\n\nThe **Goblin Boss** waits. See [[Keep#Vault|the vault]].\n";
+    fs::write(folder.join("Portcullis.md"), gate).unwrap();
     shell.reload_index(None);
-    let pins = pins_of(&mut shell, &["Gate", "Setting"]);
+    let pins = pins_of(&mut shell, &["Portcullis", "Setting"]);
     show(&mut shell, &pins, 6, 8);
     let vault = link_named(&mut shell, "pins", "the vault");
     shell.click_at(vault);
@@ -331,6 +331,18 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let bold = link_named(&mut shell, "pins", "Goblin Boss");
     shell.click_at_with(bold, control());
     shell.expect_tab("Goblin Boss", "Ctrl on a bold name pins its entry");
+    let frame = "# Frame\n\nThe gate:\n\n![[Portcullis]]\n";
+    fs::write(folder.join("Frame.md"), frame).unwrap();
+    shell.reload_index(None);
+    let framed = pins_of(&mut shell, &["Frame", "Setting"]);
+    show(&mut shell, &framed, 6, 8);
+    let vault = link_named(&mut shell, "pins", "the vault");
+    shell.click_at_with(vault, control());
+    shell.expect_tab("Keep", "Ctrl in an embedded note pins too");
+    show(&mut shell, &framed, 6, 8);
+    let caption = link_named(&mut shell, "pins", "Portcullis");
+    shell.click_at_with(caption, control());
+    shell.expect_tab("Portcullis", "and so does Ctrl on the name of that note");
 
     // The Lookup tab in the same tile: Back returns to the source tab and its place.
     let mut screen: serde_json::Value = serde_json::from_str(&entries_screen(&pins, 6, 8)).unwrap();

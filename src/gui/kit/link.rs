@@ -19,6 +19,7 @@ pub struct Link {
     opens: Option<super::link_card::Destination>,
     reveal: Option<gpui::AnyElement>,
     ring: Option<SharedString>,
+    keeps_ctrl: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +47,14 @@ impl Link {
             opens: None,
             reveal: None,
             ring: None,
+            keeps_ctrl: false,
         }
+    }
+
+    /// The caller's press reads Ctrl itself, as a pin does to make a new tab.
+    pub fn keeps_ctrl(mut self, keeps: bool) -> Self {
+        self.keeps_ctrl = keeps;
+        self
     }
 
     pub fn small(mut self) -> Self {
@@ -163,6 +171,16 @@ impl RenderOnce for Link {
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
             Some(to) => {
+                let mut link = link;
+                if let Some(press) = self.press.on_click.take_if(|_| !self.keeps_ctrl) {
+                    link = ctrl_enter(link, to.clone());
+                    let to = to.clone();
+                    self.press.on_click = Some(std::rc::Rc::new(move |event, window, cx| {
+                        if !beside(Some(&to), event.modifiers(), window, cx) {
+                            press(event, window, cx);
+                        }
+                    }));
+                }
                 self.press.hint = None;
                 let card = super::link_card::Subject::Link(to.clone());
                 let link =
@@ -190,11 +208,45 @@ pub(crate) fn in_row<E: InteractiveElement>(link: E) -> E {
     link.block_mouse_except_scroll()
 }
 
+/// A key press with Ctrl is no click for GPUI.
+fn ctrl_enter<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
+    link.on_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        let ctrl = key.modifiers.secondary(cx);
+        if super::Chord::Ctrl("enter").is(&key.key, key.modifiers, ctrl)
+            && beside(Some(&to), key.modifiers, window, cx)
+        {
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card::Destination) -> E {
     link.on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
         open_beside(&to, window, cx);
         cx.stop_propagation();
     })
+}
+
+/// Lookup shows an object, the choices among several, or the link when the index is ready.
+pub(super) fn has_place_beside(to: &super::link_card::Destination) -> bool {
+    use super::link_card::Destination::{Object, Pending, Several};
+    matches!(to, Object { .. } | Several { .. } | Pending(_))
+}
+
+/// Ctrl+click on a link to an object, or to one of several, opens it in Lookup and leaves the
+/// page. `false`: the press has its usual effect.
+pub(super) fn beside(
+    to: Option<&super::link_card::Destination>,
+    keys: gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let to = to.filter(|to| keys.secondary(cx) && has_place_beside(to));
+    if let Some(to) = to {
+        open_beside(to, window, cx);
+    }
+    to.is_some()
 }
 
 pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {

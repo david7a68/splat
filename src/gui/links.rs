@@ -885,11 +885,11 @@ impl CampaignLinks {
         self.index.strong_count() == 0
     }
 
-    /// The rows for the typed words. `near`: the notes of tonight.
-    pub fn offers(&self, near: &[NoteKey], words: &str) -> Offers {
+    /// The rows for the typed words in the note `from`. `near`: the notes of tonight.
+    pub fn offers(&self, near: &[NoteKey], from: Option<&NoteFile>, words: &str) -> Offers {
         let (index, events) = (self.index(), self.events.upgrade());
         index.map_or_else(Offers::default, |index| {
-            Offers::new(&index, events.as_deref(), near, words)
+            Offers::new(&index, events.as_deref(), near, from, words)
         })
     }
 
@@ -1169,7 +1169,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
         };
         let file = offers::session_file(root, Some(self.0));
         let near = offers::near(root, file.as_ref(), ("", ""));
-        Offers::new(&index, None, &near, words)
+        Offers::new(&index, None, &near, None, words)
     }
 
     fn count(&self, found: &Offers) -> usize {
@@ -1409,7 +1409,7 @@ mod tests {
         outside(&mut shell, move |cx| asks.prepare(cx));
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         let row = |words: &str, id: &str| {
-            let mut rows = links.offers(&[], words).rows.into_iter();
+            let mut rows = links.offers(&[], None, words).rows.into_iter();
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };

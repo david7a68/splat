@@ -1088,8 +1088,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
             ..Default::default()
         },
     );
-    assert!(!shell.read_app(|app| app.encounters.has_run()));
-    shell.click("Resume fight");
+    // The row has nothing to show in Lookup, so Ctrl+click on its button is a click.
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
     ready(&mut shell);
     let menu = shell.target_starting("id:menu:Encounters/Ashfall Crossing");

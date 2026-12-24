@@ -214,7 +214,7 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
         _ => None,
     });
     if let Some((row, id)) = next {
-        root.app.world_page.press_note(id);
+        root.app.world_page.start_note(id);
         keys(rows.all.len()).set_active(root, row);
     }
 }
