@@ -401,8 +401,8 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
 - A Markdown view jumps with `.jump_in(&handle)`, or with `.lands(&Landing)` for a pane of several
   documents. The jump waits for pictures that have no size yet. A scroll by the DM ends that wait.
 - A press never makes the column jump under the pointer: the keyboard's own ask acts only after a key.
-- [`motion`](../src/gui/kit/motion.rs) shows where a change happened, or softens a panel that opens.
-  Nothing else moves. It has four uses, and a fifth needs one of these two reasons:
+- [`motion`](../src/gui/kit/motion.rs) shows where a change happened, or softens a panel or a
+  message that comes. Nothing else moves. It has five uses, and another one needs one of these reasons:
 
   | Use | Motion | Time |
   | --- | --- | --- |
@@ -410,6 +410,7 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
   | The turn goes on | The band goes to the next row. In a new round it comes from above the first row | `Quick`, 90 ms |
   | A creature joins a fight | Its row opens, and then its words come | `Move`, 180 ms |
   | HP changes | The bar grows, or the part that was lost stays a moment and draws in. A hit that temporary HP takes whole has no motion | `Move`, 180 ms, or `Loss`, 250 ms |
+  | A message comes at the foot of the window | It comes 8 px up and goes from 25% to its full strength. A newer one in its place stands at once, and it closes at once | `Panel`, 130 ms |
 
   A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It starts to go at
   once. The turn and the selection keep their own colour.

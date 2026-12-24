@@ -1,4 +1,4 @@
-//! The four uses of motion. In each, a key during the motion acts at once, and the end is the same
+//! The uses of motion. In each, a key during the motion acts at once, and the end is the same
 //! picture as without motion. `film` draws the frames of a video.
 use crate::Page;
 use crate::encounter_run::Panel;
@@ -8,6 +8,7 @@ use crate::gui::kit::motion::Length;
 use crate::gui::pages::run::tests as run;
 use crate::gui::pages::run::tests_open::open_saved;
 use crate::gui::theme::colors;
+use crate::timeline::Kind;
 use image::RgbaImage;
 use std::io::Write;
 use std::time::Duration;
@@ -21,7 +22,7 @@ struct Scene {
     /// Device pixels for each pixel of the film.
     zoom: f32,
     prepare: fn(&mut Shell),
-    /// Each key, and how long the film follows it.
+    /// Each key, or `click` and a name, and how long the film follows it.
     acts: &'static [(&'static str, u64)],
 }
 
@@ -120,6 +121,37 @@ const TURNS: Scene = Scene {
     ..TURN
 };
 
+/// A message comes, and a newer one takes its place.
+const MESSAGE: Scene = Scene {
+    name: "5-message",
+    seed: Seed::Campaign,
+    size: (1920.0, 1080.0),
+    zoom: 1.0,
+    prepare: |shell| {
+        shell.update_app(|app| {
+            for title in ["The ford", "The mill", "The old gate", "The quarry"] {
+                let id = app.timeline.add(Kind::Event, None);
+                app.timeline
+                    .edit_event(&id, |event| event.title = title.into());
+            }
+        });
+        shell.show_page(Page::Timeline);
+        shell.press("f12 home down");
+        shell.wait(MESSAGE_STAYS);
+        shell.expect_no_target("Window results", "the message of the last event has gone");
+    },
+    acts: &[("delete", 700), ("delete", 500)],
+};
+
+const MESSAGE_STAYS: Duration = Duration::from_secs(9);
+
+fn act(shell: &mut Shell, act: &str) {
+    match act.strip_prefix("click ") {
+        Some(name) => shell.click(name),
+        None => shell.press(act),
+    }
+}
+
 fn on_reference(shell: &mut Shell) {
     run::on_run(shell, |run| run.page.show(Panel::Reference));
 }
@@ -148,7 +180,7 @@ impl Scene {
         let mut still = self.open(false);
         let before = still.screenshot();
         for (key, _) in self.acts {
-            still.press(key);
+            act(&mut still, key);
         }
         assert!(still.end_motion() <= 1, "only a new focus asks for a frame");
         let end = still.screenshot();
@@ -156,7 +188,7 @@ impl Scene {
         let mut moving = self.open(true);
         assert_same(&before, &moving.screenshot(), "before the act");
         for (key, _) in self.acts {
-            moving.press(key);
+            act(&mut moving, key);
         }
         moving.display_frame(Duration::from_millis(50));
         assert!(moving.shown_pixels() != end, "a frame of the motion");
@@ -167,7 +199,7 @@ impl Scene {
 
         let mut shell = self.open(true);
         for (key, _) in self.acts {
-            shell.press(key);
+            act(&mut shell, key);
         }
         shell.display_frame(Duration::from_millis(50));
         shell
@@ -216,6 +248,31 @@ fn lookup_takes_words_while_it_slides_in() {
         shell.lookup_open() && shell.end_motion() <= 1,
         "less motion"
     );
+}
+
+#[test]
+fn undo_acts_while_its_message_comes() {
+    MESSAGE.check();
+    let mut shell = MESSAGE.open(true);
+    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
+    shell.press("delete");
+    shell.display_frame(Duration::from_millis(16));
+    let low = shell.expect_unclipped("Window results");
+    assert!(shell.end_motion() > 1, "a message comes");
+    let place = shell.expect_unclipped("Window results");
+    assert!(place.top() < low.top(), "it comes from below");
+    shell.press("delete");
+    assert!(shell.end_motion() <= 1, "a newer one takes its place");
+    assert_eq!(shell.expect_unclipped("Window results"), place);
+    shell.wait(MESSAGE_STAYS);
+    shell.expect_no_target("Window results", "the message has gone");
+    assert!(shell.end_motion() <= 1, "it goes at once");
+    let before = events(&mut shell);
+    shell.press("delete");
+    shell.display_frame(Duration::from_millis(16));
+    assert_eq!(shell.expect_unclipped("Window results"), low);
+    shell.click("Undo delete The quarry");
+    assert_eq!(events(&mut shell), before);
 }
 
 #[test]
@@ -335,7 +392,7 @@ fn quick_turns_leave_no_band_behind() {
 #[ignore = "draws the frames of a video"]
 fn film() {
     let mut list = crate::gui::harness::capture::create_output("film.tsv");
-    for scene in [LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS] {
+    for scene in [LOOKUP, JOINS, HIT, HIT_OF_20, TURN, TURNS, MESSAGE] {
         for (part, slower) in [("still", 1), ("normal", 1), ("slow", 4)] {
             let mut shell = scene.open(part != "still");
             shell.zoom(scene.zoom);
@@ -343,7 +400,7 @@ fn film() {
             let (mut stays, mut count, mut pictures) = (1, 0, Vec::new());
             let mut took = Duration::ZERO;
             for (key, time) in scene.acts {
-                shell.press(key);
+                act(&mut shell, key);
                 for _ in 0..time * 60 * slower / 1000 {
                     let next = shell.shown_pixels();
                     if next == shown {
