@@ -37,6 +37,8 @@ pub(super) struct OpenPopup {
     focus_in: bool,
     mode: PopupMode,
     row: Option<Vec<MenuItem>>,
+    /// Where the pointer was, when a press opened it.
+    pressed_at: Option<Pixels>,
     frame_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
     reveal: bool,
@@ -231,8 +233,10 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     let opener = window.focused(cx);
     let no_return = super::pane_step::no_return(window, cx);
     let frame_focus = cx.focus_handle();
+    let pressed_at = (!window.last_input_was_keyboard()).then(|| window.mouse_position().x);
     let popup = state(window, cx);
     *popup = OpenPopup {
+        pressed_at,
         open: Some(id),
         opener,
         no_return,
@@ -560,6 +564,7 @@ pub struct LayerMenu {
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
     opens_at_first: bool,
+    of_row: bool,
 }
 
 impl LayerMenu {
@@ -575,6 +580,7 @@ impl LayerMenu {
             top: None,
             items: Vec::new(),
             opens_at_first: false,
+            of_row: false,
         }
     }
 
@@ -587,7 +593,9 @@ impl LayerMenu {
             .child(super::layer::in_window(self))
     }
 
-    pub(crate) fn on_row(self) -> Div {
+    /// Under the row. It starts at the pointer: near the button of the row or a right-click.
+    pub(crate) fn on_row(mut self) -> Div {
+        self.of_row = true;
         div()
             .absolute()
             .inset_0()
@@ -619,7 +627,13 @@ impl RenderOnce for LayerMenu {
             window,
             cx,
         ));
-        open_from(self.trigger, &self.id, false, column, window, cx)
+        let menu = open_from(self.trigger, &self.id, false, column, window, cx);
+        let pressed_at = open(window, cx).and_then(|popup| popup.pressed_at);
+        menu.when_some(pressed_at.filter(|_| self.of_row), |menu, x| {
+            menu.child(super::on_prepaint(move |_, window, cx| {
+                super::layer::start_at(&self.id, x, window, cx);
+            }))
+        })
     }
 }
 

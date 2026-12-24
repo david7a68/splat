@@ -292,6 +292,17 @@ pub(super) fn trigger_of(id: &ElementId, window: &Window, cx: &App) -> Option<An
     get(window, cx)?.anchors.get(id).copied()
 }
 
+/// The layer starts at `x`, when that is over its control.
+pub(super) fn start_at(id: &ElementId, x: Pixels, window: &Window, cx: &mut App) {
+    if let Some(Anchor { trigger, .. }) = of(window, cx).anchors.get_mut(id)
+        && trigger.left() <= x
+        && x < trigger.right()
+    {
+        trigger.size.width = trigger.right() - x;
+        trigger.origin.x = x;
+    }
+}
+
 pub fn begin_frame(window: &Window, cx: &mut App) {
     let layers = of(window, cx);
     layers.primary = None;

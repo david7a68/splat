@@ -610,6 +610,16 @@ fn a_long_list_keeps_its_choice_and_its_place() {
         shell.type_text(" M");
         assert_eq!((five, found(&mut shell)), (5, (2, top)), "{width}x{height}");
         shell.capture(&format!("lookup-escape__01-fewer-rows__{width}x{height}"));
+        if width == 960. {
+            // The button stands at the right edge of the window, and the menu stays in the window.
+            let row = shell.expect_unclipped("id:lookup-result-1");
+            shell.hint_at(row.center(), "");
+            let more = shell.expect_unclipped("More row actions");
+            shell.click_at(more.center());
+            shell.expect_unclipped(Query::menu("Copy link"));
+            shell.capture("lookup-escape__02-row-menu__960x640");
+            shell.press("escape");
+        }
         shell.press("enter");
         assert!(found(&mut shell).1 < top, "{width}x{height}");
     }
