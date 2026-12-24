@@ -88,10 +88,15 @@ impl NoteHandle {
     pub(crate) fn insert_link(
         &self,
         key: &super::NoteKey,
+        at_rest: impl FnOnce(&mut String, &str) -> Result<Range<usize>, String>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
-        edit(&self.0, window, cx, |ed| ed.insert_link(key))
+        let added = edit(&self.0, window, cx, |ed| ed.insert_link(key, at_rest))?;
+        self.mark_passage(added, window, cx);
+        self.focus(window, cx);
+        self.show_caret(window, cx);
+        Ok(())
     }
 
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {

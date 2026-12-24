@@ -132,7 +132,17 @@ fn tabs(
         }
     });
     if let Some(tabs) = tabs {
-        return tabs.on_select(select).into_any_element();
+        let edit = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+            let state = &mut root.pages.canvas;
+            if state.name_choices.revision() == revision {
+                let name = state.names[*at].clone();
+                if state.active.current.as_ref() != Some(&name) {
+                    state.load(name.clone());
+                }
+                rename(root, &name);
+            }
+        });
+        return tabs.on_select(select).on_rename(edit).into_any_element();
     }
     kit::tabs::menu_row(TABS, count, chosen, select, window, cx);
     let choices = kit::picker::Indexed::new(names);
@@ -151,7 +161,13 @@ fn tabs(
         .into_any_element()
 }
 
-fn new_canvas(root: &mut SplatRoot) {
+fn rename(root: &mut SplatRoot, name: &str) {
+    if board(root).is_some_and(|board| board.name() == name) {
+        root.pages.canvas.open_form(Field::Rename, name.to_owned());
+    }
+}
+
+pub(in crate::gui::pages) fn new_canvas(root: &mut SplatRoot) {
     let form = Field::Name(None);
     root.pages.canvas.open_form(form, String::new());
 }
@@ -559,7 +575,7 @@ pub(super) fn card_actions(
                     root.pages.canvas.viewport().return_to(&shown);
                 }))
         });
-    let slot = div().w(kit::IconButton::SIZE).flex_none().children(reveal);
+    let slot = reveal.map(|button| div().w(kit::IconButton::SIZE).flex_none().child(button));
     let arrow = if picking {
         kit::Button::quiet("canvas-arrow-cancel", "Cancel")
             .reserve_label("Draw arrow")
@@ -587,7 +603,7 @@ pub(super) fn card_actions(
         kit::Button::quiet("canvas-remove", REMOVE).density(Density::Read)
     };
     actions.push(remove.hint(hint).on_click(click));
-    (Some(slot), actions)
+    (slot, actions)
 }
 
 fn destination(
@@ -652,7 +668,15 @@ pub(super) fn render(
     let mut head = kit::h_flex().gap(XS).flex_none();
     let icon = Density::Read.control();
     let narrow = width < px(320.);
-    let space = if narrow { width } else { width - px(164.) };
+    // Reserve the same room for Undo while dragging so the board never moves.
+    let together = width >= px(610.);
+    let space = if narrow {
+        width
+    } else if together {
+        width - px(464.)
+    } else {
+        width - px(164.)
+    };
     let new = kit::Button::quiet("canvas-new", "New canvas")
         .icon(icons::ADD)
         .compact()
@@ -694,11 +718,7 @@ pub(super) fn render(
     };
     let (name, revision) = (board.name().to_owned(), board.revision());
     let menu = kit::MenuButton::more("canvas-actions", "canvas-more", &name);
-    let rename = kit::clicked(cx, move |root: &mut SplatRoot| {
-        if root.pages.canvas.active.current.as_ref() == Some(&name) {
-            root.pages.canvas.open_form(Field::Rename, name.clone());
-        }
-    });
+    let rename = kit::clicked(cx, move |root: &mut SplatRoot| rename(root, &name));
     let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
         if super::at_revision(root, revision) {
             root.pages.canvas.change(|board| board.remove());
@@ -717,7 +737,13 @@ pub(super) fn render(
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);
-    if narrow {
+    if together {
+        controls.child(
+            head.child(cards.children(undo))
+                .child(div().flex_1())
+                .child(zoom(scale, cx)),
+        )
+    } else if narrow {
         let row = kit::h_flex().child(zoom(scale, cx)).children(undo);
         controls.child(head).child(row).child(cards)
     } else {
