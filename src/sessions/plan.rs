@@ -162,6 +162,8 @@ pub struct Row {
     pub moves: bool,
     pub item: Item,
     link: PlanLink,
+    /// The first line of its encounter.
+    first: bool,
 }
 
 pub enum What {
@@ -284,7 +286,9 @@ pub(super) fn played_in(
 ) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
     for event in events.iter().filter(|event| event.is_in(session)) {
-        let Some(run) = event.run else { continue };
+        let Some(run) = event.played_run() else {
+            continue;
+        };
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
@@ -366,7 +370,7 @@ impl Rows {
             Some(row)
         };
         let mut list = Vec::new();
-        let mut seen = HashMap::new();
+        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
         for entry in plan_entries_in(note.headings) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -385,6 +389,7 @@ impl Rows {
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
+                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
                 name: row.0,
                 what: row.1,
                 id: id.clone(),
@@ -396,7 +401,8 @@ impl Rows {
         }
 
         let last = timeline::last_play(events);
-        let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
+        let of_last =
+            |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
         Self {
             list,
             changes,
@@ -443,17 +449,14 @@ pub struct PlannedFight<'a> {
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
 /// one line: the first of its encounter, or none when the run has its event.
 pub fn planned_fight<'a>(
-    rows: &Rows,
     row: &Row,
     (at, day): (usize, Option<&str>),
     plan: &'a Plan<'_>,
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
-    let first = |line: &PlanLink| std::ptr::eq(line, &row.link);
-    let open = plan.open_fight.as_ref().filter(|open| {
-        open.planned == Some(at) && rows.fight_line(open.planned).is_some_and(first)
-    });
+    let open = plan.open_fight.as_ref();
+    let open = open.filter(|open| row.first && open.planned == Some(at));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
     let saved = fight.saved.as_ref();
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
@@ -634,8 +637,9 @@ impl SceneDrafts {
         self.select(Some(id));
     }
 
-    pub(super) fn has_parked(&self, id: Uuid) -> bool {
-        self.open != Some(id) && self.words.contains_key(&id)
+    /// The sessions with words that are not a scene yet.
+    pub(super) fn sessions(&self) -> impl Iterator<Item = Uuid> {
+        self.words.keys().copied()
     }
 
     pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
@@ -807,7 +811,7 @@ impl Sessions {
         if book.unreadable().is_some() {
             rows.continues = None;
         }
-        let (xp, fights) = xp_in_note(body, &|id| super::rewards::is_played(book, id));
+        let (xp, fights) = xp_in_note(body, &|id| book.is_played_fight(id));
         if fights > 0 {
             let fights = crate::design::count(fights, "fight", "fights");
             let xp = crate::encounter_run::grouped_number(xp);
@@ -932,9 +936,11 @@ impl Sessions {
         self.scenes.reveal = Some(Reveal::Focus(id));
     }
 
-    pub fn remove_event(&mut self, id: &str, book: &mut Book) {
-        book.remove(id, self.mentioning(id));
-        self.scenes.open = None;
+    pub fn remove_event(&mut self, id: &str, book: &mut Book, slot: usize) {
+        if book.remove(id, self.mentioning(id)) {
+            self.scenes.open = None;
+            self.scenes.reveal = Some(Reveal::AfterRemoval(slot));
+        }
     }
 
     /// The Scene field of `session`, and its words.
@@ -943,6 +949,27 @@ impl Sessions {
         let words = self.scene_drafts.line().map_or("", |(_, words)| words);
         open.filter(|_| open == self.selected)
             .map(|open| (open, words))
+    }
+
+    /// The words that wait for `session`, whose note is not in the folder. Nothing when the page
+    /// can show them.
+    pub fn lost_scene(&self, session: Uuid) -> Option<&str> {
+        let lost = !self.folder_missing() && self.place_of(session).is_none();
+        let words = self.scene_drafts.words.get(&session).filter(|_| lost);
+        words.map(String::as_str)
+    }
+
+    pub fn drop_lost_scene(&mut self, session: Uuid, seen: &str) -> Option<(Uuid, String)> {
+        let same = self.lost_scene(session) == Some(seen);
+        same.then(|| self.scene_drafts.words.remove_entry(&session))?
+    }
+
+    /// False when the session has newer words.
+    pub fn put_scene_back(&mut self, scene: (Uuid, String)) -> bool {
+        let words = scene.1.clone();
+        let session = scene.0;
+        self.scene_drafts.undo(scene);
+        self.scene_drafts.words.get(&session) == Some(&words)
     }
 
     pub fn open_scene_field(&mut self) {

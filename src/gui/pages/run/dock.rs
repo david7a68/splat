@@ -71,7 +71,7 @@ pub(super) fn render(
         Some(Enter::RollDamage) if elsewhere => ("Roll damage", "One roll for all targets.", true),
         _ => (
             if saves { "Apply" } else { "Damage" },
-            "Apply damage. Temporary HP absorbs it first.",
+            "Apply damage. Temporary HP absorbs it first. Ctrl+click a row to add a target.",
             false,
         ),
     };
@@ -153,7 +153,7 @@ pub(super) fn render(
         format!("{side} · {kind}")
     };
     let correcting = run.page.panel == Panel::Record;
-    let correct = kit::Button::quiet("run-edit", "Correct")
+    let correct = kit::Button::quiet("run-edit", "Edit")
         .density(Density::Read)
         .selected(correcting)
         .on_click(on_run(cx, move |run| {

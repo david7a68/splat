@@ -1,8 +1,9 @@
 //! The drafts that only this computer holds, with no editor on screen.
-use super::{Work, key};
+use super::{Lock, Work, key};
 use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
+use uuid::Uuid;
 
 fn local(
     draft: &'static str,
@@ -18,7 +19,7 @@ fn local(
     }
 }
 
-fn review_label(missing: bool, title: &str) -> String {
+pub(super) fn review_label(missing: bool, title: &str) -> String {
     match missing {
         true => format!("Review {title}"),
         false => title.to_owned(),
@@ -59,6 +60,25 @@ impl SplatRoot {
                 local("run/", field, format!("Fight · {label}"), "Run", open)
             }));
         }
+        // The words of a fight that is not open wait for it.
+        let runs: std::collections::BTreeSet<Uuid> = file.map_or_else(Default::default, |file| {
+            let keys = file.drafts.keys("run/").into_iter();
+            let keys = keys.filter(|key| file.drafts.is_pending(key));
+            let id = |key: String| key.split('/').nth(1)?.parse().ok();
+            keys.filter_map(id).collect()
+        });
+        let fights = app.encounters.saved_files();
+        let fights = runs
+            .into_iter()
+            .filter_map(|id| fights.unfinished_with_id(id));
+        rows.extend(fights.map(|fight| {
+            let (name, path) = (format!("Fight · {}", fight.label), fight.path.clone());
+            let open = move |root: &mut SplatRoot| {
+                root.app.encounters.show_paused_run(&path);
+                root.app.page = Page::Encounters;
+            };
+            local("run/", fight.path.display(), name, "Encounters", open)
+        }));
         if app.world_page.has_answers() {
             let open = |root: &mut SplatRoot| {
                 let app = &mut root.app;
@@ -80,18 +100,20 @@ impl SplatRoot {
                 root.app.page = Page::World;
             }));
         }
-        if file.is_some_and(|file| file.drafts.is_open(key::TRACKER_FORMS)) {
-            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
-            rows.push(local(
-                key::TRACKER_FORMS,
-                "",
-                "Tracker drafts".into(),
-                "Trackers",
-                open,
-            ));
-        }
+        let forms = app.tracker_forms.drafts.iter().filter(|form| form.dirty());
+        rows.extend(forms.map(|form| {
+            let (owner, name) = (form.owner(), format!("Tracker draft · {}", form.title()));
+            let open = {
+                let owner = owner.clone();
+                move |root: &mut SplatRoot| pages::trackers::resume_draft(root, &owner)
+            };
+            local(key::TRACKER_FORMS, owner, name, "Trackers", open)
+        }));
         if unticked {
-            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            let open = |root: &mut SplatRoot| {
+                let notice = root.app.trackers.first_unticked();
+                pages::trackers::show(root, notice);
+            };
             let name = "Trackers · Changes left unchecked".to_owned();
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
@@ -108,9 +130,17 @@ impl SplatRoot {
                 .collect();
             let key = format!("{board}/{id}");
             let name = format!("Text card · {board} · {title}");
-            rows.push(local(key::CANVAS_TEXT, key, name, "World", move |root| {
+            let work = local(key::CANVAS_TEXT, key, name, "World", move |root| {
                 pages::canvas::State::review_text(root, &board, &id);
-            }));
+            });
+            // The open card saves itself. Another one has words that its file did not take.
+            let stuck = !pages.canvas.saves_itself(card);
+            let lock = if stuck { work.lock } else { Lock::Writes };
+            rows.push(Work {
+                stuck,
+                lock,
+                ..work
+            });
         }
         for draft in pages.world.thread_drafts(campaign) {
             let (_, entry, session) = draft;
@@ -172,6 +202,25 @@ impl SplatRoot {
         }));
     }
 
+    /// The Scene field of a session whose note is gone has no page to show it.
+    pub(super) fn review_lost_scene(&mut self, session: Uuid, words: String) {
+        let label = "Scene draft".to_owned();
+        let reason = "Splat cannot find the session’s note. Restore the note to resume this draft.";
+        let seen = words.clone();
+        self.review_draft(
+            format!("scene-{session}"),
+            label,
+            reason,
+            words,
+            move |root| {
+                let scene = root.app.sessions.drop_lost_scene(session, &seen)?;
+                Some(Box::new(move |root| {
+                    root.app.sessions.put_scene_back(scene.clone())
+                }))
+            },
+        );
+    }
+
     fn review_library_source(&mut self, source: WaitingSource) {
         let file = self.app.recovery.active_or_global();
         let Some(saved) = file.and_then(|file| source.read(&file.drafts)) else {
@@ -180,7 +229,7 @@ impl SplatRoot {
         let available = source.registered(&self.app.campaigns);
         let reason = match available {
             true => "Finish the open edit to resume this draft.",
-            false => "Register the original package in Library to resume this draft.",
+            false => "Add the package again in Library to resume this draft.",
         };
         let label = source.label(&self.app.campaigns);
         let (id, words) = (source.key(), saved.words.clone());
@@ -210,12 +259,25 @@ impl Splat {
             return Vec::new();
         };
         let scope = file.drafts.campaign();
+        let unread = self.library.loaded.is_none();
         let sources = Library::waiting_sources(&file.drafts).map(|source| {
-            let label = format!("Review {}", source.label(&self.campaigns));
+            // The Library takes its draft back when it opens.
+            let ready = unread && source.registered(&self.campaigns);
+            let label = review_label(!ready, &source.label(&self.campaigns));
             let id = source.key();
-            local(key::LIBRARY_SOURCE, id, label, "Library", move |root| {
-                root.review_library_source(source.clone());
-            })
+            local(
+                key::LIBRARY_SOURCE,
+                id,
+                label,
+                "Library",
+                move |root| match ready {
+                    true => {
+                        root.app.library.resume_source(source.clone());
+                        root.app.page = Page::Library;
+                    }
+                    false => root.review_library_source(source.clone()),
+                },
+            )
         });
         let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());
         let open = open.map(|dialog| {

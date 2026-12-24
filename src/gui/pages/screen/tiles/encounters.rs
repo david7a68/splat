@@ -140,7 +140,9 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                 ComingWhat::Continue(state, saved.target(), encounter)
             }
             [_, _, ..] => {
-                let paths = saved.iter().map(|saved| saved.path.display().to_string());
+                let paths = saved
+                    .iter()
+                    .map(|saved| plan.saved_runs.display_path(&saved.path));
                 ComingWhat::Many(paths.collect())
             }
             _ => return None,
@@ -156,7 +158,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
-                let shown = planned_fight(rows, row, (*at, day.as_deref()), plan);
+                let shown = planned_fight(row, (*at, day.as_deref()), plan);
                 name = shown.name;
                 let act = match (shown.open, shown.saved) {
                     (Some(open), _) => Act::Back(open.back),

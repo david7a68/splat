@@ -92,6 +92,15 @@ impl Row {
         }
     }
 
+    fn restore_link(&mut self, file: Option<&EntryRef>) {
+        if let Some(creature) = &mut self.creature
+            && creature.link.is_none()
+            && let Some(file) = file.filter(|file| *file == creature)
+        {
+            creature.link.clone_from(&file.link);
+        }
+    }
+
     pub fn number(&self) -> u64 {
         self.count.get()
     }
@@ -149,7 +158,9 @@ pub(super) fn changed_name(overrides: &Mapping) -> Option<&str> {
 }
 
 pub(super) fn link_name(link: &str) -> Option<String> {
-    let name = crate::sessions::plain_links(link).trim().to_owned();
+    let name = crate::sessions::plain_links(list_formats::package_label(link).unwrap_or(link))
+        .trim()
+        .to_owned();
     (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
         .then_some(name)
 }
@@ -286,7 +297,7 @@ pub struct Form<M> {
     pub(super) extra: Mapping,
 }
 
-pub trait Kind: Clone + PartialEq {
+pub trait Kind: Clone + PartialEq + Serialize + std::fmt::Debug {
     const WHAT: &'static str;
     const FIELD: &'static str;
     #[doc(hidden)]
@@ -378,7 +389,7 @@ pub struct Doc<M> {
     #[serde(serialize_with = "words", deserialize_with = "note")]
     pub notes: NoteBody,
     saved_notes: String,
-    loot_owned: bool,
+    pub(super) loot_owned: bool,
     loot_before: Option<String>,
     /// What the DM typed that is not a value yet, by `row:field`.
     pub typed: BTreeMap<String, String>,
@@ -439,23 +450,42 @@ impl<M: Kind> Doc<M> {
     }
 
     pub fn dirty(&self) -> bool {
-        self.baseline.is_none() || self.edited()
+        self.baseline.is_none() || self.edited(None)
     }
 
-    pub(super) fn edited(&self) -> bool {
-        self.now != self.saved || self.notes_changed() || self.half_typed().is_some()
+    pub(super) fn edited(&self, synced: Option<&Snapshot>) -> bool {
+        self.now != self.saved || self.notes_changed() || self.half_typed(synced).is_some()
     }
 
-    /// The first typed words that a save would leave behind.
-    pub(super) fn half_typed(&self) -> Option<&String> {
-        self.typed.keys().find(|name| !is_roll(name))
+    /// A draft keeps all text. The editor and Save see only the fields in use.
+    pub(super) fn typed_fields<'a>(
+        &'a self,
+        synced: Option<&'a Snapshot>,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.typed.keys().filter_map(move |name| {
+            let (key, field) = name.rsplit_once(':')?;
+            if matches!(field, "hp" | "temporary_hp")
+                && let Some(snapshot) = synced
+                && let Some(row) = self.row(key)
+            {
+                snapshot.starting(row, true)?;
+            }
+            Some((key, field))
+        })
+    }
+
+    pub(super) fn half_typed<'a>(
+        &'a self,
+        synced: Option<&'a Snapshot>,
+    ) -> Option<(&'a str, &'a str)> {
+        self.typed_fields(synced).find(|(_, field)| *field != ROLL)
     }
 
     /// What the place of a roll depends on: the file, and the lists that this draft changed.
     /// Then the places: the note's loot list first, then one per row.
     pub(super) fn lists(&mut self) -> (Uuid, Print, Vec<String>, &mut edit::Typed) {
         let mut seen = self.source.clone();
-        if self.rows_changed() || self.loot_changed() {
+        if self.row_values_changed() || self.loot_changed() {
             seen += &format!("{:?}{:?}", self.now.rows, self.now.loot);
         }
         let mut keys = vec![format!("{}:{ROLL}", self.key)];
@@ -493,6 +523,10 @@ impl<M: Kind> Doc<M> {
         self.now.rows.iter().find(|row| row.key == key)
     }
 
+    pub(super) fn owns_input(&self, key: &str) -> bool {
+        self.key.to_string() == key || self.row(key).is_some()
+    }
+
     pub(super) fn table(&mut self) -> (&mut Vec<Row>, &mut BTreeMap<String, String>) {
         (&mut self.now.rows, &mut self.typed)
     }
@@ -516,7 +550,8 @@ impl<M: Kind> Doc<M> {
             source = list_formats::with_prose(&source, prose)?;
         }
         // Rewriting an untouched roster would add slots to handwritten rows.
-        if self.baseline.is_some() && !self.rows_changed() && self.now.more == self.saved.more {
+        if self.baseline.is_some() && !self.row_values_changed() && self.now.more == self.saved.more
+        {
             if self.now.name != self.saved.name {
                 let name = Some(self.now.name.as_str().into());
                 return splat::content::formats::patch_model(&source, &[("splat_name", name)]);
@@ -534,9 +569,30 @@ impl<M: Kind> Doc<M> {
         list_formats::write_resolved(&text, snapshot.catalogue.links())
     }
 
-    pub(super) fn is_saved(&mut self, text: String) {
+    fn creatures(entry: &Entry) -> impl Iterator<Item = Option<EntryRef>> {
+        let rows = if M::WHAT == "group" {
+            "members"
+        } else {
+            "roster"
+        };
+        entry.fields[M::FIELD][rows]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .map(|file| serde_yaml_ng::from_value(file["creature"].clone()).ok())
+    }
+
+    pub(super) fn is_saved(&mut self, text: String, snapshot: &Snapshot) {
         self.source.clone_from(&text);
-        self.parsed.take();
+        // Resolving a creature can change its path. Keep the written reference
+        // on its row, without replacing editor keys or half-typed fields.
+        let parsed = read_entry(&self.path, &text, Some(&snapshot.group_links));
+        if let Ok(entry) = &parsed {
+            for (row, creature) in self.now.rows.iter_mut().zip(Self::creatures(entry)) {
+                row.creature = creature;
+            }
+        }
+        self.parsed = OnceCell::from(parsed);
         self.baseline = Some(text);
         self.saved = self.now.clone();
         self.saved_notes = self.notes.as_str().to_owned();
@@ -545,15 +601,30 @@ impl<M: Kind> Doc<M> {
 
     /// Meet the file as it is after a restart.
     pub(super) fn resume(&mut self, snapshot: &Snapshot) {
+        // Older drafts could keep a key without its label. Only the saved
+        // rows match the source in order. Edits move a row by its editor key.
+        if let Ok(entry) = read_entry(&self.path, &self.source, Some(&snapshot.group_links)) {
+            let saved = self.saved.rows.iter_mut().zip(Self::creatures(&entry));
+            let mut by_key = HashMap::new();
+            for (row, file) in saved {
+                row.restore_link(file.as_ref());
+                if let Some(creature) = &row.creature {
+                    by_key.insert(&row.key, creature);
+                }
+            }
+            for row in &mut self.now.rows {
+                row.restore_link(by_key.get(&row.key).copied());
+            }
+        }
         let Some((path, text)) = snapshot.own_file(self.id) else {
             return;
         };
         if self.baseline.as_ref() == Some(&text) {
             return;
         }
-        if self.half_typed().is_none() && self.text(snapshot).as_ref() == Ok(&text) {
+        if self.unfinished(snapshot, false).is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
-            self.is_saved(text);
+            self.is_saved(text, snapshot);
         } else if self.baseline.is_none() {
             path.clone_into(&mut self.path);
             self.baseline = Some(self.source.clone());
@@ -569,18 +640,80 @@ impl<M: Kind> Doc<M> {
         )
     }
 
-    pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
-        self.disk.change.as_ref()?;
+    /// A readable copy even when the note cannot be written. Keep the uncommitted
+    /// inputs separate from the last accepted values, just as the form does.
+    fn form_words(&self, snapshot: &Snapshot) -> String {
+        let settings =
+            serde_yaml_ng::to_string(&self.more).unwrap_or_else(|_| format!("{:?}", self.more));
+        let mut copy = format!("Name: {}\nSettings:\n{settings}\n", self.name);
+        for (at, row) in self.rows.iter().enumerate() {
+            copy += &format!(
+                "Row {}: {}\nCount: {}\n",
+                at + 1,
+                row.base_name(snapshot),
+                row.number()
+            );
+            if !row.side.is_empty() {
+                copy += &format!("Side: {}\n", row.side);
+            }
+            for fields in [&row.initial, &row.overrides, &row.extra] {
+                for (key, value) in fields {
+                    let Some(key) = key.as_str() else { continue };
+                    let label = design::reader::human_label(if key == "side" {
+                        "changed_side"
+                    } else {
+                        key
+                    });
+                    let words = match value {
+                        Value::String(words) => words.clone(),
+                        _ => {
+                            serde_yaml_ng::to_string(value).unwrap_or_else(|_| format!("{value:?}"))
+                        }
+                    };
+                    copy += &format!("{label}: {words}\n");
+                }
+            }
+        }
+        for line in &self.loot {
+            copy += &format!("Loot: {line}\n");
+        }
+        for (key, words) in self.typed.iter().filter(|(key, _)| !is_roll(key)) {
+            let (owner, field) = key.rsplit_once(':').unwrap_or(("", key));
+            let row = self.rows.iter().position(|row| row.key == owner);
+            let prefix = row.map_or_else(String::new, |at| format!("Row {} ", at + 1));
+            let label = design::reader::human_label(field);
+            let quantity = (field == "quantity")
+                .then_some(words)
+                .and_then(|s| crate::loot_editor::quantity(s));
+            let words = match quantity {
+                Some(Ok(count)) => count.to_string(),
+                Some(Err(typed)) => typed,
+                None => words.clone(),
+            };
+            copy += &format!("{prefix}Unfinished {label}: {words}\n");
+        }
+        copy + "\nNotes:\n" + self.notes.as_str()
+    }
+
+    pub(super) fn disk_view(
+        &self,
+        snapshot: &Snapshot,
+        fault: impl FnOnce() -> Option<Fault>,
+    ) -> Option<DiskView> {
         let mut view = self.disk.view(
-            &self.text(snapshot).unwrap_or_default(),
             (M::WHAT, &self.now.name),
+            || match fault() {
+                Some(fault) => Err(fault.words),
+                None => self.text(snapshot),
+            },
+            || self.form_words(snapshot),
         )?;
-        if view.disk.is_some() {
+        if view.disk.is_some() && view.differences.is_ok() {
             let group = M::WHAT == "group";
             let rows = if group { "members" } else { "roster" };
             let changed = [
                 (self.now.name != self.saved.name).then_some("name"),
-                self.rows_changed().then_some(rows),
+                self.overwrite_takes_rows().then_some(rows),
                 (self.now.more != self.saved.more).then_some("settings"),
                 self.notes_changed().then_some("notes"),
                 self.loot_changed().then_some("loot"),
@@ -598,8 +731,16 @@ impl<M: Kind> Doc<M> {
         Some(view)
     }
 
-    fn rows_changed(&self) -> bool {
+    fn row_values_changed(&self) -> bool {
         self.now.rows != self.saved.rows
+    }
+
+    /// Overwrite takes the rows and their unfinished fields together.
+    fn overwrite_takes_rows(&self) -> bool {
+        self.row_values_changed()
+            || self
+                .typed_fields(None)
+                .any(|(key, field)| field != ROLL && self.row(key).is_some())
     }
 
     fn notes_changed(&self) -> bool {
@@ -641,12 +782,9 @@ impl<M: Kind> Doc<M> {
         text: &str,
         links: &content::formats::Readable,
     ) -> Result<(), String> {
-        let mut entry = Entry::parse(path, text).map_err(|why| format!("{path}: {why}"))?;
+        let entry = read_entry(path, text, Some(links)).map_err(|why| format!("{path}: {why}"))?;
         if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
             return Err(format!("{path} holds another note now."));
-        }
-        if entry.kind == "encounter_group" {
-            list_formats::resolve(&mut entry, links, "");
         }
         let mut fresh = Self::from_file(&entry, text.to_owned())?;
         // A list can become prose (also by losing its heading), or the reverse.
@@ -661,7 +799,8 @@ impl<M: Kind> Doc<M> {
                 "{path} changed. Splat cannot safely separate Loot from notes. Copy your draft before using the file."
             ));
         }
-        if self.rows_changed() {
+        fresh.key = self.key;
+        if self.overwrite_takes_rows() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else {
             fresh.follow_rows(&self.now.rows);
@@ -674,7 +813,6 @@ impl<M: Kind> Doc<M> {
         if self.loot_changed() {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
         }
-        fresh.key = self.key;
         fresh.typed = std::mem::take(&mut self.typed);
         fresh.disk = std::mem::take(&mut self.disk);
         *self = fresh;
@@ -726,10 +864,29 @@ impl<M: Kind> Doc<M> {
     }
 }
 
-fn read_note(root: &std::path::Path, path: &str, kind: &str) -> Result<(String, Entry), String> {
+fn read_entry(
+    path: &str,
+    text: &str,
+    links: Option<&content::formats::Readable>,
+) -> Result<Entry, String> {
+    let mut entry = Entry::parse(path, text)?;
+    if entry.kind == "encounter_group"
+        && let Some(links) = links
+    {
+        list_formats::resolve(&mut entry, links, "");
+    }
+    Ok(entry)
+}
+
+fn read_note(
+    root: &std::path::Path,
+    path: &str,
+    kind: &str,
+    links: Option<&content::formats::Readable>,
+) -> Result<(String, Entry), String> {
     let text = fs::read_to_string(note_path(root, path).map_err(|e| format!("{path}: {e}"))?)
         .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-    let entry = Entry::parse(path, &text).map_err(|e| format!("{path}: {e}"))?;
+    let entry = read_entry(path, &text, links).map_err(|e| format!("{path}: {e}"))?;
     if entry.kind != kind {
         return Err(format!("{path} holds another kind of note."));
     }
@@ -860,7 +1017,7 @@ impl Encounter {
     }
 
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let (text, entry) = read_note(root, path, "encounter")?;
+        let (text, entry) = read_note(root, path, "encounter", None)?;
         Doc::from_file(&entry, text).map(Self::with_doc)
     }
 
@@ -868,12 +1025,12 @@ impl Encounter {
         self.doc.loot_owned
     }
 
-    pub(super) fn dirty(&self) -> bool {
-        self.baseline.is_none() || self.edited()
+    pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
+        self.baseline.is_none() || self.edited(snapshot)
     }
 
-    pub(super) fn edited(&self) -> bool {
-        self.doc.edited()
+    pub(super) fn edited(&self, snapshot: Option<&Snapshot>) -> bool {
+        self.doc.edited(snapshot.filter(|_| self.more.combat_sync))
             || self.groups.iter().any(Doc::dirty)
             || self.deleted.iter().any(|group| group.baseline.is_some())
     }
@@ -958,7 +1115,12 @@ impl Doc<Team> {
         path: &str,
         snapshot: Option<&Snapshot>,
     ) -> Result<Self, String> {
-        let (text, mut entry) = read_note(root, path, "encounter_group")?;
+        let (text, entry) = read_note(
+            root,
+            path,
+            "encounter_group",
+            snapshot.map(|s| &s.group_links),
+        )?;
         if let Some(snapshot) = snapshot {
             let folder = snapshot.catalogue.campaign_files.as_ref();
             if folder
@@ -969,7 +1131,6 @@ impl Doc<Team> {
                     "{path} now holds a different group. Reload the list."
                 ));
             }
-            list_formats::resolve(&mut entry, &snapshot.group_links, "");
         }
         Self::from_file(&entry, text)
     }
@@ -986,7 +1147,7 @@ impl Doc<Team> {
 
     /// The line of each member in the file, while the table still is as saved.
     pub fn lines(&self) -> Vec<usize> {
-        if self.now.rows != self.saved.rows {
+        if self.row_values_changed() {
             return Vec::new();
         }
         self.entry().map_or_else(

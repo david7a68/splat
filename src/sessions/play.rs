@@ -4,6 +4,7 @@ use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
 use splat_content_ui::note_draft::Refused;
 use splat_content_ui::note_template::Date;
+use splat_content_ui::requests::Ask;
 use uuid::Uuid;
 
 /// The form in the UI state.
@@ -418,8 +419,27 @@ impl Sessions {
             let undo = move |sessions: &mut Self| sessions.play_at(&place);
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
+            if self.place_of(id).is_some() {
+                let write = move |sessions: &mut Self| sessions.write_what_happened(id);
+                self.acts.offer("Write what happened", write);
+            }
+            if self.place_of(id) == Some(0) {
+                let next = Self::gv_start_new_session;
+                self.acts.offer("Prepare the next session", next);
+            }
         }
         true
+    }
+
+    /// The keyboard goes to a new line at the end of `What happened`, as Ctrl+J does.
+    fn write_what_happened(&mut self, session: Uuid) {
+        let found = self.place_of(session).ok_or(NO_FILE);
+        if let Err(why) = found.and_then(|_| self.gv_go_to_note(session)) {
+            return self.acts.refuse(why);
+        }
+        let opened = self.draft.is_some();
+        self.focus_notes = opened.then_some(super::note::NoteLine::Play);
+        self.asks.push(Ask::SessionsPage);
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

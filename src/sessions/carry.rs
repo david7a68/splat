@@ -313,7 +313,9 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
 
 impl Sessions {
     pub(super) fn preparing(&self, session: Uuid, book: &Book) -> bool {
-        self.current() == Some(session)
+        // The newest one can be for next week, while today's session is still the current one.
+        let newest = self.notes.first().map(|note| note.id);
+        [self.current(), newest].contains(&Some(session))
             && self
                 .live
                 .as_ref()
@@ -445,9 +447,6 @@ impl Sessions {
         });
         let mut items = Vec::new();
         let mut show = |range, content| items.push(NotePreview { range, content });
-        if start > 0 && start < body.len() {
-            show(0..start, PreviewContent::Header);
-        }
         let previous = self.previews.embeds.as_ref();
         let previous = previous.filter(|(seen, _)| *seen == embed_key);
         let mut embeds = HashMap::new();
@@ -588,14 +587,15 @@ mod tests {
 
     fn played(session: Uuid) -> Book {
         let mut book = Book::default();
-        for (title, run) in [
-            ("Bridge Ambush", Uuid::from_u128(6)),
-            ("Ford Ambush", FORD_RUN),
+        for (order, title, run) in [
+            (1, "Bridge Ambush", Uuid::from_u128(6)),
+            (2, "Ford Ambush", FORD_RUN),
         ] {
             book.add(Kind::Encounter, Some(session));
             let event = book.events_mut().last_mut().unwrap();
             event.title = title.into();
             event.run = Some(run);
+            event.record_play(Some(session), order);
         }
         book
     }
@@ -695,7 +695,6 @@ mod tests {
                 let words = match &preview.content {
                     PreviewContent::Warning(words) => format!("{words}\n"),
                     PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
-                    _ => String::new(),
                 };
                 shown.replace_range(preview.range.clone(), &words);
             }
@@ -972,6 +971,10 @@ mod tests {
         let mut page = open_page();
         assert!(offers(&mut page, &book));
         book.edit_event(&elsewhere, |event| event.session = Some(tonight.id));
+        assert!(offers(&mut page, &book));
+        book.edit_event(&elsewhere, |event| {
+            event.record_play(Some(tonight.id), 3);
+        });
         carry_over(&mut page, &book);
         assert_eq!(read(), before);
         assert!(!offers(&mut page, &book));
