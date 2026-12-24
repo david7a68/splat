@@ -112,6 +112,29 @@ impl ListRow {
         format!("{name}\n{}\n{}", self.creatures, self.sessions)
     }
 
+    /// The tab that shows the row.
+    pub fn section(&self) -> EncounterSection {
+        match self.kind {
+            RowKind::Group { .. } | RowKind::Draft { group: true, .. } => EncounterSection::Groups,
+            RowKind::Past { .. } => EncounterSection::History,
+            RowKind::Draft { .. }
+            | RowKind::Run { .. }
+            | RowKind::Unread(_)
+            | RowKind::Ready { .. } => EncounterSection::Ready,
+        }
+    }
+
+    pub fn listed(&self) -> Option<Listed> {
+        Some(match &self.kind {
+            RowKind::Draft { id, .. } => Listed::Note(*id),
+            RowKind::Ready { note, .. } | RowKind::Group { note, .. } => Listed::Note(note.id),
+            RowKind::Run { target, .. } | RowKind::Past { target, .. } => {
+                Listed::Fight(target.path.clone(), target.id)
+            }
+            RowKind::Unread(_) => return None,
+        })
+    }
+
     pub fn start_blocked(&self) -> Option<String> {
         self.items
             .iter()
@@ -119,6 +142,14 @@ impl ListRow {
             .blocked
             .clone()
     }
+}
+
+/// The object of a row. Its words come from the object each time, so they follow a new name, and
+/// an object that is not in this campaign has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listed {
+    Note(Uuid),
+    Fight(PathBuf, Option<Uuid>),
 }
 
 pub enum RowKind {
@@ -224,6 +255,16 @@ impl Ledger {
         self.rows.iter().rfind(at)
     }
 
+    pub fn listed(&self, row: &Listed) -> Option<&ListRow> {
+        match row {
+            Listed::Note(id) => self.note(*id),
+            Listed::Fight(path, id) => {
+                let at = self.row_of(&fight_row_id(path, *id))?;
+                self.rows.get(at)
+            }
+        }
+    }
+
     pub fn row_of(&self, id: &str) -> Option<usize> {
         self.places.get(id).copied()
     }
@@ -255,6 +296,8 @@ pub enum Reveal {
     Run(PathBuf, EncounterSection),
     /// A row that an Undo brought back, or the fight that closed, by its id.
     Row(String),
+    /// The row of a visit that Back or Forward returned to. The visit knows who has the keyboard.
+    Visit(Listed),
     /// The fight on screen ended and closed: no row is chosen until the DM moves.
     NoRow,
 }
@@ -312,10 +355,14 @@ pub struct FightLine {
     pub rest: Vec<(String, crate::design::Color)>,
 }
 
-/// One file can hold another fight later, so a row also has the id of its fight.
 pub fn run_row_id(target: &RunTarget) -> String {
-    let id = target.id.map(|id| format!(":{id}")).unwrap_or_default();
-    format!("run:{}{id}", target.path.display())
+    fight_row_id(&target.path, target.id)
+}
+
+/// One file can hold another fight later, so a row also has the id of its fight.
+fn fight_row_id(path: &Path, id: Option<Uuid>) -> String {
+    let id = id.map(|id| format!(":{id}")).unwrap_or_default();
+    format!("run:{}{id}", path.display())
 }
 
 pub(super) type Prints = HashMap<Box<str>, Option<Print>>;
@@ -508,8 +555,31 @@ impl Encounters {
         !in_ready(template, &runs) && runs.unfinished_of(id).is_none()
     }
 
+    /// The name of a row as the list shows it now.
+    pub fn listed_name(&self, row: &Listed) -> Option<String> {
+        match row {
+            Listed::Note(id) => {
+                let waiting = self.waiting.get(id).and_then(Open::title);
+                let waiting = waiting.map(|(_, name)| shown_name(&name).to_owned());
+                waiting
+                    .or_else(|| self.encounter_label(*id))
+                    .or_else(|| self.group_name(*id).map(|name| shown_name(name).to_owned()))
+            }
+            Listed::Fight(path, id) => {
+                let runs = self.saved_runs();
+                let run = runs.at(path).filter(|run| run.id == *id)?;
+                Some(run.encounter.clone())
+            }
+        }
+    }
+
     pub fn list_body(&mut self, story: &Story<'_>) -> Body {
-        if matches!(self.reveal, Some(Reveal::Note(..))) && self.reading.busy() {
+        let unknown = match &self.reveal {
+            Some(Reveal::Note(..)) => true,
+            Some(Reveal::Visit(row)) => self.listed_name(row).is_none(),
+            _ => false,
+        };
+        if unknown && self.reading.busy() {
             return Body::Reading;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -1001,11 +1071,7 @@ impl Open {
         }
         ListRow {
             id: format!("draft:{id}"),
-            name: if name.trim().is_empty() {
-                "Untitled".into()
-            } else {
-                name
-            },
+            name: shown_name(&name).to_owned(),
             plain_name: None,
             detail: detail.into(),
             creatures: String::new(),

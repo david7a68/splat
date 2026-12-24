@@ -1395,8 +1395,10 @@ buttons step through the places the DM visited in this window.
 - A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
   did not open: beside Lookup it brings back the list. When the member left the party, both are gone.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
-  item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
-  field or the text that had it there, with the caret after the words of a field.
+  item is gone is skipped with no message. In World, a session, Templates and Encounters, the keyboard goes back
+  to the field or the text that had it there, with the caret after the words of a field.
+- A visit to the list of Encounters keeps its row by the object, so the menu says the name of now, and a deleted
+  row has none. A step shows that row. From an editor, the nearest visit shows what was open there instead.
 - The hint names the destination, and the shortcut only where it acts: `Back to Canvases (Alt+Left)`. When a
   World note stays open, it names the tab. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
@@ -2974,13 +2976,16 @@ It opens by itself when a read failed and it has three lines or fewer.
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
 **The list.** Drafts come first on Ready to run and Groups. Each replaces its file’s row, says `Draft` and
-shows when the file changed or went missing. Resume opens the draft with its unfinished fields. Back or Escape
+shows when the file changed or went missing. Resume opens the draft with its unfinished fields. The keyboard
+goes to the name of a new draft that has only a name, else to the search. A narrow editor shows the part with
+the search. The row in the rail, `Open draft` in the Library, a restart and an Undo of a discard that opens the
+editor again do the same. A menu or a dialog that is open keeps the keyboard. Back or Escape
 leaves it there. An untouched new form leaves no draft. Each draft stays local through a restart or campaign
 switch. A draft does not block a different encounter, group or fight.
 
 Find the editor by the note’s ID. A group or creature with edits in an encounter opens with that encounter.
 A plan link belongs to the session that requested it, also while the DM looks at another page before the save. Leave it out if that session is no longer selected.
-Back visits the tab that holds the note and gives the list the keys, also after Save or Discard.
+The editor's own Back visits the tab that holds the note and gives the list the keys, also after Save or Discard.
 Forward reopens the editor. While the list
 waits for that note, the previous row takes no commands. Duplicate selects
 the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and

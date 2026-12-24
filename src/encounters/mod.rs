@@ -74,7 +74,7 @@ pub use check::{
 pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
-pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team};
+pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team, shown_name};
 pub use edit::{Roster, RowMove, Table};
 pub use list::*;
 pub use open::{EditorFocus, Open};
@@ -129,8 +129,8 @@ pub struct Encounters {
     parked: HashMap<Uuid, settings::Settings>,
     pub row_focus: Option<String>,
     pub row_added: Option<String>,
-    /// The id and the name of the row that the list shows its details of.
-    pub listed: Option<(String, String)>,
+    /// The row that the list shows its details of, from its last draw.
+    pub listed: Option<Listed>,
     pub focus_group: Option<Uuid>,
     pub pane: NarrowPane,
     pub search: String,

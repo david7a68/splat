@@ -278,10 +278,7 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref()?;
         let (_, summary) = snapshot.roster(&draft.rows, &draft.more);
         Some(DraftFight {
-            name: match draft.title() {
-                "" => "Untitled".into(),
-                name => name.into(),
-            },
+            name: shown_name(&draft.name).into(),
             summary,
             difficulty: snapshot.difficulty(&draft.rows, &draft.more.sides, None),
         })
@@ -437,11 +434,12 @@ impl Encounters {
         let templates = &self.snapshot.as_ref()?.templates;
         let row = templates.first_with_id(id);
         if let Some(draft) = self.open.draft.as_ref().filter(|draft| draft.id == id) {
-            let same = usize::from(row.is_some_and(|row| row.name == draft.name));
+            let name = shown_name(&draft.name);
+            let same = usize::from(row.is_some_and(|row| row.name == name));
             return Some(match row {
-                _ if templates.named_count(&draft.name) <= same => draft.name.clone(),
-                Some(row) => label_with_file(&draft.name, &row.path),
-                None => format!("{} · Not saved yet", draft.name),
+                _ if templates.named_count(name) <= same => name.to_owned(),
+                Some(row) => label_with_file(name, &row.path),
+                None => format!("{name} · Not saved yet"),
             });
         }
         let row = row?;
@@ -462,10 +460,7 @@ impl Encounters {
     pub fn unsaved_drafts(&self) -> Vec<(Uuid, String)> {
         let drafts = self.waiting.values().filter_map(|open| open.draft.as_ref());
         let drafts = drafts.filter(|draft| draft.baseline.is_none());
-        let label = |draft: &Encounter| match draft.title() {
-            "" => "Untitled · Not saved yet".to_owned(),
-            title => format!("{title} · Not saved yet"),
-        };
+        let label = |draft: &Encounter| format!("{} · Not saved yet", shown_name(&draft.name));
         let mut drafts: Vec<_> = drafts.map(|it| (it.id, label(it))).collect();
         drafts.sort_by(|(_, a), (_, b)| a.cmp(b));
         drafts
@@ -481,7 +476,7 @@ impl Encounters {
         let held = snapshot.templates.holding(&words);
         let places = (0..held.len()).filter_map(|row| held.at(row));
         let open = self.open.draft.as_ref();
-        let own = open.filter(|draft| draft.name.to_lowercase().contains(&words));
+        let own = open.filter(|draft| shown_name(&draft.name).to_lowercase().contains(&words));
         let ids = places
             .map(|place| snapshot.templates[place].id)
             .filter(|id| open.is_none_or(|draft| draft.id != *id))

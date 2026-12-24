@@ -278,7 +278,7 @@ fn arrow(
         .map(|visit| (visit.1.label(&mut root.app), visit));
     let visits: Vec<_> = visits.collect();
     let mut previous = None;
-    for (label, visit) in &visits {
+    for (nth, (label, visit)) in visits.iter().enumerate() {
         let (title, page) = label;
         let mut item = kit::MenuItem::keyed(format!("{}:{title}", visit.0), title.clone())
             .on_click(go(Some((visit.0, visit.1.clone()))));
@@ -288,7 +288,8 @@ fn arrow(
                 item = item.heading_before(page);
             }
             let twin = visits.iter().filter(|(other, _)| other == label).count() > 1;
-            if let Some(source) = visit.1.source(&root.app).filter(|_| twin) {
+            let source = twin.then(|| root.places.source(nth, visit.1, &root.app));
+            if let Some(source) = source.flatten() {
                 item = item.detail(source);
             }
         }

@@ -180,7 +180,9 @@ pub(super) fn render(
             .messages(results(acts, root, cx));
         return editor.child(pane).into_any_element();
     }
-    let busy = kit::field::typing(window) || super::super::lookup::has_keyboard(root, window, cx);
+    let busy = kit::field::typing(window)
+        || root.modal_open(window, cx)
+        || super::super::lookup::has_keyboard(root, window, cx);
     root.app.encounters.place_recovered(busy);
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);

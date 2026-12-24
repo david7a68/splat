@@ -468,17 +468,15 @@ impl Splat {
         for editor in page.editors().filter(|open| open.kept()) {
             let Some(id) = editor.id() else { continue };
             let name = editor.title().unwrap_or_default().1;
-            let (kind, unnamed) = match editor.group {
-                Some(_) => ("Group", "New group"),
-                None => ("Encounter", "New encounter"),
+            let name = crate::encounters::shown_name(&name);
+            let kind = match editor.group {
+                Some(_) => "Group",
+                None => "Encounter",
             };
-            let shown = Some(name.trim()).filter(|name| !name.is_empty());
-            let shown = shown.unwrap_or(unnamed);
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
                 app.page = Page::Encounters;
                 app.encounters.resume_draft(id);
-                app.encounters.refocus_draft();
             };
             rows.push(Work {
                 stuck: editor.not_saved(),
@@ -487,7 +485,7 @@ impl Splat {
                 lock: Lock::Copy,
                 ..Work::new(
                     format!("encounter:{id}"),
-                    shown,
+                    name,
                     Page::Encounters.name(),
                     open,
                 )
