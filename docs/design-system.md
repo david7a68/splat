@@ -3300,8 +3300,9 @@ turns, `Read <condition>` and `Remove from fight`.
   turn is chosen, and in Setup the keyboard's row. A hero who comes back without HP (`Add to fight`) comes back
   absent, so that `Edit` has a row.
 
-**Setup.** Each row has the name, `+1` and `Roll` for an NPC, the initiative field, the two arrows for a tie, the
-place, `Here` and the menu on one line. **+1** adds one more creature of this kind to the same side.
+**Setup.** Each row has the name, `+1` and `Roll` for an NPC, `Roll` for a player with no number, the initiative
+field, the two arrows for a tie, the place, `Here` and the menu on one line. **+1** adds one more creature of this
+kind to the same side, with the changes of the row.
 The second line gives the short note, side, HP, AC, PP and states, and `Shared roll`
 when several present rows have one roll. Keep every slot when it is empty, so no field moves.
 
@@ -3321,7 +3322,7 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
 - When party HP comes from an earlier fight or a long rest, a message gives the values and offers
-  `Use the sheets’ HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
+  `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
 ### Header and selected participant
 
@@ -3480,8 +3481,8 @@ Ctrl+Enter is the key of the bar. Amount takes no letter.
 - Damage to a hero who has 0 HP offers `Mark 1 failed save` in the row until the next step. Splat never counts it
   alone: the DM knows whether it was a critical hit, or whether it killed.
 - With three failures the row says `Dead` and the hero has no more turns, until the DM takes a failure back or
-  gives HP. With three successes it says `Stable`. A failure after that
-  sets `Saved` back to 0.
+  gives HP. With three successes it says `Stable`. A failed save that the DM marks after that sets `Saved`
+  back to 0. A press on a circle sets that count and nothing else.
 - The answer ends when the counts change before the mark, for example from the sheet. With several targets and in
   Setup `Roll` shows the die only.
 

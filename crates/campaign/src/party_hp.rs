@@ -165,8 +165,9 @@ impl Story {
                 temp: *temp,
                 from: Source::Fight(name.clone()),
             },
-            None if self.rest_here && sheet.max.is_some() => Start {
-                hp: sheet.max,
+            // Full HP is not known without a maximum.
+            None if self.rest_here => Start {
+                hp: sheet.max.or(sheet.hp),
                 temp: 0,
                 from: Source::Rest,
             },
@@ -346,21 +347,28 @@ impl Mark {
     }
 }
 
+/// Known HP with another maximum. One who is whole stays whole.
+fn fit(hp: Option<i64>, max: Option<i64>, whole: bool) -> Option<i64> {
+    let hp = hp?;
+    Some(max.map_or(hp, |max| if whole { max } else { hp.min(max) }))
+}
+
 impl Carry {
-    /// The HP of a player with this maximum, and whether only a rest gave it. A player that Party
-    /// does not have gets what a rest in the session gives.
-    pub fn hp(&self, player: Uuid, max: Option<i64>) -> Option<(Hp, bool)> {
+    /// The HP of a player with this maximum, if it is known, and whether only a rest gave it. A
+    /// player that Party does not have gets what a rest in the session gives.
+    pub fn hp(&self, player: Uuid, max: Option<i64>) -> Option<(Health, bool)> {
         let Some((sheet, start, _)) = self.party.get(&player) else {
-            let rest = max.filter(|_| self.story.rest_here);
-            return rest.map(|max| ((max, 0), true));
+            return self.story.rest_here.then_some(([max, Some(0)], true));
         };
-        let hp = start.hp?;
         let whole = matches!(start.from, Source::Rest | Source::Sheet) && start.hp == sheet.max;
-        let hp = match max {
-            Some(max) if whole => max,
-            _ => hp.min(max.unwrap_or(hp)),
-        };
-        Some(((hp, start.temp), start.from == Source::Rest))
+        let hp = fit(start.hp, max, whole);
+        Some(([hp, Some(start.temp)], start.from == Source::Rest))
+    }
+
+    /// The HP of the player's sheet, as [`Self::hp`] gives it to one with this maximum.
+    pub fn sheet_hp(&self, player: Uuid, max: Option<i64>) -> Option<i64> {
+        let (sheet, ..) = self.party.get(&player)?;
+        fit(sheet.hp, max, sheet.hp == sheet.max)
     }
 
     pub fn from(&self) -> &str {
@@ -369,12 +377,6 @@ impl Carry {
 
     pub fn missing(&self) -> &[String] {
         self.story.missing()
-    }
-
-    /// The party is full, and only the rest of the session gave it that.
-    pub fn full(&self) -> bool {
-        let given = |start: &Start| matches!(start.from, Source::Fight(_) | Source::Page);
-        self.story.rest_here && !self.party.values().any(|(_, start, _)| given(start))
     }
 
     /// The place of HP and of temporary HP now.
@@ -417,12 +419,12 @@ impl Carry {
         now: Health,
         mark: &mut Mark,
     ) -> Option<Given> {
-        let ((hp, temp), rested) = self.hp(player, max)?;
+        let (gives, rested) = self.hp(player, max)?;
         let places = self.places(player);
         let was = std::mem::replace(&mut mark.max, max);
         let (mut party, mut shown) = (now, now);
-        for (at, gives) in [Some(hp), Some(temp)].into_iter().enumerate() {
-            let Some(value) = &mut mark.values[at] else {
+        for (at, gives) in gives.into_iter().enumerate() {
+            let Some(value) = mark.values[at].as_mut().filter(|_| gives.is_some()) else {
                 continue;
             };
             if now[at] != value.shown || was != max {

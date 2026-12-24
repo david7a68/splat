@@ -40,7 +40,7 @@ pub enum Command {
     Note(usize, String),
     Join(Arc<RunGroup>, Option<i64>, Joins),
     Several(Vec<Command>),
-    PartyHp(&'static str, String, Vec<(usize, Participant)>),
+    PartyHp(String, String, Vec<(usize, Participant)>),
     ConcSave(usize, bool),
     TableRoll(TableStep),
     Loot(Vec<loot::LootRoll>),
@@ -664,9 +664,6 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             if successes > 3 || failures > 3 {
                 return Err("Death save counts must be from zero to three.".into());
             }
-            // A stable hero who fails again is dying again.
-            let again = p.successes == 3 && successes == 3 && failures > p.failures;
-            let successes = if again { 0 } else { successes };
             p.set_death_saves(successes, failures);
             let words = format!("successes {successes}, failures {failures}");
             (did("death saves".into(), "of"), format!(": {words}"))

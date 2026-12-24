@@ -623,7 +623,7 @@ fn the_last_thing_that_happened_gives_the_hp() {
             desk.act();
             for (page, hero) in (0..SESSIONS).flat_map(|page| [(page, 0), (page, 1)]) {
                 let carry = desk.look(page);
-                let party = carry.hp(id(hero), None).map(|((hp, _), _)| hp);
+                let party = carry.hp(id(hero), None).and_then(|([hp, _], _)| hp);
                 let setup = desk.open.and_then(|at| {
                     let setup = &desk.setups[at];
                     let live = setup.live.as_ref().is_some_and(|live| live.0 == hero);

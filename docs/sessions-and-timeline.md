@@ -177,7 +177,7 @@ and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **E
 A new fight starts each player at the HP from their last fight in this
 session. A fight counts in every session where you play it. Opening it to
 read it adds no session. Conditions stay with the fight. Select **Use the
-sheets’ HP** to use sheet values instead.
+starting HP** to use the values of the sheet and the encounter instead.
 
 Until the fight starts, Setup has the HP that Party shows: after a rest, a
 fight, a change on Party or a switch to another session. This also applies to

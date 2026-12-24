@@ -305,20 +305,27 @@ fn row(
     let detail = kit::flex_row()
         .child(detail.flex_1().min_w_0())
         .children(wrong);
-    let roll = p.npc.then(|| {
+    let npc = p.npc;
+    let roll = (npc || p.initiative.is_none()).then(|| {
         let missing = p.initiative_bonus.is_none();
         kit::Button::quiet(id("roll"), "Roll")
             .icon(icons::DICE)
             .density(Density::Scan)
             .name(format!("Roll for {name}"))
             .blocked(missing.then_some("Set an initiative bonus, or type a total."))
-            .on_click(on_command(cx, Command::RollInitiative(index)))
+            .on_click(on_run(cx, move |run| {
+                run.run_command(Command::RollInitiative(index));
+                // A player with a number has no `Roll`, so the keyboard goes on.
+                if !npc {
+                    run.initiative_entered(index);
+                }
+            }))
     });
     let another = p.npc.then(|| {
         kit::Button::quiet(id("another"), "+1")
             .density(Density::Scan)
             .name(format!("Add one more {name}"))
-            .blocked(run.add_to_fight_reason(&p.definition))
+            .blocked(run.one_more(index).err())
             .on_click(on_run(cx, move |run| run.add_one_more(index)))
     });
     let slot = |width: Pixels| div().w(width).flex_none();

@@ -1128,6 +1128,11 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.capture("encounter-run__12-run-setup__1200x800");
     let blocked = |shell: &mut Shell| shell.read_run(Run::setup_blocked);
     assert!(blocked(&mut shell).unwrap().contains("need initiative"));
+    let roll = format!("Roll for {PLAYER}");
+    shell.click(&roll);
+    assert!(row(&mut shell, PLAYER).initiative.is_some());
+    shell.expect_no_target(&roll, "the player has a number");
+    on_run(&mut shell, Run::undo);
     shell.press("ctrl-r");
     let npcs = |run: &Run| {
         let npcs = run.rows().iter().filter(|p| p.npc);

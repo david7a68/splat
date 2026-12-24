@@ -77,14 +77,20 @@ impl Run {
             return;
         };
         let row = self.page.selected;
-        let (saved, failed) = (self.rows()[row].successes, self.rows()[row].failures);
-        let add = |count: u8, more: u8| (count + more).min(3);
+        let p = &self.rows()[row];
         self.run_command(match fate {
-            Fate::Success => Command::DeathSaves(row, add(saved, 1), failed),
-            Fate::Failure => Command::DeathSaves(row, saved, add(failed, 1)),
-            Fate::TwoFailures => Command::DeathSaves(row, saved, add(failed, 2)),
+            Fate::Success => Command::DeathSaves(row, (p.successes + 1).min(3), p.failures),
+            Fate::Failure => self.fails(row, 1),
+            Fate::TwoFailures => self.fails(row, 2),
             Fate::Rises => Command::Heal(row, 1),
         });
+    }
+
+    /// A stable hero who fails is dying again.
+    fn fails(&self, row: usize, more: u8) -> Command {
+        let p = &self.rows()[row];
+        let saved = Some(p.successes).filter(|saved| *saved < 3);
+        Command::DeathSaves(row, saved.unwrap_or(0), (p.failures + more).min(3))
     }
 
     /// The last step was damage to a hero who had 0 HP before it, so a failed save is due.
@@ -131,8 +137,7 @@ impl Run {
     }
 
     pub fn mark_failure(&mut self, row: usize) {
-        let (saved, failed) = (self.rows()[row].successes, self.rows()[row].failures);
-        self.run_command(Command::DeathSaves(row, saved, (failed + 1).min(3)));
+        self.run_command(self.fails(row, 1));
     }
 }
 
@@ -249,6 +254,8 @@ mod tests {
         assert_eq!(counts(&run), (Some(0), 0, 2));
         run.undo();
         assert_eq!(counts(&run), (Some(0), 3, 1));
+        run.play(Command::DeathSaves(0, 3, 2));
+        assert_eq!(counts(&run), (Some(0), 3, 2), "a count is the DM’s record");
     }
 
     /// Two targets have no card, so the die has no answer there.

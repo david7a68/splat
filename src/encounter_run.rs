@@ -196,6 +196,13 @@ struct CarriedHp {
     missing: Vec<String>,
 }
 
+impl CarriedHp {
+    /// The values that the DM can go back to.
+    fn back_word(&self) -> &'static str {
+        if self.saved { "saved" } else { "starting" }
+    }
+}
+
 /// What the DM types for a row, a group or a party member, by its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Field {
@@ -342,7 +349,6 @@ pub enum Panel {
 }
 pub const MAX_FROM_SHEET: &str =
     "Maximum HP comes from the D&D Beyond sheet while sync is on. Stop sync to change it here.";
-const REST_LOG: &str = "Party HP is full after the long rest.";
 const SINCE_SAVED: &str = "Party HP changed since this setup was saved.";
 const END_STEP: &str = "end fight";
 pub const NEXT_STEP: &str = "next turn";
@@ -576,20 +582,22 @@ impl Run {
     }
 
     pub(super) fn starting_hp(&mut self, rows: Vec<(usize, CarryHp)>, carry: &Carry) {
-        let row = |(index, take)| self.carried_row(index, take);
+        let row = |(index, take)| {
+            let (p, mut row) = (&self.rows()[index], self.carried_row(index, take));
+            // A maximum of the encounter gives the row more HP than its sheet has.
+            let sheet = carry.sheet_hp(p.definition.id, p.max_hp).or(p.hp());
+            row.back = Some((sheet, p.temporary_hp));
+            row
+        };
         self.carried.rows = rows.into_iter().map(row).collect();
         let rows = self.carry_hp(carry);
+        let line = format!("Party HP from {}: {}.", carry.from(), hp_line(&rows));
         let carried = !rows.is_empty();
         for (row, p) in rows {
             self.state.participants[row] = p;
         }
         self.prepared = Some(self.rows().to_vec());
         if carried {
-            let line = if carry.full() {
-                REST_LOG.to_owned()
-            } else {
-                format!("Party HP carried over from {}.", carry.from())
-            };
             self.state.log.push(line.clone());
             self.state.last_change = Some(line);
             self.changed();
@@ -670,8 +678,8 @@ impl Run {
                 prepared.temporary_hp = p.temporary_hp;
             }
         }
-        let line = format!("Party HP changed: {}.", hp_words(&rows));
-        self.party_hp("change starting HP", line, rows);
+        let line = format!("Party HP changed: {}.", hp_line(&rows));
+        self.party_hp("change starting HP".into(), line, rows);
     }
 
     pub(super) fn party_order(&self) -> u64 {
@@ -696,7 +704,7 @@ impl Run {
         rows.map(|row| (row.index, &row.mark))
     }
 
-    fn party_hp(&mut self, label: &'static str, line: String, rows: Vec<(usize, Participant)>) {
+    fn party_hp(&mut self, label: String, line: String, rows: Vec<(usize, Participant)>) {
         if !rows.is_empty()
             && let Err(error) = self.apply(Command::PartyHp(label, line, rows))
         {
@@ -1057,7 +1065,7 @@ fn on_sheet(p: &Participant, (hp, temp): Hp) -> Participant {
     p
 }
 
-fn hp_words(rows: &[(usize, Participant)]) -> String {
+fn hp_words(rows: &[(usize, Participant)]) -> Vec<String> {
     let words = |(_, p): &(usize, Participant)| {
         let hp = crate::design::fraction(display(p.hp()), display(p.max_hp));
         let temp = match p.temporary_hp {
@@ -1066,9 +1074,12 @@ fn hp_words(rows: &[(usize, Participant)]) -> String {
         };
         format!("{} at {hp}{temp}", p.shown_name())
     };
-    let words: Vec<_> = rows.iter().map(words).collect();
-    let words: Vec<_> = words.iter().map(String::as_str).collect();
-    splat_combat::encounter_run::some_names(&words)
+    rows.iter().map(words).collect()
+}
+
+/// The Log keeps each player.
+fn hp_line(rows: &[(usize, Participant)]) -> String {
+    splat_campaign::and_list(&hp_words(rows))
 }
 
 const PORTRAIT_REREAD: Duration = Duration::from_secs(30);
@@ -4575,7 +4586,14 @@ mod tests {
         assert_eq!(nothing, "Fight prepared from the saved encounter.");
         run.starting_hp(vec![(0, CarryHp::Both), (1, CarryHp::Both)], &last_fight);
         assert_eq!((health(&run, 0), health(&run, 1)), ((Some(7), 2), guard));
-        assert_eq!(run.last_log(), "Party HP carried over from the bridge.");
+        let line = "Party HP from the bridge: Hero at 7/41 with 2 temporary HP.";
+        let party = [0; 4].map(|row| (row, run.row(row).clone()));
+        assert_eq!(
+            hp_line(&party).matches("Hero at ").count(),
+            4,
+            "each player"
+        );
+        assert_eq!(run.last_log(), line);
         assert_eq!(run.state().last_change.as_ref(), Some(run.last_log()));
         run.follow_party(&rest);
         assert_eq!(health(&run, 0), (Some(41), 0));
@@ -4586,7 +4604,7 @@ mod tests {
         assert_eq!(health(&run, 0), (Some(11), 0));
         let started = &run.row(0).started;
         assert_eq!((started.hp, started.temp), health(&run, 0), "no change");
-        assert_eq!(run.undo_label(), "Undo: HP from the sheets");
+        assert_eq!(run.undo_label(), "Undo: use starting HP");
         run.undo();
         assert_eq!(health(&run, 0), (Some(7), 2));
         // Nor do the sheets and another session change a hero who left.
@@ -4606,6 +4624,38 @@ mod tests {
         assert_eq!(health(&run, 0), given);
         run.follow_party(&rest);
         assert_eq!(health(&run, 0), (Some(41), 0));
+
+        // The encounter changes the maximum. The HP is the sheet's: there is nothing to go back to.
+        let party = |sheet: Sheet| std::iter::once((id, sheet, [None; 2]));
+        let start = |row: Participant, carry: &Carry| {
+            let run = Run::new(Uuid::new_v4(), "Next".into(), vec![row], String::new());
+            let mut run = run.unwrap();
+            run.starting_hp(vec![(0, CarryHp::Both)], carry);
+            run
+        };
+        let (key, more, none) = ("hero".into(), changed("max_hp: {set: 60}"), Mapping::new());
+        // D&D Beyond sets the maximum of a linked hero, so this one is not linked.
+        let mut own = hero(id);
+        own.fields.remove("splat_external");
+        for field in ["splat_party", "splat_character"] {
+            own.fields.insert(field.into(), Value::Bool(true));
+        }
+        let row = Participant::with_overrides(key, "party".into(), own, &none, &more, true);
+        let hurt = Sheet {
+            hp: Some(11),
+            ..Sheet::default()
+        };
+        let run = start(row.unwrap(), &told(&[], true).carry(party(hurt)));
+        assert_eq!((health(&run, 0), run.notes().len()), ((Some(11), 0), 0));
+        // With no known maximum a rest gives no HP, and it still ends temporary HP.
+        let mut row = rows_of([hero(id)]).remove(0);
+        row.temporary_hp = 4;
+        let sheet = Sheet {
+            temp: 4,
+            ..Sheet::default()
+        };
+        let run = start(row, &told(&[Told::rest(2, 1)], true).carry(party(sheet)));
+        assert_eq!(health(&run, 0), (Some(11), 0));
     }
 
     /// Neither an Undo nor a sync that stopped leaves a number of the DM in a setup.
@@ -5626,6 +5676,32 @@ mod tests {
             (run.row(6).initiative, run.row(6).hp()),
             (Some(6), Some(20))
         );
+        // One more of a changed creature has its changes.
+        run.fixture_state().random = Random::controlled([3]);
+        let scout = group_of(
+            "Scouts",
+            "enemies",
+            vec![(creature(), 1, changed("{name: Scout, max_hp: {set: 30}}"))],
+        );
+        run.add_group(scout, Some(2)).unwrap();
+        run.add_one_more(8);
+        assert_eq!(names(&run, 8..10), ["Scout", "Scout 2"]);
+        assert_eq!(run.row(9).max_hp, Some(30));
+        // The maximum that the DM typed in the row, also when the stat block has none.
+        for typed in [35, 40] {
+            let p = run.fixture_row(8);
+            p.set_health(Some(5), Some(typed)).unwrap();
+            if typed == 40 {
+                let blank = Arc::make_mut(&mut p.definition);
+                blank.fields.remove("max_hp");
+                p.changes = None;
+            }
+            run.fixture_state().random = Random::controlled([3]);
+            run.add_one_more(8);
+            assert_eq!(run.error, None);
+            let new = run.rows().last().unwrap();
+            assert_eq!((new.hp(), new.max_hp), (Some(typed), Some(typed)));
+        }
         run.play(Command::End("Won".into()));
         assert!(!run.takes_arrivals() && run.add_group(guard_group("Late", 1), Some(1)).is_err());
     }
