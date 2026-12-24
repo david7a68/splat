@@ -522,7 +522,7 @@ fn linked_sheet_layout() {
             assert_eq!(shared, [wide, !wide], "the slots share two lines");
             shows("Change Wizard Reserve", "2/3");
             shell.click("Change HP");
-            shell.expect_words("Read 3 h ago.");
+            shell.expect_contains("Read 3 h ago.");
             shell.expect_unclipped("id:party-value-connect");
             shell.expect_unclipped("Decrease Current HP");
             shell.expect_unclipped("Increase Temporary HP");
@@ -1918,7 +1918,7 @@ fn party_sync_editor_edits() {
         shell.wait(std::time::Duration::from_millis(100));
         assert!(shell.read_app(|app| app.party.combat().is_some_and(|sync| !sync.enabled)));
         shell.click("Change HP");
-        shell.expect_contains("Until then, only Splat has these numbers.");
+        shell.expect_words("Combat sync is off, so only Splat has these numbers.");
         shell.expect_words("Turn on Combat sync");
         shell.press("escape");
     }
@@ -2240,7 +2240,7 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
         (id, name, record.initial.hp, record.stat("max_hp").unwrap())
     });
     shell.click("Change HP");
-    shell.expect_contains("Until then, only Splat has these numbers.");
+    shell.expect_contains("Until you connect, only Splat has these numbers.");
     shell.type_text("-9");
     shell.capture("party-own-hp__01-offline__1200x800");
     shell.press("enter escape");

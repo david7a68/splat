@@ -256,10 +256,7 @@ fn why(
     hold: Hold,
     cx: &Context<SplatRoot>,
 ) -> Option<gpui::Div> {
-    let change = match hold {
-        Hold::Splat(_) => "to change the sheet. Until then, only Splat has these numbers.",
-        _ => "to change these values.",
-    };
+    const CHANGE: &str = "to change these values.";
     let party = &root.app.party;
     let id = owner.character.to_string();
     let line = kit::wrapping_row().gap_x(XS);
@@ -271,16 +268,31 @@ fn why(
         }
         Hold::Splat(Wait::Offline) | Hold::Nobody(Wait::Offline) => {
             let age = party.sheet(&id).map(record_age)?;
-            line.child(kit::help(format!("Read {age}.")))
-                .child(super::connect("party-value-connect", cx).small())
-                .child(kit::help(change))
+            let connect = super::connect("party-value-connect", cx).small();
+            match hold {
+                Hold::Splat(_) => {
+                    let own = "Until you connect, only Splat has these numbers.";
+                    line.child(kit::help(format!("Read {age}. {own}")))
+                        .child(connect)
+                }
+                _ => line
+                    .child(kit::help(format!("Read {age}.")))
+                    .child(connect)
+                    .child(kit::help(CHANGE)),
+            }
         }
         Hold::Splat(Wait::SyncOff) | Hold::Nobody(Wait::SyncOff) => {
             let on = Link::new("party-value-sync", "Turn on Combat sync").small();
             let on = on.on_click(kit::clicked(cx, |root| {
                 root.app.party.request_combat_sync(true);
             }));
-            line.child(on).child(kit::help(change))
+            match hold {
+                Hold::Splat(_) => {
+                    let own = "Combat sync is off, so only Splat has these numbers.";
+                    line.child(kit::help(own)).child(on)
+                }
+                _ => line.child(on).child(kit::help(CHANGE)),
+            }
         }
         Hold::Splat(Wait::Reading) | Hold::Nobody(Wait::Reading) => {
             let error = party.combat_for(&id).and_then(|sync| sync.error.clone());

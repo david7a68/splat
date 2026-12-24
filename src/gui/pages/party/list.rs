@@ -372,7 +372,9 @@ impl<'a> Member<'a> {
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },
-            selected: party.current().is_some_and(|member| member.is(&glance.id)),
+            // The comparison has all of them in the place of one sheet.
+            selected: !root.pages.party.comparing
+                && party.current().is_some_and(|member| member.is(&glance.id)),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }
