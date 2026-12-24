@@ -666,6 +666,14 @@ fn words_keep_their_marks_and_figures_their_captions() {
     }
     assert_eq!(look(&blocks, "==").color, c.faint);
     assert!(look(&blocks, "Take ").fill.is_none() && look(&blocks, "==a==").color != c.faint);
+    let index = ContentIndex::load(&[], None).unwrap();
+    let inputs = Inputs {
+        index: Some(&index),
+        ..Inputs::default()
+    };
+    let blocks = read("The way: ![[map.png]]", inputs).blocks;
+    let lost = look(&blocks, "(Image not found: map.png)");
+    assert_eq!(lost.color, c.muted, "these are not the DM's words");
     // A name in a table is plain: its line shows on hover and focus.
     let blocks = reader("| Post |\n| --- |\n| [Gate](https://a.example) |");
     let [Block::Table(table)] = &blocks[..] else {

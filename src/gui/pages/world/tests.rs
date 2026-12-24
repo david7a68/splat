@@ -5353,6 +5353,8 @@ fn a_stopped_save_is_in_view_at_each_line() {
         writes_above(shell);
         shell.press("ctrl-home");
         let room = writes_above(shell);
+        let above = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+        assert_eq!(above, px(0.), "the first line brings the title");
         shell.capture_layout(&format!("{name}__01-stopped"));
         compare_stopped_save(shell);
         writes_above(shell);

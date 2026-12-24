@@ -2,7 +2,7 @@
 //! area acts on it. Up and Down keep their column over the whole note.
 use super::field;
 use super::pointer::Pointer;
-use super::state::{Ed, Goal, NoteState, edit, event};
+use super::state::{Ed, Goal, NoteState, Reveal, edit, event};
 use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::table;
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
@@ -175,6 +175,9 @@ impl Ed<'_, '_> {
             Key::Whole(toward, false) => {
                 self.dm(|model| model.move_to_edge(toward));
                 self.reveal_caret();
+                if toward == Toward::Start {
+                    self.reveal = Some(Reveal::Start);
+                }
                 true
             }
             Key::All | Key::Whole(..) => {

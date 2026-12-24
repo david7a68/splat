@@ -1548,7 +1548,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
-  words say why: it is not found, several files have its name, or it lies outside the campaign folder.
+  words say why, muted: it is not found, several files have its name, or it lies outside the campaign folder.
 - **Callouts** (`> [!kind] Title`). A bar, the kind in muted words, then the title in strong prose
   (`Warning · Bridge out`). The words of a callout stand upright, and those of a plain quote are italic. Three
   families have an icon beside the title and stand on the raised ground (`markdown::page::Quote`):
@@ -4022,7 +4022,8 @@ the Add strip stays above the draft, and the rows and the note are one page with
 that comes or an open row that closes, one line keeps its place on screen: the caret's line while the DM types,
 else the first line in view while the DM reads in the note. With the plan in view, the top of the page stays. When
 the page is too short for that, it gets empty room until the keyboard leaves the note. A row that the DM adds or
-opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up goes on over the rows.
+opens comes into view. Ctrl+Home goes to the first line of the note, with what stands above it when both fit, and
+Page Up goes on over the rows.
 
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first and a field that finds or names one. The second line of a
 row says whether the plan has it, its difficulty and its creatures. An encounter with unsaved changes says **Draft**

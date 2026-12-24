@@ -198,7 +198,7 @@ impl<'a> Events<'a, '_> {
                 Wiki::Plain
             }
             Some(WikiLink::Words(words)) => {
-                self.push(Event::Text(words.into()), range);
+                self.push(Event::InlineHtml(words.into()), range);
                 Wiki::Words
             }
             Some(WikiLink::Link { destination, words }) => {

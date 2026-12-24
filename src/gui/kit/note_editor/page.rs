@@ -162,13 +162,16 @@ impl NoteState {
             _ => {}
         }
         let caret = self.caret_line(cx).filter(|_| !self.model.dragging());
-        if let (Some(Reveal::Nearest), Some(caret)) = (reveal, caret) {
+        if let (Some(ask @ (Reveal::Nearest | Reveal::Start)), Some(caret)) = (reveal, caret) {
             let (line, by) = (self.size.line(Type::Prose), place - drawn);
             let over = column.top() - (caret.top() - line + by);
             // The words that an act wrote stand clear of the result that says so.
             let bar = results::over(column, window, cx);
             let under = caret.bottom() + line + by - column.bottom() + bar;
-            place += if over > px(0.) {
+            let fits = self.origin.y - drawn + line * 2. < column.bottom();
+            place += if fits && matches!(ask, Reveal::Start) {
+                (-place).max(px(0.))
+            } else if over > px(0.) {
                 over
             } else {
                 // In a low column the line itself stays in view.
