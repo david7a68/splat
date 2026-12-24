@@ -1837,7 +1837,7 @@ impl PackageTask {
     }
 }
 
-/// The tasks that have the ID of the package, or no ID and a name that can mean it.
+/// The tasks that have the ID of the package. Without one: those with no ID and a name that can mean it.
 fn tasks_of(
     text: &str,
     (id, name): (Option<Uuid>, &str),
@@ -1849,6 +1849,9 @@ fn tasks_of(
         ("", None) => task.name == name,
         (known, id) => id.is_some() && Uuid::parse_str(known).ok() == id,
     });
+    if tasks.iter().any(|task| !task.id.is_empty()) {
+        tasks.retain(|task| !task.id.is_empty());
+    }
     tasks
 }
 
@@ -1863,7 +1866,7 @@ fn task_of(
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
     let mut unknown = package_tasks(text);
-    unknown.retain(|task| tasks.is_empty() && names.known.package(&task.name).is_none());
+    unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);
         let mut unclear = if own { &unknown } else { &tasks }.iter();

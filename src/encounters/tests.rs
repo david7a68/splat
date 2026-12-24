@@ -1746,6 +1746,16 @@ fn undo_puts_back_only_what_its_act_left() {
         ["Scout", "Scout", "Guard"],
         "the known name stays"
     );
+    // Two links to one lost note with other labels are two creatures.
+    let rows = desk.draft().rows.clone();
+    let labels = ["[[Goblin|Snaggle]]", "[[Goblin|Grub]]"];
+    for (row, link) in desk.draft().rows.iter_mut().zip(labels) {
+        let link = Some(link.to_owned());
+        let (id, key) = (None, None);
+        row.creature = Some(EntryRef { id, key, link });
+    }
+    assert_eq!(desk.page.missing_rows(&scout), 1);
+    desk.draft().rows = rows;
     // Names and starting values cross a replacement.
     desk.page.set_starting(&scout, "hp", Some(&Ok(7)));
     desk.page.replace_creature(&scout, spare, false);

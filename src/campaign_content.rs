@@ -119,7 +119,7 @@ impl OldDraft {
     fn read(work: OldChoices, snapshot: &Snapshot) -> Option<Self> {
         let (before, choices, _) = &work;
         // The order of the entries is no choice.
-        let key = |entry: &EntryRef| format!("{:?}", entry.identity());
+        let key = |entry: &EntryRef| format!("{:?}", entry.target());
         let entries = |choice: &PackageSelection| match &choice.selection {
             Selection::All => None,
             Selection::Selected { entries } => {

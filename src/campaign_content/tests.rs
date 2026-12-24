@@ -479,6 +479,8 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
     let guide = make("guide", "Guide", &["Ash Ranger", "Ash Scout", "Ash Wolf"]);
     let northern = make("northern", other, &["North Ranger"]);
     let modules = [guide.clone(), northern.clone()];
+    let twin = make("twin", "Guide", &[]);
+    let three = [guide.clone(), northern.clone(), twin];
     let mut campaigns = Campaigns::at(folders.path().join("settings.json"));
     for module in &modules {
         campaigns.register_module(module.clone()).unwrap();
@@ -527,6 +529,22 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
         }
         content.acts.refusal().map(str::to_owned)
     };
+    // The package file can have another name, beside a `Package.md` that is a plain note.
+    let named = northern.path.join("North.md");
+    fs::rename(&manifest, &named).unwrap();
+    for text in [
+        "# What to pack\n".to_owned(),
+        crate::library::note_text("Pack", "item", None),
+    ] {
+        fs::write(&manifest, text).unwrap();
+        let unusable = campaigns.package_names().unusable;
+        assert!(
+            unusable.is_empty(),
+            "{:?}",
+            unusable.first().map(|p| p.repair)
+        );
+    }
+    fs::rename(&named, &manifest).unwrap();
     for kind in ["away", "broken", "two files"] {
         for act in [
             "whole",
@@ -582,6 +600,13 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                 let nothing = clears && !chosen;
                 let unclear = when == "as it was" || other == "Guide";
                 assert_eq!(nothing, clears && unclear, "{case}");
+                // The act made a task with the ID, so its Undo needs no name.
+                if when != "mended" && act == "Undo" {
+                    assert_eq!(press(&mut content, act), None, "{case}");
+                    assert_eq!(read(), with_row(&row), "{case}");
+                    fault(kind, false);
+                    continue;
+                }
                 if when != "mended" {
                     if !nothing {
                         let why = press(&mut content, act).expect(&case);
@@ -606,9 +631,14 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
         }
 
         // The package itself. Its file can have a name that no package has now.
-        for (row, refused) in [("- [x] Guide\n", false), ("- [x] Marches\n", true)] {
+        // A name that two others have is not its name.
+        for (row, refused, modules) in [
+            ("- [x] Guide\n", false, &modules[..]),
+            ("- [x] Guide\n", false, &three),
+            ("- [x] Marches\n", true, &modules),
+        ] {
             fs::write(&file, with_row(row)).unwrap();
-            let mut content = loaded_page(&active, &modules);
+            let mut content = loaded_page(&active, modules);
             fault(kind, true);
             content.toggle_package(northern.id, true);
             let case = format!("{other}, {kind}, {row}");
@@ -617,6 +647,14 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
             let own = format!("- [x] {other} ^{}\n", northern.id);
             assert_eq!(read().contains(&own), !refused, "{case}");
             fault(kind, false);
+            // The package has its other names again, and its task is the one with its ID.
+            if !refused {
+                let mut content = loaded_page(&active, modules);
+                content.toggle_package(northern.id, false);
+                assert_eq!(content.acts.refusal(), None, "{case}");
+                assert!(read().contains(row), "{case}");
+                assert!(read().contains(&own.replace("[x]", "[ ]")), "{case}");
+            }
         }
         fault(kind, true);
         let walked = splat::content::work::folders_walked();

@@ -510,11 +510,21 @@ fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_lef
             assert_eq!(swap(outside, [after, before]), None, "{outside}");
         }
     }
-    let two = campaign(&whole, "- [ ] [[Marches]]\n");
-    let error = take_package(&two, package, Take::Nothing, &entries, &names).err();
-    assert_eq!(error, Some(two_tasks("Marches")));
-    let undo = swap_package_row(&two, package, [&whole, ""], &names).err();
-    assert_eq!(undo, Some(two_tasks("Marches")));
+    // The page reads no choice in a name beside the line with the ID, and an act changes only that line.
+    let named = "- [ ] [[Marches]]\n";
+    let beside = campaign(&whole, named);
+    let taken = take_package(&beside, package, Take::Nothing, &entries, &names).unwrap();
+    let off = format!("- [ ] {task}\n");
+    assert_eq!(taken.text, campaign(&off, named));
+    assert_eq!(swap(&taken.text, [&off, &whole]), Some(beside));
+    // Two lines with the ID, or two with the name, are for the DM to sort out.
+    for (first, second) in [(&*whole, &*off), ("- [x] Marches\n", named)] {
+        let two = campaign(first, second);
+        let error = take_package(&two, package, Take::Nothing, &entries, &names).err();
+        assert_eq!(error, Some(two_tasks("Marches")), "{first}{second}");
+        let undo = swap_package_row(&two, package, [first, ""], &names).err();
+        assert_eq!(undo, Some(two_tasks("Marches")), "{first}{second}");
+    }
 
     // A new task has its own line, also with a heading directly below the last one.
     let head = "# Mine\n\n## Packages\n\n- [x] Other ^00000000-0000-0000-0000-000000000009\n";

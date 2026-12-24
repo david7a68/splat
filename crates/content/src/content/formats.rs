@@ -666,6 +666,12 @@ impl Readable {
         self.resolve(raw, |entry| entry.kind == "package").ok()
     }
 
+    /// A package has this name, or more than one.
+    pub fn is_package(&self, raw: &str) -> bool {
+        let mut packages = self.entries.iter().filter(|entry| entry.kind == "package");
+        packages.any(|package| self.can_mean(raw, package.id))
+    }
+
     /// This package has the name. Another one can have it too.
     pub fn can_mean(&self, raw: &str, id: Uuid) -> bool {
         let own = |entry: &Entry| entry.kind == "package" && entry.id == id;
