@@ -275,9 +275,9 @@ pub(super) fn visible(
     {
         let line = &mut lines[i];
         if (line.show && line.label.contains(&mouse))
-            || !cards.iter().any(|c| {
-                !matches!(c.content, Content::Group { .. }) && layout.rect(c).contains(&mouse)
-            })
+            || !cards
+                .iter()
+                .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
         {
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
@@ -308,14 +308,8 @@ fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window:
 pub(super) fn card_at<'a>(layout: &geometry::Layout, cards: &'a [Card], at: P) -> Option<&'a Card> {
     cards
         .iter()
-        .filter(|card| {
-            card_hit(
-                layout.rect(card),
-                matches!(card.content, Content::Group { .. }),
-                at,
-            )
-        })
-        .max_by_key(|card| !matches!(card.content, Content::Group { .. }))
+        .filter(|card| card_hit(layout.rect(card), card.is_group(), at))
+        .max_by_key(|card| !card.is_group())
 }
 
 pub(super) fn landing(
@@ -434,7 +428,7 @@ pub(super) fn handles(
                     && view.contains(&hit.bottom_right())
                     && !bar.is_some_and(|r| r.intersects(hit))
                     && !cards.iter().any(|other| {
-                        other.id != card.id && !matches!(other.content, Content::Group { .. })
+                        other.id != card.id && !other.is_group()
                             && layout.rect(other).intersects(hit)
                     })
                     // Reserve the full label even before the line lights up.
@@ -899,9 +893,7 @@ pub(super) fn bar(
     };
     let covers_title = |r: &Rect| cards.iter().any(|card| covers(r, card));
     let covers_group = |r: &Rect| {
-        let mut groups = cards
-            .iter()
-            .filter(|card| matches!(card.content, Content::Group { .. }));
+        let mut groups = cards.iter().filter(|card| card.is_group());
         groups.any(|card| covers(r, card))
     };
     // Leave room for an edge dot only if the bar still clears the next card.
@@ -913,10 +905,9 @@ pub(super) fn bar(
         .iter()
         .filter(|r| {
             selected.is_none()
-                && !cards.iter().any(|card| {
-                    !matches!(card.content, Content::Group { .. })
-                        && layout.rect(card).intersects(r)
-                })
+                && !cards
+                    .iter()
+                    .any(|card| !card.is_group() && layout.rect(card).intersects(r))
         })
         .chain(&options)
         .chain(&flush)

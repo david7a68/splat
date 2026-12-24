@@ -90,7 +90,7 @@ impl Sessions {
     /// With the Timeline, all that `stage` and `is_to_come` read. They change when it changes.
     pub fn play_facts(&mut self) -> (Revision, Revision) {
         self.near.facts.set(NearFacts {
-            playing: self.place().map(|place| place.session),
+            playing: self.in_play(),
             ended: self.ended_here().map_or(0, BTreeSet::len),
             read: self.folder_read.play_facts(),
             today: crate::hermetic::today(),

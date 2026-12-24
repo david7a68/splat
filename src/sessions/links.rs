@@ -111,7 +111,7 @@ impl Sessions {
             return None;
         }
         let read = (self.folder_read.scans(), self.folder_read.words_revision());
-        let waits = self.place().map(|place| place.session);
+        let waits = self.in_play();
         let revisions = (self.notes.revision(), book.shape_revision());
         let ended = self.ended_here().map_or(0, BTreeSet::len);
         let now = (self.campaign_id(), revisions, read, ended, waits);

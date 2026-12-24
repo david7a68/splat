@@ -453,7 +453,7 @@ fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32)) {
         );
     }
     let group = super::board(root).and_then(|board| board.card(&drag.id));
-    let group = group.is_some_and(|card| matches!(card.content, Content::Group { .. }));
+    let group = group.is_some_and(Card::is_group);
     if !group && !super::chosen(root, &drag.id) {
         super::choose_card(root, &drag.id);
     } else if matches!(root.pages.canvas.mode, Mode::Search(..)) {
@@ -730,8 +730,7 @@ fn card_key_down(
     }
     if key == "enter" && !event.keystroke.modifiers.modified() && !event.is_held {
         let state = &mut root.pages.canvas;
-        let group = (state.tab().and_then(|tab| tab.board.card(id)))
-            .is_some_and(|card| matches!(card.content, Content::Group { .. }));
+        let group = (state.tab().and_then(|tab| tab.board.card(id))).is_some_and(Card::is_group);
         if group && matches!(state.mode, Mode::Browse) {
             state.open_group(id);
             return true;
@@ -1119,7 +1118,7 @@ fn begin(
     cx: &mut Context<SplatRoot>,
 ) {
     let card = super::board(root).and_then(|board| board.card(&drag.id));
-    let group = card.is_some_and(|card| matches!(card.content, Content::Group { .. }));
+    let group = card.is_some_and(Card::is_group);
     if group && window.modifiers().shift {
         // The name of a group is a part of the board, and Shift draws a box there. The drag starts
         // after this call.
@@ -1278,7 +1277,7 @@ fn with_menu(
     let menu = named(&format!("menu-{:?}", layout.revision), id);
     let palette = named(&format!("colour-{:?}", layout.revision), id);
     let rect = drawn.rect;
-    let group = matches!(drawn.card.content, Content::Group { .. });
+    let group = drawn.card.is_group();
     let pointer = if group || drawn.card.editable() {
         menu.clone()
     } else {
@@ -1462,14 +1461,12 @@ fn imported(
             return None;
         }
         let path = path.to_owned();
-        Some(
-            if choosing || matches!(card.content, Content::Group { .. }) {
-                kit::markdown::picture(path, gpui::ObjectFit::Contain).into_any_element()
-            } else {
-                kit::markdown::framed_image(named("image", id), path, file.to_owned())
-                    .into_any_element()
-            },
-        )
+        Some(if choosing || card.is_group() {
+            kit::markdown::picture(path, gpui::ObjectFit::Contain).into_any_element()
+        } else {
+            kit::markdown::framed_image(named("image", id), path, file.to_owned())
+                .into_any_element()
+        })
     };
     let frame = match &card.content {
         Content::Group { label, background } => {
@@ -1616,7 +1613,7 @@ fn render_card(
             tint.unwrap_or(c.hairline)
         });
     let stripe = tint.map(|tint| div().absolute().left_0().top_0().bottom_0().w(XS).bg(tint));
-    if !matches!(card.content, Content::Group { .. }) {
+    if !card.is_group() {
         frame = frame.occlude();
     }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
@@ -1910,7 +1907,7 @@ fn background(
                 // A card on another one would hide it.
                 if let Some(tab) = state.tab_mut()
                     && let Some(id) = super::covered(&tab.board, site.at, CARD_HEIGHT)
-                        .find(|card| !matches!(card.content, Content::Group { .. }))
+                        .find(|card| !card.is_group())
                         .map(|card| card.id.clone())
                 {
                     let size = (CARD_WIDTH, CARD_HEIGHT);
@@ -2203,7 +2200,7 @@ pub(super) fn render(
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
-    let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
+    let is_group = |card: &&Card| card.is_group();
     for groups in [true, false] {
         if !groups {
             plane = plane.children(arrows.take());

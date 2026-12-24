@@ -70,7 +70,7 @@ pub(super) fn view(room: &mut Room) -> View {
     let label = section.outline.label(section.at);
     let blank = section.words[section.body.clone()].trim().is_empty();
     let nothing = blank.then(|| {
-        let words = format!("Nothing under “{label}” yet.");
+        let words = section::nothing_yet(&label);
         kit::text(theme::Type::Body, colors().muted, words).into_any_element()
     });
     if room.arranging {
