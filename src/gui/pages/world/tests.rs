@@ -914,6 +914,7 @@ fn world_held_npc_row_discard_and_undo() {
     let name = shell
         .read_app(|app| app.world_page.held_npc().map(str::to_owned))
         .expect("a held NPC");
+    assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
     let row = format!("{}: {name}", crate::world::UNSAVED_NPC);
     shell.click_starting("Wren · ");
     shell.expect_bounds(&row, "the held NPC keeps its row");

@@ -276,7 +276,7 @@ fn card_view(
         let page = &mut root.app.world_page;
         page.edit_card(|card| card.place = place.map(std::sync::Arc::new));
     });
-    let template = crate::world::template_hint(index, &WorldType::NPC);
+    let template = crate::world::own_template_hint(index, &WorldType::NPC);
     let parts = kit::npc_card::npc_parts(
         ("world-npc-name".into(), "world-npc-reroll".into(), false),
         &card.npc,
