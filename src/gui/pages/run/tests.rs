@@ -1852,6 +1852,44 @@ fn effects_and_counters_act_on_their_own_row() {
     assert!(shell.clipboard_text().unwrap().ends_with(&log) && shell.has_target("Copied"));
     on_run(&mut shell, |run| run.roll_dice("1d1+3").unwrap());
     assert!(!shell.has_target("Copied"));
+
+    // With an attack armed, a press on a rule's card reaches no row under it.
+    give(&mut shell, PLAYER, "Unconscious");
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
+    shell.click(CASTER);
+    shell.press("ctrl-1");
+    let now = |shell: &mut Shell| {
+        let armed = shell.read_run(|run| (run.armed().is_some(), run.log_len(), run.page.selected));
+        (armed, aim(shell))
+    };
+    let held = now(&mut shell);
+    assert!(held.0.0);
+    shell.click("Rule: Blinded");
+    let card = shell.expect_unclipped("Link card");
+    let under = shell.expect_unclipped(OTHER);
+    let at = gpui::point(card.center().x, under.center().y);
+    assert!(card.contains(&at) && under.contains(&at));
+    shell.click_at(at);
+    assert_eq!(now(&mut shell), held);
+    shell.expect_unclipped("Link card");
+    shell.press("escape");
+    assert_eq!(now(&mut shell), held);
+    // A control outside it works at the first press.
+    shell.click_through(&["Rule: Blinded", "Stop"]);
+    shell.expect_no_target("Link card", "a press outside ends the card");
+    assert!(!now(&mut shell).0.0);
+    // A long rule scrolls to its end in the smallest window.
+    shell.resize(960.0, 640.0);
+    shell.click("Rule: Unconscious");
+    let end = |shell: &mut Shell| {
+        let card = shell.expect_unclipped("Link card");
+        let last = shell.text_bounds(|words| words.starts_with("The menu of the row opens it"));
+        last.is_some_and(|last| card.contains(&last.bottom_left()))
+    };
+    assert!(!end(&mut shell), "the rule is longer than its card");
+    shell.press("pagedown pagedown pagedown");
+    assert!(end(&mut shell));
+    shell.capture("run-effects__06-long-rule__960x640");
 }
 
 /// A total that does not read stays in its field. A press elsewhere drops the field.
@@ -1885,6 +1923,12 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     assert_eq!(turn(&mut shell), current);
 }
 
+/// The states, in small letters, and the HP of the creature that the panel names.
+fn row_now(shell: &mut Shell) -> (String, Option<i64>) {
+    let name = shell.read_run(|run| run.rows()[run.page.selected].name.clone());
+    (states(shell, &name).to_lowercase(), row(shell, &name).hp())
+}
+
 #[test]
 fn keys_go_to_the_pane_that_has_them() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
@@ -1902,6 +1946,25 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.click_at(blank);
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter moves the turn beside Lookup");
+    assert!(shell.lookup_open());
+    // E opens Effect in the head beside Lookup, and the keyboard goes there from Amount.
+    shell.click("Amount");
+    shell.type_text("9");
+    let held = aim(&mut shell);
+    let (from, before) = (shell.read_window(Window::focused), row_now(&mut shell));
+    shell.press("e");
+    assert_ne!(shell.read_window(Window::focused), from, "Effect has it");
+    shell.type_text("slow");
+    shell.press("enter");
+    let after = row_now(&mut shell);
+    assert_eq!(after.1, before.1, "Enter deals nothing");
+    assert!(!before.0.contains("slow") && after.0.contains("slow"));
+    assert_eq!(aim(&mut shell), held);
+    shell.press("escape");
+    shell.click("Amount");
+    shell.press("ctrl-a backspace");
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
     assert!(shell.lookup_open());
     shell.press("escape");
     assert!(!shell.lookup_open());

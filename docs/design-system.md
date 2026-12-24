@@ -2739,8 +2739,8 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a
 conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
-due save. The DM's note comes after the conditions, with its icon and its first words, or its icon alone in a
-narrow column. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
+due save. The DM's note comes after the conditions and their count, with its icon and its first words where they
+have room. Its icon always stays. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first
 condition can be cut to a few letters, and the level of Exhaustion always stays. No other icon stands without its
 word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has
 its room before that count and before the result of a roll. When there is no room for the result too, the hint
@@ -2749,7 +2749,7 @@ loot and the sync state. The accessible name holds every word. Each part has its
 
 | Part | Press |
 | --- | --- |
-| A condition with a rule | Shows the rule as a card at the row (`link_card::pin`). The keyboard stays, and the next key or press ends the card. `Read Prone` in the row's menu opens it in Lookup |
+| A condition with a rule | Shows the rule as a card at the row (`link_card::pin`). The keyboard stays, and the next key or a press outside ends the card. A long rule scrolls, also by Page Up and Page Down. A press on the card reaches no row under it. `Read Prone` in the row's menu opens it in Lookup |
 | The note, `Grappled by the chain` | Opens the note in Edit |
 | Another effect, `2 more`, a count of rounds | Opens Conditions. A count that hides something that waits opens the row's menu |
 | `time is up` | Removes the effect |

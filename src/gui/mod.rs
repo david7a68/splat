@@ -1048,6 +1048,7 @@ impl Render for SplatRoot {
                 .child(div().flex_1().min_h_0().child(side));
             column.render(room, side, window, cx)
         });
+        pages::run::end_draw(self);
         let row = flex_row().flex_1().min_h_0().max_w(room);
         let main = v_flex()
             .flex_1()

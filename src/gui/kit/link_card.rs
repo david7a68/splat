@@ -156,8 +156,8 @@ fn enter(
     });
 }
 
-/// Shows a card at the control `link` at once, until the next key or press. The keyboard stays where
-/// it is. The control draws the card with `pinned`.
+/// Shows a card at the control `link` at once, until the next key or a press outside it. Page Up and
+/// Page Down scroll a long one. The keyboard stays where it is. The control draws the card with `pinned`.
 pub fn pin(link: ElementId, to: Subject, window: &mut Window, cx: &mut App) {
     let cards = &mut layer::of(window, cx).cards;
     cards.link_now = true;
@@ -204,24 +204,27 @@ pub fn escape(window: &mut Window, cx: &mut App) -> bool {
     shown
 }
 
-fn spell_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
+/// The scroll of a card with a long text: a spell or a rule.
+fn text_scroll(window: &Window, cx: &App, by_key: bool) -> Option<ScrollHandle> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
     let card = active.shown().and_then(|_| active.card(cx));
     let spell = matches!(card, Some(Card::Object(facts)) if facts.spell.is_some());
-    (spell && (active.by_key || !by_key)).then(|| active.shown().cloned())?
+    let long = spell || matches!(active.to, Subject::Rule { .. });
+    let has_keys = active.by_key || active.pinned;
+    (long && (has_keys || !by_key)).then(|| active.shown().cloned())?
 }
 
 pub fn page_key(key: &gpui::Keystroke, window: &mut Window, cx: &App) -> bool {
     !key.modifiers.modified()
         && matches!(key.key.as_str(), "pageup" | "pagedown")
-        && spell_scroll(window, cx, true).is_some_and(|scroll| {
+        && text_scroll(window, cx, true).is_some_and(|scroll| {
             super::scroll::key_step(&scroll, gpui::Axis::Vertical, &key.key, window)
         })
 }
 
 pub fn pressed(window: &mut Window, cx: &mut App) {
     let at = window.mouse_position();
-    if !spell_scroll(window, cx, false).is_some_and(|scroll| scroll.bounds().contains(&at)) {
+    if !text_scroll(window, cx, false).is_some_and(|scroll| scroll.bounds().contains(&at)) {
         escape(window, cx);
     }
 }
@@ -343,11 +346,19 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
     let kind = super::secondary_text(facts.kind.clone());
     if let Subject::Rule { text, more, .. } = &shown.to {
         let words = super::markdown::Markdown::new("rule-card-text", text.clone()).in_card();
-        return short
-            .max_w(RULE_WIDTH.min(widest))
+        let content = super::v_flex()
+            .w_full()
+            .gap(XS / 2.0)
             .child(name)
             .child(words)
             .child(super::secondary_text(more.clone()));
+        let content = super::scroll_column("rule-card-scroll", content).fit();
+        // A press on the card reaches nothing under it.
+        return short
+            .max_w(widest)
+            .w(RULE_WIDTH.min(widest))
+            .occlude()
+            .child(content.tracked(&shown.scroll));
     }
     if let Some(spell) = &facts.spell {
         let preview = match &shown.to {
