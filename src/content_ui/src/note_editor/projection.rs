@@ -588,16 +588,11 @@ impl Marks {
         let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
-        let targets = events.reference_definitions().iter();
-        let targets = targets.map(|(_, target)| target.span.clone());
+        let targets = events.definitions().map(|(_, at)| at);
         over_lines.extend(targets.filter(|target| words[target.clone()].contains('\n')));
         if seat.is_none() {
-            marks.unlabelled.extend(
-                events
-                    .reference_definitions()
-                    .iter()
-                    .map(|(_, def)| def.span.clone()),
-            );
+            let targets = events.definitions().map(|(_, at)| at);
+            marks.unlabelled.extend(targets);
         }
         for (event, mut range) in events {
             if let Some(c) = &mut comments {

@@ -1476,7 +1476,10 @@ fn plan_timeline(
     let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
-        let find = |words: &str, value| renames.in_timeline(&path, words, value, &mut asked);
+        let definitions = splat::content::written::definitions(&text);
+        let find = |words: &str, value| {
+            renames.in_timeline(&path, words, (value, &definitions), &mut asked)
+        };
         let unread =
             "Splat could not read it after the change, so its links stay. Change them in Obsidian.";
         let (new, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;

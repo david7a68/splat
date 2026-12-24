@@ -53,7 +53,7 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> LibraryWidt
         return LibraryWidth::Pair;
     }
     let events = offset_events(words, Options::ENABLE_TABLES);
-    if events.reference_definitions().iter().next().is_some() {
+    if events.defines() {
         return LibraryWidth::Pair;
     }
     let (mut depth, mut after_heading) = (0, false);

@@ -6,8 +6,9 @@ use splat::content::{
     links::{
         Edit, Inside, LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name, with_edits,
     },
-    written::Written as Read,
+    written::{MarkdownLink, Written as Read},
 };
+use splat_content::markdown_events::only_a_name;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -306,17 +307,24 @@ impl Renames<'_> {
     }
 
     /// The same for the whole Timeline, where a link in the properties is a link like the others.
-    /// `value`: these words are the value that starts there, and its line decides for each link.
+    /// `value`: these words are the value that starts there, and its line decides for each link. Its
+    /// links can use the `definitions` of the file.
     /// The caller fills the lines, because it knows the words that the file gets.
     pub(crate) fn in_timeline(
         self,
         path: &str,
         words: &str,
-        value: Option<usize>,
+        (value, definitions): (Option<usize>, &str),
         asked: &mut Asked,
     ) -> Vec<Edit> {
         let first = asked.shown.len();
-        let edits = self.in_words(path, words, Read::of_note, asked);
+        let read = match value {
+            Some(_) => format!("{words}{definitions}"),
+            None => words.to_owned(),
+        };
+        let mut edits = self.in_words(path, &read, Read::of_note, asked);
+        // The file itself gives the edits of its definitions.
+        edits.retain(|(at, _)| at.end <= words.len());
         if let Some(at) = value {
             asked.shown[first..]
                 .iter_mut()
@@ -354,7 +362,13 @@ impl Renames<'_> {
         for (key, (at, angled)) in &read.destinations {
             let to = &words[at.clone()];
             let follows = markdown(path, to, *angled);
-            if let Some(words) = asked.link(To::Markdown(to.to_owned(), *angled), follows) {
+            if let Some(mut words) = asked.link(To::Markdown(to.to_owned(), *angled), follows) {
+                // With `[him]` alone, the name alone would be text.
+                let by_key = |link: &MarkdownLink| link.to == *key && link.label_is_key;
+                let text = !angled && only_a_name(&words) && read.markdown.iter().any(by_key);
+                if text && !matches!(self.shows, Shows::Text) {
+                    words = format!("<{words}>");
+                }
                 new.insert(*key, (at.clone(), words));
             }
         }
@@ -1014,9 +1028,9 @@ mod tests {
         ("Text.\n\n    [[Hob]]\n\n- a\n\n      [[Hob]]", [0, 0, 0]),
         ("\\[[Hob]] [x]([[Hob]]) [[]]", [0, 0, 0]),
         // To the parser these are the definitions of a link. To the DM they are text with a link.
-        ("[Owner]: [[Hob]]", [0, 1, 1]),
-        ("[Owner] is out.\n\n[Owner]: [[Hob]]", [0, 1, 1]),
-        ("Met him.[^1]\n\n[^1]: [[Hob]]", [0, 1, 1]),
+        ("[Owner]: [[Hob]]", [1, 1, 1]),
+        ("[Owner] is out.\n\n[Owner]: [[Hob]]", [1, 1, 1]),
+        ("Met him.[^1]\n\n[^1]: [[Hob]]", [1, 1, 1]),
         // A label over two lines, where the parser draws a link and where it does not.
         ("Of [[Hob|the old\nsmith]], [[Hob]].", [2, 2, 2]),
         ("<div>\n[[Hob|the old\nsmith]]\n</div>", [0, 0, 0]),
