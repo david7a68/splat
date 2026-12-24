@@ -794,8 +794,25 @@ fn starter_grid_layout() {
         ] {
             shell.expect_unclipped(name);
         }
-        let last = row_press(shell, "table", "party", 4);
-        shell.expect_unclipped(&last);
+        // The Party tile has all its players. With more room it says more, then its type grows.
+        let rows = [0, 4].map(|at| {
+            let row = row_press(shell, "table", "party", at);
+            shell.expect_unclipped(&row)
+        });
+        let players = shell.whole_rows("screen-row-press-table-5:party-view-");
+        assert_eq!(players, 5, "each player");
+        let line = |shell: &mut Shell, words: &str| {
+            let at = shell.text_bounds(|text| text.starts_with(words));
+            at.unwrap_or_else(|| panic!("{words:?} is drawn"))
+                .size
+                .height
+        };
+        let type_sizes = [
+            rows[1].size.height,
+            line(shell, "Brannoch"),
+            line(shell, "The tide is turning."),
+        ];
+        let insight = words_in(shell, "party").contains("Ins");
 
         write_screen(shell, NARROW);
         shell.capture_layout("screen-party-source");
@@ -856,8 +873,23 @@ fn starter_grid_layout() {
         let page = shell.expect_bounds("screen-grid", "the grid").size.height;
         assert!(scene.size.height > page * 0.8, "{page:?} {scene:?}");
         let (scene, lookup) = (scene.size.width, scene.size.height);
-        (scene, lookup, whole, below, rests)
+        (scene, lookup, whole, below, rests, type_sizes, insight)
     });
+    let [small, medium, large] =
+        [&views.compact, &views.desktop, &views.full_4k].map(|view| view.5);
+    assert!(
+        !views.compact.6 && views.desktop.6,
+        "a wider Party tile has the insight of each player"
+    );
+    assert!(
+        medium[0] < large[0] && medium[1] < large[1],
+        "the rows and the names of the party grow: {medium:?} {large:?}"
+    );
+    assert_eq!(
+        [small[2], medium[2], large[2]],
+        [px(24.), px(24.), px(27.)],
+        "the words of a section grow when the tile is wider than their lines"
+    );
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
     assert!(views.tall.0 < views.full_4k.0);

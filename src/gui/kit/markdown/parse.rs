@@ -6,6 +6,7 @@ use super::draw::hash;
 use super::page::{self, Quote};
 use super::rows::{self, Row};
 use super::source::{BlockSource, Lines, Map};
+use super::tile::ProseSize;
 use crate::gui::icons;
 use crate::gui::theme::{L, M, S, Type, TypeFace, XL, XS, colors};
 use crate::lookup::embed;
@@ -402,6 +403,7 @@ type Art<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Inputs<'a> {
     pub mode: Mode,
+    pub size: ProseSize,
     pub index: Option<&'a crate::lookup::ContentIndex>,
     pub from: Option<&'a crate::lookup::NoteFile>,
     pub source: Source,
@@ -530,7 +532,7 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     reader.flush();
     let (out, lines) = (reader.out, &reader.lines);
     let Blocks { blocks, sources } = match inputs.source {
-        Source::Literal => literal::blocks(out, note, lines, inputs.managed),
+        Source::Literal => literal::blocks(out, note, lines, (inputs.managed, inputs.size)),
         Source::Visual => {
             let filled = fill_source_lines(out, note, lines, inputs);
             let mut out = with_previews(filled, note, inputs.previews);
@@ -576,7 +578,7 @@ impl Reader<'_> {
     }
 
     fn line(&self) -> Pixels {
-        self.inputs.prose().line_px()
+        self.inputs.size.line(self.inputs.prose())
     }
 
     fn plain(&self, role: Type) -> Look {
@@ -650,7 +652,7 @@ impl Reader<'_> {
         if code && !dense && heading.is_none() {
             let mut look = self.plain(Type::Mono);
             look.fill = Some(colors().hover);
-            return (look, Type::Mono.line_px());
+            return (look, self.inputs.size.line(Type::Mono));
         }
         let prose = !dense;
         let italic = emphasis || (self.quotes.last() == Some(&Quote::Plain) && prose);
@@ -665,7 +667,7 @@ impl Reader<'_> {
         let own_line = heading.is_some() || self.next.to.code_block;
         let slant = italic && !own_line;
         let line = if own_line {
-            role.line_px()
+            self.inputs.size.line(role)
         } else {
             self.line()
         };
@@ -696,7 +698,7 @@ impl Reader<'_> {
         let role = heading.map(|level| self.heading_type(level));
         // A line with a link is a full target tall.
         let line = match written {
-            true => Some(role.unwrap_or(Type::Prose).line_px()),
+            true => Some(self.inputs.size.line(role.unwrap_or(Type::Prose))),
             false => (!to.links.is_empty()).then(|| to.words.line.max(XL)),
         };
         if let Some(line) = line {
@@ -715,7 +717,8 @@ impl Reader<'_> {
             self.push(Block::Anchor(id), span.clone());
         }
         let role = role.unwrap_or(self.inputs.prose());
-        to.size = if to.code_block { Type::Mono } else { role }.size_px();
+        let role = if to.code_block { Type::Mono } else { role };
+        to.size = self.inputs.size.text(role);
         to.depth = self.lists.len();
         to.heading = heading;
         to.after = match heading {
@@ -852,7 +855,7 @@ impl Reader<'_> {
                     "\n"
                 };
                 let (look, line) = match self.next.to.code_block {
-                    true => (self.plain(Type::Mono), Type::Mono.line_px()),
+                    true => (self.plain(Type::Mono), self.inputs.size.line(Type::Mono)),
                     false => (self.plain(self.inputs.prose()), self.line()),
                 };
                 self.add(text, look, line, range);
@@ -1496,7 +1499,10 @@ fn fill_source_lines(prepared: Blocks, note: &str, lines: &Lines, inputs: &Input
             };
             *covered += (first..end).take_while(same).count();
             let block = match segment.kind {
-                BlockKind::Blank => Block::Blank(Type::Prose.line_px() * (*covered - first) as f32),
+                BlockKind::Blank => {
+                    let line = inputs.size.line(Type::Prose);
+                    Block::Blank(line * (*covered - first) as f32)
+                }
                 _ => Block::Hidden { comment: false },
             };
             out.push(block, Some(lines.block(first..*covered)));

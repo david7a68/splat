@@ -1,7 +1,7 @@
 //! The Markdown itself, one block for each segment of the editor. The Reader's blocks give the
 //! links, folds and task boxes.
 use super::page::heading_type;
-use super::{Block, Blocks, Lines, Look, Paragraph, Type, TypeFace, Words, colors};
+use super::{Block, Blocks, Lines, Look, Paragraph, ProseSize, Type, Words, colors};
 use crate::gui::kit::markdown_source::{decoration, skip_spelling};
 use pulldown_cmark::HeadingLevel;
 use splat_content_ui::markdown_source::{Runs, source_looks};
@@ -41,7 +41,7 @@ pub(super) fn blocks(
     parsed: Blocks,
     text: &str,
     lines: &Lines,
-    managed: Option<Managed>,
+    (managed, size): (Option<Managed>, ProseSize),
 ) -> Blocks {
     let runs = source_looks(text);
     let mut out = Blocks::default();
@@ -73,7 +73,7 @@ pub(super) fn blocks(
             }
         }
         if segment.kind == BlockKind::Blank && text[span.clone()].trim().is_empty() {
-            let height = Type::Prose.line_px() * source.lines.len() as f32;
+            let height = size.line(Type::Prose) * source.lines.len() as f32;
             out.push(Block::Blank(height), Some(source));
             continue;
         }
@@ -87,8 +87,8 @@ pub(super) fn blocks(
             _ => Type::Prose,
         };
         let line = match segment.kind {
-            BlockKind::Code => Type::Prose.line_px(),
-            _ => ty.line_px(),
+            BlockKind::Code => size.line(Type::Prose),
+            _ => size.line(ty),
         };
         let paragraph = Paragraph {
             words: words(text, &runs, body, ty, line),
@@ -98,7 +98,7 @@ pub(super) fn blocks(
             task_source: task.map(|(_, at)| at),
             words_at,
             heading,
-            size: ty.size_px(),
+            size: size.text(ty),
             fold,
             ..Paragraph::default()
         };

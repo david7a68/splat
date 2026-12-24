@@ -8,7 +8,7 @@ use super::{EditAnswer, NoteEditor, NoteHandle};
 use crate::fixtures::Seed;
 use crate::gui::harness::MouseInput::{Down, Move, Up};
 use crate::gui::harness::{Query, Shell, pointer};
-use crate::gui::kit::{self, markdown::FOCUSED};
+use crate::gui::kit::{self, ProseSize, markdown::FOCUSED};
 use crate::gui::links::Host;
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{
@@ -71,6 +71,7 @@ struct Bench {
     note: NoteHandle,
     draft: Rc<RefCell<Draft>>,
     size: Rc<Cell<(f32, f32)>>,
+    tile: Rc<Cell<Option<ProseSize>>>,
 }
 
 impl Deref for Bench {
@@ -117,8 +118,10 @@ impl Bench {
     fn with(mut shell: Shell, note: impl FnOnce(&mut Window, &mut App) -> NoteHandle) -> Self {
         let draft: Rc<RefCell<Draft>> = Rc::default();
         let size = Rc::new(Cell::new((520., 560.)));
+        let tile: Rc<Cell<Option<ProseSize>>> = Rc::default();
         let note = shell.update(|_, window, cx| note(window, cx));
         let (shown, edits, sized) = (note.clone(), draft.clone(), size.clone());
+        let words = tile.clone();
         shell.show_preview(Rc::new(move |root, _, cx| {
             let links = crate::gui::links::note_links(root, cx, Host::Session(None));
             let (snapshot, steps, edits) =
@@ -139,6 +142,10 @@ impl Bench {
                     let mut draft = steps.borrow_mut();
                     draft.step(back).then(|| draft.snapshot())
                 });
+            let editor = match words.get() {
+                Some(size) => editor.in_tile(size),
+                None => editor,
+            };
             let (width, height) = sized.get();
             let editor = gpui::div().w(px(width)).h(px(height)).child(editor);
             let next = kit::Button::quiet("next-control", "Next control");
@@ -150,6 +157,7 @@ impl Bench {
             note,
             draft,
             size,
+            tile,
         }
     }
 
@@ -339,7 +347,8 @@ fn place(shell: &Shell, note: &NoteHandle, byte: usize) -> Option<Point<Pixels>>
         Some(open) => Some(point(open.left(), open.center().y)),
         None => {
             let drawn = note.drawn_point(byte, cx)?;
-            Some(point(drawn.x, drawn.y + Type::Prose.line_px() / 2.))
+            let line = note.0.read(cx).size.line(Type::Prose);
+            Some(point(drawn.x, drawn.y + line / 2.))
         }
     })
 }
@@ -1543,7 +1552,6 @@ fn a_block_opens_in_place() {
     let mut bench = Bench::over(Shell::sized("note-in-place", Seed::World, 1200., 1080.));
     bench.expect_index();
     bench.size.set((640., 960.));
-    bench.load(NOTE);
     let rows = |bench: &mut Bench| {
         let mut rows = bench.texts();
         rows.retain(|(words, _)| {
@@ -1551,47 +1559,59 @@ fn a_block_opens_in_place() {
         });
         rows
     };
-    let rest = rows(&mut bench);
-    assert_eq!(rest.len(), 3);
-    let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
-        let rest = rest.iter().filter(|(words, _)| words != open);
-        assert_eq!(rest.clone().count(), now.len(), "{open:?}");
-        for (was, now) in rest.zip(now) {
-            assert_eq!(was.0, now.0, "{open:?}");
-            let moved = f32::from((was.1.top() - now.1.top()).abs());
-            assert!(moved <= 1., "{open:?} moves {:?} by {moved}", was.0);
+    let cases = [
+        (
+            Some(ProseSize::Large),
+            ["17-large-at-rest", "18-large-open"],
+        ),
+        (None, ["01-at-rest", "02-open"]),
+    ];
+    for (tile, [at_rest, open]) in cases {
+        bench.tile.set(tile);
+        bench.load(NOTE);
+        bench.click("Next control");
+        let rest = rows(&mut bench);
+        assert_eq!(rest.len(), 3);
+        let same = |now: Vec<(String, gpui::Bounds<Pixels>)>, open: &str| {
+            let rest = rest.iter().filter(|(words, _)| words != open);
+            assert_eq!(rest.clone().count(), now.len(), "{open:?}");
+            for (was, now) in rest.zip(now) {
+                assert_eq!(was.0, now.0, "{open:?}");
+                let moved = f32::from((was.1.top() - now.1.top()).abs());
+                assert!(moved <= 1., "{open:?} moves {:?} by {moved}", was.0);
+            }
+        };
+        bench.capture(&format!("note-editor__{at_rest}__1200x1080"));
+        for word in [
+            "Ashford",
+            "Tonight",
+            "party",
+            "Pay",
+            "Oats",
+            "river",
+            "let toll",
+            "Two silver",
+            "long paragraph",
+        ] {
+            bench.click_word(word);
+            let shown = bench.inspect(|cx| bench.note.input(cx).read(cx).value().to_string());
+            assert!(
+                !shown.starts_with(['#', '-', '>']),
+                "{word}: no marks in {shown:?}"
+            );
+            same(rows(&mut bench), word);
+            bench.expect_words(NOTE);
         }
-    };
-    bench.capture("note-editor__01-at-rest__1200x1080");
-    for word in [
-        "Ashford",
-        "Tonight",
-        "party",
-        "Pay",
-        "Oats",
-        "river",
-        "let toll",
-        "Two silver",
-        "long paragraph",
-    ] {
-        bench.click_word(word);
-        let shown = bench.inspect(|cx| bench.note.input(cx).read(cx).value().to_string());
-        assert!(
-            !shown.starts_with(['#', '-', '>']),
-            "{word}: no marks in {shown:?}"
-        );
-        same(rows(&mut bench), word);
-        bench.expect_words(NOTE);
+        for (at, _) in NOTE.match_indices("\n\n") {
+            bench.select(at + 1..at + 1, false);
+            same(rows(&mut bench), &NOTE[..at + 1]);
+        }
+        let later = NOTE.find("Later").unwrap();
+        bench.select(later..later, false);
+        let (was, now) = (rest[1].1, bench.at(later));
+        assert!(rest[1].0 == "Later" && (was.left() - now.x).abs() <= px(1.));
+        bench.capture(&format!("note-editor__{open}__1200x1080"));
     }
-    for (at, _) in NOTE.match_indices("\n\n") {
-        bench.select(at + 1..at + 1, false);
-        same(rows(&mut bench), &NOTE[..at + 1]);
-    }
-    let later = NOTE.find("Later").unwrap();
-    bench.select(later..later, false);
-    let (was, now) = (rest[1].1, bench.at(later));
-    assert!(rest[1].0 == "Later" && (was.left() - now.x).abs() <= px(1.));
-    bench.capture("note-editor__02-open__1200x1080");
     bench.press("ctrl-e");
     bench.capture("note-editor__03-source__1200x1080");
     bench.screen_reader();
@@ -1614,15 +1634,16 @@ fn a_block_opens_in_place() {
     .chain(["below", "also"].map(|word| (&more, word)));
     for view in ["Formatted", "Source"] {
         bench.press("ctrl-e");
-        for width in [1100., 480.] {
+        for (width, tile) in [(1100., None), (480., None), (1100., Some(ProseSize::Large))] {
             bench.size.set((width, 1060.));
+            bench.tile.set(tile);
             for (words, word) in cases.clone() {
                 bench.load(words);
                 let (at, end) = (bench.of(word) + 1, bench.of("End."));
                 bench.select(end..end, false);
                 let was = (bench.at(at), bench.at(end));
                 bench.select(at..at, false);
-                if (view, width, word) == ("Formatted", 1100., "task") {
+                if (view, width, tile, word) == ("Formatted", 1100., None, "task") {
                     bench.capture("note-editor__14-wide-item__1200x1080");
                 }
                 let now = (bench.at(at), bench.at(end));
@@ -1630,12 +1651,13 @@ fn a_block_opens_in_place() {
                 let stays = |by: &Point<Pixels>| by.x.abs() <= px(1.) && by.y.abs() <= px(1.);
                 assert!(
                     moved.iter().all(stays),
-                    "{word} moves, {view} at {width}: {moved:?}"
+                    "{word} moves, {view} at {width}, {tile:?}: {moved:?}"
                 );
             }
         }
     }
     bench.press("ctrl-e");
+    bench.tile.set(None);
     // Blocks that a selection opens together take the height that they have, new words too.
     for marked in [
         "## Road\n‸\nElm grove\n\nEnd.",

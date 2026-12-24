@@ -725,7 +725,35 @@ fn a_grid_is_copied_and_moved() {
 /// The words in Arrange are the words in play, at the same place, also in a note that is scrolled.
 #[test]
 fn a_section_looks_the_same_in_arrange() {
-    let mut shell = plain_session_screen("screen-arrange-same", SIZES[1]);
+    use crate::text_size::TextSize::{Large, Larger, Usual};
+    let full_4k = (3840., 2160.);
+    section_in_each_state(SIZES[1], Usual, 24.);
+    // The words of a wide tile are larger. At 130% the tile is no wider than their lines, so they
+    // have their usual size again. Each larger text of the app still makes them larger.
+    let cases = [(Usual, 27.), (Large, 27.), (Larger, 24.)];
+    let seen = cases.map(|(text, line)| section_in_each_state(full_4k, text, line));
+    assert!(seen.is_sorted_by(|a, b| a < b), "on the screen: {seen:?}");
+}
+
+/// Each state of a section with lines of `line`. Returns the height of a line in pixels of the screen.
+fn section_in_each_state(
+    window: (f32, f32),
+    text: crate::text_size::TextSize,
+    line: f32,
+) -> Pixels {
+    let line = px(line);
+    let named = |step: &str| {
+        let percent = text.factor() * 100.;
+        format!(
+            "screen-arrange-same__{step}-{percent:.0}__{}x{}",
+            window.0, window.1
+        )
+    };
+    let mut shell = plain_session_screen("screen-arrange-same", window);
+    shell.update_and_notify(|root| root.app.text_size = text);
+    shell.settle();
+    let zoom = shell.read_window(|window, _| window.content_zoom());
+    assert_eq!(zoom, text.factor());
     let scene = PLACES.replace(r#""kind": "run""#, r#""kind": "current-scene""#);
     write_screen(&mut shell, &scene);
     // Lines of each length, so that some of them wrap at another word when the width differs.
@@ -734,8 +762,15 @@ fn a_section_looks_the_same_in_arrange() {
         format!("- [ ] Step {n} of the *watch*{more}\n\n")
     });
     let lines: String = lines.collect();
-    let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
+    let folder = shell.campaign().path;
+    let inside = "The ferry takes two silver.";
+    std::fs::write(folder.join("Toll.md"), format!("# Toll\n\n{inside}\n")).unwrap();
+    shell.reload_index(None);
+    let note = format!("## The north wall\n\n{lines}## What happened\n\n![[Toll]]\n\n{lines}");
     load_session(&mut shell, &note);
+    let embedded = shell.text_bounds(|text| text == inside);
+    let embedded = embedded.map(|at| at.size.height);
+    assert_eq!(embedded, Some(line), "the words of a note inside this one");
     let name = "The north wall";
     // The file has other sections now, so the tile asks for one.
     shell.choose_menu("Choose section", name);
@@ -759,13 +794,29 @@ fn a_section_looks_the_same_in_arrange() {
     let tiles = ["what-happened", "fight"];
     let play = tiles.map(|tile| seen(&mut shell, tile));
     assert!(words_in(&mut shell, "fight").contains(name), "in play");
-    shell.capture("screen-arrange-same__01-play__1920x1080");
+    shell.capture(&named("01-play"));
     shell.click("Arrange");
     let arranged = tiles.map(|tile| seen(&mut shell, tile));
-    shell.capture("screen-arrange-same__02-arrange__1920x1080");
+    shell.capture(&named("02-arrange"));
     assert!(play[0].len() > 3 && !play[1].is_empty(), "{play:?}");
     assert_eq!(arranged, play);
     assert!(words_in(&mut shell, "fight").contains(name), "in Arrange");
+    // The top edge of the tile can cut the first step.
+    let heights = play[0][1..].iter().map(|(_, at)| at.size.height);
+    assert_eq!(heights.reduce(Pixels::min), Some(line), "one line");
+
+    // The words that are open for writing move no other words.
+    shell.click("Done");
+    let (_, step) = play[0][1].clone();
+    shell.click_at(step.origin + gpui::point(px(4.), line / 2.));
+    let writing = seen(&mut shell, "what-happened");
+    assert_eq!(writing.len() + 1, play[0].len(), "one step is open");
+    assert!(
+        writing.iter().all(|row| play[0].contains(row)),
+        "{writing:?}"
+    );
+    shell.capture(&named("03-writing"));
+    line * zoom
 }
 
 /// The band in half a window beside Lookup, with more grids than fit as tabs.

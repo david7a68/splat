@@ -4,9 +4,9 @@ use super::jump::Target;
 use super::parse::Mode;
 use super::rows::{self, Row};
 use super::source::Placement;
-use super::{Draw, Marks};
+use super::{Draw, Marks, ProseSize};
 use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
-use crate::gui::theme::{S, Type, TypeFace, colors};
+use crate::gui::theme::{S, Type, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
@@ -22,6 +22,7 @@ use std::rc::Rc;
 pub(super) struct MeasureKey {
     pub width: Option<Pixels>,
     pub mode: Mode,
+    pub size: ProseSize,
     pub table_width: Option<Pixels>,
     pub prose_measure: Option<Pixels>,
     pub art: Option<u64>,
@@ -406,7 +407,7 @@ impl PlacedRows {
         let presses = self.draw.presses.as_ref();
         let words = || presses.and_then(|presses| Some(presses.point_at_source(at)?.y));
         let row = || Some(top + layout.top_of(&self.draw.rows, at)?);
-        let (placed, line) = (input.or_else(words), Type::Prose.line_px());
+        let (placed, line) = (input.or_else(words), doc.size.line(Type::Prose));
         let Some(top) = placed.or_else(row) else {
             return;
         };
