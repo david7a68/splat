@@ -145,7 +145,7 @@ fn one_players_state_changes_one_row() {
     for (size, cols, conditions) in [
         ((960., 640.), 2, "Bless +2"),
         ((960., 640.), 4, "Bless · Prone +1"),
-        ((1200., 800.), 3, "Bless · Prone +1"),
+        ((1200., 800.), 3, "Bless · Prone · Poisoned"),
         ((1920., 1080.), 4, "Bless · Prone · Poisoned"),
         ((1920., 1080.), 6, "Bless 10 · Prone · Poisoned"),
     ] {

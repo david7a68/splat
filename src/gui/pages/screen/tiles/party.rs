@@ -16,6 +16,9 @@ const XS_F: f32 = crate::design::XS;
 const S_F: f32 = crate::design::S;
 /// The least of a name that still says who it is.
 const LEAST_NAME: f32 = 36.0;
+/// How much of a long name stays beside passive Perception and AC, in heights of its type. A usual
+/// name is shorter, so AC never cuts one.
+const LONG_NAME: f32 = 5.0;
 
 /// What a table has beside the names and the HP.
 #[derive(Clone, Copy)]
@@ -108,9 +111,9 @@ fn stats_width(stats: &[f32], shown: usize) -> f32 {
 }
 
 impl Layout {
-    /// The largest size that shows every player with their names, passive Perception and AC. A table
-    /// comes before two lines, and two lines before three. When no size does, the one that shows
-    /// the most whole players.
+    /// The largest size that shows every player with their names, passive Perception and AC. The
+    /// largest of all shows every score in one line. When no size does, the smallest one, which shows
+    /// the most. What a size asks for depends on no other size, so a wider tile never has smaller type.
     fn new(
         widths: &[Vec<Measured>; SCALES.len()],
         (width, height): (Pixels, Pixels),
@@ -118,26 +121,58 @@ impl Layout {
         window: &Window,
     ) -> Self {
         let line = f32::from(width) - S_F * 2.0;
-        let mut forms = Vec::new();
-        for (scale, rows) in SCALES.iter().zip(widths) {
-            forms.extend(Self::table(rows, scale, line, rests, window));
-            forms.extend([2, 3].map(|lines| Self::lines(rows, scale, line, lines)));
-        }
+        let whole = |form: &Self| (height / form.height(1)).max(0.0) as usize;
+        let players = widths[0].len();
         let most = widths[0].iter().map(|row| row.stats.len()).max();
         let most = most.unwrap_or(0);
-        let rank = |form: &Self| {
-            let whole = (height / form.height(1)).max(0.0) as usize;
-            let players = whole.min(widths[0].len());
-            let size = form.scale.row as i32;
-            let shown = form.parts.stats;
-            // One line for each player reads best, when it costs no value and no small type.
-            let whole = form.stats.len() == most && form.scale.row >= theme::RUN_COMPACT.row;
-            let form = (form.names, shown.min(2), form.lines == 1 && whole);
-            (players, shown > 0, form, size, shown)
+        // One line for each player reads best, when it costs no value.
+        let one = |form: &Self| form.lines == 1 && form.stats.len() == most;
+        let best = |(scale, rows): (&RunScale, &Vec<Measured>)| {
+            let table = Self::table(rows, scale, line, rests, window);
+            let lines = [3, 2].map(|lines| Self::lines(rows, scale, line, lines));
+            let rank = |form: &Self| {
+                let shown = form.parts.stats;
+                let players = whole(form).min(players);
+                (
+                    players,
+                    shown > 0,
+                    form.names,
+                    shown.min(2),
+                    one(form),
+                    shown,
+                )
+            };
+            // Of two that are equal, the last one wins: a table, then two lines.
+            let best = lines.into_iter().chain(table).max_by_key(rank);
+            best.expect("every size has a form")
         };
-        // Of two that are equal, the first one wins.
-        let best = forms.into_iter().rev().max_by_key(rank);
-        best.expect("every size has a form")
+        let mut sizes = SCALES.iter().zip(widths).map(best).collect::<Vec<_>>();
+        let least = (height / px(theme::PARTY_TIGHT.row)).max(0.0) as usize;
+        let full = |form: &Self| {
+            let names = form.names == 4 && form.parts.stats >= 2;
+            let large = form.scale.row > theme::RUN_REGULAR.row;
+            whole(form) >= least.min(players) && names && (one(form) || !large)
+        };
+        let at = sizes.iter().position(full).unwrap_or(sizes.len() - 1);
+        sizes.swap_remove(at)
+    }
+
+    /// The layout, and whether the party's rests have their line under the players. The title has the
+    /// rests when the tile is too narrow for their words (`foot`), and when a player would leave the
+    /// tile for that line. The players then have the whole height.
+    fn over_rests(
+        widths: &[Vec<Measured>; SCALES.len()],
+        (width, height): (Pixels, Pixels),
+        (rests, foot): (Option<f32>, bool),
+        window: &Window,
+    ) -> (Self, bool) {
+        let layout = |height| Self::new(widths, (width, height), rests, window);
+        let above = height - (Density::Read.control() + S);
+        let over = foot.then(|| layout(above));
+        match over.filter(|over| over.height(widths[0].len()) <= above) {
+            Some(over) => (over, true),
+            None => (layout(height), false),
+        }
     }
 
     fn table(
@@ -175,12 +210,15 @@ impl Layout {
                 names: 4,
             }
         };
-        let fits = |form: &Self, room: f32| {
+        // `kept` is how many scores stay beside a condition.
+        let fits = |form: &Self, room: f32, kept: usize| {
             let condition = if form.parts.portrait { condition } else { 0.0 };
-            form.table_width(form.stats.len()) + condition <= room
+            let stats = form.stats.len();
+            let width = form.table_width(stats.min(kept)) + condition;
+            width.max(form.table_width(stats)) <= room
         };
         let full = of(TABLES[0]);
-        if let Some(rests) = rests.filter(|rests| fits(&full, line - rests)) {
+        if let Some(rests) = rests.filter(|rests| fits(&full, line - rests, 4)) {
             let (line, rests) = (line - rests, Some(rests));
             return Some(Self {
                 line,
@@ -188,47 +226,59 @@ impl Layout {
                 ..full
             });
         }
-        let whole = TABLES.into_iter().map(of).find(|form| fits(form, line));
-        whole.or_else(|| {
-            // A name that gives way still shows its player.
-            let cut = [1, 0].map(|stats| {
-                let least = of(parts(stats, false, StateRoom::None));
-                let whole = least.name;
-                let name = whole + line - least.table_width(least.stats.len());
-                let least = Self {
-                    name,
-                    names: quarters(name, whole),
-                    ..least
-                };
-                (name >= LEAST_NAME).then_some(least)
-            });
-            cut.into_iter().flatten().next()
-        })
+        let whole = |stats: bool| {
+            let forms = TABLES
+                .into_iter()
+                .filter(|parts| (parts.stats > 0) == stats);
+            // The portraits stay beside every score: a condition can take the save DC, the last one.
+            forms.map(of).find(|form| fits(form, line, 3))
+        };
+        // A name that gives way still shows its player.
+        let cut = |stats: usize| {
+            let least = of(parts(stats, false, StateRoom::None));
+            let whole = least.name;
+            let name = whole + line - least.table_width(least.stats.len());
+            let least = Self {
+                name,
+                names: quarters(name, whole),
+                ..least
+            };
+            (name >= LEAST_NAME).then_some(least)
+        };
+        // The end of a name goes before passive Perception.
+        let scored = whole(true).or_else(|| cut(1));
+        scored.or_else(|| whole(false)).or_else(|| cut(0))
     }
 
     fn lines(rows: &[Measured], scale: &RunScale, line: f32, lines: usize) -> Self {
         let first = |row: &Measured| row.first.unwrap_or_default();
         // The scores follow the name. On a line of their own the first one has no gap before it.
-        let start = |row: &Measured| if lines == 2 { first(row) } else { -S_F };
-        let shown = |shown: &usize| {
+        let start = |row: &Measured, shown: usize| match (lines, shown) {
+            (3, _) => -S_F,
+            (_, 1) => first(row).min(LEAST_NAME),
+            (_, 2) => first(row).min(scale.name * LONG_NAME),
+            _ => first(row),
+        };
+        let fits = |shown: &usize| {
             let mut rows = rows.iter();
-            rows.all(|row| start(row) + stats_width(&row.stats, *shown) <= line)
+            rows.all(|row| start(row, *shown) + stats_width(&row.stats, *shown) <= line)
+        };
+        let shown = (0..=4).rev().find(fits).unwrap_or(0);
+        let name = |row: &Measured| {
+            let beside = if lines == 2 { shown } else { 0 };
+            quarters(line - stats_width(&row.stats, beside), first(row))
         };
         Self {
             scale: *scale,
             lines,
-            parts: parts(
-                (0..=4).rev().find(shown).unwrap_or(0),
-                false,
-                StateRoom::Words,
-            ),
+            parts: parts(shown, false, StateRoom::Words),
             name: 0.0,
             hp: most(rows.iter().map(|row| row.hp)),
             state: 0.0,
             stats: Vec::new(),
             line,
             rests: None,
-            names: quarters(line, most(rows.iter().map(first))),
+            names: rows.iter().map(name).min().unwrap_or(4),
         }
     }
 
@@ -353,15 +403,10 @@ pub(super) fn view(room: &mut Room) -> View {
     });
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
     let rests = rests.then(|| buttons.iter().sum::<f32>());
-    let (width, body) = (room.content_width(), room.body_height);
-    let above = body - (Density::Read.control() + S);
-    let mut layout = Layout::new(&widths, (width, above), rests, room.window);
-    // The players come first: the title line has the rests too.
-    let foot = (layout.height(glances.len()) <= above).then(|| foot(room));
-    let foot = foot.flatten();
-    if foot.is_none() {
-        layout = Layout::new(&widths, (width, body), rests, room.window);
-    }
+    let size = (room.content_width(), room.body_height);
+    let foot = foot(room);
+    let (layout, below) = Layout::over_rests(&widths, size, (rests, foot.is_some()), room.window);
+    let foot = foot.filter(|_| below);
     let rest = foot.is_none() && !room.arranging;
     let mut actions = Vec::new();
     let mut left = room.actions - S;
@@ -719,6 +764,8 @@ fn wrapped(
     };
     let hp = kit::target(hp.children(state).children(by_hp), format!("{target} HP"));
     let has_scores = !parts.stats.is_empty() || by_scores.is_some();
+    // Beside the scores a long name ends in `…`. Conditions there have room, or they stand elsewhere.
+    let cut = !third && by_scores.is_none();
     let scores = kit::h_flex()
         .min_w_0()
         .gap(S)
@@ -731,7 +778,14 @@ fn wrapped(
             .child(name)
             .child(hp)
             .children(has_scores.then_some(scores)),
-        false => column.child(name.gap(S).child(scores.flex_1())).child(hp),
+        false => {
+            let scores = if cut {
+                scores.flex_none()
+            } else {
+                scores.flex_1()
+            };
+            column.child(name.gap(S).child(scores)).child(hp)
+        }
     };
     column.into_any_element()
 }
@@ -758,4 +812,44 @@ fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyEl
     let status = div().id("screen-party-source").child(label);
     let status = status.with_tooltip(source.word.clone());
     Some(kit::target(status, words).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{fixtures::Seed, gui::harness::Shell};
+
+    /// At each step of width, and at the heights of a small, a usual and a large tile.
+    #[test]
+    fn a_wider_tile_never_gets_smaller_words() {
+        let mut shell = Shell::new("party-widths", Seed::Campaign);
+        shell.update(|root, window, _| {
+            let (glances, widths) = party::measured(root, window);
+            assert_eq!(glances.len(), 5);
+            for height in (100..=700).step_by(40) {
+                // With and without the line of the party's rests.
+                for rests in [(None, false), (None, true), (Some(72.0), true)] {
+                    let mut last = (0.0, 0.0);
+                    for width in 120..=1200 {
+                        let size = (px(width as f32), px(height as f32));
+                        let (layout, _) = Layout::over_rests(&widths, size, rests, window);
+                        let words = (layout.scale.name, layout.scale.hp);
+                        assert!(
+                            words >= last,
+                            "{width} x {height}: {words:?} after {last:?}"
+                        );
+                        last = words;
+                    }
+                    let foot = if rests.1 {
+                        Density::Read.control() + S
+                    } else {
+                        px(0.0)
+                    };
+                    let rows = px(theme::RUN_LARGE.row * 5.0);
+                    let largest = px(height as f32) - foot >= rows;
+                    assert_eq!(last.0 == theme::RUN_LARGE.name, largest, "{height}");
+                }
+            }
+        });
+    }
 }

@@ -4311,12 +4311,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         feet, [[[true; 2]; 3]; 2],
         "a higher row takes no rests away"
     );
-    // One of the two names has room on two lines. It stays whole at each width.
-    let whole = [1080., 1150., 1200.].map(|width| {
-        let mut shell = pair(width, 104, ["Chrysanthemum Vale", "Oren Thistlewick"]);
+    // One of the two names has room on two lines. It stays whole at each width. In the lower rows
+    // the other one ends in `…` beside passive Perception.
+    let whole = [(1080., 84), (1080., 104), (1150., 104), (1200., 104)].map(|(width, height)| {
+        let mut shell = pair(width, height, ["Chrysanthemum Vale", "Oren Thistlewick"]);
         shell.shows_text("Oren")
     });
-    assert_eq!(whole, [true; 3], "a name that has room is whole");
+    assert_eq!(whole, [true; 4], "a name that has room is whole");
     // Kestrel's 100/200 with 15 temporary HP is too long for the line. The values have a line of
     // their own, and the state has its room before the temporary HP.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
