@@ -4,6 +4,7 @@ pub mod effect;
 use effect::Condition;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
+pub use splat_campaign::party_hp::Carry;
 use splat_content::content::{
     Entry,
     inspiration::Inspiration,
@@ -391,13 +392,8 @@ impl Participant {
         if !is_player(self) {
             return None;
         }
-        let from_a_fight = carry.values.get(&self.definition.id).copied();
-        let (hp, temp) = match from_a_fight {
-            Some(values) => values,
-            None if carry.full => (self.max_hp?, 0),
-            None => return None,
-        };
-        let hp = Some(self.max_hp.map_or(hp, |max| hp.min(max)));
+        let ((hp, temp), rested) = carry.hp(self.definition.id, self.max_hp)?;
+        let hp = Some(hp);
         let temp = match take {
             CarryHp::Both => temp,
             CarryHp::HpOnly => self.temporary_hp,
@@ -408,7 +404,7 @@ impl Participant {
         }
         self.set_hp(hp);
         self.temporary_hp = temp;
-        if from_a_fight.is_some() {
+        if !rested {
             self.started.hp = hp;
             self.started.temp = temp;
         }
@@ -1070,26 +1066,6 @@ fn valid_state(state: &State) -> bool {
 pub enum CarryHp {
     Both,
     HpOnly,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Carry {
-    pub rest_order: u64,
-    pub from: String,
-    pub full: bool,
-    pub values: BTreeMap<Uuid, (i64, i64)>,
-    pub missing: Vec<String>,
-}
-
-/// What Party shows for the session on the page. A setup that was saved before the newest long rest
-/// starts with it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PartyNow {
-    /// The order of that rest. It can be in an older session.
-    pub rest_order: u64,
-    /// The session itself has a long rest. It fills a player that Party does not have.
-    pub full: bool,
-    pub hp: BTreeMap<Uuid, (i64, i64)>,
 }
 
 pub struct FightSummary {

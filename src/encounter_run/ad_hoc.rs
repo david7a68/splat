@@ -461,7 +461,7 @@ impl Run {
             .collect()
     }
 
-    pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
+    pub fn member_joins(&mut self, id: uuid::Uuid, carry: &super::Carry) {
         let mut joins = self.members_to_join().into_iter();
         let Some(join) = joins.find(|join| join.member.entry.id == id) else {
             return;
@@ -486,7 +486,7 @@ impl Run {
                 let name = entry.name.clone();
                 let member = (entry, 1, Overrides::default());
                 let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
-                Command::Join(group, total, Joins::Member(carry.cloned()))
+                Command::Join(group, total, Joins::Member(carry.clone()))
             }
         };
         let left = join.absent.filter(|row| !self.state.has(*row));

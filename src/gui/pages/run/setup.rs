@@ -100,8 +100,7 @@ fn not_here(run: &Run, cx: &Context<SplatRoot>) -> Option<AnyElement> {
         .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
             let carry = root.app.encounters.carry.clone();
             if let Some(run) = root.app.encounters.run_mut() {
-                ids.iter()
-                    .for_each(|id| run.member_joins(*id, carry.as_ref()));
+                ids.iter().for_each(|id| run.member_joins(*id, &carry));
             }
         }));
     let message = format!("{who} {are} not in this fight.");

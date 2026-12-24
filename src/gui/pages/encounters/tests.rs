@@ -8,6 +8,7 @@ use crate::design::Tone;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use gpui::{px, size};
+use splat_campaign::party_hp::fixture::{Told, told};
 use splat_content::content::overrides::Change;
 use splat_encounters_ui::encounters::{
     CreatureFields, DiskView, Ledger, Roster, RowLine, STATS, Table,
@@ -2609,16 +2610,10 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
     let campaign = shell.campaign();
     shell.update_app(|app| {
         let page = &mut app.encounters;
-        page.carry = Some(splat_combat::encounter_run::Carry {
-            rest_order: 0,
-            full: false,
-            from: "the bridge".into(),
-            missing: Vec::new(),
-            values: party
-                .iter()
-                .map(|row| (row.creature.unwrap(), (7, 2)))
-                .collect(),
-        });
+        let ids = party.iter().map(|row| row.creature.unwrap());
+        let after: Vec<_> = ids.clone().map(|id| (id, (7, 2))).collect();
+        let story = told(&[Told::fight(1, 1, "the bridge", &after)], true);
+        page.carry = story.carry(ids.map(|id| (id, Default::default(), [None; 2])));
         for (row, (hp, temp, _)) in party.iter().zip(cases) {
             page.set_starting(&row.key, "hp", hp.map(Ok).as_ref());
             page.set_starting(&row.key, "temporary_hp", temp.map(Ok).as_ref());

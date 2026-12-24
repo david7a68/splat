@@ -5,6 +5,7 @@ pub mod changes;
 pub mod file_batch;
 pub mod loot;
 pub mod note;
+pub mod party_hp;
 pub mod roll_table;
 pub mod timeline;
 pub mod trackers;

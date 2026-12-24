@@ -51,7 +51,7 @@ pub fn page_status(
 }
 
 pub fn missing_runs(party: &Party) -> Option<String> {
-    let missing = &party.tonight()?.missing;
+    let missing = party.story().missing();
     (!missing.is_empty()).then(|| format!("Could not read the run of {}.", missing.join(", ")))
 }
 

@@ -38,7 +38,7 @@ pub(crate) use splat_combat::encounter_run::CarryHp;
 #[cfg(test)]
 use splat_combat::encounter_run::Changes;
 pub use splat_combat::encounter_run::{
-    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, PartyNow, Phase,
+    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
 };
 pub use splat_combat::encounter_run::{FightSummary, fight_summary, party_at_end};
 use splat_combat::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
@@ -562,7 +562,28 @@ impl Run {
         }
     }
 
-    pub(super) fn starting_hp(&mut self, rows: Vec<(usize, CarryHp)>, carry: Option<&Carry>) {
+    pub(super) fn starting_hp(&mut self, rows: Vec<(usize, CarryHp)>, carry: &Carry) {
+        self.carried.rows = self.as_they_are(rows);
+        let rows = self.carry_hp(carry);
+        let carried = !rows.is_empty();
+        for (row, p) in rows {
+            self.state.participants[row] = p;
+        }
+        self.prepared = Some(self.rows().to_vec());
+        self.remember_rest(carry);
+        if carried {
+            let line = if carry.full() {
+                REST_LOG.to_owned()
+            } else {
+                format!("Party HP carried over from {}.", carry.from())
+            };
+            self.state.log.push(line.clone());
+            self.state.last_change = Some(line);
+            self.changed();
+        }
+    }
+
+    fn as_they_are(&self, rows: Vec<(usize, CarryHp)>) -> Vec<CarriedRow> {
         let row = |(index, take)| {
             let now = hp_of(&self.rows()[index]);
             let sheet = now;
@@ -573,46 +594,30 @@ impl Run {
                 take,
             }
         };
-        self.carried.rows = rows.into_iter().map(row).collect();
-        let rows = self.carry_hp(carry);
-        let carried = !rows.is_empty();
-        for (row, p) in rows {
-            self.state.participants[row] = p;
-        }
-        self.prepared = Some(self.rows().to_vec());
-        let Some(carry) = carry else { return };
-        self.rest_order = carry.rest_order;
-        if carried {
-            let line = if carry.full && carry.values.is_empty() {
-                REST_LOG.to_owned()
-            } else {
-                format!("Party HP carried over from {}.", carry.from)
-            };
-            self.state.log.push(line.clone());
-            self.state.last_change = Some(line);
-        }
-        self.changed();
+        rows.into_iter().map(row).collect()
     }
 
-    fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<(usize, Participant)> {
+    fn carry_hp(&mut self, carry: &Carry) -> Vec<(usize, Participant)> {
         let mut rows = Vec::new();
         let here = |row: &&mut CarriedRow| self.state.has(row.index);
         for row in self.carried.rows.iter_mut().filter(here) {
-            let mut p = on_sheet(&self.state.participants[row.index], row.sheet);
-            if let Some(carry) = carry {
-                p.carry_over(carry, row.take);
-            }
+            let p = &self.state.participants[row.index];
+            let mut p = match self.carried.saved {
+                true => p.clone(),
+                false => on_sheet(p, row.sheet),
+            };
+            p.carry_over(carry, row.take);
             if hp_of(&p) != row.now {
                 row.now = hp_of(&p);
                 rows.push((row.index, p));
             }
         }
-        self.carried.from = carry.map_or(String::new(), |carry| carry.from.clone());
-        self.carried.missing = carry.map_or(Vec::new(), |carry| carry.missing.clone());
+        self.carried.from = carry.from().to_owned();
+        self.carried.missing = carry.missing().to_vec();
         rows
     }
 
-    pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
+    pub fn switch_setup_session(&mut self, carry: &Carry) {
         if self.state.phase != Phase::Setup || self.carried.saved || self.keep_party_synced {
             return;
         }
@@ -633,8 +638,10 @@ impl Run {
         }
     }
 
-    pub fn remember_rest(&mut self, order: u64) {
-        if self.state.phase == Phase::Setup && order > self.rest_order {
+    pub fn remember_rest(&mut self, carry: &Carry) {
+        if self.state.phase == Phase::Setup
+            && let Some(order) = carry.rest_after(self.rest_order)
+        {
             self.rest_order = order;
             self.changed();
         }
@@ -642,41 +649,21 @@ impl Run {
 
     /// A long rest came after the DM saved this setup: the players start with the HP that Party
     /// shows now, as in a new setup.
-    pub fn rest_saved_setup(&mut self, party: &PartyNow) {
-        if self.state.phase != Phase::Setup || party.rest_order <= self.rest_order {
+    pub fn rest_saved_setup(&mut self, carry: &Carry) {
+        if self.state.phase != Phase::Setup || carry.rest_after(self.rest_order).is_none() {
             return;
         }
         let players = self.rows().iter().enumerate();
         let players = players.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
-        let rows = players.filter_map(|(index, p)| {
-            let now = match party.hp.get(&p.definition.id) {
-                Some((hp, temp)) => (p.max_hp.min(Some(*hp)), *temp),
-                None if party.full => (p.max_hp, 0),
-                None => return None,
-            };
-            Some(CarriedRow {
-                take: CarryHp::Both,
-                index,
-                sheet: hp_of(p),
-                now,
-            })
-        });
-        let rows: Vec<_> = rows.filter(|row| row.now != row.sheet).collect();
-        let rested = |row: &CarriedRow| {
-            let mut p = self.rows()[row.index].clone();
-            p.set_hp(row.now.0);
-            p.temporary_hp = row.now.1;
-            (row.index, p)
-        };
-        let rested = rows.iter().map(rested).collect();
-        self.party_hp("HP after long rest", AFTER_REST.into(), rested);
+        let players = players.map(|(index, _)| (index, CarryHp::Both)).collect();
         self.carried = CarriedHp {
             saved: true,
-            rows,
+            rows: self.as_they_are(players),
             ..CarriedHp::default()
         };
-        self.rest_order = party.rest_order;
-        self.changed();
+        let rows = self.carry_hp(carry);
+        self.party_hp("HP after long rest", AFTER_REST.into(), rows);
+        self.remember_rest(carry);
     }
 
     fn back_to_sheets(&self) -> Vec<(usize, Participant)> {
@@ -1519,6 +1506,10 @@ mod tests {
     use crate::combat_sync::{CombatSync, SyncState};
     use effect::Move;
     use notes::Fix;
+    use splat_campaign::party_hp::{
+        Sheet,
+        fixture::{Told, told},
+    };
     use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 
     fn creature() -> Entry {
@@ -4386,7 +4377,7 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         linked(&mut run, 0, "11");
         let id = run.row(0).definition.id;
-        run.starting_hp(vec![(0, CarryHp::Both)], Some(&carry(0, id)));
+        run.starting_hp(vec![(0, CarryHp::Both)], &carry(0, id));
         assert_eq!(health(&run, 0), (Some(7), 2));
         first_sync(&mut run, 20, 5);
         let read = (conflicts(&run), health(&run, 0));
@@ -4447,11 +4438,7 @@ mod tests {
             choices.any(|(words, _)| words == "Use the saved HP")
         };
         let note = |run: &Run| run.notes().first().map(|note| note.words.clone());
-        let rested = |rest_order| PartyNow {
-            rest_order,
-            full: true,
-            ..PartyNow::default()
-        };
+        let rested = |order| told(&[Told::rest(1, order)], true).carry(std::iter::empty());
         let campaign = stored(&mut setup, dir.path());
         let mut run = close_and_reopen(&mut setup, campaign);
         run.rest_saved_setup(&rested(1));
@@ -4483,16 +4470,18 @@ mod tests {
         assert_eq!(health(&run, 0), (Some(1), 0));
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "42");
-        setup.remember_rest(3);
+        setup.remember_rest(&rested(3));
         setup.rest_saved_setup(&rested(3));
         assert_eq!(health(&setup, 0), (Some(17), 3));
         // After a rest of an older session the page has no full HP for all.
         let member = setup.row(0).definition.id;
-        setup.rest_saved_setup(&PartyNow {
-            rest_order: 4,
-            full: false,
-            hp: [(member, (12, 1))].into(),
-        });
+        let sheet = Sheet {
+            max: Some(20),
+            hp: Some(12),
+            temp: 1,
+        };
+        let party = std::iter::once((member, sheet, [None; 2]));
+        setup.rest_saved_setup(&told(&[Told::rest(1, 4)], false).carry(party));
         assert_eq!(health(&setup, 0), (Some(12), 1));
         let saved = "Saved: Guard 1 at 17/20 with 3 temporary HP.";
         assert_eq!(note(&setup), Some(format!("{AFTER_REST} {saved}")));
@@ -4503,18 +4492,16 @@ mod tests {
     }
 
     fn carry(rest_order: u64, id: Uuid) -> Carry {
-        let full = rest_order > 0;
-        Carry {
-            rest_order,
-            from: if full { "the long rest" } else { "the bridge" }.into(),
-            full,
-            values: (!full).then_some((id, (7, 2))).into_iter().collect(),
-            missing: if full {
-                vec!["the shrine".into()]
-            } else {
-                Vec::new()
-            },
-        }
+        let shrine = Told {
+            fight: Some(("the shrine", None)),
+            ..Told::rest(3, 3)
+        };
+        let story = match rest_order {
+            0 => vec![Told::fight(1, 1, "the bridge", &[(id, (7, 2))])],
+            _ => vec![Told::rest(2, rest_order), shrine],
+        };
+        let party = std::iter::once((id, Sheet::default(), [None; 2]));
+        told(&story, true).carry(party.filter(|_| rest_order == 0))
     }
 
     #[test]
@@ -4529,20 +4516,17 @@ mod tests {
         )
         .unwrap();
         let guard = health(&run, 1);
-        run.starting_hp(vec![(1, CarryHp::Both)], Some(&last_fight));
+        run.starting_hp(vec![(1, CarryHp::Both)], &last_fight);
         let nothing = run.last_log().clone();
         assert_eq!(nothing, "Fight prepared from the saved encounter.");
-        run.starting_hp(
-            vec![(0, CarryHp::Both), (1, CarryHp::Both)],
-            Some(&last_fight),
-        );
+        run.starting_hp(vec![(0, CarryHp::Both), (1, CarryHp::Both)], &last_fight);
         assert_eq!((health(&run, 0), health(&run, 1)), ((Some(7), 2), guard));
         assert_eq!(run.last_log(), "Party HP carried over from the bridge.");
         assert_eq!(run.state().last_change.as_ref(), Some(run.last_log()));
-        run.switch_setup_session(Some(&rest));
+        run.switch_setup_session(&rest);
         assert_eq!(health(&run, 0), (Some(41), 0));
         assert!(run.notes()[0].words.contains("the shrine"));
-        run.switch_setup_session(Some(&last_fight));
+        run.switch_setup_session(&last_fight);
         assert_eq!(health(&run, 0), (Some(7), 2));
         run.fix(Fix::UseSheets);
         assert_eq!(health(&run, 0), (Some(11), 0));
@@ -4555,14 +4539,14 @@ mod tests {
         run.play(Command::Remove(0));
         let steps = run.step_count();
         run.fix(Fix::UseSheets);
-        run.switch_setup_session(Some(&rest));
+        run.switch_setup_session(&rest);
         assert_eq!((health(&run, 0), run.step_count()), ((Some(7), 2), steps));
         run.undo();
-        run.switch_setup_session(Some(&last_fight));
+        run.switch_setup_session(&last_fight);
         // A value that the DM gave is no longer the session's to change.
         run.play(Command::Damage(0, 1));
         let given = health(&run, 0);
-        run.switch_setup_session(Some(&rest));
+        run.switch_setup_session(&rest);
         assert_eq!(health(&run, 0), given);
     }
 
@@ -4576,7 +4560,7 @@ mod tests {
         run.play(Command::Health(0, None, None));
         run.play(Command::Remove(0));
         begin(&mut run);
-        run.member_joins(id, None);
+        run.member_joins(id, &Carry::default());
         let refused = run.error.clone().unwrap();
         assert!(
             refused.contains("Set current and maximum HP in Edit first."),
@@ -4584,7 +4568,7 @@ mod tests {
         );
         assert!(run.state().has(0) && !run.row(0).present);
         run.play(Command::Health(0, Some(9), Some(41)));
-        run.member_joins(id, None);
+        run.member_joins(id, &Carry::default());
         assert!(run.error.is_none() && run.row(0).present);
     }
 
@@ -4609,12 +4593,12 @@ mod tests {
         let path = late.path().unwrap().to_owned();
         let before = fs::read(&path).unwrap();
         fs::write(&path, b"outside").unwrap();
-        late.member_joins(id, Some(&last_fight));
+        late.member_joins(id, &last_fight);
         assert!(late.has_disk_conflict() && late.participant_count() == 3);
         assert_eq!(late.typed(&key, Field::Total), Some("10"));
         assert_eq!(fs::read(&path).unwrap(), b"outside");
         fs::write(&path, before).unwrap();
-        late.member_joins(id, Some(&last_fight));
+        late.member_joins(id, &last_fight);
         let saved = Run::open(&path, campaign).unwrap();
         for run in [&late, &saved] {
             let p = run.row(3);
@@ -4642,14 +4626,14 @@ mod tests {
         assert!(offered(&late).is_empty());
         late.play(Command::Presence(3, false));
         assert_eq!(offered(&late), [Some(3)]);
-        late.member_joins(id, None);
+        late.member_joins(id, &Carry::default());
         assert!(late.row(3).present && late.participant_count() == 4);
         // So does one whom the DM took out, with the same row and HP.
         linked(&mut late, 3, "11");
         late.play(Command::Remove(3));
         assert!(late.linked_participants().is_empty() && late.party_now().is_empty());
         assert_eq!(offered(&late), [Some(3)]);
-        late.member_joins(id, None);
+        late.member_joins(id, &Carry::default());
         assert_eq!(late.state().order, [0, 1, 2, 3]);
         assert_eq!(
             (hp_of(late.row(3)), late.linked_participants()),
@@ -4661,7 +4645,7 @@ mod tests {
         assert_eq!((late.participant_count(), offered(&late)), (3, vec![None]));
         // By side, a player still rolls their own.
         late.initiative.grouping = Grouping::BySide;
-        late.member_joins(id, None);
+        late.member_joins(id, &Carry::default());
         let roll = |row: usize| late.row(row).shared_roll.clone();
         assert_ne!(roll(3), roll(1));
         let line = late.last_log();
@@ -4716,12 +4700,13 @@ mod tests {
                 assert_eq!(saved.events().len(), 2);
                 assert_eq!(continue_blocked(saved.events(), true, earlier), None);
                 let played_fights = |saved: &Book| {
-                    saved
-                        .party_state(Some(played))
-                        .fights
-                        .into_iter()
-                        .map(|fight| fight.0)
-                        .collect::<Vec<_>>()
+                    let fights = std::cell::RefCell::new(Vec::new());
+                    let read = |run| {
+                        fights.borrow_mut().push(run);
+                        None
+                    };
+                    saved.hp_story(Some(played), |_| Uuid::nil(), read);
+                    fights.into_inner()
                 };
                 assert_eq!(played_fights(&saved), [earlier]);
                 run.redo();

@@ -1851,8 +1851,14 @@ fn a_rest_after_a_fight_counts_for_its_session() {
     let fight = fights.find(|event| event.run.is_some() && event.session.is_some());
     let fight = fight.unwrap().clone();
     shell.click(&row(&fight.id));
-    let fights =
-        |shell: &mut Shell| shell.read_app(|app| app.timeline.party_state(fight.session).fights);
+    // The fights whose HP counts. No file is read, so the story names each one.
+    let fights = |shell: &mut Shell| {
+        let id = splat::character::stable_id;
+        shell.read_app(|app| {
+            let story = app.timeline.hp_story(fight.session, id, |_| None);
+            story.missing().to_vec()
+        })
+    };
     let before = fights(&mut shell);
     assert!(!before.is_empty());
     shell.click("Add long rest after fight");
