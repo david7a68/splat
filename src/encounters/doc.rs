@@ -1099,6 +1099,17 @@ impl Encounter {
         self.doc.loot_owned
     }
 
+    /// A new encounter where the DM made nothing but the name.
+    pub(super) fn only_named(&self) -> bool {
+        let party = |row: &Row| row_count::is_party(row.side_now(""));
+        self.baseline.is_none()
+            && self.groups.is_empty()
+            && self.rows.iter().all(party)
+            && self.loot.is_empty()
+            && self.notes.as_str().trim().is_empty()
+            && self.typed.is_empty()
+    }
+
     pub(super) fn dirty(&self, snapshot: Option<&Snapshot>) -> bool {
         self.baseline.is_none() || self.edited(snapshot)
     }

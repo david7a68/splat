@@ -333,7 +333,7 @@ impl Encounters {
         self.new_group_from_run(name);
         self.for_plan(session);
         if !name.trim().is_empty() {
-            (self.focus_name, self.focus_search) = (false, true);
+            self.open.focus = Some(EditorFocus::Search);
         }
     }
 
@@ -378,7 +378,7 @@ impl Encounters {
 
     pub fn edit_from_plan(&mut self, id: Uuid, session: Option<Uuid>) -> Result<(), String> {
         self.visit(id, Destination::FromSession(session), None)?;
-        self.focus_search = true;
+        self.ask_search();
         Ok(())
     }
 

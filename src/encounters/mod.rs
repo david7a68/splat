@@ -77,7 +77,7 @@ pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, ROLL, Row, Team};
 pub use edit::{Roster, RowMove, Table};
 pub use list::*;
-pub use open::Open;
+pub use open::{EditorFocus, Open};
 pub use runs::*;
 pub use search::{DuplicateRepair, Found, ResultRow, ResultSort, UnusedCreature};
 pub use settings::*;
@@ -131,9 +131,6 @@ pub struct Encounters {
     pub row_added: Option<String>,
     /// The id and the name of the row that the list shows its details of.
     pub listed: Option<(String, String)>,
-    pub focus_name: bool,
-    /// The search takes the keyboard when the editor next shows it, unless the name asks too.
-    pub focus_search: bool,
     pub focus_group: Option<Uuid>,
     pub pane: NarrowPane,
     pub search: String,
@@ -398,7 +395,7 @@ impl Encounters {
 
     /// Bring the keyboard back to the name of the open draft.
     pub fn refocus_draft(&mut self) {
-        self.focus_name = true;
+        self.open.focus = Some(EditorFocus::Name);
     }
 
     /// The groups of the open encounter are read once, when nothing else is read.

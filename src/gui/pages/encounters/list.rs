@@ -869,7 +869,7 @@ fn file_commands(root: &SplatRoot, row: &ListRow) -> Vec<kit::RowCommand<SplatRo
         commands.push(kit::RowCommand::rename(
             move |root: &mut SplatRoot, _, cx| {
                 run(root, edit.clone());
-                root.app.encounters.focus_name = root.app.encounters.editor_open();
+                root.app.encounters.refocus_draft();
                 cx.notify();
             },
         ));

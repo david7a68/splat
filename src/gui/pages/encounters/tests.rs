@@ -95,6 +95,45 @@ fn two_drafts_survive_a_third_fight_and_quit() {
         assert_eq!(shell.clipboard_text().as_deref(), Some(words));
         shell.click("Back to encounters");
     }
+    // A new encounter with nothing but its name goes on at the name.
+    shell.type_in("New encounter", "The ford");
+    shell.press("alt-left alt-right");
+    shell.expect_focus("Encounter name");
+    shell.click("Back to encounters");
+    shell.click("Show The ford");
+    shell.expect_focus("Encounter name");
+    shell.press("ctrl-alt-5 ctrl-alt-2");
+    shell.expect_focus("Encounter name");
+    // Another page gives the keyboard back to the place where the DM worked.
+    shell.press("enter");
+    shell.type_text("gob");
+    shell.press("ctrl-alt-7 ctrl-alt-2");
+    shell.type_text("lin");
+    assert_eq!(shell.draft_name().as_deref(), Some("The ford"));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.search.clone()),
+        "goblin"
+    );
+    shell.click_through(&["Back to encounters", "Show The ford"]);
+    shell.expect_focus("Find a creature or party member");
+    shell.click("Back to encounters");
+    // With more than a name, the next letters do not replace the name.
+    for (name, field, words) in [
+        ("The mill", "New creature", "Ash Wight"),
+        ("The weir", "Read-aloud and notes", "Fog."),
+        ("The quay", "Add loot to the encounter", "A bell"),
+    ] {
+        shell.type_in("New encounter", name);
+        shell.scroll_into_view(field);
+        shell.type_in(field, words);
+        if name == "The quay" {
+            shell.press("enter");
+        }
+        shell.click_through(&["Back to encounters", &format!("Show {name}")]);
+        shell.type_text("x");
+        assert_eq!(shell.draft_name().as_deref(), Some(name), "{field}");
+        shell.click("Back to encounters");
+    }
 }
 
 #[test]
@@ -1359,7 +1398,7 @@ impl Shell {
         self.campaign().path.join(path)
     }
 
-    fn draft_name(&mut self) -> Option<String> {
+    pub(crate) fn draft_name(&mut self) -> Option<String> {
         self.read_app(|app| app.encounters.draft_name())
     }
 

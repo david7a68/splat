@@ -20,6 +20,15 @@ pub(super) fn keep_list(rolls_by_file: &mut Rolls, (id, seen, keys, typed): List
     }
 }
 
+/// The control of an editor that takes the keyboard when the editor next shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorFocus {
+    Name,
+    Search,
+    /// A read brought the draft back. The DM can be at work in another place by then.
+    Recovered,
+}
+
 /// One encounter with its groups, or one group.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Open {
@@ -37,6 +46,11 @@ pub struct Open {
     /// The first save links the encounter in the plan of that session.
     pub(super) plan_on_save: bool,
     pub expanded: Option<String>,
+    /// The DM went on from the name to the search.
+    #[serde(default)]
+    pub past_name: bool,
+    #[serde(skip)]
+    pub focus: Option<EditorFocus>,
 }
 
 /// The active editor keeps its place at the top level of the local draft.
@@ -67,6 +81,21 @@ impl From<Doc<Team>> for Open {
 }
 
 impl Open {
+    /// The control takes the keyboard once.
+    pub fn take_focus(&mut self, to: EditorFocus) -> bool {
+        self.focus.take_if(|focus| *focus == to).is_some()
+    }
+
+    /// Where the DM goes on in a draft that comes back. In a new encounter with nothing but its
+    /// name, the DM was at the name.
+    fn place(&self) -> EditorFocus {
+        let at_name = !self.past_name && self.creature.is_none();
+        match &self.draft {
+            Some(draft) if at_name && draft.only_named() => EditorFocus::Name,
+            _ => EditorFocus::Search,
+        }
+    }
+
     pub fn id(&self) -> Option<Uuid> {
         let group = self.group.as_ref().map(|group| group.id);
         self.draft.as_ref().map(|draft| draft.id).or(group)
@@ -373,8 +402,17 @@ impl Encounters {
             return false;
         }
         let there = self.return_to(Some(id));
-        self.focus_search |= there;
+        if there {
+            self.open.focus = Some(self.open.place());
+        }
         there
+    }
+
+    /// `busy`: the DM has the keyboard in another place, and keeps it.
+    pub fn place_recovered(&mut self, busy: bool) {
+        if self.open.take_focus(EditorFocus::Recovered) && !busy {
+            self.open.focus = Some(self.open.place());
+        }
     }
 
     pub(super) fn edit_file(
@@ -393,7 +431,7 @@ impl Encounters {
             Destination::Page,
             Some(read),
         )?;
-        self.focus_search = true;
+        self.ask_search();
         Ok(())
     }
 
@@ -401,7 +439,7 @@ impl Encounters {
         let id = editor.id().expect("a new note");
         self.visit(id, to, Some(editor))
             .expect("a new note has its own editor");
-        self.focus_name = true;
+        self.refocus_draft();
     }
 
     pub(super) fn leave(&mut self) {
@@ -419,6 +457,7 @@ impl Encounters {
                 was.from_session = None;
             }
             was.creature = was.creature.filter(CreatureDraft::dirty);
+            was.focus = None;
             was.release_clean_groups(&mut self.rolls);
             self.waiting.insert(id, was);
         } else if let Some((key, _)) = self.open.title() {
@@ -605,6 +644,7 @@ impl Encounters {
                 false
             }
         };
+        self.open.focus = open.focus.take();
         let name = open.title().map(|(_, name)| name).unwrap_or_default();
         let (words, undo) = save::discarded(&name, gone);
         let open = Cell::new(Some(open));
@@ -696,6 +736,7 @@ impl Encounters {
             kept.waiting.retain(|_, open| open.kept());
             self.waiting = kept.waiting;
             self.show(kept.active);
+            self.open.focus = Some(EditorFocus::Recovered);
         }
         let rolled = self
             .all_typed()

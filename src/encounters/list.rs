@@ -818,7 +818,7 @@ impl Encounters {
         let undo = format!("Undo copy {noun} {name}");
         self.read_after_write();
         self.edit_file(&path, group, active)?;
-        self.focus_name = true;
+        self.refocus_draft();
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
                 world.unmake(id, &name, || act.undo())

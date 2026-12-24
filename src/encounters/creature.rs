@@ -448,7 +448,7 @@ impl Encounters {
             .into_act();
         self.open.creature = None;
         self.read_after_write();
-        self.focus_search = true;
+        self.ask_search();
         let Some(id) = id else { return Ok(()) };
         match to {
             Some(CopyTo::Row(key)) => {
@@ -500,7 +500,7 @@ impl Encounters {
 
     /// Leave the form. What was typed stays with Undo.
     pub fn close_creature(&mut self) {
-        self.focus_search = true;
+        self.ask_search();
         let Some(form) = self.open.creature.take().filter(CreatureDraft::dirty) else {
             return;
         };

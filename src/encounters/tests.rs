@@ -2381,7 +2381,7 @@ fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
     desk.page
         .new_group_from_plan("Ash Pack", Some(Uuid::new_v4()));
     assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
-    assert!(desk.page.focus_search && !desk.page.focus_name);
+    assert_eq!(desk.page.open.focus, Some(EditorFocus::Search));
     assert!(!desk.page.save() && desk.page.save_error().is_none());
     assert_eq!(desk.plan_asks(), (None, None));
     desk.page.discard();
