@@ -367,12 +367,26 @@ fn a_longer_name_of_the_section_keeps_its_tab_in_view() {
     let mut shell = at("section-strip", crate::gui::WINDOW_MIN_SIZE);
     let shell = &mut shell;
     new_session_on_page(shell, "The ferry");
-    set_note(
-        shell,
-        "# The crossing\n\n## Pier\n\n## The storehouse of the harbour guild\n",
-    );
+    let label =
+        |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_selected_note().unwrap().label());
+    let old = label(shell);
+    let rest = "## Pier\n\n## The storehouse of the harbour guild\n";
+    set_note(shell, &format!("# {old}\n\n{rest}"));
     shell.click("Play session");
     write_screen(shell, STRIP);
+
+    // The whole note is in play. It stays so when the DM renames the session, and after the Undo.
+    shell.click_through(&["Prep", "id:session-actions-button", "Rename…"]);
+    shell.replace_in("Session title", "The crossing");
+    shell.press("enter");
+    let new = label(shell);
+    assert!(new.ends_with("The crossing"), "{new}");
+    shell.click("Return to play");
+    assert_eq!(section(shell).as_ref(), Some(&new), "the renamed heading");
+    shell.press("ctrl-z");
+    shell.expect_contains(&format!("to “{new}”. Press again to undo."));
+    shell.press("ctrl-z");
+    assert_eq!(section(shell), Some(old), "the old name again");
     for name in ["Pier", "The storehouse of the harbour guild"] {
         shell.press(STEPS[1].1);
         assert_eq!(section(shell).as_deref(), Some(name));

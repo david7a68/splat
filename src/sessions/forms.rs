@@ -340,7 +340,7 @@ impl Sessions {
         };
         let day = day.0.to_string();
         let made = match form.editing.clone() {
-            Some(note) => self.save_details(note, &form, number, &day),
+            Some(note) => self.save_details(&note, &form, number, &day),
             None => self.create_session(&form, number, &day),
         };
         let id = match made {
@@ -368,25 +368,51 @@ impl Sessions {
         }
     }
 
+    /// The details and the heading change as one act of the note, so the live section follows them.
     fn save_details(
         &mut self,
-        mut note: Note,
+        note: &Note,
         form: &Form,
         number: u32,
         day: &str,
     ) -> Result<Uuid, String> {
-        let current = self.gv_note_of(note.id).cloned();
-        let current = current
-            .filter(|current| current.also.is_empty() || current.path == note.path)
-            .ok_or("This session is gone from the folder.")?;
-        note.path = current.path;
+        let id = note.id;
         self.flush();
         if self.gv_locked() {
             return Err("Choose what to do with the unsaved notes first.".to_owned());
         }
-        update_details(&note, &form.title, day, number, self.campaign_name())?;
-        self.draft = None;
-        Ok(note.id)
+        let campaign = self.campaign_name().to_owned();
+        let title = form.title.trim();
+        let mut act = self
+            .with_note(id, |draft| {
+                draft.change_details(note, title, day, number, &campaign)
+            })
+            .map_err(|fault| fault.words().to_owned())?;
+        let old = note.label();
+        let mut now = note.clone();
+        (now.number, now.title) = (number, title.to_owned());
+        let new = now.label();
+        let (words, undo) = if old != new {
+            let words = format!("Renamed “{old}” to “{new}”.");
+            (words, format!("Undo rename {new}"))
+        } else if note.date != day {
+            let words = format!("Changed the date of “{new}” to {day}.");
+            (words, format!("Undo date of {new}"))
+        } else {
+            return Ok(id);
+        };
+        self.left().remove(&id.to_string());
+        self.acts.swap(id, words, undo, move |sessions| {
+            let mut forms = sessions.form.iter().chain(&sessions.other_forms);
+            if forms.any(|form| form.owner() == Some(id) && form.changed()) {
+                return Err("Save or discard the details of this session first.".to_owned());
+            }
+            sessions.swap_note(&mut act)?;
+            sessions.form.take_if(|form| form.owner() == Some(id));
+            sessions.refresh();
+            Ok(())
+        });
+        Ok(id)
     }
 
     fn create_session(&mut self, form: &Form, number: u32, day: &str) -> Result<Uuid, String> {

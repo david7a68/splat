@@ -313,16 +313,17 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn update_details(
+/// The words of the file with other details, while it still has those of `note`.
+fn with_details(
+    text: &str,
     note: &Note,
     title: &str,
     date: &str,
     number: u32,
     campaign: &str,
-) -> Result<Note, String> {
-    let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
+) -> Result<String, String> {
     let facts = |note: &Note| (note.id, note.number, note.title.clone(), note.date.clone());
-    if parse_note(&note.path, &text).as_ref().map(facts) != Some(facts(note)) {
+    if parse_note(&note.path, text).as_ref().map(facts) != Some(facts(note)) {
         return Err(NOTE_CHANGED.to_owned());
     }
     let (title, date) = (title.trim(), date.trim());
@@ -331,7 +332,7 @@ pub fn update_details(
         ("session_date", Some(date.into())),
         ("session_number", Some(u64::from(number).into())),
     ];
-    let mut patched = patch_fields(&text, &fields)?;
+    let mut patched = patch_fields(text, &fields)?;
     if let Some((front, body)) = split_note(&patched)
         && let Some(header) = template_header(body, note, campaign)
     {
@@ -343,8 +344,7 @@ pub fn update_details(
         let heading = session_heading(number, title);
         patched.replace_range(offset + start..offset + end, &heading);
     }
-    write_note_over(&note.path, &text, &patched)?;
-    parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
+    Ok(patched)
 }
 
 #[allow(
@@ -1441,6 +1441,27 @@ impl Draft {
         })
     }
 
+    /// The details and the heading of `note` change as one act. When the file cannot take it, the
+    /// draft keeps the old ones, and the form says why.
+    pub fn change_details(
+        &mut self,
+        note: &Note,
+        title: &str,
+        date: &str,
+        number: u32,
+        campaign: &str,
+    ) -> Result<NoteUndo, ActFault> {
+        let act = self.apply_with_properties(note.id, |text| {
+            with_details(text, note, title, date, number, campaign).map_err(ActFault::Why)
+        })?;
+        if self.unsaved() {
+            let why = self.problem().unwrap_or_default();
+            self.reload().map_err(ActFault::Why)?;
+            return Err(ActFault::Why(why));
+        }
+        Ok(act)
+    }
+
     /// The words of an act that cannot be saved wait in the draft, which says so.
     fn change(
         &mut self,
@@ -2239,6 +2260,20 @@ mod tests {
         assert_eq!(found(&folder, "dawn1"), [ids[1]]);
     }
 
+    /// As the form saves them.
+    fn update_details(
+        note: &Note,
+        title: &str,
+        date: &str,
+        number: u32,
+        campaign: &str,
+    ) -> Result<Note, String> {
+        let mut draft = Draft::open(&note.path, note.id)?;
+        let act = draft.change_details(note, title, date, number, campaign);
+        act.map_err(|fault| fault.words().to_owned())?;
+        Ok(parse_note(&note.path, &draft.text()).unwrap())
+    }
+
     #[test]
     fn details_change_and_the_dms_own_properties_and_words_stay() {
         let dir = tempfile::tempdir().unwrap();
@@ -2263,14 +2298,15 @@ mod tests {
         assert!(refused.starts_with("Not saved. No permission to save."));
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         // An outside edit of the details, or another session at the path.
-        for (old, new) in [
-            ("2026-02-02", "2026-03-03".to_owned()),
-            (&*id.to_string(), Uuid::from_u128(6).to_string()),
+        let other = "This file now holds another note.";
+        for (old, new, why) in [
+            ("2026-02-02", "2026-03-03".to_owned(), NOTE_CHANGED),
+            (&*id.to_string(), Uuid::from_u128(6).to_string(), other),
         ] {
             let outside = before.replace(old, &new);
             fs::write(&path, &outside).unwrap();
             let refused = update(&note, "Other", "2026-02-03").unwrap_err();
-            assert_eq!(refused, NOTE_CHANGED);
+            assert_eq!(refused, why);
             assert_eq!(fs::read_to_string(&path).unwrap(), outside);
         }
     }

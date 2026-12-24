@@ -3,8 +3,7 @@
 use super::{
     ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
     clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
-    without_own_heading,
+    list_templates, parts_of, plain_links, recording_title, said_of_plan, without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
@@ -1909,7 +1908,9 @@ mod tests {
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
-        update_details(&second, "Elsewhere", &second.date, 2, &a.name).unwrap();
+        let mut outside = Draft::open(&second.path, second.id).unwrap();
+        let act = outside.change_details(&second, "Elsewhere", &second.date, 2, &a.name);
+        act.unwrap();
         let outside = fs::read(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &b);
         assert!(!sessions.has_unsent_forms(), "the drafts are campaign A's");
@@ -1956,10 +1957,20 @@ mod tests {
         let mut sessions = restart(&mut drafts, &a);
         sessions.open(second.id);
         sessions.gv_edit_details();
+        let before = fs::read_to_string(&moved).unwrap();
         sessions.gv_form_create(&book);
         assert!(!sessions.gv_editing_details());
-        let moved = fs::read_to_string(moved).unwrap();
-        assert!(moved.contains("After the move"));
+        let after = fs::read_to_string(&moved).unwrap();
+        assert!(after.contains("After the move"));
+        // Undo gives the exact file back. A title that the DM changed since stays, with a reason.
+        let label = "Undo rename Session 2: After the move";
+        let by_hand = after.replace("After the move", "By hand");
+        fs::write(&moved, &by_hand).unwrap();
+        assert!(undo(&mut sessions, label).is_some());
+        assert_eq!(fs::read_to_string(&moved).unwrap(), by_hand);
+        fs::write(&moved, after).unwrap();
+        assert_eq!(undo(&mut sessions, label), None);
+        assert_eq!(fs::read_to_string(&moved).unwrap(), before);
 
         // Save again gives the note a new id. A waiting scene goes with it only when the old
         // session is nowhere in the folder.
