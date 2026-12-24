@@ -661,10 +661,13 @@ mod tests {
             let above = text[..at.start].trim_end().to_owned();
             let below = text[at.end..].to_owned();
             let mut new = text;
+            let mut first = None;
             for words in ["A", "A b", "A b\n", "A b\n\nc", "", "D", "De"] {
                 (new, at) = with_prose(&new, at, words);
-                let blank = &new[above.len()..at.start];
-                assert!(["\n\n", "\n\n\n"].contains(&blank), "{words:?} {blank:?}");
+                let blank = new[above.len()..at.start].to_owned();
+                let first = first.get_or_insert_with(|| blank.clone());
+                assert_eq!(blank, *first, "{words:?}");
+                assert!(blank.starts_with("\n\n"));
                 assert_eq!(new, format!("{above}{blank}{words}\n\n{below}"));
                 assert_eq!(&new[at.clone()], words);
             }

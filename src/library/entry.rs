@@ -685,6 +685,7 @@ impl Library {
         let (id, package) = (old.owner.package_id(), entry.kind == "package");
         let text = self.draft.as_str().to_owned();
         self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
+        self.fields.saved(self.draft.shared());
         // A load that began before this write does not have it.
         self.stale |= self.pending.is_some();
         if package && let (Some(id), Some(note)) = (id, self.note(at)) {
