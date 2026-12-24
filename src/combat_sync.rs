@@ -695,22 +695,21 @@ impl CombatSync {
         let sent = if first { &old.groups } else { sent };
         let editable_again = !first && !old.can_edit && new.can_edit;
         let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
-        // Splat wrote another maximum HP, and nobody else changed it. The count of the DM goes on
-        // against the new maximum.
+        // Splat wrote another maximum HP, and nobody else changed it. The sheet keeps the HP that
+        // are gone, and so does the count of the DM: 29 of 30 is 34 of 35 then.
         let bonus = |groups: &Groups| groups.get("hp_bonus")?["bonusHitPoints"].as_i64();
         let grew = bonus(&new.groups).zip(bonus(&old.groups));
         let grew = grew.map_or(0, |(now, then)| now - then);
-        // It still is the maximum that the DM wants.
-        let wanted = [sent, &self.desired].map(bonus) == [bonus(&new.groups); 2];
-        let written = !first && grew != 0 && wanted;
-        let own_limit = written && new.max_hp - old.max_hp == grew;
+        let written = !first && grew != 0 && bonus(sent) == bonus(&new.groups);
+        if written
+            && new.max_hp - old.max_hp == grew
+            && let Some(counts) = self.counts.get_mut("hp")
+        {
+            let own = counts.values_mut();
+            own.filter(|count| count.most == Some(old.max_hp))
+                .for_each(|count| *count = Count::of(count.spent(None), Some(new.max_hp)));
+        }
         for key in keys.into_iter().cloned().collect::<Vec<_>>() {
-            if own_limit
-                && key == "hp"
-                && let Some(counts) = self.counts.get_mut(&key)
-            {
-                new.recount(&key, counts);
-            }
             let moved = new.moved_limit(&key, &self.counts);
             let (local, before) = (self.desired.get(&key), old.groups.get(&key));
             let (went, now) = (sent.get(&key), new.groups.get(&key));
