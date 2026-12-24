@@ -335,7 +335,7 @@ fn a_run_of_arrows_is_one_step() {
     arrow(&mut desk, 1);
     desk.move_to("fight", 8, 0).unwrap();
     arrow(&mut desk, 2);
-    crate::design::ResultOrder::step();
+    crate::design::ResultOrder::step(crate::design::HasUndo::No("a roll"));
     arrow(&mut desk, 3);
     let row = |desk: &Desk| desk.screen.tile(&desk.key("party")).unwrap().place.row;
     desk.step(false).unwrap();

@@ -3,6 +3,7 @@ use super::attack::{Stage, Strike};
 use super::dock::{Amount, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
+use crate::design::HasUndo;
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -897,7 +898,7 @@ impl Run {
         let made = roll(&mut random)?;
         self.state.log.extend(lines(&made));
         self.state.random = random;
-        super::ResultOrder::step();
+        super::ResultOrder::step(HasUndo::No("a roll stays in the log"));
         self.dm_steps += 1;
         self.changed();
         self.error = None;

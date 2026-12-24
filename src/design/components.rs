@@ -189,7 +189,19 @@ pub struct ResultOrder(u64);
 
 thread_local! {
     static LATEST: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
-    static WITH_UNDO: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
+    /// The newest act with an Undo, and whether that Undo still has to come.
+    static WITH_UNDO: std::cell::Cell<(ResultOrder, bool)> =
+        const { std::cell::Cell::new((ResultOrder(0), false)) };
+}
+
+/// Each act says whether Ctrl+Z can take it back. A field ends its own edits only for an act that
+/// can, so an act that forgets this sends the key to an older act.
+pub enum HasUndo {
+    Now,
+    /// It comes with the reply to a write.
+    Later,
+    /// Why there is nothing to take back.
+    No(&'static str),
 }
 
 impl ResultOrder {
@@ -200,9 +212,14 @@ impl ResultOrder {
     }
 
     /// Reserve a step when the DM acts. An answer to a delayed write uses that same step.
-    pub fn step() -> Self {
+    pub fn step(undo: HasUndo) -> Self {
         let id = Self::issue();
         LATEST.set(id);
+        match undo {
+            HasUndo::Now => id.has_undo(false),
+            HasUndo::Later => id.has_undo(true),
+            HasUndo::No(_) => {}
+        }
         id
     }
 
@@ -210,15 +227,21 @@ impl ResultOrder {
         LATEST.get()
     }
 
-    /// This act has an Undo. `Step::new` says so, and an act whose answer comes later says so at once.
-    pub fn has_undo(self) -> Self {
-        WITH_UNDO.set(WITH_UNDO.get().max(self));
-        self
+    pub(super) fn has_undo(self, later: bool) {
+        if self >= WITH_UNDO.get().0 {
+            WITH_UNDO.set((self, later));
+        }
     }
 
     /// The newest act with an Undo. A roll moves `latest` and not this.
     pub fn latest_with_undo() -> Self {
-        WITH_UNDO.get()
+        WITH_UNDO.get().0
+    }
+
+    /// The Undo of the newest act with one still has to come.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn undo_comes_later() -> bool {
+        WITH_UNDO.get().1
     }
 }
 

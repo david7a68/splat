@@ -2676,6 +2676,76 @@ fn undo_from_a_page_form_asks_first() {
     }
 }
 
+/// Each place of the keyboard, with a change that the DM sees there and one that a page hides.
+#[test]
+fn each_place_has_one_owner_of_ctrl_z() {
+    use super::pages::run::{tests::CASTER, tests_open::open_saved};
+    use kit::undo_key::Keyboard::{self, *};
+    type Go = fn(&mut Shell);
+    let tracker: fn(&mut crate::Splat, _) =
+        |app, back| change(&mut app.trackers.acts, "test", back);
+    let entry: fn(&mut crate::Splat, _) = |app, back| change(&mut app.library.acts, "test", back);
+    let in_fight: [(Keyboard, Go); 5] = [
+        (Fight, |shell| shell.click(CASTER)),
+        (Fight, |shell| shell.type_in("Amount", "9")),
+        (Asked, |shell| {
+            shell.press("escape");
+            shell.right_click(CASTER);
+        }),
+        (BesideFight, |shell| {
+            if !shell.trackers_open() {
+                shell.press("escape ctrl-t");
+            }
+            shell.click("Find a tracker");
+        }),
+        (EditedField, |shell| shell.type_text("bell")),
+    ];
+    let elsewhere: [(Keyboard, Go); 5] = [
+        (Page, |shell| shell.show_page(crate::Page::Library)),
+        (Form, |shell| shell.press("ctrl-n")),
+        (EditedField, |shell| shell.type_text("The gate")),
+        (Editor, |shell| {
+            super::pages::sessions::tests::new_session_on_page(shell, "The gate");
+            shell.click("Note text");
+        }),
+        (FindBar, |shell| shell.press("ctrl-f")),
+    ];
+    let mut shell = Shell::new("undo-places-fight", Seed::Campaign);
+    open_saved(&mut shell, crate::fixtures::RUN);
+    let each = |shell: &mut Shell, place, go: Go, in_view, act: fn(&mut crate::Splat, _)| {
+        go(shell);
+        shell.settle();
+        let stack = shell.read_window(|window, _| format!("{:?}", window.context_stack()));
+        assert_eq!(shell.read_root_window(Keyboard::of), place, "{stack}");
+        // The one match: a new place says here what the first press does.
+        let (first, second) = match place {
+            Asked | FindBar | Editor | EditedField | Fight => (false, false),
+            Form => (false, true),
+            BesideFight | Page => (in_view, true),
+        };
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        for (press, taken) in [("first", first), ("second", second)] {
+            // The menu of a row closes at the first press.
+            if place != Asked || press == "first" {
+                shell.press("ctrl-z");
+                assert_eq!(back.get(), taken, "{place:?}, in view: {in_view}, {press}");
+            }
+        }
+    };
+    for (place, go) in in_fight {
+        let trackers = place == BesideFight;
+        each(&mut shell, place, go, trackers, tracker);
+        each(&mut shell, place, go, false, entry);
+    }
+    let mut shell = Shell::new("undo-places", Seed::Campaign);
+    shell.expect_index();
+    for (place, go) in elsewhere {
+        let library = place == Page || place == Form;
+        each(&mut shell, place, go, library, entry);
+    }
+}
+
 fn change<W: ?Sized>(
     acts: &mut crate::design::acts::Acts<W>,
     owner: impl ToString,

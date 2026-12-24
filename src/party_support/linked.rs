@@ -5,7 +5,7 @@ use super::{Health, HpEvent, Own, Party};
 use crate::auth::Session;
 use crate::combat_sync::editor::{Field, SheetValue, Step};
 use crate::combat_sync::{CombatSync, KEPT_BY_THE_RUN, SheetEdits, SyncState, UNREAD, unfinished};
-use crate::design::ResultOrder;
+use crate::design::{HasUndo, ResultOrder};
 use crate::state_context::StateContext;
 use serde_json::Value;
 use splat::character::EntitySnapshot;
@@ -455,7 +455,7 @@ impl Party {
         }
         changes.retain(|one| one.was != one.now);
         if !changes.is_empty() {
-            let act = ResultOrder::step();
+            let act = ResultOrder::step(HasUndo::Now);
             let (words, undo) = said(&changes, &name);
             self.editing = Some(Editing {
                 act,

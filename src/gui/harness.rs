@@ -27,6 +27,7 @@ pub(crate) mod capture;
 mod fixture;
 mod profile;
 mod renderer;
+mod undo;
 
 pub(crate) use fixture::open as open_fixture;
 
@@ -197,6 +198,7 @@ pub(crate) struct Shell {
     root: Entity<SplatRoot>,
     _home: tempfile::TempDir,
     profile: profile::Profile,
+    acts: undo::Acts,
 }
 
 pub(crate) enum Exit {
@@ -361,6 +363,7 @@ impl Shell {
             root: root.expect("the root view"),
             _home: home,
             profile: profile::Profile::default(),
+            acts: undo::Acts::default(),
         };
         shell.profile.window_us = profile::micros(started);
         shell.after_action();
@@ -547,6 +550,7 @@ impl Shell {
                         );
                     });
                 }
+                self.new_act_is_in_reach(matches!(frames, Settle::Input { .. }));
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
@@ -968,6 +972,7 @@ impl Shell {
     /// Act as an event does, with no entity held, then settle.
     pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let (result, sent) = self.with_window(|window, cx| (act(window, cx), FRAMES.get()));
+        self.acts = undo::Acts::default();
         self.after_dispatch(sent);
         result
     }
@@ -1397,6 +1402,9 @@ impl Shell {
     }
 
     fn dispatch(&mut self, input: PlatformInput) -> u64 {
+        if matches!(input, PlatformInput::MouseDown(_)) {
+            self.acts.gesture();
+        }
         self.with_window(|window, cx| {
             window.dispatch_event(input, cx);
             FRAMES.get()
@@ -1565,6 +1573,7 @@ impl Shell {
     }
 
     fn dispatch_key(&mut self, keystroke: Keystroke) -> u64 {
+        self.acts.gesture();
         self.with_window(|window, cx| {
             window.dispatch_keystroke(keystroke, cx);
             FRAMES.get()
@@ -1579,6 +1588,7 @@ impl Shell {
     pub(crate) fn press(&mut self, keystrokes: &str) {
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
+            let undo = (text == "ctrl-z").then(|| self.before_undo());
             self.type_and_settle(|shell| {
                 // GPUI activates buttons on Enter or Space release. Other
                 // keys act on press, so a draw after key-down counts too.
@@ -1588,6 +1598,9 @@ impl Shell {
                 let up = shell.release_key(key);
                 if on_release { up } else { down }
             });
+            if let Some(made) = undo.flatten() {
+                self.undo_took(made);
+            }
         }
     }
 

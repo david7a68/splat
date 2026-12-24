@@ -5,7 +5,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, ResultOrder, parse_signed};
+use crate::design::{Acts, HasUndo, ResultOrder, parse_signed};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
@@ -485,7 +485,7 @@ impl Trackers {
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
         let made = Rc::new(Made {
             notice,
-            id: ResultOrder::step(),
+            id: ResultOrder::step(HasUndo::Now),
             object,
             entries,
             label,

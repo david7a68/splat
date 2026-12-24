@@ -484,8 +484,9 @@ impl RenderOnce for TextField {
         });
         let composing = input.read(cx).is_composing();
         let mut context = input_context(TYPING, composing);
-        if !state.read(cx).edited && !composing {
-            context.add(UNEDITED);
+        if !composing {
+            let edited = state.read(cx).edited;
+            context.add(if edited { EDITED } else { UNEDITED });
         }
         if escape.is_some() {
             context.add("OwnEscape");
@@ -1128,6 +1129,7 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 
 const TYPING: &str = "SplatTextField";
 const UNEDITED: &str = "SplatUneditedField";
+const EDITED: &str = "SplatEditedField";
 const COMPOSING: &str = "Composing";
 
 pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
@@ -1143,6 +1145,10 @@ pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyCon
 /// its own. A document (`TextEditor`) always keeps its keys.
 pub(super) fn unedited(window: &Window) -> bool {
     in_context(UNEDITED, window)
+}
+
+pub(super) fn edited(window: &Window) -> bool {
+    in_context(EDITED, window)
 }
 
 pub(crate) fn composing(window: &Window) -> bool {

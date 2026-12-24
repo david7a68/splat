@@ -1,5 +1,5 @@
 //! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
-use super::ResultOrder;
+use super::{HasUndo, ResultOrder};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -58,7 +58,7 @@ impl<T> std::ops::DerefMut for Step<T> {
 impl<T> Step<T> {
     pub fn new(id: ResultOrder, words: String, undo: Option<String>, change: T) -> Self {
         if undo.is_some() {
-            id.has_undo();
+            id.has_undo(false);
         }
         Self {
             id,
@@ -216,7 +216,7 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.done_at(ResultOrder::step(), object, words, label, undo);
+        self.done_at(ResultOrder::step(HasUndo::Now), object, words, label, undo);
     }
 
     pub fn done_at(
@@ -255,7 +255,7 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.swap_at(ResultOrder::step(), object, words, label, swap);
+        self.swap_at(ResultOrder::step(HasUndo::Now), object, words, label, swap);
     }
 
     pub fn swap_at(
@@ -492,7 +492,7 @@ impl<W: ?Sized> Acts<W> {
 
     /// An unrecorded edit ends keyboard travel past it. The owner still checks its buttons.
     pub fn end_steps(&mut self) {
-        self.ended = ResultOrder::step();
+        self.ended = ResultOrder::step(HasUndo::No("the older steps end here"));
     }
 
     pub fn remove_offer(&mut self, object: &str, label: &str) {
@@ -668,7 +668,7 @@ mod tests {
                 match press {
                     0..=6 => {
                         let action = [Swap, Once, Refuse, Late, Fight, RefuseRedo, Locked][press];
-                        let id = ResultOrder::step();
+                        let id = ResultOrder::step(HasUndo::Now);
                         let words = at.to_string();
                         let acts = &mut desk.stores[store];
                         if action == Fight {
@@ -700,7 +700,7 @@ mod tests {
                     }
                     7 => {
                         // A dice roll has no Undo.
-                        ResultOrder::step();
+                        ResultOrder::step(HasUndo::No("a roll"));
                         undone.clear();
                     }
                     8..=13 => {

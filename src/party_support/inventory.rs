@@ -5,7 +5,7 @@ mod wire;
 
 use crate::{
     auth::Session,
-    design::{Acts, ResultOrder},
+    design::{Acts, HasUndo, ResultOrder},
     party_sync::Reader,
     state_context::StateContext,
 };
@@ -86,6 +86,14 @@ impl Change {
     /// To leave all of a stack changes nothing: the question only shows its facts.
     pub fn only_facts(&self) -> bool {
         matches!(self, Self::Leave(item, left) if *left == item.quantity)
+    }
+
+    /// Splat takes back a count. D&D Beyond makes a new stack of an item that comes back.
+    fn has_undo(&self) -> HasUndo {
+        match self {
+            Self::Leave(_, left) if *left > 0 => HasUndo::Later,
+            _ => HasUndo::No("the stack is new or gone"),
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -338,7 +346,8 @@ impl Inventory {
     }
 
     pub fn set_count(&mut self, item: &Item, left: u32) {
-        self.queue(item, left, ResultOrder::step().has_undo());
+        let undo = Change::Leave(item.clone(), left).has_undo();
+        self.queue(item, left, ResultOrder::step(undo));
     }
 
     fn queue(&mut self, item: &Item, left: u32, ticket: ResultOrder) {
@@ -646,7 +655,8 @@ impl Reader {
         let change = review.map(|review| review.change.clone());
         if let Some(change) = &change {
             self.inventory.question = None;
-            self.send_change(change.clone(), ResultOrder::step(), session, ctx);
+            let id = ResultOrder::step(change.has_undo());
+            self.send_change(change.clone(), id, session, ctx);
         }
         change.is_some()
     }
@@ -926,7 +936,8 @@ mod tests {
         let alive = Arc::new(());
         let gate = Arc::downgrade(&alive);
         shop.lose_reply = true;
-        let send = Request::Send(1, add.into(), ResultOrder::step());
+        let id = ResultOrder::step(add.has_undo());
+        let send = Request::Send(1, add.into(), id);
         let reply = run(shop, send.clone(), &gate);
         inv.show();
         inv.enter_catalog(None);
@@ -1125,7 +1136,8 @@ mod tests {
         inv.enter_catalog(None);
         shop.lose_reply = true;
         let send = |inv: &mut Inventory, shop: &mut fixture::Shop, change: Change| {
-            let send = Request::Send(1, change.into(), ResultOrder::step());
+            let id = ResultOrder::step(change.has_undo());
+            let send = Request::Send(1, change.into(), id);
             inv.pending = Some((send.clone(), mpsc::channel().1));
             inv.accept(run(shop, send, &gate));
         };
@@ -1156,7 +1168,7 @@ mod tests {
         assert!(
             run(
                 &mut shop,
-                Request::Send(1, remove.into(), ResultOrder::step()),
+                Request::Send(1, remove.into(), ResultOrder::issue()),
                 &Weak::new()
             )
             .is_err()
