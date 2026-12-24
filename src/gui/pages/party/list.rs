@@ -4,7 +4,7 @@ use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeExt, TypeFace, XS,
+    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, M, S, SCROLL_BAR_WIDTH, Type, TypeExt, TypeFace, XS,
     colors,
 };
 use crate::gui::{SplatRoot, icons};
@@ -157,8 +157,9 @@ pub(super) fn list(
             let button = kit::Button::quiet(view_id(words), words).icon(icon);
             button.on_click(kit::clicked(cx, press))
         });
-        let buttons = kit::button::flush_line(buttons).pb(S);
-        let page = kit::v_flex().size_full().child(buttons);
+        let buttons: Vec<_> = buttons.collect();
+        let line = line(buttons, root, width, window, cx).pb(S);
+        let page = kit::v_flex().size_full().child(line);
         return page
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
@@ -598,11 +599,35 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     }
 }
 
-pub(super) fn jump(
+/// The first line of a narrow page: its buttons, the switch, then the way to each member.
+pub(super) fn line(
+    buttons: Vec<kit::Button>,
     root: &mut SplatRoot,
+    room: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
+    let sync = super::sync_switch(root, cx);
+    let used = buttons.iter().map(|button| button.width(window));
+    let used = used.chain(sync.iter().map(|sync| sync.width(window)));
+    let left = used.fold(room, |left, width| left - width - M);
+    let jump = root.app.party.has_members();
+    let jump = jump.then(|| self::jump(root, left >= px(180.), window, cx).0);
+    kit::h_flex()
+        .gap(M)
+        .child(kit::button::flush_line(buttons))
+        .children(sync.map(|sync| div().flex_none().child(sync)))
+        .child(div().flex_1())
+        .children(jump)
+}
+
+/// The picker of a member, and its width. Without `words` it shows the number alone.
+pub(super) fn jump(
+    root: &mut SplatRoot,
+    words: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, Pixels) {
     const PICKER: &str = "party-find-member";
     let glances = super::glances(root);
     let stamp = super::stamp(root);
@@ -620,16 +645,14 @@ pub(super) fn jump(
         root.pages.party.members.choices = choices;
         root.pages.party.members.choices_of = Some(stamp);
     }
-    let wide = window.viewport_size().width >= px(1200.);
     let n = glances.len();
-    let label = if wide {
-        format!("Find member · {n}")
-    } else {
-        n.to_string()
+    let (label, width) = match words {
+        true => (format!("Find member · {n}"), px(154.)),
+        false => (n.to_string(), px(54.)),
     };
     let picker = kit::Picker::new(PICKER, "Find a party member", members(), cx)
         .chosen(label, root.app.party.current().map(|id| id.to_string()))
-        .width(if wide { px(154.) } else { px(54.) })
+        .width(width)
         .choices_width(LIST_MEASURE)
         .search_name("Find a character, class or condition")
         .on_pick(|root, pick, _, cx| {
@@ -639,11 +662,10 @@ pub(super) fn jump(
             }
             kit::Answer::Took
         });
-    kit::h_flex()
-        .gap(XS)
-        .child(kit::icon(icons::SEARCH, Type::Body, colors().muted))
-        .child(picker)
-        .into_any_element()
+    let icon = kit::icon(icons::SEARCH, Type::Body, colors().muted);
+    let whole = width + XS + kit::measure::icon_width(window, Type::Body, icons::SEARCH);
+    let picker = kit::h_flex().gap(XS).child(icon).child(picker);
+    (picker.into_any_element(), whole)
 }
 
 fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {

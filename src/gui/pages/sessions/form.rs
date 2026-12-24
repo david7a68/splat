@@ -122,7 +122,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         let fields = kit::h_flex()
             .flex_1()
             .min_w(L * 18.)
-            .min_h(Density::Glance.control())
+            .min_h(Density::Scan.control())
             .gap(S)
             .child(kit::secondary_text("#"))
             .child(div().flex_none().w(L * 4.).child(number))

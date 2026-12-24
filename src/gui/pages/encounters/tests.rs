@@ -2686,8 +2686,15 @@ fn an_encounters_own_groups() {
         let words = join(&mut shell);
         assert!(words.contains(with_it), "{side}: {words}");
     }
-    std::fs::write(&note, foes).unwrap();
+    // A note that Splat cannot read is named with no press. `Try again` reads it after a repair.
+    std::fs::write(&note, "---\nsplat_id: [\n---\n").unwrap();
     reload(&mut shell);
+    shell.expect_contains("Shrine Reserve.md");
+    std::fs::write(&note, foes).unwrap();
+    shell.click("Try again");
+    ready(&mut shell);
+    shell.expect_no_target("Try again", "every note is read, and the section is closed");
+    shell.expect_words("Shrine Reserve");
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     let hero = shell
@@ -4684,8 +4691,9 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     assert_eq!(kept, Some(360.0));
 }
 
+/// Read the folder again, as `Try again` beside a fault does.
 fn reload(shell: &mut Shell) {
-    shell.click("Reload from disk");
+    shell.update_app(|app| app.encounters.reload());
     ready(shell);
 }
 

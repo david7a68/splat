@@ -579,6 +579,24 @@ fn members_beside_lookup_layout() {
                 rows.push(row);
             }
             let list = shell.size().width < px(1920.);
+            // The switch and the state say their words at each width. The mark alone has 32 px.
+            let sync = shell.expect_unclipped("Combat sync");
+            assert!(sync.size.width > px(100.), "{sync:?}");
+            let header = shell.expect_unclipped("Page header");
+            let mut words = shell.texts().into_iter();
+            let state = words.find(|(words, at)| {
+                words.starts_with("Connected") && header.contains(&at.center())
+            });
+            assert!(state.is_some(), "the header says the state in words");
+            if list {
+                let find = shell.expect_unclipped("Find a party member");
+                let bag = shell.expect_unclipped("Party inventory");
+                assert!(bag.right() <= sync.left() && sync.right() <= find.left());
+                assert!(
+                    (sync.center().y - find.center().y).abs() < px(2.),
+                    "one line"
+                );
+            }
             assert!(rows.windows(2).all(|pair| match list {
                 true => pair[0].bottom() <= pair[1].top() && pair[0].left() == pair[1].left(),
                 false => pair[0].right() <= pair[1].left() && pair[0].top() == pair[1].top(),
@@ -4223,11 +4241,13 @@ fn shared_inventory_container_actions() {
     let scrolled = |shell: &mut Shell| {
         let query = shell.read_app(|app| app.party.reader.inventory.query().to_owned());
         assert_eq!(query, "scroll", "the filter stays");
-        shell.expect_bounds("id:inventory-row-96", "the last stack stays in view")
+        shell.expect_bounds("id:inventory-row-66", "the stack stays in view")
     };
     shell.type_in("Filter party inventory", "scroll");
     shell.click("id:inventory-row-17");
     shell.press("end");
+    // Up from the end, so a higher page beside Lookup does not reach it.
+    shell.press(&["up"; 30].join(" "));
     let before = scrolled(&mut shell);
     shell.press("escape");
     shell.expect_no_target("Filter party inventory", "Escape closes the inventory");

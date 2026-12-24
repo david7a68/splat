@@ -161,7 +161,7 @@ pub use text::{
     body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
-pub use title::{Header, page_header, page_header_with};
+pub use title::Header;
 pub use tooltip::WithTooltip;
 pub use undo_key::undo_button;
 pub use value::Value;

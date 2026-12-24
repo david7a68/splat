@@ -494,29 +494,18 @@ pub(super) fn render(
 ) -> AnyElement {
     kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
     let body = with_story(root, |page, story| page.list_body(story));
-    let reload = kit::title::reload(
-        "encounters-reload",
-        "Read encounters and fights from disk again",
-        page_act(cx, |page| page.reload()),
-    )
-    .blocked(root.app.encounters.reload_blocked());
     let reading = matches!(body, Body::Reading);
-    let mut actions = Vec::new();
-    // An empty page has one first act. Splat reads new files when the DM comes back to its window.
-    let faults = !matches!(&body, Body::Empty(found) if found.is_empty());
+    let mut header = kit::Header::new("Encounters").count(reading.then_some("Reading encounters…"));
+    // An empty page has its first acts on the page.
     if !matches!(body, Body::Empty(_)) {
-        // Ctrl+N makes what the tab shown lists.
-        let groups = root.app.encounter_section == crate::EncounterSection::Groups;
-        for (id, group) in [("encounters-new", false), ("encounters-new-group", true)] {
-            let button = new_button(root, id, group, cx);
-            actions.push(match group == groups {
-                true => button.new_key(window, cx).into(),
-                false => button.into(),
-            });
-        }
-    }
-    if faults {
-        actions.push(reload.into());
+        // Ctrl+N makes what the tab shown lists. The buttons keep their places.
+        let group = new_button(root, "encounters-new-group", true, cx);
+        header = header
+            .quiet(match root.app.encounter_section {
+                crate::EncounterSection::Groups => group.new_key(window, cx),
+                _ => group,
+            })
+            .main(new_button(root, "encounters-new", false, cx));
     }
     let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
     let content = match body {
@@ -537,7 +526,7 @@ pub(super) fn render(
             let steps = kit::empty::steps([first, group]);
             let (page, icon) = (crate::Page::Encounters, icons::ENCOUNTERS);
             let empty = crate::gui::pages::page_empty(page, icon, "No encounters yet", None, steps);
-            let issues = (!found.is_empty()).then(|| issues(&found));
+            let issues = (!found.is_empty()).then(|| issues(&found, root, cx));
             kit::v_flex()
                 .children(issues)
                 .child(empty)
@@ -557,26 +546,35 @@ pub(super) fn render(
         .child(content)
         .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
-    let context = reading.then(|| "Reading encounters…".into());
     let question = question(root, window, cx);
     kit::v_flex()
         .size_full()
-        .child(kit::page_header("Encounters", context, actions))
+        .child(header.draw(root.page_width(window, cx), window, cx))
         .child(div().flex_1().min_h_0().child(pane))
         .children(question)
         .into_any_element()
 }
 
-fn issues(issues: &[String]) -> Div {
-    let section = kit::Section::new(
-        "encounters-issues",
-        content_issue_count(issues.len()),
-        false,
-    );
+fn issues(issues: &[String], root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
+    // A failed read opens the section by itself, unless the list would push the encounters away.
+    let failed = root.app.encounters.read_failed();
+    let id = match failed {
+        true => "encounters-unread",
+        false => "encounters-issues",
+    };
+    let count = issues.len();
+    let section = kit::Section::new(id, content_issue_count(count), failed && count <= 3);
     let words = issues
         .iter()
         .map(|issue| kit::secondary_text(issue.clone()));
-    div().pb(S).child(section.warning().children(words))
+    let again = kit::Button::quiet("encounters-retry", "Try again")
+        .density(Density::Read)
+        .hint("Read encounters and fights from disk again")
+        .blocked(root.app.encounters.reload_blocked())
+        .on_click(page_act(cx, |page| page.reload()));
+    let section = section.warning().children(words);
+    let section = section.child(kit::button::line([again]));
+    div().pb(S).child(section)
 }
 
 fn ledger_body(
@@ -1011,7 +1009,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let terms = crate::matching::search_terms(&column.words, false);
     let row = match column.lines.get(at) {
         None => return div().into_any_element(),
-        Some(Line::Issues) => return issues(&ledger.issues).into_any_element(),
+        Some(Line::Issues) => return issues(&ledger.issues, root, cx).into_any_element(),
         Some(Line::Heading { title, count }) => {
             return kit::group_heading(title, *count, at == 0).into_any_element();
         }
