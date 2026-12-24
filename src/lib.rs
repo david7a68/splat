@@ -1051,6 +1051,11 @@ impl Splat {
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
+            Ask::Evening(evening) => {
+                let index = self.lookup.index();
+                let (book, index) = (&self.timeline, index.as_deref());
+                self.sessions.take_evening(&evening, book, index);
+            }
             Ask::PlanLink(session, link) => {
                 if self.sessions.gv_selected() == Some(session) {
                     self.sessions.add_saved_to_plan(link);
@@ -1435,6 +1440,14 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        // The index of another campaign would make each note of this one a new note.
+        let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
+            let read = index.campaign.as_ref().map(|campaign| campaign.id);
+            read.is_some() && read == open.as_ref().map(|campaign| campaign.id)
+        };
+        if let Some(index) = self.lookup.index().filter(of_open) {
+            self.sessions.follow_evening(&index);
+        }
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

@@ -380,16 +380,84 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
     shell.click("Close fight");
     assert_eq!(shell.played_session(), today);
+    let venn = shell.world_entry("NPCs/Venn.md", "npc", "");
+    shell.reload_index(Some(venn));
     shell.click_through(&["DM screen", "End play"]);
-    // The result leads to the record of the evening and to the next session.
+    // The result takes the fight and the new note into the record, and leads to the next session.
     shell.capture("play-combat__end-play__1200x800");
-    shell.click("Write what happened");
-    shell.type_text("Rain all night.");
-    let happened = crate::sessions::section_text(&note_words(&mut shell), "What happened");
-    assert!(happened.unwrap().ends_with("Rain all night."));
+    // The press reads the campaign again: the note has no such heading and Venn another name.
+    shell.replace_in_note("## People and places\n\n", "");
+    let empty = note_words(&mut shell);
+    let folder = shell.campaign().path.join("NPCs");
+    let file = std::fs::read_to_string(folder.join("Venn.md")).unwrap();
+    std::fs::remove_file(folder.join("Venn.md")).unwrap();
+    std::fs::write(
+        folder.join("Venn Grey.md"),
+        file.replace("Venn", "Venn Grey"),
+    )
+    .unwrap();
+    shell.reload_index(Some(venn));
     shell.click("Prepare the next session");
     assert!(!shell.has_target("Session picker") && shell.session_form().title.is_empty());
-    shell.press("escape");
+    shell.press("ctrl-s");
+    shell.expect_contains("Shrine of Cinders: Party won");
+    shell.capture("play-combat__next-session__1200x800");
+    shell.click("Add 1 event and 1 new note");
+    assert_eq!(shell.selected_session(), today);
+    let section = |shell: &mut Shell, name| {
+        let words = crate::sessions::section_text(&note_words(shell), name);
+        words.unwrap_or_default().trim().to_owned()
+    };
+    let fight = "- Shrine of Cinders: Party won, round 1";
+    assert_eq!(section(&mut shell, "What happened"), fight);
+    assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
+    shell.capture("play-combat__added__1200x800");
+    shell.click("1 older result");
+    shell.expect_bounds("Write what happened", "the result of End play");
+    shell.expect_no_target("Add 1 event and 1 new note", "it is in the note");
+    // Undo and Redo of the two parts keep the words that the DM wrote in between.
+    let more = |shell: &mut Shell, words: &str| {
+        let note = note_words(shell);
+        set_note(shell, &format!("{words}\n\n{note}"));
+    };
+    more(&mut shell, "Fog at dawn.");
+    shell.click("Undo add 1 event and 1 new note");
+    shell.expect_note(
+        &format!("Fog at dawn.\n\n{empty}"),
+        "both parts, with the new heading",
+    );
+    more(&mut shell, "Wind at noon.");
+    shell.press("ctrl-shift-z");
+    assert!(note_words(&mut shell).starts_with("Wind at noon.\n\nFog at dawn.\n"));
+    assert_eq!(section(&mut shell, "What happened"), fight);
+    assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
+    shell.click("Undo add 1 event and 1 new note");
+    let words = format!("Wind at noon.\n\nFog at dawn.\n\n{empty}");
+    shell.expect_note(&words, "the same act again");
+
+    // Play goes on, with the new notes of its first part. A link by any words is in the note.
+    shell.click("Resume play");
+    let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
+    shell.reload_index(Some(hobb));
+    let fight = shell.read_app(|app| {
+        let mut events = app.timeline.events().iter();
+        events.find(|event| event.run.is_some()).unwrap().id.clone()
+    });
+    set_note(
+        &mut shell,
+        &format!("{words}\n## People and places\n\n- [[Hobb|the scout]]\n").replace(
+            "## What happened\n",
+            &format!("## What happened\n\n- [[Timeline#^{fight}|We fought.]]\n"),
+        ),
+    );
+    shell.click_through(&["DM screen", "End play"]);
+    shell.click("Add 1 new note");
+    let people = "- [[Hobb|the scout]]\n- [[Venn Grey]]";
+    assert_eq!(section(&mut shell, "People and places"), people);
+    set_note(&mut shell, &words);
+    shell.click_through(&["1 older result", "Write what happened"]);
+    shell.type_text("Rain all night.");
+    assert_eq!(section(&mut shell, "What happened"), "Rain all night.");
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);

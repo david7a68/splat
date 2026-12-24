@@ -141,8 +141,8 @@ To plan a new fight, open **Fight**, type its name and choose **Create encounter
 plan. Select **Edit** on the row when you want to add its creatures.
 
 **Last time** opens the previous session. It shows a plain text excerpt from
-`What happened`, the recording recap, or the first written line of the note,
-in that order. Until you play a fight or record, select **Carry over** to bring
+`What happened`, the recording recap, the session’s Timeline events, or the first
+written line of the note, in that order. Until you play a fight or record, select **Carry over** to bring
 forward the recap link, unplayed plan lines and open threads. It brings all of them or, with a
 reason, none. The result has an Undo.
 
@@ -154,7 +154,9 @@ To change sessions, choose **Switch play to this session** in the other
 session’s menu. If two notes share a number, Splat names both files.
 
 Play continues between fights and after you stop recording. Select **End play**
-on the Session page or in the play bar to finish. Then **Write what happened** takes you to the end of
+on the Session page or in the play bar to finish. The result offers the next steps. **Add 2 events and 1 new note** (with your
+numbers) puts the fights, rests and travel of tonight under **What happened**, and the World notes that you made
+during play under **People and places**. **Write what happened** takes you to the end of
 that section, and **Prepare the next session** starts a draft of it. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.

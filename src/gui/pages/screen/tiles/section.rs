@@ -693,10 +693,13 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             View::empty(REPEATED, action).warned(REPEATED)
         }
         (Found::Missing { add }, ..) => missing(room, section, draft.map(|_| add), source.name),
-        (Found::Empty { .. }, ..) if draft.is_some() => View::empty(
-            format!("Nothing under “{}” yet.", section.heading),
-            open_link(room, section, "write-here", "Write here"),
-        ),
+        (Found::Empty { .. }, ..) if draft.is_some() => {
+            let write = open_link(room, section, "write-here", "Write here");
+            let links = kit::wrapping_row().gap_x(theme::L).children(write);
+            let links = links.children(add_events(room, section, session));
+            let words = format!("Nothing under “{}” yet.", section.heading);
+            View::empty(words, Some(links.into_any_element()))
+        }
         (Found::Empty { .. }, ..) if session.is_some() => {
             View::empty(format!("Nothing under “{}” yet.", section.heading), None)
         }
@@ -742,6 +745,18 @@ fn missing(room: &Room, section: &Section, add: Option<bool>, name: Option<Strin
     let choose = (!room.root.app.screen.temporary()).then_some(choose);
     let row = kit::wrapping_row().gap_x(theme::L).children(first);
     View::empty(words.clone(), Some(row.children(choose).into_any_element())).warned(words)
+}
+
+/// The events of the session, for its empty What happened.
+fn add_events(room: &Room, section: &Section, session: Option<Uuid>) -> Option<AnyElement> {
+    let session = session.filter(|_| section.heading == crate::sessions::WHAT_HAPPENED)?;
+    let link = room.link("add-events", "Add the events so far", move |root, _, _| {
+        let app = &mut root.app;
+        let added = app.sessions.add_events(session, &app.timeline);
+        super::super::taken(root, added);
+    });
+    let any = room.root.app.timeline.shape().eventful(session);
+    any.then(|| link.into_any_element())
 }
 
 fn open_link(

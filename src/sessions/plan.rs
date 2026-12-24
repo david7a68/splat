@@ -232,7 +232,7 @@ impl timeline::page::PlanNames {
 }
 
 /// The Logs that a task of the note can go to: one for each World entry that its `words` link.
-/// The words outside the links start the line.
+/// Its words start the line, without the names of a label (`[[Rowan]]: ...`).
 pub fn scene_logs(
     words: &str,
     links: &[(Range<usize>, Destination)],
@@ -240,8 +240,22 @@ pub fn scene_logs(
     index: &ContentIndex,
 ) -> Vec<SceneLog> {
     let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
-    for (range, to) in links {
-        line += &words[end..range.start];
+    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
+    let mut own = String::new();
+    // Links at the start with nothing but marks between them, up to a colon.
+    let (mut label, mut read) = (0, 0);
+    for (at, (range, _)) in links.iter().enumerate() {
+        if !words[read..range.start].trim_matches(ends).is_empty() {
+            break;
+        }
+        read = range.end;
+        if words[read..].trim_start().starts_with(':') {
+            label = at + 1;
+        }
+    }
+    for (at, (range, to)) in links.iter().enumerate() {
+        own += &words[end..range.start];
+        line += &words[end..if at < label { range.start } else { range.end }];
         end = range.end;
         if let Destination::Object { id, path, .. } = to
             && let Some(at) = index.at_file(*id, path)
@@ -251,9 +265,12 @@ pub fn scene_logs(
             found.push(at);
         }
     }
+    own += &words[end..];
     line += &words[end..];
+    if own.trim_matches(ends).is_empty() {
+        line.clear();
+    }
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
     let log = |at: &usize| {
         let entry = &index.items[*at].entry;
         let same = |other: &&usize| index.items[**other].entry.name == entry.name;
