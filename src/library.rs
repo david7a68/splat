@@ -695,6 +695,10 @@ impl Library {
         }
     }
 
+    pub fn peek(&self) -> Option<&Peek> {
+        self.peek.as_ref()
+    }
+
     pub fn take_peek(&mut self) -> Option<Peek> {
         self.peek.take()
     }
