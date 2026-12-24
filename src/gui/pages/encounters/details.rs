@@ -5,11 +5,12 @@ use super::*;
 use crate::encounter_run::loot::Rewards;
 use crate::encounters::{BACK_TO_FIGHT, RESUME_FIGHT, START_ANOTHER_FIGHT};
 use crate::gui::theme::{
-    self, Density, L, M, MIN_TARGET, PANEL_MIN_WIDTH, READER_MEASURE, TypeExt, XXL,
+    self, Density, HAIRLINE_WIDTH, L, M, MIN_TARGET, PANEL_MIN_WIDTH, READER_MEASURE, TypeExt, XXL,
 };
 use splat_content::content::loot::{Loot, parts};
 use splat_encounters_ui::encounters::{
-    ItemKey, ListAction, ListRow, Participant, Preview, ReadRun, RowKind,
+    Encounters, FightLine, ItemKey, ListAction, ListRow, Participant, Preview, ReadRun, RowKind,
+    Wave,
 };
 
 #[derive(Default)]
@@ -62,6 +63,8 @@ pub(super) fn pane(
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
     let mut body = kit::v_flex().w_full();
     let mut preview = None;
+    let mut fold = false;
+    let mut joins: &[Wave] = &[];
     match &row.kind {
         RowKind::Unread(_) => {}
         RowKind::Draft { .. } => {
@@ -91,6 +94,7 @@ pub(super) fn pane(
             reason,
             open,
             plans,
+            waves,
             ..
         } => {
             let start = kit::Button::primary(name_id(format!("start:{path}")), "Start fight")
@@ -103,7 +107,7 @@ pub(super) fn pane(
                     .on_click(act(cx, ListAction::BackToRun))
             });
             let edit = edit(path, cx).key(list::key_words(ItemKey::Enter));
-            let more = more(row, &["Start fight", "Edit encounter"], cx);
+            let more = more(root, row, &["Start fight", "Edit encounter"], cx);
             let line = actions()
                 .child(start)
                 .child(edit)
@@ -117,8 +121,10 @@ pub(super) fn pane(
                 body = body.child(plan_links(plans, cx));
             }
             preview = Some(path);
+            joins = waves;
         }
         RowKind::Run {
+            target,
             encounter,
             blocked,
             open,
@@ -127,17 +133,15 @@ pub(super) fn pane(
             let line = actions().child(resume(row, true, cx));
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
             body = body.child(title(&row.name, &row.detail));
-            body = body.child(line.child(more(row, &[], cx)));
+            body = body.child(line.child(more(root, row, &[], cx)));
             if open.is_none()
                 && let Some(why) = blocked
             {
                 body = body.child(kit::secondary_text(why.clone()));
             }
-            if encounter.is_some() {
-                let heading = "Encounter preparation";
-                body = body.child(kit::heading(theme::Type::Section, heading, true));
-            }
+            body = body.children(fight_now(root, row, target, window));
             preview = encounter.as_deref();
+            fold = true;
         }
         RowKind::Group {
             warning,
@@ -148,7 +152,9 @@ pub(super) fn pane(
             let edit = kit::Button::secondary("ledger-edit-group", "Edit group")
                 .icon(icons::EDIT)
                 .on_click(act(cx, ListAction::OpenGroup(path.to_owned())));
-            let edit = actions().child(edit).child(more(row, &["Edit group"], cx));
+            let edit = actions()
+                .child(edit)
+                .child(more(root, row, &["Edit group"], cx));
             let faults = faults
                 .iter()
                 .enumerate()
@@ -176,7 +182,15 @@ pub(super) fn pane(
         RowKind::Past { .. } => body = past_fight(root, row, body, window, cx),
     }
     let preview = preview.and_then(|path| root.app.encounters.preview(path));
-    let preview = preview.map(|preview| preparation(preview, &scroll, cx).pr(XS));
+    let preview = preview.map(|preview| preparation(preview, joins, &scroll, cx).pr(XS));
+    let preview = preview.map(|preview| {
+        if !fold {
+            return preview.into_any_element();
+        }
+        kit::Section::new("encounter-preparation", "Encounter preparation", false)
+            .child(preview)
+            .into_any_element()
+    });
     pane.child(body.children(preview).child(kit::gap(L)))
 }
 
@@ -197,9 +211,9 @@ fn edit(path: &str, cx: &mut Context<SplatRoot>) -> kit::Button {
         .on_click(act(cx, ListAction::Edit(path.to_owned())))
 }
 
-fn more(row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
+fn more(root: &SplatRoot, row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
-    list::menu(format!("details-menu:{path}"), row, shown, cx)
+    list::menu(root, format!("details-menu:{path}"), row, shown, cx)
 }
 
 /// Resume of a saved fight, or the way back to the open one.
@@ -245,7 +259,7 @@ fn plan_links(plans: &std::sync::Arc<[(String, Uuid)]>, cx: &mut Context<SplatRo
     };
     let links = plans.iter().take(3).map(|(label, id)| {
         let open = open(*id);
-        kit::Link::new(name_id(format!("planned-{id}")), label.clone())
+        kit::Link::object(name_id(format!("planned-{id}")), label.clone(), None)
             .small()
             .wrap()
             .on_click(cx.listener(move |root, _, _, cx| open(root, cx)))
@@ -325,7 +339,7 @@ fn past_fight(
             .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()))
     });
-    let more = more(row, &[START_ANOTHER_FIGHT], cx);
+    let more = more(root, row, &[START_ANOTHER_FIGHT], cx);
     body = body
         .child(title(&row.name, &row.under))
         .child(actions().child(toggle).children(start).child(more));
@@ -339,10 +353,9 @@ fn past_fight(
     };
     let page = &mut root.app.encounters;
     let state = &mut root.pages.encounters.list.details;
-    let key = (row.id.clone(), page.saved_runs_revision());
-    let kept = state.read.take().filter(|(old, _)| *old == key);
-    let kept = kept.unwrap_or_else(|| (key, page.read_fight(target, &active)));
-    let read = match &state.read.insert(kept).1 {
+    let read = match kept_read(page, &mut state.read, row, || {
+        page.read_fight(target, true, &active)
+    }) {
         Ok(read) => read,
         Err(error) => {
             return body.child(kit::Message::new(kit::Tone::Warning, error.clone()).small());
@@ -365,7 +378,7 @@ fn past_fight(
                 .on_click(act(cx, ListAction::ContinueFight(target.clone()))),
         ),
     });
-    body = body.child(final_state(read, window));
+    body = body.child(fight_rows("Final state", &read.rows, window));
     if !log {
         return body;
     }
@@ -384,18 +397,53 @@ fn past_fight(
     .children(read.log.iter().cloned().map(kit::secondary_text))
 }
 
-fn final_state(read: &ReadRun, window: &Window) -> Div {
+/// The file of a fight is read again only when another row or another save is shown.
+fn kept_read<'a>(
+    page: &Encounters,
+    kept: &'a mut Option<(Fight, Result<ReadRun, String>)>,
+    row: &ListRow,
+    read: impl FnOnce() -> Result<ReadRun, String>,
+) -> &'a Result<ReadRun, String> {
+    let key = (row.id.clone(), page.saved_runs_revision());
+    let now = kept.take().filter(|(old, _)| *old == key);
+    &kept.insert(now.unwrap_or_else(|| (key, read()))).1
+}
+
+/// How a fight in progress stands.
+fn fight_now(
+    root: &mut SplatRoot,
+    row: &ListRow,
+    target: &crate::encounter_run::RunTarget,
+    window: &Window,
+) -> Option<AnyElement> {
+    let page = &root.app.encounters;
+    if let Some(rows) = page.open_fight(target) {
+        return Some(fight_rows("Now", &rows, window).into_any_element());
+    }
+    let active = root.app.campaigns.active_campaign()?;
+    let kept = &mut root.pages.encounters.list.details.read;
+    Some(
+        match kept_read(page, kept, row, || page.read_fight(target, false, &active)) {
+            Ok(read) => fight_rows("Now", &read.rows, window).into_any_element(),
+            Err(error) => kit::Message::new(kit::Tone::Warning, error.clone())
+                .small()
+                .into_any_element(),
+        },
+    )
+}
+
+fn fight_rows(heading: &'static str, rows: &[FightLine], window: &Window) -> Div {
     let c = colors();
-    let names = read.rows.iter();
+    let names = rows.iter();
     let names = names.map(|row| kit::measure::width(window, Type::Body, &row.name));
     let names = names
         .fold(Pixels::ZERO, Pixels::max)
         .ceil()
         .min(PANEL_MIN_WIDTH * 0.45);
-    let rows = read.rows.iter().map(|row| {
+    let rows = rows.iter().map(|row| {
         let word = |(at, (words, color)): (usize, &(String, crate::design::Color))| {
             let dot = (at > 0).then(|| div().text_color(c.muted).child(" · "));
-            let words = div().text_color(theme::color(*color)).child(words.clone());
+            let words = kit::text(Type::Small, theme::color(*color), words.clone());
             kit::flex_row().children(dot).child(words)
         };
         let rest = kit::flex_row().flex_wrap().items_baseline();
@@ -404,12 +452,12 @@ fn final_state(read: &ReadRun, window: &Window) -> Div {
         let values = kit::flex_row()
             .flex_wrap()
             .items_baseline()
-            .gap(M)
+            .gap_x(M)
             .ty(Type::Small)
             .flex_1()
             .min_w_0()
-            .child(div().text_color(c.text).child(row.hp.clone()))
-            .children(temporary.map(|words| div().text_color(c.hp.temp).child(words)))
+            .child(kit::text(Type::Small, c.text, row.hp.clone()))
+            .children(temporary.map(|words| kit::text(Type::Small, c.hp.temp, words)))
             .child(rest);
         let name = kit::body_text(row.name.clone());
         kit::flex_row()
@@ -419,7 +467,7 @@ fn final_state(read: &ReadRun, window: &Window) -> Div {
             .child(values)
     });
     kit::v_flex()
-        .child(kit::group_heading("Final state", 0, false))
+        .child(kit::group_heading(heading, 0, false))
         .children(rows)
 }
 
@@ -452,7 +500,12 @@ fn rewards(run: Uuid, rewards: &Rewards, copied: bool, cx: &mut Context<SplatRoo
 }
 
 /// What the encounter or the group holds.
-fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<SplatRoot>) -> Div {
+fn preparation(
+    preview: &Preview,
+    joins: &[Wave],
+    scroll: &gpui::ScrollHandle,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let mut given = 0;
     let mut reward = |line: &str, cx: &mut Context<SplatRoot>| match Loot::parse(line) {
         Loot::Roll { .. } => kit::secondary_text(splat_encounters_ui::loot_editor::plain(line)),
@@ -463,7 +516,8 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         }
     };
     let mut creature = 0;
-    let mut sides = kit::flex_row().flex_wrap().gap_x(L);
+    // The left edge of the viewport hides the first rule on each wrapped line.
+    let mut sides = kit::flex_row().flex_wrap().gap_x(L).ml(-L);
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
         let long = |hp: &String| hp.contains(['/', '+']) || hp.ends_with(" max");
         let long = side
@@ -489,8 +543,11 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         let label = kit::label(side[0].1.side.clone(), count).flex_1().min_w_0();
         let mut column = kit::v_flex()
             .flex_1()
-            .min_w(PANEL_MIN_WIDTH - L * 3.0)
-            .max_w(READER_MEASURE)
+            .min_w(PANEL_MIN_WIDTH - L * 2.0)
+            .max_w(READER_MEASURE + L)
+            .border_l(HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .pl(L - HAIRLINE_WIDTH)
             .child(kit::h_flex().gap(XS).pt(M).pb(XS).child(label).child(names));
         for (count, member) in side {
             creature += 1;
@@ -516,7 +573,24 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
         }
         sides = sides.child(column);
     }
-    let mut body = kit::v_flex().child(kit::rule()).child(sides);
+    let mut body = kit::v_flex()
+        .child(kit::rule())
+        .child(div().overflow_hidden().child(sides));
+    if !joins.is_empty() {
+        body = body.child(kit::group_heading(
+            "Groups that can join",
+            joins.len(),
+            false,
+        ));
+        body = body.children(joins.iter().map(|wave| {
+            let after = wave.after.as_ref();
+            let after = after.map(|after| format!(" · With it: {after}"));
+            let detail = format!("{}{}", wave.detail, after.unwrap_or_default());
+            let line = kit::v_flex().pb(XS).max_w(READER_MEASURE);
+            line.child(kit::body_text(wave.name.clone()))
+                .child(kit::secondary_text(detail))
+        }));
+    }
     if !preview.notes.is_empty() {
         let notes = kit::Markdown::new("ledger-notes", preview.notes.clone())
             .read_note()

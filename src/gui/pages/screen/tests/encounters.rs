@@ -10,7 +10,7 @@ const OUTCOME: &str = "The cult fled through the crypt with the bell and two cap
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
 /// fight played once to its end.
-fn tonight(name: &str, window: (f32, f32)) -> Shell {
+pub(super) fn tonight(name: &str, window: (f32, f32)) -> Shell {
     let mut shell = Shell::sized(name, Seed::Groups, window.0, window.1);
     shell.click("Session");
     crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
@@ -117,7 +117,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(same, "an unchanged frame reads no plan");
 
     // A name or a row reads here. It starts nothing.
-    shell.press("alt-4 down down down down enter");
+    shell.press("alt-5 down down down down enter");
     shell.expect_entry(GROUP_GOBLINS, "Enter reads the group");
     let link = link_of("continue-");
     shell.click(&link);
@@ -141,9 +141,8 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     });
     shell.settle();
     let why = "the roster that Start uses";
-    shell.expect_tile_text(TILE, "Draft · XP 800 · Low (", why);
-    shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", why);
-    shell.press("alt-4 down down down tab tab enter");
+    shell.expect_tile_text(TILE, "Draft · XP 800 · Low · 4 × Ember Cultist", why);
+    shell.press("alt-5 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
     shell.click("DM screen");
@@ -153,7 +152,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         with_plan(root, |_, _, _, plan| plan.blocked.map(str::to_owned)).flatten()
     });
     let blocked = blocked.expect("why no fight can start");
-    shell.press("alt-4 down tab tab enter");
+    shell.press("alt-5 down tab tab enter");
     assert_eq!(shell.page(), Page::Screen, "a blocked fight starts nothing");
     assert!(footer_words(&mut shell).contains(&blocked), "and says why");
     // While the tile has the room, no second line is cut: not beside a blocked button with its
@@ -185,11 +184,27 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     assert!(taken.contains(&true) && taken.contains(&false));
 
+    // The open fight has one line. A second plan of its encounter stays a plan to the results.
+    add_to_plan(&mut shell, &[SHRINE]);
+    for step in ["setup", "fight", "results"] {
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            match step {
+                "fight" => begin(run),
+                "results" => run.apply(Command::End(OUTCOME.into())).unwrap(),
+                _ => {}
+            }
+        });
+        let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
+        assert_eq!(back, step == "setup", "{step}");
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
+    }
+
     // With no line left: the empty state.
     change_note_outside(&mut shell, |_, file| {
         file.replace("[[", "").replace("]]", "")
     });
-    shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
     assert!(rows(&mut shell).is_empty());
     shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
     shell.expect_unclipped(in_table(TILE, "Open Session"));
@@ -199,7 +214,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
 /// and a reader in Lookup.
 const WAYS: [&str; 6] = ["Continue", "Start", "Resume", "bar", "menu", "Lookup"];
 
-fn fight_by(shell: &mut Shell, way: &str) {
+pub(super) fn fight_by(shell: &mut Shell, way: &str) {
     match way {
         "bar" => shell.click("id:play-resume"),
         "menu" => {
@@ -221,7 +236,7 @@ fn fight_by(shell: &mut Shell, way: &str) {
 }
 
 /// Only the fight of the plan is paused, so the bar resumes it.
-fn one_paused(shell: &mut Shell) {
+pub(super) fn one_paused(shell: &mut Shell) {
     shell.update_and_notify(|root| {
         let runs = root.app.encounters.saved_runs();
         let mut runs = runs.iter();
@@ -343,7 +358,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         // The other session is open in Prep, and the DM looks at a later section of this one.
         look(&mut shell);
         shell.choose_menu("Sections", "Open threads");
-        shell.press("alt-5 enter");
+        shell.press("alt-3 enter");
         assert!(footer_words(&mut shell).contains(earlier));
         fight_by(&mut shell, way);
         assert_eq!(now(&mut shell), (Page::Run, session), "{way}");
@@ -424,17 +439,32 @@ fn a_fight_that_stays_ended_starts_no_play() {
     let mut shell = tonight("screen-fight-ended", SIZES[1]);
     let session = shell.selected_session();
     fight_by(&mut shell, "Continue");
-    let fight = shell.update(|root, _, _| {
+    let fight = shell.read_run(Run::id);
+    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let result = || {
+        let text = fs::read_to_string(&file).unwrap();
+        let events = crate::timeline::formats::read_file(&text, None)
+            .unwrap()
+            .events;
+        events
+            .into_iter()
+            .find(|event| event.run == Some(fight))
+            .unwrap()
+            .result
+    };
+    shell.update_app(|app| app.timeline.save());
+    assert_eq!(result(), "Round 1", "Continue replaces the saved outcome");
+    shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
         while run.state().round < 2 {
             run.next_turn();
         }
         run.apply(Command::End("Party won".into())).unwrap();
-        run.id()
     });
+    shell.settle();
     pause(&mut shell);
+    assert_eq!(result(), "Party won, round 2");
     shell.click_through(&["End play", "DM screen"]);
-    let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
     let text = fs::read_to_string(&file).unwrap();
     shell.update_app(|app| {
         let id = app.timeline.events()[0].id.clone();
@@ -471,9 +501,16 @@ fn a_fight_that_stays_ended_starts_no_play() {
         |shell: &mut Shell| shell.read_run(|run| (run.id(), run.ended(), run.state().round));
     let on = (fight, false, 2);
     assert_eq!(state(&mut shell), on, "the same fight goes on in its round");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     assert_eq!(state(&mut shell), (fight, true, 2));
+    // The way out names the page where the fight began, and its session stands beside its name.
+    shell.expect_unclipped("View DM screen");
+    let name = shell.read_app(|app| app.sessions.gv_name_of(session.unwrap()).unwrap());
+    assert!(shell.has_text(|words| words.ends_with(&format!(" · {name}"))));
     shell.click("Undo: end fight");
+    shell.click_through(&["Fight menu", "View DM screen"]);
+    assert_eq!(shell.page(), Page::Screen);
+    shell.show_page(Page::Run);
     assert_eq!(state(&mut shell), on, "End has its own Undo");
 }
 
@@ -507,7 +544,7 @@ fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     shell.expect_absent(&added, "and its line goes");
 
     // A line before the keyboard's line goes. Enter still acts on its own line.
-    shell.press("alt-4 down down down down down");
+    shell.press("alt-5 down down down down down");
     shell.expect_row(4, "the last group");
     let unlink = |shell: &mut Shell, name: &str| {
         change_note_outside(shell, |_, file| {

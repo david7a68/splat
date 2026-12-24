@@ -227,7 +227,7 @@ impl Run {
             .and_then(|(fight, _)| fight.missing.as_ref());
         let side = human_label(&group.side);
         let after = known
-            .map(|rating| rating.form(false))
+            .map(|rating| rating.form())
             .or_else(|| missing.map(|missing| missing.words().unwrap_or(missing.short().into())));
         let line = match &after {
             Some(after) => format!("{side} · {} · Fight after: {after}", group.count_label()),

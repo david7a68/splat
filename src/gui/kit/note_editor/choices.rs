@@ -3,6 +3,7 @@ use super::commands::{Command, commands};
 use super::link_source::{NoteKey, NoteLinks};
 use crate::gui::kit::picker::{Detail, PickerRow, PickerSource};
 use crate::gui::links::offers::BEST;
+use crate::lookup::NoteFile;
 use crate::world::{BUILTINS, WorldDefinition, WorldType};
 use gpui::SharedString;
 use splat_content_ui::note_draft::headings::LinkHeading;
@@ -19,6 +20,8 @@ pub(crate) enum Mode {
 
 pub(crate) struct LinkView {
     pub links: NoteLinks,
+    /// The file that the link stands in.
+    pub from: Option<NoteFile>,
     pub mode: Mode,
     /// The headings and blocks of the note itself, for a link that starts with `#`.
     pub local: Option<Vec<String>>,
@@ -30,9 +33,15 @@ pub(crate) struct LinkView {
     pub more: Cell<bool>,
 }
 
+/// The World types that a new name takes at once, next to a plain note.
+pub(crate) const FIRST_KINDS: [&WorldDefinition; 2] =
+    [&WorldDefinition::NPC, &WorldDefinition::LOCATION];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LinkKey {
     ChooseType,
+    /// A new note of this type with the typed name.
+    Make(WorldType),
     Section(Option<NoteKey>, String),
     Type(WorldType),
     Note(NoteKey),
@@ -109,7 +118,12 @@ impl PickerSource<LinkView> for Rows {
                     let detail = Detail::Words(hint.into());
                     (LinkKey::Command(command), command.word().into(), detail)
                 };
-                Found::of(found.into_iter().map(row).collect())
+                let format = |command: &Command| matches!(command, Command::Format(_));
+                let second_part = found.iter().position(format).map(|at| (at, "Format"));
+                Found {
+                    second_part,
+                    ..Found::of(found.into_iter().map(row).collect())
+                }
             }
         }
     }
@@ -134,6 +148,13 @@ impl PickerSource<LinkView> for Rows {
         Some(Detail::Words(to.unwrap_or_else(|why| why).into()))
     }
 
+    fn alternate_detail(&self, view: &LinkView, way: usize, words: &str) -> Option<Detail> {
+        let kind = FIRST_KINDS.get(way)?.kind();
+        let name = view.links.link_text(words).name;
+        let to = view.links.destination(name, &kind);
+        Some(Detail::Words(to.unwrap_or_else(|why| why).into()))
+    }
+
     fn ranked(&self, found: &Found) -> bool {
         found.ranked
     }
@@ -143,7 +164,7 @@ impl PickerSource<LinkView> for Rows {
     }
 
     fn suggests(&self, view: &LinkView) -> bool {
-        view.mode == Mode::Notes
+        matches!(view.mode, Mode::Notes | Mode::Types | Mode::Commands(_))
     }
 
     fn second_part(&self, found: &Found) -> Option<(usize, &'static str)> {
@@ -166,7 +187,7 @@ impl PickerSource<LinkView> for Rows {
 }
 
 fn notes(view: &LinkView, query: &str, creates: bool) -> Found {
-    let offers = view.links.offers(&view.near, query);
+    let offers = view.links.offers(&view.near, view.from.as_ref(), query);
     view.more.set(offers.more);
     let enter = offers.enter(creates);
     let rows = offers.rows.into_iter().map(|row| {
@@ -188,7 +209,7 @@ fn sections(view: &LinkView, words: &str) -> Option<Found> {
     let (file, anchors) = if typed.name.is_empty() {
         (None, view.local.clone()?)
     } else {
-        let (key, found) = view.links.sections(typed.name)?;
+        let (key, found) = view.links.sections(typed.name, view.from.as_ref())?;
         (Some(key), found)
     };
     let mut seen = std::collections::HashMap::new();

@@ -9,7 +9,9 @@ pub struct RowHeight(u16);
 
 impl RowHeight {
     pub const LEAST: u16 = 48;
-    pub const MOST: u16 = 120;
+    pub const MOST: u16 = 400;
+    /// The tallest row of a grid with room for more.
+    const ROOMY: u16 = 120;
     pub const STEP: u16 = 4;
 
     pub fn new(px: i64) -> Self {
@@ -17,11 +19,13 @@ impl RowHeight {
         Self((px + Self::STEP / 2) / Self::STEP * Self::STEP)
     }
 
-    /// The tallest height at which `rows` rows, each with its gap, fit in `room`.
+    /// The tallest height at which `rows` rows, each with its gap, fit in `room`. In a tall room a
+    /// grid of few rows has the rows of the starter, and leaves the rest free.
     pub fn fit(room: f32, rows: u32, gap: f32) -> Self {
         let step = f32::from(Self::STEP);
-        let whole = (((room + gap) / rows as f32 - gap) / step).floor() * step;
-        Self::new(whole as i64)
+        let whole = |rows: u32| (((room + gap) / rows as f32 - gap) / step).floor() * step;
+        let most = whole(super::STARTER_ROWS).clamp(Self::ROOMY.into(), Self::MOST.into());
+        Self(whole(rows).clamp(Self::LEAST.into(), most) as u16)
     }
 
     pub fn px(self) -> f32 {

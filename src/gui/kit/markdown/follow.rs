@@ -48,6 +48,11 @@ pub(super) fn follow(
     if let Some(on_target) = &doc.on_target {
         return on_target(target, window, cx);
     }
+    let keys = window.modifiers();
+    let ours = !doc.keeps_ctrl && !matches!(target, LinkTarget::Roll(_));
+    if ours && crate::gui::kit::link::beside(to, keys, window, cx) {
+        return;
+    }
     match (target, &doc.on_note, &doc.on_own_note, &doc.on_named) {
         (LinkTarget::Note(words), Some(on_note), ..) => {
             let written = || Destination::from_note(None, words, doc.file.as_ref());

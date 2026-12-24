@@ -40,13 +40,10 @@ pub(super) fn menu(
                 });
             };
             let mut choices = Vec::new();
-            let terms = crate::matching::search_terms(
-                &crate::lookup::filters::Query::parse(&search).text,
-                host == Host::World,
-            );
-            if !terms.is_empty()
-                && let Some(index) = index
+            if let Some(index) = index
                 && let Some(at) = index.position(id)
+                && let terms = index.search_words(&search)
+                && !terms.is_empty()
             {
                 for line in &index.items[at].lines {
                     let Some((shown, target)) = line.search_excerpt(&terms) else {

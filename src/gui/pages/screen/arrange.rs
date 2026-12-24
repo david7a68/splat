@@ -404,7 +404,12 @@ fn swap(root: &mut SplatRoot, shown: &ShownGrid, a: &str, b: &str) {
     }
 }
 
-fn remove(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn remove(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     let Some(shown) = super::shown(root) else {
         return;
     };

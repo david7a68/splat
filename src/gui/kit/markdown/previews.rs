@@ -25,30 +25,17 @@ pub(crate) enum PreviewContent {
 pub(crate) struct Previews {
     revision: BodyRevision,
     items: Revised<Arc<[Preview]>>,
-    /// The words before it are in the page's own header.
-    pub(crate) body_start: usize,
 }
 
 impl PartialEq for Previews {
     fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision
-            && self.body_start == other.body_start
-            && self.items.revision() == other.items.revision()
+        self.revision == other.revision && self.items.revision() == other.items.revision()
     }
 }
 
 impl Previews {
     pub(crate) fn new(revision: BodyRevision, items: Revised<Arc<[Preview]>>) -> Self {
-        Self {
-            revision,
-            items,
-            body_start: 0,
-        }
-    }
-
-    pub(crate) fn after_header(mut self, start: usize) -> Self {
-        self.body_start = start;
-        self
+        Self { revision, items }
     }
 
     pub(super) fn items(&self) -> &[Preview] {

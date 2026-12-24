@@ -20,6 +20,7 @@ pub enum Chord {
     CtrlAlt(&'static str),
     Digit,
     CtrlDigit,
+    CtrlZeroToFour,
     AltDigit,
     Arrows,
     ShiftArrows,
@@ -55,6 +56,7 @@ impl Chord {
             Self::CtrlAlt(k) => ("Ctrl+Alt+", k),
             Self::Digit => ("", "0 to 9"),
             Self::CtrlDigit => ("Ctrl+", "1 to 9"),
+            Self::CtrlZeroToFour => ("Ctrl+", "0 to 4"),
             Self::AltDigit => ("Alt+", "1 to 9"),
             Self::Arrows => ("", "arrows"),
             Self::ShiftArrows => ("Shift+", "arrows"),
@@ -76,6 +78,7 @@ impl Chord {
     fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Digit => &DIGITS,
+            Self::CtrlZeroToFour => &DIGITS[..5],
             Self::OneToNine | Self::CtrlDigit | Self::AltDigit => &DIGITS[1..],
             Self::Arrows | Self::ShiftArrows | Self::CtrlAltArrows => &ARROWS,
             _ => &[],

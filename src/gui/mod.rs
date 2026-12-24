@@ -27,7 +27,7 @@ pub mod theme;
 mod touchpad;
 
 use crate::gui::kit::{flex_row, v_flex};
-use crate::lookup::Place;
+use crate::lookup::{Place, Showing};
 use crate::state_context::StateContext;
 use crate::ui_state::{Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
@@ -40,7 +40,12 @@ use splat_content_ui::requests;
 use std::time::{Duration, Instant};
 use theme::{M, S, colors};
 
-actions!(splat, [ToggleLookup, Dismiss, Save]);
+actions!(splat, [ToggleLookup, LookUpSelection, Dismiss, Save]);
+
+/// Look these words up.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = splat, no_json)]
+pub struct LookUp(pub gpui::SharedString);
 
 /// Show or hide the session list, else the session's side panel.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
@@ -238,8 +243,8 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
-            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
+            let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
             }
@@ -310,9 +315,11 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
+                self.app.world_page.rest_scroll();
+                self.remember(cx);
                 return true;
             }
             if !matches!(self.app.close_state, CloseState::Prompt(_)) {
@@ -398,7 +405,7 @@ impl SplatRoot {
             pages::screen::tiles_hidden(self);
         }
         pages::end_heading_asks(self);
-        if self.close_after_apply(applied, window, cx) {
+        if self.close_after_wait(applied, window, cx) {
             window.remove_window();
             return;
         }
@@ -407,12 +414,27 @@ impl SplatRoot {
         self.remember(cx);
     }
 
-    fn close_after_apply(
+    fn close_after_wait(
         &mut self,
         applied: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let CloseState::AfterKeys(asked) = &mut self.app.close_state {
+            if self.app.processing.changing_keys() {
+                self.ctx.request_repaint();
+                return false;
+            }
+            let mut saved = std::mem::take(asked);
+            let left = self.app.processing.unsaved_keys();
+            saved.retain(|name| !left.contains(name));
+            self.app.close_state = CloseState::Open;
+            let closes = self.should_close(window, cx);
+            if let CloseState::Prompt(names) = &mut self.app.close_state {
+                *names = saved;
+            }
+            return closes;
+        }
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
@@ -562,6 +584,17 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Goes to Lookup's search with the words that the DM selected. With none it is Ctrl+K.
+    fn look_up(&mut self, selected: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        self.lookup_key(window, cx);
+        if let Some(words) = crate::lookup::search_words(selected) {
+            self.app.lookup.search_for(words);
+        }
+    }
+
     fn place_lookup(&mut self, window: &Window, cx: &App) {
         let host = pages::screen::lookup_host(self, window, cx);
         self.app.lookup.host = host;
@@ -571,19 +604,27 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.campaigns.active_id().is_none() {
-            self.app.lookup.close();
-            self.show_page(Page::Sessions, cx);
+        if self.app.campaigns.active_id().is_none() && self.app.page == Page::Sessions {
+            // The page itself asks for a campaign.
             if self.app.campaigns.all().is_empty() {
                 self.app.campaigns.focus_add();
+                cx.notify();
             } else {
                 kit::menu::open_popup("active-campaign", window, cx);
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -594,6 +635,7 @@ impl SplatRoot {
     }
 
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }
@@ -657,10 +699,16 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if kit::field::has_own_escape(window)
-            || (left.is_none() && self.page_field_beside_panel(window, cx))
-            || pages::canvas::takes_escape(self, window, cx)
-        {
+        if kit::field::has_own_escape(window) || pages::canvas::takes_escape(self, window, cx) {
+            return false;
+        }
+        // A search in the Lookup tile is also a field on the page beside Notes.
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        if in_lookup && self.escape_in_lookup(true, window, cx) {
+            cx.notify();
+            return true;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -672,10 +720,9 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let close_notes =
             self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
-        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
+        if !in_lookup && !close_notes && self.escape_in_lookup(false, window, cx) {
             cx.notify();
             return true;
         }
@@ -727,12 +774,20 @@ impl SplatRoot {
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
             app.lookup.reader.many = None;
         } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup && !trackers && app.lookup.showing() == Showing::Generated {
+            app.lookup.hide_generated();
         } else if in_lookup
             && !app.lookup.reader.takes_escape()
             && !kit::field::typing(window)
             && app.lookup.reading_tracker_history()
         {
             pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else if in_lookup
+            && !trackers
+            && app.lookup.place() == Place::Tile
+            && !app.lookup.reader.takes_escape()
+        {
+            return pages::screen::leave_lookup(self, window, cx);
         } else {
             return false;
         }
@@ -813,6 +868,30 @@ impl SplatRoot {
         self.app.campaigns.focus_add();
         self.app.open_tab(PageTab::Settings(SettingsTab::Account));
         cx.notify();
+    }
+
+    /// The way on from a panel that needs a campaign: the menu of campaigns, or the form for the
+    /// first one.
+    fn campaign_first(&self, id: &'static str, cx: &Context<Self>) -> kit::Button {
+        let add = self.app.campaigns.all().is_empty();
+        let label = match add {
+            true => "Go to campaign setup",
+            false => self.app.campaigns.switcher_label(),
+        };
+        let go = cx.listener(move |root, _, window, cx| {
+            if !add {
+                return kit::menu::open_popup("active-campaign", window, cx);
+            }
+            root.app.lookup.close();
+            root.app.sessions.notes_open = false;
+            if root.app.content_page().is_none() {
+                root.app.campaigns.focus_add();
+                cx.notify();
+            } else {
+                root.add_campaign_in_settings(cx);
+            }
+        });
+        kit::Button::secondary(id, label.to_owned()).on_click(go)
     }
 
     fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -968,7 +1047,8 @@ impl SplatRoot {
             self.review_dialog(window, cx),
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
-                CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
+                CloseState::AfterApply(_) => Some(close::waiting_for_apply(window, cx)),
+                CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
                 CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },
@@ -1036,10 +1116,13 @@ impl Render for SplatRoot {
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
+        // On a very wide window the panel ends before the window does.
+        let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         let side = side.zip(column).map(|(side, column)| {
             let side = div()
                 .size_full()
                 .border_l(theme::HAIRLINE_WIDTH)
+                .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
                 .child(side);
             column.render(room, side, window, cx)
@@ -1061,7 +1144,7 @@ impl Render for SplatRoot {
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
-        places::observe(self);
+        places::observe(self, window, cx);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
@@ -1142,6 +1225,13 @@ impl SplatRoot {
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
                 root.lookup_key(window, cx);
             }))
+            .on_action(cx.listener(|root, words: &LookUp, window, cx| {
+                root.look_up(&words.0, window, cx);
+            }))
+            .on_action(cx.listener(|root, _: &LookUpSelection, window, cx| {
+                let words = kit::markdown::select::words(window, cx).unwrap_or_default();
+                root.look_up(&words, window, cx);
+            }))
             .on_action(cx.listener(|root, pane: &ToggleSessionPane, window, cx| {
                 root.session_key(pane.list, window, cx);
             }))
@@ -1201,7 +1291,7 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 /// it, so a timed result that the press starts is not born old.
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
-        root.places.pressed();
+        root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });

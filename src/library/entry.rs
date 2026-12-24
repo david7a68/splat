@@ -89,8 +89,40 @@ pub struct Parsed {
     corrections: Vec<Correction>,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
-    /// A creature whose Actions have no words yet.
-    pub empty_actions: bool,
+    /// What a creature does not have yet.
+    pub gaps: Vec<&'static str>,
+}
+
+pub(super) const ARMOR_CLASS: &str = "Armor Class";
+const ACTIONS: &str = "actions";
+
+fn gaps(entry: &Entry) -> Vec<&'static str> {
+    let vitals = super::creature::empty_vitals(entry).map(|label| match label {
+        "ARMOR CLASS" => ARMOR_CLASS,
+        _ => "Hit Points",
+    });
+    let actions = entry.body.trim_end().ends_with("## Actions");
+    vitals.chain(actions.then_some(ACTIONS)).collect()
+}
+
+/// Where the DM writes what is missing: in the row of the stat table, or under `## Actions`.
+fn gap_place(text: &str, gap: &str) -> Option<usize> {
+    let short = if gap == ARMOR_CLASS { "AC" } else { "HP" };
+    let in_line = |line: &str| {
+        if gap == ACTIONS {
+            return (line.trim() == "## Actions").then_some(line.len());
+        }
+        let (label, value) = line.strip_prefix('|')?.split_once('|')?;
+        let mut names = [gap, short].into_iter();
+        let named = names.any(|name| label.trim().eq_ignore_ascii_case(name));
+        named.then_some(label.len() + 2 + usize::from(value.starts_with(' ')))
+    };
+    let mut start = 0;
+    text.split_inclusive('\n').find_map(|line| {
+        let at = in_line(line).map(|at| start + at);
+        start += line.len();
+        at
+    })
 }
 
 impl Parsed {
@@ -102,8 +134,7 @@ impl Parsed {
             revision,
             corrections: read.map(corrections).unwrap_or_default(),
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
-            empty_actions: creature
-                .is_some_and(|entry| entry.body.trim_end().ends_with("## Actions")),
+            gaps: creature.map(gaps).unwrap_or_default(),
             entry,
         }
     }
@@ -142,7 +173,7 @@ fn body_start(text: &str) -> usize {
 
 fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     if whole {
-        return "Whole package, including future additions".into();
+        return "Whole package".into();
     }
     let chosen = design::chosen_count(count.chosen, count.total, "entries");
     match count.needed {
@@ -312,6 +343,17 @@ impl Library {
         }
     }
 
+    /// Open the editor at the first gap of the creature.
+    pub fn edit_gap(&mut self) {
+        let gap = self
+            .parsed()
+            .and_then(|parsed| parsed.gaps.first().copied());
+        if let Some(gap) = gap.filter(|_| self.disk.is_none() && self.editable()) {
+            self.set_source(true);
+            self.focus = Some(Focus::Gap(gap));
+        }
+    }
+
     /// Where the caret goes, if it does not stay.
     pub fn caret(&self, focus: Focus) -> Option<usize> {
         let text = self.draft.as_str();
@@ -322,11 +364,7 @@ impl Library {
                 let before = text.split_inclusive('\n').take(line.saturating_sub(1));
                 Some(before.map(str::len).sum())
             }
-            Focus::ArmorClass => {
-                let cell = "| Armor Class | ";
-                let at = text.find(cell).map(|at| at + cell.len());
-                Some(at.unwrap_or_else(|| body_start(text)))
-            }
+            Focus::Gap(gap) => Some(gap_place(text, gap).unwrap_or_else(|| body_start(text))),
         }
     }
 
@@ -663,8 +701,7 @@ impl Library {
         }
         let linking = loaded.linking(&old).into_iter();
         let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-        let (link, markdown) = (&by_name(&old, &new), None);
-        if LinkEdits::count(files, Renames { link, markdown }) == 0 {
+        if LinkEdits::count(files, Renames::names(&by_name(&old, &new))) == 0 {
             return;
         }
         let renamed = Rc::new(Renamed {
@@ -731,8 +768,7 @@ impl Library {
         });
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let (link, markdown) = (&by_name(old, new), None);
-        let edits = LinkEdits::plan(files, Renames { link, markdown }).write();
+        let edits = LinkEdits::plan(files, Renames::names(&by_name(old, new))).write();
         let details = edits.report.words();
         if edits.files() == 0 && details.is_empty() {
             let none = format!("No note links to “{old}” now.");
@@ -1119,7 +1155,7 @@ impl Library {
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
-                    return Err("The folder’s registration changed. Nothing was undone.".into());
+                    return Err("Your list of packages changed. Nothing was undone.".into());
                 }
                 notes.edits.undo()?;
                 library.wrote(key.root.clone());
@@ -1304,7 +1340,10 @@ impl Library {
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
         match self.found().and_then(|found| found.beside(at)) {
             Some(next) => {
-                self.press(next);
+                self.form = Form::Closed;
+                self.wanted = None;
+                // The DM did not choose this one, so it is not recent.
+                self.show(next, OpenedBy::Preview);
                 self.reveal = Some(Reveal::Row);
             }
             None => self.close_entry(),

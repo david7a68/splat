@@ -5,6 +5,16 @@ use gpui::{
 use std::collections::HashMap;
 
 const STOP_ID: &str = "pane-stop";
+const READER: &str = "ListReader";
+
+/// Enter in the list goes to the first Tab stop inside the new reader.
+pub fn reader<E: InteractiveElement>(element: E) -> E {
+    element.key_context(READER)
+}
+
+pub(super) fn enter_reader(window: &Window, cx: &mut App) {
+    request(READER.into(), window, cx);
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PaneStop(SharedString);
@@ -54,6 +64,14 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
+    pub(crate) fn control(control: &FocusHandle) -> Self {
+        Self {
+            focus: control.clone(),
+            field: None,
+            writing: false,
+        }
+    }
+
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
         window.focused(cx).map(|focus| Self {
             field: super::layer::get(window, cx).and_then(|layer| {
@@ -108,6 +126,42 @@ pub(crate) fn form(
         })
 }
 
+/// One return path for a new form the DM left with Escape.
+pub(crate) fn held_form(
+    id: impl Into<ElementId>,
+    kind: &str,
+    name: &str,
+    show: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let name = match name.trim() {
+        "" => "Untitled",
+        words => words,
+    };
+    let show = super::Link::new(id, "Show")
+        .name(format!("Show the {kind}"))
+        .on_click(show);
+    held_row(&format!("Unsaved {kind}"), name, show)
+}
+
+pub(crate) fn held_row(what: &str, name: &str, show: super::Link) -> AnyElement {
+    use crate::gui::{icons, kit, theme};
+    let c = theme::colors();
+    let status = kit::Status::new(icons::DRAFT, what.to_owned(), c.document.unsaved);
+    let row = kit::wrapping_row()
+        .gap(theme::S)
+        .pb(theme::S)
+        .child(kit::status(&status))
+        .child(kit::body_text(name.to_owned()).truncate())
+        .child(
+            kit::h_flex()
+                .items_center()
+                .gap(theme::S)
+                .child(kit::text(theme::Type::Body, c.muted, "·"))
+                .child(show),
+        );
+    kit::target(row, format!("{what}: {name}")).into_any_element()
+}
+
 /// A form that takes the keyboard for a while.
 #[derive(Default)]
 pub(crate) struct Detour<K> {
@@ -118,11 +172,7 @@ pub(crate) struct Detour<K> {
 impl<K: PartialEq> Detour<K> {
     /// The control that the form stands in for. A DM who was writing goes back to the words first.
     pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
-        self.control = Some(Origin {
-            focus: control.clone(),
-            field: None,
-            writing: false,
-        });
+        self.control = Some(Origin::control(control));
     }
 
     pub(crate) fn show(
@@ -167,6 +217,7 @@ pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
     home: Option<Home>,
     next: Option<ElementId>,
+    preview: Option<ElementId>,
     // A return can outlive the element, for example a value button replaced by its field.
     controls: HashMap<gpui::GlobalElementId, WeakFocusHandle>,
     fields: HashMap<ElementId, Field>,
@@ -180,6 +231,15 @@ pub(super) struct Drawn {
 /// expires at the end of the draw, before the next input.
 pub(crate) fn request(id: ElementId, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.next = Some(id));
+}
+
+/// The list that opened this visit after a pause. The window consumes it after the draw.
+pub(super) fn preview(list: ElementId, window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.preview = Some(list));
+}
+
+pub(crate) fn take_preview(window: &Window, cx: &mut App) -> Option<ElementId> {
+    drawn(window, cx, |d| d.preview.take())
 }
 
 pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
@@ -294,6 +354,7 @@ pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
 pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let page = page.clone();
     let before = window.focused(cx);
+    let enter = requested(&READER.into(), window, cx);
     window.defer(cx, move |window, cx| {
         // An input or another control may already have taken the keyboard since this draw.
         let now = window.focused(cx);
@@ -304,17 +365,21 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             window.focus(&target, cx);
             return;
         }
-        if now.is_some_and(|now| now != page && now.is_rendered(window))
-            || super::layer::raised_drawn(window, cx)
-        {
+        if super::layer::raised_drawn(window, cx) {
             return;
         }
-        match drawn(window, cx, |d| d.home.take()) {
-            Some(Home::Control(home)) if page.contains(&home, window) => {
-                return window.focus(&home, cx);
+        let start = now.filter(|now| *now != page && now.is_rendered(window));
+        if !enter {
+            if start.is_some() {
+                return;
             }
-            Some(Home::Action(act)) => return act(window, cx),
-            _ => {}
+            match drawn(window, cx, |d| d.home.take()) {
+                Some(Home::Control(home)) if page.contains(&home, window) => {
+                    return window.focus(&home, cx);
+                }
+                Some(Home::Action(act)) => return act(window, cx),
+                _ => {}
+            }
         }
         let mut first = None;
         for _ in 0..WALK {
@@ -322,12 +387,18 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             let Some(now) = window.focused(cx).filter(|now| first.as_ref() != Some(now)) else {
                 break;
             };
-            if page.contains(&now, window) {
+            if page.contains(&now, window)
+                && (!enter
+                    || window
+                        .context_stack()
+                        .iter()
+                        .any(|ctx| ctx.contains(READER)))
+            {
                 return;
             }
             first.get_or_insert(now);
         }
-        if let Some(first) = first {
+        if let Some(first) = start.or(first) {
             window.focus(&first, cx);
         }
     });

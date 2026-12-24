@@ -419,6 +419,7 @@ pub(crate) fn open(
 }
 
 pub(crate) const PIN: &str = "Pin…";
+pub(crate) const PIN_MENU: &str = "Pin to DM screen…";
 pub(crate) const PIN_NAME: &str = "Pin to DM screen";
 
 pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
@@ -482,6 +483,26 @@ pub(crate) fn pin_file(
     }
 }
 
+/// Pin the entry of a row, from its menu.
+pub(crate) fn pin_command(root: &SplatRoot, id: uuid::Uuid) -> Option<kit::RowCommand<SplatRoot>> {
+    let (file, blocked) = pins(root, id)?;
+    let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+        pin_file(root, &file, window, cx);
+    };
+    Some(kit::RowCommand::menu(PIN_MENU, press).blocked(blocked))
+}
+
+/// Pin a section of a note, from the menu of its heading.
+pub(crate) fn section_command(
+    section: Section,
+    blocked: Option<&'static str>,
+) -> kit::RowCommand<SplatRoot> {
+    let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+        open(root, Kind::Section(section.clone()), window, cx);
+    };
+    kit::RowCommand::menu(PIN_MENU, press).blocked(blocked)
+}
+
 /// The button and its source to drag. `waits` is the reason of the page.
 pub(crate) fn pin_button(
     root: &SplatRoot,
@@ -496,6 +517,11 @@ pub(crate) fn pin_button(
     let name = index.items[index.position(id)?].entry.name.clone();
     let target = file.clone();
     let free = blocked.is_none();
+    // Only the screen has tiles to drop it on.
+    let button = match free && on_screen(root) {
+        true => button.hint(format!("{PIN_NAME}. Drag it onto a tile.")),
+        false => button,
+    };
     let button = button
         .blocked(blocked)
         .on_click(cx.listener(move |root, _, window, cx| pin_file(root, &target, window, cx)));
@@ -545,11 +571,20 @@ fn pin(
     let mut chose = None;
     let reveal = match (on, zone.existing(root, &shown.grid, &kind)) {
         (Some(key), Some(tab)) => {
-            chose = Some(chosen_words(root, &shown, &key.tile, &tab, &kind));
+            let words = chosen_words(root, &shown, &key.tile, &tab, &kind);
+            chose = Some((words, Some(key.clone())));
             super::select_tab(root, &key, Some(tab), window, cx);
             key
         }
-        _ => tabs::put(root, &shown.grid.id, zone.new_tab(Some(kind)), window, cx)?,
+        _ => {
+            let key = tabs::put(root, &shown.grid.id, zone.new_tab(Some(kind)), window, cx)?;
+            if !on_screen(root) {
+                let to = key.clone();
+                let acts = &mut root.app.screen.acts;
+                acts.offer(super::SHOW, move |screen| screen.show = Some(to.clone()));
+            }
+            key
+        }
     };
     close(root, window, cx);
     root.pages.screen.grid(&reveal.grid).reveal = Some(reveal.tile.clone());
@@ -561,7 +596,7 @@ fn pin(
         }
     } else {
         let from = (root.app.page, root.app.screen.revision());
-        let chose = chose.map(|words| (crate::design::ResultOrder::issue(), words));
+        let chose = chose.map(|(words, tile)| (crate::design::ResultOrder::issue(), words, tile));
         root.pages.screen.pinned = Some(Pinned { from, chose });
     }
     Ok(())
@@ -572,7 +607,7 @@ fn chosen_words(root: &SplatRoot, shown: &ShownGrid, tile: &str, tab: &str, kind
     let other = tabs.iter().find(|other| other.id != tab);
     let with = other.map(|other| format!(", with “{}”", super::live_title(root, &other.kind)));
     let (title, with) = (super::live_title(root, kind), with.unwrap_or_default());
-    format!("Selected “{title}” in {}{with}.", shown.label())
+    format!("“{title}” is on the DM screen{with} in {}.", shown.label())
 }
 
 fn map(
@@ -831,6 +866,7 @@ pub(super) fn drop_area(
     shown: &ShownGrid,
     content: AnyElement,
     height: f32,
+    stack: Option<Vec<(String, screen::Rect)>>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let Some(gauge) = root.pages.screen.arrange.gauge else {
@@ -840,6 +876,15 @@ pub(super) fn drop_area(
     let dragging = cx.has_active_drag();
     let drag = &mut root.pages.screen.drag;
     drag.take_if(|drag| !dragging || drag.grid != grid || drag.revision != revision);
+    // In one column a drag has only the tiles: the map shows the free places of the grid.
+    let place = std::rc::Rc::new(move |zone: &Zone| match &stack {
+        None => Some(gauge.rect(zone.place)),
+        Some(stack) => {
+            let tile = zone.tile.as_ref()?;
+            Some(stack.iter().find(|(id, _)| id == tile)?.1)
+        }
+    });
+    let place_of = place.clone();
     let moved = cx.listener(
         move |root, event: &gpui::DragMoveEvent<kit::drag::Entry>, window, cx| {
             let file = event.drag(cx).clone();
@@ -850,9 +895,10 @@ pub(super) fn drop_area(
             let (x, y) = (f32::from(mouse.x), f32::from(mouse.y));
             let zones = zones(&Scene::of(root, &shown.grid, window, cx), Some(&kind)).into_iter();
             let zone = zones.filter(|zone| zone.keep.is_none()).find(|zone| {
-                let rect = gauge.rect(zone.place);
-                (rect.x..=rect.x + rect.width).contains(&x)
-                    && (rect.y..=rect.y + rect.height).contains(&y)
+                place_of(zone).is_some_and(|rect| {
+                    (rect.x..=rect.x + rect.width).contains(&x)
+                        && (rect.y..=rect.y + rect.height).contains(&y)
+                })
             });
             let (grid, revision) = (shown.grid.id.clone(), shown.revision);
             root.pages.screen.drag = Some(Drag {
@@ -873,14 +919,18 @@ pub(super) fn drop_area(
         .h(px(height + extra))
         .child(content)
         .on_drag_move(moved);
-    let Some((drag, zone)) = drag.and_then(|drag| Some((drag, drag.zone.as_ref()?))) else {
+    let over = drag.and_then(|drag| {
+        let zone = drag.zone.as_ref()?;
+        Some((drag, zone, place(zone)?))
+    });
+    let Some((drag, zone, rect)) = over else {
         return body.into_any_element();
     };
     let kind = dragged(root, &drag.file);
     let existing = kind.and_then(|kind| zone.existing(root, &shown.grid, &kind));
     let words = existing.map_or(zone.side.words().0, |_| SELECT_EXISTING);
     let words = kit::text(Type::Strong, colors().accent, words);
-    let preview = super::boxed(gauge.rect(zone.place))
+    let preview = super::boxed(rect)
         .id("pin-drop-preview")
         .flex()
         .items_center()

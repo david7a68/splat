@@ -13,8 +13,8 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             ElementId::Name(id.into())
         };
         let open = party.can_open(owner).then(|| {
-            kit::Button::secondary(id("open"), "Open Sync")
-                .name(format!("Open Sync for {}", sheet.name))
+            kit::Button::secondary(id("open"), "Open sheet")
+                .name(format!("Open sheet of {}", sheet.name))
                 .on_click(cx.listener(move |root, _, _, cx| {
                     if root.app.party.can_open(owner) {
                         super::open_member(root, owner.character.to_string(), cx);

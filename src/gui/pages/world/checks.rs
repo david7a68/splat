@@ -272,8 +272,10 @@ fn questions_head(
     let state = state.on_select(kit::on_edit(cx, |root, at: &usize| {
         root.app.world_page.at.resolved = *at == 1;
     }));
+    const SEARCH: &str = "world-question-filter";
+    let none = searching.then(|| kit::NoMatches::new(SEARCH, "questions", &query));
     let filter = kit::TextField::search_for(
-        "world-question-filter",
+        SEARCH,
         query,
         "Filter questions",
         "Find a question or its source…",
@@ -312,13 +314,12 @@ fn questions_head(
             .children(move_to)
             .child(kit::rule());
     }
-    column.children(empty.then(|| {
-        kit::secondary_text(match (searching, resolved) {
-            (true, _) => "No questions match.",
-            (_, true) => "No resolved questions.",
-            (_, false) => "No open questions.",
-        })
-    }))
+    let words = match resolved {
+        true => "No resolved questions.",
+        false => "No open questions.",
+    };
+    let words = none.is_none().then(|| kit::secondary_text(words));
+    column.when(empty, |column| column.children(words).children(none))
 }
 
 fn note_link(
@@ -328,7 +329,7 @@ fn note_link(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Link {
     let note = index.items[page].entry.id;
-    kit::Link::new(id.into(), index.shown_name(page))
+    kit::Link::object(id.into(), index.shown_name(page), None)
         .wrap()
         .on_click(act(cx, move |root, _, index, _, _| {
             if let Some(page) = index.position(note) {
@@ -353,7 +354,7 @@ fn found_lines(
     for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
         let place = ("world-check-line", slot(line));
-        let link = kit::Link::new(place, line.words.clone())
+        let link = kit::Link::object(place, line.words.clone(), None)
             .wrap()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if index.position(id).is_some() {

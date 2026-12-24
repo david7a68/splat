@@ -16,6 +16,7 @@ pub(super) mod rows;
 mod sections;
 mod tabs;
 mod trackers;
+mod waits;
 
 use crate::Page;
 use crate::fixtures::Seed;

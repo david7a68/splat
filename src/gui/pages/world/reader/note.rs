@@ -109,7 +109,11 @@ impl ReadNote {
                     Some(term) => Passage::match_bytes(&self.words, range, term),
                     None => range,
                 };
-                Some(kit::markdown::Excerpt::new(item.entry.id, range, scroll))
+                let excerpt = kit::markdown::Excerpt::new(item.entry.id, range, scroll);
+                Some(match term {
+                    Some(_) => excerpt.kept(),
+                    None => excerpt,
+                })
             });
             self.excerpt = Some((*visit, excerpt.ok_or_else(|| target.missing())));
         }
