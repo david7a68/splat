@@ -14,6 +14,7 @@ mod play;
 mod rests;
 pub(super) mod rows;
 mod sections;
+mod start;
 mod tabs;
 mod trackers;
 mod waits;

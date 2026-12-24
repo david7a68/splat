@@ -438,7 +438,7 @@ pub(crate) fn open(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(shown) = super::shown(root) else {
+    let Some(shown) = super::grid_to_pin(root) else {
         return;
     };
     let mut picker = Picker {

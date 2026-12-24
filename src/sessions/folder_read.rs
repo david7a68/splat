@@ -95,6 +95,8 @@ pub struct SessionFolder {
     notes: Vec<Note>,
     rows: HashMap<Uuid, usize>,
     unreadable: Vec<String>,
+    /// Splat could not read a note, here or in a folder below.
+    any_unread: bool,
     planned: Revised<PlannedIn>,
     remember_due: bool,
     words: Words,
@@ -321,6 +323,8 @@ impl SessionFolder {
             }
         }
         self.unreadable.sort();
+        let unread = |file: &Kept| file.found.broken || !file.found.text;
+        self.any_unread = self.files.values().any(unread);
         let ids: HashSet<Uuid> = notes.iter().map(|note: &Note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
         self.notes = order_notes(folder, notes, &self.known.paths);
@@ -388,6 +392,10 @@ impl SessionFolder {
 
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
+    }
+
+    pub fn any_unread(&self) -> bool {
+        self.any_unread
     }
 
     pub fn planned(&self) -> &Revised<PlannedIn> {

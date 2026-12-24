@@ -624,6 +624,11 @@ impl Sessions {
         self.notes.is_empty() && self.selected.is_none()
     }
 
+    /// Splat read the whole folder, and it has no session.
+    pub fn known_empty(&self) -> bool {
+        self.gv_none_yet() && self.folder_error.is_none() && !self.folder_read.any_unread()
+    }
+
     pub fn gv_selected(&self) -> Option<Uuid> {
         self.selected
     }

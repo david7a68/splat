@@ -949,15 +949,17 @@ impl SplatRoot {
             let alone = self.app.settings.account() == crate::settings::Account::NotConnected;
             let connect = alone.then(|| {
                 kit::Button::quiet("no-campaign-connect", "Connect to D&D Beyond")
+                    .icon(icons::LINK)
                     .opens_form()
                     .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
             });
-            let steps = [folder, library].into_iter().chain(connect);
+            let ways = [folder, library].into_iter().chain(connect);
+            let ways = ways.map(|way| kit::button::flush_line([way]));
             let form = v_flex()
                 .w_full()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
-                .child(kit::empty::steps(steps));
+                .child(v_flex().items_start().gap(theme::XS).children(ways));
             (
                 "Welcome to Splat",
                 "Prepare sessions, run fights and keep your world in one place.",
@@ -968,17 +970,18 @@ impl SplatRoot {
                 "No campaign open",
                 "Choose one of your campaigns. The Library also works without one.",
                 pages::settings::campaign_list::choices(self, cx)
-                    .child(kit::empty::steps([library])),
+                    .child(kit::button::flush_line([library])),
             )
         };
-        let body = v_flex()
-            .gap(theme::L)
-            .child(kit::body_text(page.says(None)))
-            .child(action);
+        // Before the first campaign each page is the same start page.
+        let purpose = (!first).then(|| kit::body_text(page.says(None)));
+        let body = v_flex().gap(theme::L).children(purpose).child(action);
         let empty = kit::empty_state(icons::CAMPAIGN, title, then, Some(body));
+        let header = (!first)
+            .then(|| kit::Header::new(page.name()).draw(self.page_width(window, cx), window, cx));
         v_flex()
             .size_full()
-            .child(kit::Header::new(page.name()).draw(self.page_width(window, cx), window, cx))
+            .children(header)
             .child(
                 div()
                     .flex_1()
@@ -1273,7 +1276,6 @@ impl Render for SplatRoot {
             .child(row.child(page).children(side).child(results))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
-            .children(pages::settings::ready::notice(self, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self, window, cx);

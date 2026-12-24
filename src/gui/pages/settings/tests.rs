@@ -326,7 +326,7 @@ fn add_the_first_campaign() {
     shell.capture("empty__06-settings-no-campaigns__1200x800");
     assert_eq!(
         shell.read_app(|app| app.campaigns.form_reason_words()),
-        Some("Type a name to start a campaign, or browse to open one.")
+        Some("Type a name to start a campaign, or open an existing folder.")
     );
     let folder = tempfile::tempdir().expect("a folder");
     let future = folder.path().join("not-created");
@@ -353,11 +353,9 @@ fn add_the_first_campaign() {
         shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name)),
         Some("Salt Road".to_owned())
     );
-    assert!(shell.has_text(|text| text == "“Salt Road” is ready."));
-    shell.expect_unclipped("Build an encounter");
-    let first = shell.expect_unclipped("New session");
-    let keyboard = crate::gui::kit::probe::focused().unwrap().0;
-    assert!(first.contains(&keyboard.center()), "the first step");
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_words("“Salt Road” is ready");
+    shell.show_page(Page::Settings);
     shell.capture("empty__07-campaign-added__1200x800");
     let added = shell.campaign();
     let manifest = added.path.join("Campaign.md");
@@ -386,11 +384,6 @@ fn add_the_first_campaign() {
     shell.expect_no_target("1 older result", "the same campaign returned");
     shell.expect_no_target("Undo remove Salt Road", "the same campaign returned");
     assert_eq!(std::fs::read(manifest).unwrap(), before);
-    shell.click("New session");
-    shell.type_text("Winter court");
-    shell.click("Create session");
-    shell.click("Settings");
-    shell.expect_no_target("id:campaign-session", "the steps show once");
     // Another campaign with the name: a warning, and no lock.
     shell.click("Add campaign");
     shell.type_in("Campaign name", "salt road");
@@ -408,24 +401,74 @@ fn add_the_first_campaign() {
     assert_eq!(words(&mut shell), typed);
 }
 
+/// The steps come from what the campaign has, so they stay through other pages until a session is
+/// there.
 #[test]
 fn the_first_campaign_from_its_page() {
-    let mut shell = Shell::new("first-campaign", Seed::Empty);
+    const PARTY: &str = "Add the party";
+    const BUILD: &str = "Build an encounter";
+    let steps = |shell: &mut Shell, at: &str, next: &str| {
+        for name in [PARTY, BUILD, "New session"] {
+            shell.expect_unclipped(name);
+        }
+        let keyboard = crate::gui::kit::probe::focused().unwrap().0;
+        let first = shell.expect_unclipped(next);
+        assert!(first.contains(&keyboard.center()), "{at}: {next}");
+        [PARTY, BUILD, "New session"].map(|name| shell.expect_unclipped(name).center().y)
+    };
+    let sizes = crate::gui::harness::layouts("first-campaign", Seed::Empty, |shell| {
+        shell.expect_no_target("Folder", "a name comes first");
+        shell.expect_unclipped("Connect to D&D Beyond…");
+        shell.capture_layout("first-campaign__01-welcome");
+        shell.type_in("Campaign name", "Salt Road");
+        let create = shell.expect_unclipped("Create campaign");
+        assert!(shell.expect_unclipped("Folder").bottom() < create.top());
+        shell.expect_unclipped("Connect to D&D Beyond…");
+        shell.capture_layout("first-campaign__02-named");
+        shell.press("enter");
+        assert_eq!(shell.page(), Page::Screen);
+        let [party, build, session] = steps(shell, "a new campaign", PARTY);
+        assert_eq!(build - party, session - build, "the rows are even");
+        shell.capture_layout("first-campaign__03-steps");
+        shell.expect_unclipped("New session")
+    });
+    // The page has three steps and no more, so they keep their place under the title.
+    assert_eq!(sizes.minimum.top(), sizes.full_4k.top());
+    let mut shell = Shell::new("first-steps", Seed::Empty);
     shell.type_in("Campaign name", "Salt Road");
+    shell.press("enter enter");
+    assert_eq!(shell.page(), Page::Party);
+    shell.click("DM screen");
+    let before = steps(&mut shell, "before the party", PARTY);
+    shell.click("Party");
+    shell.click_through(&["New character", "Name"]);
+    shell.type_text("Kara");
+    shell.type_in("Armor class", "15");
+    shell.type_in("Maximum HP", "11");
     shell.press("enter");
-    assert_eq!(shell.page(), Page::Encounters);
-    assert!(shell.has_text(|text| text == "“Salt Road” is ready."));
-    shell.expect_no_target(
-        "Reload from disk",
-        "an empty page has nothing to read again",
+    shell.click("DM screen");
+    shell.expect_words("1 character");
+    assert_eq!(
+        steps(&mut shell, "after the party", BUILD),
+        before,
+        "no row moves"
     );
-    shell.capture("first-campaign__01-ready__1200x800");
+    shell.capture("first-campaign__04-party-done__1200x800");
+    shell.click(BUILD);
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(shell.read_app(|app| app.encounters.draft_name().is_some()));
+    shell.click("id:encounter-discard");
+    shell.click("DM screen");
+    // Lookup opens in its panel: no tile stands behind the steps.
+    shell.press("ctrl-k");
+    assert!(shell.lookup_open());
+    shell.press("escape");
+    shell.press("ctrl-n");
+    shell.click("DM screen");
+    shell.click_through(&["New session", "Create session", "DM screen"]);
+    shell.expect_no_target(PARTY, "the grid has the session");
+    shell.expect_unclipped("tile Party");
     let added = shell.campaign();
-    // The keyboard is on the first step.
-    shell.press("enter");
-    assert_eq!(shell.page(), Page::Sessions);
-    shell.expect_no_target("id:campaign-session", "the steps show once");
-    assert!(shell.read_app(|app| app.sessions.gv_form_open()));
 
     // The press takes the keyboard out of Folder, so Splat reads the folder before the release. The
     // button stays in its place, and the click does not do the act that it says now.
@@ -446,14 +489,35 @@ fn the_first_campaign_from_its_page() {
     shell.click("Open an existing folder");
     assert_eq!(shell.campaign().id, added.id);
     assert_eq!(shell.page(), Page::Party);
-    shell.click("id:campaign-party");
-    shell.expect_no_target(
-        "id:campaign-session",
-        "a step on this page ends the message",
+
+    // An Obsidian vault has no campaign yet. Its folder gives the name, and one Enter makes it.
+    let vaults = tempfile::tempdir().unwrap();
+    let [first, second] = ["Barovia", "Salt Road"].map(|name| vaults.path().join(name));
+    for vault in [&first, &second] {
+        std::fs::create_dir(vault).unwrap();
+        std::fs::write(vault.join("Inn.md"), "An inn.\n").unwrap();
+    }
+    let mut shell = Shell::new("first-vault", Seed::Empty);
+    for vault in [&first, &second] {
+        crate::hermetic::closed::next_folder(vault.clone());
+        shell.click("Open an existing folder");
+        let name = vault.file_name().unwrap().to_str().unwrap();
+        assert!(shell.read_app(|app| app.campaigns.form_words().0 == name));
+        shell.expect_words("Splat will use this folder and add Campaign.md.");
+    }
+    shell.capture("first-campaign__05-vault__1200x800");
+    // The name is selected, so the first letter takes its place.
+    shell.type_text("Curse");
+    shell.press("enter");
+    let made = shell.campaign();
+    assert_eq!(
+        (&*made.name, made.path.file_name()),
+        ("Curse", second.file_name())
     );
+    assert_eq!(std::fs::read(second.join("Inn.md")).unwrap(), b"An inn.\n");
 }
 #[test]
-fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
+fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     let mut shell = Shell::small("local-first", Seed::Empty);
     shell.click("Settings");
     remote_list(&mut shell);
@@ -475,7 +539,7 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     shell.type_in("Campaign name", "This table");
     shell.replace_in("Folder", &folder.path().to_string_lossy());
     shell.click("Create campaign");
-    assert_eq!(shell.page(), Page::World);
+    assert_eq!(shell.page(), Page::Screen);
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
     if !shell.has_target("Campaign name") {
@@ -1007,13 +1071,7 @@ fn campaign_copy_registered() {
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Emberfall revised");
     shell.press("enter");
-    shell.click("Build an encounter");
-    assert_eq!(shell.page(), Page::Encounters);
     assert_eq!(shell.campaign().id, registered.id);
-    assert!(shell.read_app(|app| app.encounters.draft_name().is_some()));
-    shell.click("id:encounter-discard");
-    assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
-    shell.click("Settings");
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Escaped name");
     shell.press("escape");

@@ -522,6 +522,11 @@ impl DmScreen {
         self.read.as_ref()
     }
 
+    /// The campaign has its own screen, and not the built-in one.
+    pub fn has_file(&self) -> bool {
+        self.bytes.is_some()
+    }
+
     pub fn file(&self) -> Option<PathBuf> {
         Some(self.root.as_ref()?.join(FILE))
     }
@@ -967,6 +972,37 @@ impl DmScreen {
             }
             Ok(("move", format!("grid {name}")))
         })
+    }
+
+    /// The DM takes the built-in screen as it is. It is then a screen like one that they arranged.
+    pub fn keep_built_in(&mut self) -> Result<(), String> {
+        self.fresh()?;
+        if self.has_file() {
+            return Ok(());
+        }
+        let kept = file::write(&file::built_in());
+        self.save(Some(kept.clone()))?;
+        // An Undo of a later step goes back to these tiles, and keeps the file.
+        self.original = None;
+        let words = "The DM screen shows its tiles.";
+        let (id, label) = (ResultOrder::step(HasUndo::Now), "Undo show the tiles");
+        let mut shown = true;
+        // No tile changed, so a later change of one leaves this step.
+        self.acts
+            .swap_at(id, "built-in", words, label, move |screen| {
+                screen.fresh()?;
+                let (now, next) = match shown {
+                    true => (Some(&kept), None),
+                    false => (None, Some(kept.clone())),
+                };
+                if screen.bytes.as_ref() != now {
+                    return Err("Nothing was put back. DM screen.json changed since.".to_owned());
+                }
+                screen.save(next)?;
+                shown = !shown;
+                Ok(())
+            });
+        Ok(())
     }
 
     pub fn rename_grid(&mut self, id: &str, name: &str) -> Result<(), String> {

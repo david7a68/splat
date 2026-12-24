@@ -17,6 +17,8 @@ struct Fields {
     /// The name that D&D Beyond gave. Another name in the field is the DM's.
     given: String,
     suggested: bool,
+    /// Splat gave the name of the folder. Another folder gives another name.
+    named_by_folder: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
@@ -95,8 +97,6 @@ pub struct Campaigns {
     pub links: design::Acts<Self>,
     pub packages: design::Acts<Self>,
     pub package_refresh: Option<PathBuf>,
-    /// The campaign that the form opened, until another one is open.
-    pub added: Option<Uuid>,
     /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
     pub opened: bool,
 }
@@ -294,6 +294,15 @@ impl Campaigns {
         self.close_form();
     }
 
+    pub fn named_by_folder(&self) -> bool {
+        self.fields.named_by_folder
+    }
+
+    /// The first campaign asks for a folder when there is a name to put in it.
+    pub fn form_untouched(&self) -> bool {
+        self.fields == Fields::default()
+    }
+
     pub fn form_words(&self) -> (&str, &str) {
         (&self.fields.name, &self.fields.path)
     }
@@ -311,6 +320,7 @@ impl Campaigns {
             self.form_error = None;
         }
         self.fields.name = words.to_owned();
+        self.fields.named_by_folder = false;
         if self.owner == FormOwner::Local && (self.fields.path.is_empty() || self.fields.suggested)
         {
             self.suggest_folder();
@@ -325,6 +335,9 @@ impl Campaigns {
         self.form_error = None;
         self.fields.path = words.to_owned();
         self.fields.suggested = false;
+        if std::mem::take(&mut self.fields.named_by_folder) {
+            self.fields.name.clear();
+        }
         self.folder = Folder::Unchecked;
     }
 
@@ -442,8 +455,23 @@ impl Campaigns {
                 self.form_error = Some(OTHER_LINK.into());
             }
             Ok(Some(campaign)) => self.folder = Folder::Open(campaign),
-            Ok(None) => self.folder = Folder::New,
+            Ok(None) => {
+                self.folder = Folder::New;
+                self.name_from_folder();
+            }
             Err(error) => self.form_error = Some(error),
+        }
+    }
+
+    /// A folder without a campaign, such as an Obsidian vault, gives its own name to a form that
+    /// has none.
+    fn name_from_folder(&mut self) {
+        let name = Path::new(self.fields.path.trim()).file_name();
+        if let Some(name) = name.filter(|_| self.fields.name.trim().is_empty()) {
+            self.fields.name = name.to_string_lossy().into_owned();
+            self.fields.named_by_folder = true;
+            // The DM sees the name before a second Enter makes the campaign.
+            self.focus_name |= self.asked.take().is_some();
         }
     }
 
@@ -486,7 +514,7 @@ impl Campaigns {
             Folder::Unchecked if !self.fields.suggested => return None,
             Folder::Unchecked | Folder::New if !path.is_absolute() => return None,
             Folder::Unchecked | Folder::New => match path.exists() {
-                true => "Splat will use this folder.".into(),
+                true => "Splat will use this folder and add Campaign.md.".into(),
                 false => "Splat will make this folder.".into(),
             },
         })
@@ -519,7 +547,7 @@ impl Campaigns {
                 return None;
             }
             AddAction::Add if unnamed && path.is_empty() => {
-                return Some("Type a name to start a campaign, or browse to open one.");
+                return Some("Type a name to start a campaign, or open an existing folder.");
             }
             AddAction::Add => {}
             _ => return None,
@@ -595,7 +623,6 @@ impl Campaigns {
         self.persist(data)?;
         self.close_form();
         self.form_open = false;
-        self.added = linking.is_none().then_some(id);
         Ok(linking)
     }
 
@@ -667,7 +694,6 @@ impl Campaigns {
         }
         self.close_form();
         self.form_open = false;
-        self.added = Some(id);
         let name = self.campaign_label(id).unwrap_or_default();
         self.acts.done(
             id,
@@ -899,7 +925,6 @@ impl Campaigns {
 
     fn replace_data(&mut self, data: UserData) {
         if self.data.active_campaign_id != data.active_campaign_id {
-            self.added = None;
             self.acts.clear();
             self.links.clear();
             self.forms.clear();
