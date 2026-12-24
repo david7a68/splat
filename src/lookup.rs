@@ -173,7 +173,7 @@ pub struct Item {
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
     /// The lower-case properties of a session note that hold a link.
-    session_links: Option<String>,
+    pub(crate) session_links: Option<String>,
     duplicate_identity: bool,
     lower_body: String,
     /// The headings, and whether each is the only one with its words.
@@ -332,6 +332,8 @@ pub struct ContentIndex {
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
     generation: u64,
+    /// Generation of the last successful read of all folders. Following a note keeps it.
+    last_full_read: u64,
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
     tables: Arc<load::Tables>,
@@ -1098,7 +1100,7 @@ impl ContentIndex {
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
         let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_campaign::encounter_run::effect::CONDITIONS
+        if !splat_content::combat::CONDITIONS
             .iter()
             .any(|(_, official)| official.eq_ignore_ascii_case(&name))
         {
@@ -1973,6 +1975,8 @@ pub struct WorldLists {
     type_folders: world::TypeFolders,
     pub custom_types: ChoiceList<world::WorldType>,
     pub(crate) templates: imbl::OrdMap<String, String>,
+    /// The template names of `custom_types`.
+    pub(crate) own_templates: HashSet<String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     /// Locations, then the notes of the campaign's own types.
@@ -2053,11 +2057,16 @@ impl WorldLists {
                 .iter()
                 .map(|&at| (index.items[at].entry.path.as_str(), kind(at))),
         );
-        let custom = type_folders
+        let custom: Vec<_> = type_folders
             .kinds()
             .filter(|kind| !kind.is_none() && kind.definition().is_none())
-            .map(|kind| (kind.clone(), kind.as_str().to_owned(), None))
             .collect();
+        let own_templates = custom.iter().map(|kind| world::template_name(kind));
+        let own_templates = own_templates.collect();
+        let custom = custom
+            .iter()
+            .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
+        let custom = custom.collect();
         let mut templates = imbl::OrdMap::new();
         let folder = index.campaign.as_ref().map(|campaign| {
             let own = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
@@ -2077,6 +2086,7 @@ impl WorldLists {
         let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
         Self {
             templates,
+            own_templates,
             filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
             custom_types: list_after(before.map(|b| &b.custom_types), custom),
             notes: list(before.map(|b| &b.notes), &mut notes.iter().copied()),

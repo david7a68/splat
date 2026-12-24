@@ -457,11 +457,6 @@ impl Sessions {
         ))
     }
 
-    pub fn recordings_folder(&self) -> Option<String> {
-        let folder = self.folder.as_ref()?.join(crate::sessions::RECORDINGS);
-        Some(folder.display().to_string())
-    }
-
     pub fn answer_record_request(
         &mut self,
         settings: &ProcessingSettings,
@@ -574,6 +569,13 @@ impl Sessions {
         if let Some(reason) = self.play_blocked(Some(session)) {
             return Err(reason.to_owned());
         }
+        // A recording starts the play of its session. A sync can change the folder at any time.
+        if self.explicit_play() != Some(session) {
+            self.refresh();
+            if let Some(reason) = self.note_blocked(session) {
+                return Err(reason);
+            }
+        }
         let tool = settings.ready_recorder()?;
         let Some(live) = &mut self.live else {
             return self.begin_recording(session, tool, settings.in_use().input.as_deref());
@@ -674,7 +676,7 @@ impl Sessions {
             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
         };
         format!(
-            "This sends the raw transcript and {RECORDED_CONTEXT} from the current draft to {} for two passes. The audio is not sent again. It replaces the summary, first pass, final transcript and review. {gone} Events you added stay on the Timeline.",
+            "This sends the raw transcript and {RECORDED_CONTEXT} from the current draft to {} for two passes. The audio is not sent again. It replaces the summary, first pass, transcript and review. {gone} Events you added stay on the Timeline.",
             processing_llm(settings)
         )
     }

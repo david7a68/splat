@@ -518,7 +518,7 @@ fn lists(
         let detail = row.detail();
         let what = match checked {
             true => format!("Stop using {}.", row.name),
-            false => "Choose the whole package, including future additions.".to_owned(),
+            false => "Choose the whole package, also the entries that you add later.".to_owned(),
         };
         let check = Checkbox::new(id("content-use", package), "", checked)
             .name(format!("Use {}", row.name))
@@ -599,16 +599,9 @@ fn lists(
 /// The open package: what the campaign uses of it, and the choices for the whole.
 fn package_head(row: &PackageRow, found: Option<usize>, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let package = row.id;
-    let state = match (row.total, row.checked, row.chosen) {
-        (0, true, _) => "No entries yet. Future additions included.",
-        (_, true, _) => "Whole package, including future additions",
-        (_, _, true) => "Current choices only",
-        _ if row.required > 0 => "Required entries only",
-        _ => "Not used",
-    };
     let choose = Button::secondary("content-choose-all", "Choose whole package")
         .density(Density::Read)
-        .hint("Every entry, including future additions")
+        .hint("Every entry, also the ones that you add later")
         .on_click(kit::clicked(cx, move |root| {
             content(root).toggle_package(package, true)
         }));
@@ -620,7 +613,7 @@ fn package_head(row: &PackageRow, found: Option<usize>, cx: &mut Context<SplatRo
         }));
     let found = found.map(|count| format!("{count} of {} match", row.total));
     list_head(row.name.clone(), row.total)
-        .child(kit::secondary_text(state))
+        .child(kit::secondary_text(row.uses()))
         .children(found.map(kit::secondary_text))
         .children((!row.checked).then_some(choose))
         .child(clear)

@@ -57,6 +57,9 @@ pub struct UiState {
     pub party_member: BTreeMap<Uuid, String>,
     #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
+    /// The open World note of each campaign, and the list around it.
+    #[serde(deserialize_with = "entries")]
+    pub world_places: BTreeMap<Uuid, crate::world::page::Left>,
     pub dm_screen: crate::screen::Kept,
     /// The entries that Lookup showed last in each campaign.
     #[serde(deserialize_with = "entries")]

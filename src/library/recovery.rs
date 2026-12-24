@@ -1,7 +1,7 @@
 //! The unsaved words that stay through a close or a crash.
 use super::*;
 use serde::{Deserialize, Serialize};
-use splat_content::recovery::{Drafts, Kind};
+use splat_content::recovery::{Claim, Drafts, Kind};
 
 /// The state that the last checkpoint wrote.
 #[derive(PartialEq)]
@@ -154,12 +154,11 @@ impl Library {
             .iter()
             .find_map(|&slot| drafts.open(&self.draft_editor, Kind::source(slot)));
         let ready = self.pending.is_none() && !self.stale && *key.unwrap() == load_key(campaigns);
-        if claim.is_none() && ready && !self.dirty() {
-            claim = sources.iter().find_map(|&slot| {
-                let (claim, saved) = drafts.claim(&self.draft_editor, Kind::source(slot));
-                self.restore_source(saved?)?;
-                Some(claim)
-            });
+        if ready && (claim.is_some() || self.dirty()) {
+            self.wanted
+                .take_if(|wanted| matches!(wanted, Wanted::Draft(_)));
+        } else if ready {
+            claim = self.take_back(drafts);
         }
         let (Some(note), true) = (self.open_note(), self.dirty()) else {
             if let Some(claim) = claim {
@@ -188,6 +187,35 @@ impl Library {
             claim.update(drafts, source);
         }
         self.checkpoint = Some(stamp);
+    }
+
+    /// Open one of the drafts that wait: the one that the DM chose, or the first one that has its
+    /// file. A form that the DM opened meanwhile stays over the first one.
+    fn take_back(&mut self, drafts: &mut Drafts) -> Option<Claim> {
+        let chosen = match self.wanted.take() {
+            Some(Wanted::Draft(source)) => source.read(drafts).map(|_| source.slot),
+            other => {
+                self.wanted = other;
+                None
+            }
+        };
+        let mut slots = drafts.sources();
+        slots.sort_by_key(|&slot| Some(slot) != chosen);
+        let form = self.form;
+        slots.into_iter().find_map(|slot| {
+            let (claim, saved) = drafts.claim(&self.draft_editor, Kind::source(slot));
+            self.restore_source(saved?)?;
+            match chosen == Some(slot) {
+                true => self.refocus_draft(),
+                false => self.form = form,
+            }
+            Some(claim)
+        })
+    }
+
+    /// The Library opens this draft as soon as it has read its notes.
+    pub fn resume_source(&mut self, source: WaitingSource) {
+        self.wanted = Some(Wanted::Draft(source));
     }
 
     /// Put a draft back over its file as the file is now. A file that changed meanwhile asks the

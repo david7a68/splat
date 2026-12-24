@@ -26,7 +26,7 @@ kit::key_table::actions! {
              In a note, link selected words or change a link",
         LookUpSelection [Chord::CtrlShift("k")] => "Look up the selected words",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
+            "Open or close Notes. On the DM screen, write in the What happened tile, and press again to go back. On Session, go to What happened. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
@@ -272,6 +272,19 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
         AppKey::Trackers => root.trackers_key(window, cx),
         AppKey::StopRecording if root.app.sessions.recording() => {
             root.app.sessions.stop_recording(&root.ctx);
+            cx.notify();
+        }
+        AppKey::StopRecording => {
+            let app = &root.app;
+            let needs = match app.campaigns.active_campaign() {
+                None => Some("Open a campaign first.".into()),
+                Some(_) if app.sessions.gv_none_yet() && !app.sessions.folder_missing() => {
+                    Some("Make a session first. Then choose Record on the Session page.".into())
+                }
+                Some(_) => app.sessions.record_blocked(&app.processing),
+            };
+            let needs = needs.unwrap_or("To start, choose Record on the Session page.".into());
+            root.undo.notice = Some(format!("Nothing is recording. {needs}"));
             cx.notify();
         }
         AppKey::NextPane => step_pane(true, &root.focus, window, cx),

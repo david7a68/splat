@@ -36,7 +36,7 @@ pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> 
 }
 
 /// How far the baseline of a line of this type lies under the middle of the line.
-pub(super) fn baseline(window: &Window, ty: Type) -> Pixels {
+pub(crate) fn baseline(window: &Window, ty: Type) -> Pixels {
     let run = TextRun {
         len: 1,
         font: ty.font(),

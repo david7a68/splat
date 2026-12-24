@@ -10,6 +10,8 @@ pub(super) struct LastTime {
     id: Uuid,
     label: String,
     what_happened: Option<String>,
+    /// The fights, their saved runs and the events that `source` was read with.
+    with: [design::memo::Revision; 3],
     pub(super) source: Option<Result<carry::Source, String>>,
     pub(super) offer: Option<(u64, Option<String>)>,
 }
@@ -222,16 +224,31 @@ fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option
 impl Sessions {
     fn see_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<Uuid> {
         let selected = self.selected?;
-        if self.last_time.as_ref().map(|(id, _)| *id) != Some(selected) {
+        let with = [
+            plan.fights_revision,
+            plan.saved_runs_revision,
+            book.shape_revision(),
+        ];
+        let holds = self.last_time.as_ref().is_some_and(|(id, last)| {
+            let same = last.as_ref().is_none_or(|last| last.with == with);
+            *id == selected && (same || !self.preparing(selected, book))
+        });
+        if !holds {
             let at = self.place_of(selected);
             let previous = at.and_then(|at| self.notes.get(at + 1));
-            let found = previous.map(|note| self.read_last_time(note, book, plan));
+            let found = previous.map(|note| self.read_last_time(note, with, book, plan));
             self.last_time = Some((selected, found));
         }
         Some(selected)
     }
 
-    fn read_last_time(&self, note: &Note, book: &Book, plan: &Plan<'_>) -> LastTime {
+    fn read_last_time(
+        &self,
+        note: &Note,
+        with: [design::memo::Revision; 3],
+        book: &Book,
+        plan: &Plan<'_>,
+    ) -> LastTime {
         let text = fs::read_to_string(&note.path).unwrap_or_default();
         let body = body_of(&text);
         let mut label = note.label();
@@ -245,6 +262,12 @@ impl Sessions {
             Some(Ok(source)) if source.id == note.id => source.processed.clone(),
             _ => carry::processed_recap(self.folder.as_deref()?, note.id),
         };
+        let processed = || {
+            processed().or_else(|| {
+                let events = evening::events_of(book, note.id);
+                (!events.is_empty()).then(|| events.join("\n"))
+            })
+        };
         let own = without_own_heading(body, note, self.campaign_name());
         LastTime {
             body: splat_content_ui::note_editor::normalise_line_endings(body).into(),
@@ -252,6 +275,7 @@ impl Sessions {
             id: note.id,
             label,
             what_happened: recap_preview(own, processed),
+            with,
             source,
             offer: Default::default(),
         }

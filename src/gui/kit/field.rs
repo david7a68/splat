@@ -335,6 +335,7 @@ impl RenderOnce for TextField {
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
         let (value, set) = (self.value, self.set);
+        let left = set.on_blur.clone();
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
@@ -355,6 +356,9 @@ impl RenderOnce for TextField {
         }
         let keyboard = keyboard(&self.id, &input, window, cx);
         let focused = keyboard.is_focused(window);
+        if let Some(left) = left.filter(|_| focused) {
+            super::menu::writes_in(&keyboard, left, window, cx);
+        }
         #[cfg(test)]
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
@@ -369,6 +373,9 @@ impl RenderOnce for TextField {
             .aria_label(name.clone())
             .disabled(set.disabled)
             .text_size(ty.size_px())
+            .when(ty.line_px() > Type::Body.line_px(), |input| {
+                input.line_height(ty.line_px()).py_0()
+            })
             .px_0();
         if let Some(reason) = set.warning {
             element = element.aria_description(reason);
@@ -452,8 +459,12 @@ impl RenderOnce for TextField {
         }
         for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
+                let input = input.clone();
                 frame = frame.on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
+                    if event.keystroke.key == key
+                        && !event.keystroke.modifiers.modified()
+                        && (key != "enter" || !input.read(cx).is_composing())
+                    {
                         act(window, cx);
                         cx.stop_propagation();
                     }
@@ -795,7 +806,10 @@ pub(super) fn follow_links_in(
                 return;
             };
             if !missing_link(&target, &links, cx) {
-                follow_link(target, &links, window, cx);
+                let to = note_of(&target, &links, cx);
+                if !super::link::beside(to.as_ref(), event.modifiers, window, cx) {
+                    follow_link(target, &links, window, cx);
+                }
             } else if let Some(repair) = &repair {
                 repair(byte, window, cx);
             }
@@ -862,6 +876,21 @@ pub(super) fn character_at_point(
         return None;
     }
     Some(byte)
+}
+
+/// The note or the entry that a link leads to, or the choices among several.
+pub(super) fn note_of(
+    target: &super::markdown::LinkTarget,
+    links: &Links,
+    cx: &App,
+) -> Option<super::link_card::Destination> {
+    let super::markdown::LinkTarget::Note(note) = target else {
+        return None;
+    };
+    let index = super::markdown::link_index_of(cx);
+    let from = links.from.as_ref();
+    let to = super::link_card::Destination::from_note(index.as_deref(), note, from);
+    super::link::has_place_beside(&to).then_some(to)
 }
 
 pub(super) fn follow_link(

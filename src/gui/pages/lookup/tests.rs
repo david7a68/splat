@@ -965,21 +965,78 @@ fn npc_in_lookup() {
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
     std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    shell.world_entry("NPCs/Mill Warden.md", "npc", "");
     shell.reload_index(None);
+    // A fight starts from the words of the note only where it has a stat block to fight with.
+    for (name, button) in [("Mill Warden", false), ("Rook Ambry", true)] {
+        shell.press("ctrl-k");
+        shell.replace_in(SEARCH_NAME, name);
+        shell.expect_entry(name, "the note");
+        let id = "id:lookup-world-start-fight";
+        assert_eq!(shell.has_target(id), button, "{name}");
+        shell.click("id:lookup-world-file-more");
+        let menu = Query::menu("Start fight").starting().is_some();
+        assert_ne!(menu, button, "{name}: one place");
+        shell.press("escape");
+    }
+    shell.update_and_notify(|root| root.app.lookup.close());
     open_run(&mut shell);
     shell.press("ctrl-k");
-    shell.type_text("Rook Ambry");
-    for name in [
+    shell.replace_in(SEARCH_NAME, "Rook Ambry");
+    for name in ["Guard", "Watch House", "Add to Log", "File and source"] {
+        shell.expect_bounds(name, "a part of the NPC");
+    }
+    shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
+    let changes = [
         "Change type",
         "Change Place",
         "Change Stat block",
         "Add field",
-        "Add to Log",
-        "File and source",
-    ] {
-        shell.expect_bounds(name, "a field of the NPC");
+        "Done",
+    ];
+    // The keys alone reach the fields, and each way out ends on the menu that opened them.
+    let tab_to = |shell: &mut Shell, name: &str| {
+        for _ in 0..30 {
+            if crate::gui::kit::probe::focused().map(|(at, _)| at) == shell.bounds(name) {
+                return;
+            }
+            shell.press("tab");
+        }
+        panic!("Tab does not reach {name}");
+    };
+    tab_to(&mut shell, "id:lookup-world-file-more");
+    let ways = ["enter", "escape", "ctrl-s"].map(|out| (out, false));
+    for (out, choices) in ways.into_iter().chain([("ctrl-s", true)]) {
+        for name in changes {
+            shell.expect_no_target(name, "the values are only read");
+        }
+        shell.press("enter");
+        shell.expect_unclipped(Query::menu("Edit fields"));
+        shell.press("enter");
+        for name in changes {
+            shell.expect_bounds(name, "a field of the NPC");
+        }
+        tab_to(&mut shell, "Done");
+        if choices {
+            // A link to several notes shows its choices over the fields.
+            shell.update_and_notify(|root| {
+                root.app.lookup.reader.many = Some(crate::world::reader::LinkChoice {
+                    positions: vec![0, 1],
+                    words: "Rook".into(),
+                    heading: None,
+                });
+            });
+            shell.expect_contains("Choose one.");
+        }
+        shell.press(out);
+        let more = shell.bounds("id:lookup-world-file-more");
+        let now = crate::gui::kit::probe::focused().map(|(at, _)| at);
+        assert_eq!(now, more, "{out}");
+        assert!(shell.lookup_open(), "{out}");
     }
-    shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.lookup.reader.link_choices().is_empty()));
+    assert!(shell.lookup_open(), "Escape closes the choices first");
     shell.click("Add Rook Ambry to the fight");
     assert_eq!(
         joined(&mut shell, "Rook Ambry").len(),
@@ -1083,6 +1140,7 @@ fn npc_in_lookup() {
     shell.click("Text");
     shell.press("ctrl-end enter");
     shell.type_text("Owes Nell a favour.");
+    shell.edit_fields();
     shell.type_in("Change Place", "North");
     shell.capture("npc-in-lookup__04-place-picker-in-lookup__1200x800");
     shell.click("North Gate");

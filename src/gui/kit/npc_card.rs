@@ -70,7 +70,7 @@ pub(crate) fn sources(
             }
             Some((kind, path)) => (crate::design::reader::human_label(kind), path),
         };
-        let link = kit::Link::new((link_id, at), path.to_owned()).wrap();
+        let link = kit::Link::object((link_id, at), path.to_owned(), None).wrap();
         let row = kit::wrapping_row().gap(theme::XS);
         let row = row.child(kit::secondary_text(format!("{label} from")));
         rows.push(row.child(link.on_click(opens(path))).into_any_element());

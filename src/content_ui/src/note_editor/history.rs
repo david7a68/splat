@@ -171,6 +171,8 @@ pub(crate) struct Logged {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub words: Arc<str>,
+    /// The words before it are in the page's own header.
+    pub header: usize,
     pub revision: BodyRevision,
     pub load: BodyRevision,
     pub folds: FoldOwner,
@@ -256,12 +258,7 @@ impl Edit {
         }
     }
 
-    pub(super) fn exact(
-        range: Range<usize>,
-        text: String,
-        before: Selection,
-        after: Selection,
-    ) -> Self {
+    pub fn exact(range: Range<usize>, text: String, before: Selection, after: Selection) -> Self {
         Self {
             exact: true,
             ..Self::alone(range, text, before, after)

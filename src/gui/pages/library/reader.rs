@@ -25,8 +25,7 @@ const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
 /// The room of the menu button at the end of the tools.
 const MORE: Pixels = px(24. + 8.);
 const READ_ONLY: &str = "Built-in entries are read only. Copy to… makes one you can edit.";
-const WHOLE_PACKAGE: &str =
-    "Using the whole package saves this campaign’s choices now and includes future additions.";
+const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the ones that you add later. Splat saves this at once.";
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
 
@@ -470,12 +469,18 @@ fn head(
     let shown = library.source && library.disk.is_none() && !library.dirty();
     let problem = shown.then(|| problem(library, cx)).flatten();
     let read_only = library.source && !library.editable();
-    let actions = library.editable()
-        && library.disk.is_none()
-        && library.parsed().is_some_and(|parsed| parsed.empty_actions);
-    let actions = actions.then_some(match library.source {
-        true => "No actions yet. Add attacks under Actions.",
-        false => "No actions yet. Choose Edit Markdown and add attacks under Actions.",
+    let gaps = library
+        .parsed()
+        .filter(|_| library.editable() && library.disk.is_none());
+    let gaps = gaps.filter(|parsed| !parsed.gaps.is_empty()).map(|parsed| {
+        let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
+        let add = (!library.source).then(|| {
+            kit::Link::new("library-add-gap", "Add in Markdown")
+                .small()
+                .on_click(kit::clicked(cx, |root| root.app.library.edit_gap()))
+        });
+        let line = kit::wrapping_row().gap_x(S);
+        line.child(kit::help(words)).children(add)
     });
     kit::v_flex()
         .w_full()
@@ -486,7 +491,7 @@ fn head(
         .children(save)
         .children(problem)
         .children(read_only.then(|| kit::secondary_text(READ_ONLY)))
-        .children(actions.map(kit::help))
+        .children(gaps)
 }
 
 fn entry(

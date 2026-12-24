@@ -20,6 +20,7 @@ use splat::content::{
     sides::{self, Role, Sides},
 };
 use splat_campaign::changes::{ANY, Seen};
+use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::{Template, Templates};
@@ -62,6 +63,7 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
+pub use crate::difficulty::{Rating, Word};
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
@@ -135,7 +137,8 @@ pub struct Encounters {
     recent: Vec<Uuid>,
     finder: search::Finder,
 
-    plan_read: Revised<Option<Revision>>,
+    /// The read of the plan's fights, or why there is none.
+    plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
 
     // Fights.
@@ -151,6 +154,7 @@ pub struct Encounters {
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
+    note_words: list::NoteWords,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -321,6 +325,10 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
+        match new.note_words.take() {
+            Some(words) => self.note_words = words,
+            None => self.note_words.follow(&new),
+        }
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();
@@ -353,7 +361,7 @@ impl Encounters {
     }
 
     pub fn encounter_dirty(&self) -> bool {
-        self.open.dirty()
+        self.open.dirty(self.snapshot.as_ref())
     }
 
     pub fn draft_name(&self) -> Option<String> {

@@ -1246,11 +1246,11 @@ fn places_groups_and_events_connect_from_both_ends() {
     let zarel = new_world(
         "Zarel",
         zarel,
-        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n",
+        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n\nMember of [[Guild]].\n\nOwes [[Guild]] money.\n",
     );
     let massacre = "  type: event\n  when: about 120 years ago\n  participants: ['[[Rook]]', '[[Rook|The guard]]']";
     let revolt = "  type: war\n  when: 90 years ago";
-    let rook = "  type: NPC\n  occupation: Lamplighter\n  relationships: ['Mentor of [[Zarel]]']";
+    let rook = "  type: NPC\n  occupation: Lamplighter\n  relationships: ['Mentor of [[Zarel]]', 'Guards [[Guild]]']";
     let ixdoash = "  type: location\n  aliases: [Old Port, Dock]";
     let arena = "  type: location\n  in: '[[Ixdoash]]'\n  aliases: [Dock]";
     let loops = ["Ring", "Rung"].map(|name| {
@@ -1264,7 +1264,7 @@ fn places_groups_and_events_connect_from_both_ends() {
         ("NPCs/Zarel.md", &zarel),
         (
             "NPCs/Rook.md",
-            &new_world("Rook", rook, "Keeps the gate.\n"),
+            &new_world("Rook", rook, "Keeps the gate.\n\nMember of [[Guild]].\n"),
         ),
         (
             "Lore/Rings.md",
@@ -1348,6 +1348,17 @@ fn places_groups_and_events_connect_from_both_ends() {
         ("Nobody".to_owned(), None),
     ];
     assert_eq!(groups, expected);
+    // The Members list says that Zarel is in the Guild. Rook has another tie to it, which does not.
+    let facts = world::related::related_facts(&index.items[at("Guild")], &index);
+    let from = facts.from.iter().flat_map(|group| &group.pages);
+    let said: Vec<_> = from
+        .flat_map(|(source, _, lines)| {
+            let name = &*index.items[*source].entry.name;
+            lines.iter().map(move |line| (name, &*line.0))
+        })
+        .collect();
+    let expected = [("Rook", "Member of Guild."), ("Zarel", "Owes Guild money.")];
+    assert_eq!(said, expected);
     let relations = |name: &str| {
         let facts = world::related::related_facts(&index.items[at(name)], &index);
         let facts = facts.relationships.into_iter();
@@ -1361,7 +1372,11 @@ fn places_groups_and_events_connect_from_both_ends() {
     );
     assert_eq!(
         relations("Rook"),
-        ["Massacre: Participated in", "Zarel: Rook · Mentor of Zarel"]
+        [
+            "Guild: Rook · Guards Guild",
+            "Massacre: Participated in",
+            "Zarel: Rook · Mentor of Zarel"
+        ]
     );
     assert_eq!(
         names(&index, index.history_of(id("The Arena"))),
