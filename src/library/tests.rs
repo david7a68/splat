@@ -903,6 +903,11 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(bench.library.open_name(), Some("Oath"));
     bench.library.edit_draft("Unsent words.");
     assert!(bench.undo("Undo create Oath").is_some(), "a draft is open");
+    bench.open("Ash.md");
+    let why = bench.undo("Undo create Oath").expect("a draft waits");
+    assert!(why.contains("“Oath”") && file.exists(), "{why}");
+    bench.open("House/Oath.md");
+    assert_eq!(bench.library.draft_text(), "Unsent words.");
     let text = String::from_utf8(created).unwrap();
     bench.library.edit_draft(&text);
     assert_eq!(bench.undo("Undo create Oath"), None);
@@ -1544,6 +1549,23 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.library.save();
     let saved = bench.read("Wolf.md");
     assert!(saved.contains("| Gear | Rope |") && saved.contains("| Hit Points | 22 |"));
+
+    // The first visit after a restart opens one entry, and it has the draft that the DM left.
+    let words = bench.draft("Ash.md", "Later.");
+    bench.open("Wolf.md");
+    bench.library.recover(&mut drafts, &bench.campaigns);
+    let ash = entry_file(bench.library.note(bench.at("Ash.md")).unwrap()).unwrap();
+    drafts.restart();
+    bench.library = Library::default();
+    bench.library.read_file(ash, Some(bench.campaign.id));
+    for _ in 0..2 {
+        bench.frame();
+        bench.library.recover(&mut drafts, &bench.campaigns);
+    }
+    assert_eq!(bench.library.draft_text(), words);
+    assert!(bench.library.source && bench.library.dirty());
+    assert_eq!(bench.library.left_drafts().count(), 0);
+    assert_eq!(drafts.sources().len(), 1, "one entry has one draft");
 }
 
 #[test]

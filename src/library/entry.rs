@@ -1308,6 +1308,9 @@ impl Library {
         let linked = linked.first().map(|&at| &loaded.notes[at]);
         let linked = linked.and_then(|note| Some((note, note.entry.clone()?)));
         let (linked, entry) = linked.ok_or("The linked entry cannot be read.")?;
+        if let Some(name) = self.draft_of(&linked.file()) {
+            return Err(save_first(name));
+        }
         let source = CopySource {
             entry,
             text: linked.text.to_string(),
@@ -1325,7 +1328,8 @@ impl Library {
             format!("{name} copied to {} and linked.", package.name),
             format!("Undo copy {name}"),
             move |library, _| {
-                note_path(&package.path, &plan.relative)?;
+                let copy = note_path(&package.path, &plan.relative)?;
+                library.may_undo(Some(copy.as_path()))?;
                 made.undo_linked(&package.path, &path)?;
                 library.wrote(package.path.clone());
                 Ok(())

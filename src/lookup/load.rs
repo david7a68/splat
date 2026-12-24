@@ -247,7 +247,13 @@ impl ContentIndex {
                 .iter()
                 .map(|entry| (entry.path.as_str(), entry))
                 .collect();
-            for item in items.iter_mut().filter(|item| item.entry.kind == "world") {
+            for item in &mut items {
+                if item.entry.kind != "world" {
+                    let text = folder.text(&item.entry.path);
+                    let text = text.filter(|_| item.is_private());
+                    item.source_text = text.map(text_hash);
+                    continue;
+                }
                 let same = read.get(item.entry.path.as_str()).is_some_and(|read| {
                     item.is_private()
                         && read.name == item.entry.name
@@ -712,6 +718,8 @@ impl ContentIndex {
             if item.entry.kind == "world" && self.campaign.is_some() {
                 let text = own.then_some(text.as_str());
                 finish_world_entry(&mut item, text, &self.images, &self.session_names);
+            } else if own {
+                item.source_text = Some(text_hash(&text));
             }
             item
         } else {

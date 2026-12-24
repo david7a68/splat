@@ -1,7 +1,7 @@
 //! The unsaved words that stay through a close or a crash.
 use super::*;
 use serde::{Deserialize, Serialize};
-use splat_content::recovery::{Drafts, Kind};
+use splat_content::recovery::{Claim, Drafts, Kind};
 use std::collections::BTreeMap;
 
 /// The state that the last checkpoint wrote.
@@ -47,41 +47,56 @@ fn yes() -> bool {
     true
 }
 
+/// The place of a draft in the file of drafts.
+#[derive(Default)]
+pub(super) struct Slot {
+    editor: Editor,
+    number: Option<usize>,
+}
+
+impl Slot {
+    /// The draft there, while its editor has it.
+    fn kept(&self, drafts: &Drafts) -> Option<Claim> {
+        drafts.open(&self.editor, Kind::source(self.number?))
+    }
+
+    /// A free place. One that waits with the same words is this draft, after its editor lost it.
+    fn find(&mut self, drafts: &mut Drafts, source: &Source) -> Claim {
+        let same = |number: &usize| {
+            let waiting: Option<Source> = drafts.pending_source(*number);
+            waiting.as_ref() == Some(source)
+        };
+        let number = drafts.sources().into_iter().find(same);
+        let number = number.unwrap_or_else(|| drafts.free_source());
+        self.number = Some(number);
+        let (claim, _) = drafts.claim::<Source>(&self.editor, Kind::source(number));
+        claim
+    }
+}
+
 /// A draft that the DM left for another entry. It waits here until the DM opens its entry again.
 pub(super) struct Left {
     source: Source,
     name: String,
     place: String,
-    /// Keeps the draft’s place in the file of drafts.
-    editor: Editor,
+    slot: Slot,
     written: bool,
 }
 
 impl Left {
-    fn is_for(&self, note: &Note) -> bool {
-        let (owner, path) = &self.source.file;
-        *owner == note.owner.key() && *path == note.path
-    }
-
     pub fn stays(&self, mut owners: impl Iterator<Item = OwnerKey>) -> bool {
         !self.written || owners.any(|owner| owner == self.source.file.0)
     }
 
-    /// The draft in the file, also after its editor lost it.
-    fn claim(&self, drafts: &mut Drafts) -> (splat_content::recovery::Claim, bool) {
-        let slots = drafts.sources();
-        let mut open = slots.iter().map(|&slot| Kind::source(slot));
-        if let Some(claim) = open.find_map(|slot| drafts.open(&self.editor, slot)) {
-            return (claim, true);
+    fn write(&mut self, drafts: &mut Drafts) {
+        match self.slot.kept(drafts) {
+            Some(claim) if self.written => claim.unchanged(drafts),
+            claim => {
+                let claim = claim.unwrap_or_else(|| self.slot.find(drafts, &self.source));
+                claim.update(drafts, &self.source);
+            }
         }
-        let same = |slot: &usize| {
-            let source: Option<Source> = drafts.pending_source(*slot);
-            source.is_some_and(|source| source.file == self.source.file)
-        };
-        let slot = slots.into_iter().find(same);
-        let slot = slot.unwrap_or_else(|| drafts.free_source());
-        let (claim, _) = drafts.claim::<Source>(&self.editor, Kind::source(slot));
-        (claim, false)
+        self.written = true;
     }
 }
 
@@ -149,13 +164,8 @@ impl WaitingSource {
         let open = library.open_note().filter(|_| library.dirty());
         let same_id = |id: Option<Uuid>| self.id.is_some() && self.id == id;
         drafts.campaign() == self.campaign
-            && !library
-                .left_drafts
-                .iter()
-                .any(|left| left.source.file == self.file)
-            && !open.is_some_and(|note| {
-                note.file() == self.file || same_id(note.entry.as_ref().map(|entry| entry.id))
-            })
+            && !library.has_draft(&self.file)
+            && !open.is_some_and(|note| same_id(note.entry.as_ref().map(|entry| entry.id)))
             && !Library::waiting_sources(drafts)
                 .any(|other| other.file == self.file || same_id(other.id))
     }
@@ -207,86 +217,110 @@ impl Library {
         if !self.dirty() {
             return true;
         }
-        let source = self.unsaved_source().filter(|_| self.disk.is_none());
+        let source = self.unsaved_source().filter(|source| {
+            let other = self.left_drafts.contains_key(&source.file);
+            self.disk.is_none() && !other
+        });
         let (Some(source), Some((name, place))) = (source, self.draft_place()) else {
             return false;
         };
-        self.left_drafts.push(Left {
+        let left = Left {
             source: Source {
                 open: false,
                 ..source
             },
             name,
             place,
-            editor: std::mem::take(&mut self.draft_editor),
+            slot: std::mem::take(&mut self.draft_slot),
             written: false,
-        });
+        };
+        self.left_drafts.insert(left.source.file.clone(), left);
         self.checkpoint = None;
         self.focus = None;
         self.close_entry();
         true
     }
 
+    /// The open draft has this place now. The draft that had the place before is saved or discarded.
+    fn use_slot(&mut self, slot: Slot) {
+        self.ended_drafts
+            .push(std::mem::replace(&mut self.draft_slot, slot));
+        self.checkpoint = None;
+    }
+
     /// Go on with the draft that the DM left in the entry that opens now.
     pub(super) fn resume_draft(&mut self, at: usize) {
-        let place = self
-            .note(at)
-            .and_then(|note| self.left_drafts.iter().position(|left| left.is_for(note)));
-        let Some(place) = place else { return };
-        let left = self.left_drafts.remove(place);
-        let Some((at, disk)) = self.over_file(&left.source) else {
-            return self.left_drafts.insert(place, left);
+        let Some(file) = self.note(at).map(Note::file) else {
+            return;
         };
-        self.draft_editor = left.editor;
-        self.checkpoint = None;
+        let Some(left) = self.left_drafts.remove(&file) else {
+            return;
+        };
+        let Some((at, disk)) = self.over_file(&left.source) else {
+            self.left_drafts.insert(file, left);
+            return;
+        };
+        self.use_slot(left.slot);
         self.take_words(at, disk, left.source);
     }
 
     /// Open the entry of a draft that the DM left, also when its file is gone.
     pub fn open_left(&mut self, file: &FileId) {
-        let place = |left: &Left| left.source.file == *file;
-        let Some(place) = self.left_drafts.iter().position(place) else {
-            return;
-        };
-        if !self.leave_draft() {
+        if !self.left_drafts.contains_key(file) || !self.leave_draft() {
             return;
         }
-        let left = self.left_drafts.remove(place);
-        self.draft_editor = left.editor;
-        self.checkpoint = None;
-        if self.restore_source(left.source.clone()).is_none() {
-            let editor = std::mem::take(&mut self.draft_editor);
-            self.left_drafts.push(Left { editor, ..left });
+        let Some(left) = self.left_drafts.remove(file) else {
+            return;
+        };
+        match self.restore_source(left.source.clone()) {
+            Some(()) => {
+                self.use_slot(left.slot);
+                self.focus = Some(Focus::Kept);
+            }
+            None => drop(self.left_drafts.insert(file.clone(), left)),
         }
     }
 
     /// The drafts that wait: the file, the name and the place of each entry.
     pub fn left_drafts(&self) -> impl Iterator<Item = (&FileId, &str, &str)> {
         let rows = self.left_drafts.iter();
-        rows.map(|left| (&left.source.file, &*left.name, &*left.place))
+        rows.map(|(file, left)| (file, &*left.name, &*left.place))
     }
 
-    pub(super) fn left_in(&self, note: &Note) -> bool {
-        self.left_drafts.iter().any(|left| left.is_for(note))
-    }
-
-    pub fn has_draft_at(&self, path: &str) -> bool {
-        let open = self.open_note().filter(|_| self.dirty());
-        let mut left = self.left_drafts.iter();
-        open.is_some_and(|note| note.path == path) || left.any(|left| left.source.file.1 == path)
+    /// The name of the entry in this file, when it has words that are not in the file.
+    pub fn draft_of(&self, file: &FileId) -> Option<&str> {
+        let open = self.open_note().filter(|note| {
+            let (owner, path) = file;
+            note.path == *path && note.owner.key() == *owner && self.dirty()
+        });
+        let left = self.left_drafts.get(file).map(|left| &*left.name);
+        open.map(Note::name).or(left)
     }
 
     pub(super) fn has_draft(&self, file: &FileId) -> bool {
-        let open = self.open_note().filter(|_| self.dirty());
-        let left = |left: &Left| left.source.file == *file;
-        open.is_some_and(|note| note.file() == *file) || self.left_drafts.iter().any(left)
+        self.draft_of(file).is_some()
+    }
+
+    /// This note of the campaign has words that are not in its file.
+    pub fn has_draft_at(&self, path: &str) -> bool {
+        let file = |id| (OwnerKey::Campaign(id), path.to_owned());
+        self.campaign.is_some_and(|id| self.has_draft(&file(id)))
+    }
+
+    /// The note that has this place on disk.
+    pub(super) fn file_id(&self, path: &Path) -> Option<FileId> {
+        self.loaded.as_ref()?.owners.iter().find_map(|owner| {
+            let inside = path.strip_prefix(owner.root()?).ok()?;
+            let parts: Option<Vec<_>> = inside.iter().map(|part| part.to_str()).collect();
+            Some((owner.key(), parts?.join("/")))
+        })
     }
 
     /// The file and the words of each unsaved draft.
     pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, &str)> {
         let open = self.open_file().filter(|_| self.dirty());
         let open = open.map(|file| (file, self.draft.as_str()));
-        let left = self.left_drafts.iter().filter_map(|left| {
+        let left = self.left_drafts.values().filter_map(|left| {
             let (owner, path) = &left.source.file;
             let owners = &self.loaded.as_ref()?.owners;
             let owner = owners.iter().find(|known| known.key() == *owner)?;
@@ -297,7 +331,7 @@ impl Library {
 
     /// Take back the unsaved words after a start, and write down those of now.
     pub fn recover(&mut self, drafts: &mut Drafts, campaigns: &Campaigns) {
-        let (forms, saved) = drafts.claim(&self.draft_editor, Kind::LIBRARY_FORMS);
+        let (forms, saved) = drafts.claim(&self.forms_editor, Kind::LIBRARY_FORMS);
         if let Some((form, entry, package)) = saved {
             (self.form, self.new_entry, self.package) = (form, entry, package);
         }
@@ -309,59 +343,23 @@ impl Library {
             (self.form, &self.new_entry, &self.package)
         });
 
-        for left in &mut self.left_drafts {
-            let (claim, ours) = left.claim(drafts);
-            match ours && left.written {
-                true => claim.unchanged(drafts),
-                false => claim.update(drafts, &left.source),
+        for ended in std::mem::take(&mut self.ended_drafts) {
+            if let Some(claim) = ended.kept(drafts) {
+                claim.resolved(drafts);
             }
-            left.written = true;
+        }
+        for left in self.left_drafts.values_mut() {
+            left.write(drafts);
         }
 
         let key = self.load_key.as_ref();
         if self.loaded.is_none() || key.is_some_and(|key| key.0 != campaigns.active_id()) {
             return;
         }
-        let sources = drafts.sources();
-        let mut claim = sources
-            .iter()
-            .find_map(|&slot| drafts.open(&self.draft_editor, Kind::source(slot)));
-        let ready = self.pending.is_none() && !self.stale && *key.unwrap() == load_key(campaigns);
-        for &slot in sources.iter().filter(|_| ready) {
-            let (waiting, saved) = drafts.claim::<Source>(&self.draft_editor, Kind::source(slot));
-            // One entry has one draft here. Another one stays in the menu of the drafts.
-            let saved = saved.filter(|saved| !self.has_draft(&saved.file));
-            let Some((saved, owner)) = saved.and_then(|saved| {
-                let owner = self.source_owner(&saved)?;
-                Some((saved, owner))
-            }) else {
-                continue;
-            };
-            if saved.open && claim.is_none() && !self.dirty() {
-                claim = self.restore_source(saved).map(|()| waiting);
-                continue;
-            }
-            let note = self.file_at(saved.file.0, &saved.file.1);
-            let note = note.and_then(|at| self.note(at));
-            if note.is_some_and(|note| saved.is_saved(note)) {
-                waiting.resolved(drafts);
-                continue;
-            }
-            let name = note.map_or_else(|| saved.file.1.clone(), |note| note.name().to_owned());
-            let editor = Editor::default();
-            let (waiting, _) = drafts.claim::<Source>(&editor, Kind::source(slot));
-            waiting.unchanged(drafts);
-            self.left_drafts.push(Left {
-                name,
-                place: owner_words(&owner),
-                source: Source {
-                    open: false,
-                    ..saved
-                },
-                editor,
-                written: true,
-            });
+        if self.pending.is_none() && !self.stale && *key.unwrap() == load_key(campaigns) {
+            self.take_waiting(drafts);
         }
+        let claim = self.draft_slot.kept(drafts);
         let (Some(note), true) = (self.open_note(), self.dirty()) else {
             if let Some(claim) = claim {
                 claim.resolved(drafts);
@@ -380,16 +378,61 @@ impl Library {
         {
             return claim.unchanged(drafts);
         }
-        let claim = claim.unwrap_or_else(|| {
-            let slot = drafts.free_source();
-            drafts
-                .claim::<Source>(&self.draft_editor, Kind::source(slot))
-                .0
-        });
         if let Some(source) = self.unsaved_source() {
+            let claim = claim.unwrap_or_else(|| self.draft_slot.find(drafts, &source));
             claim.update(drafts, source);
         }
         self.checkpoint = Some(stamp);
+    }
+
+    /// Take the drafts that wait in the file. The one that was open at the end opens again, and each
+    /// other one waits for its entry.
+    fn take_waiting(&mut self, drafts: &mut Drafts) {
+        for number in drafts.sources() {
+            let slot = Slot {
+                number: Some(number),
+                ..Slot::default()
+            };
+            let (waiting, saved) = drafts.claim::<Source>(&slot.editor, Kind::source(number));
+            // One entry has one draft here. Another one stays in the menu of the drafts.
+            let saved = saved.filter(|saved| !self.has_draft(&saved.file));
+            let Some((saved, owner)) = saved.and_then(|saved| {
+                let owner = self.source_owner(&saved)?;
+                Some((saved, owner))
+            }) else {
+                continue;
+            };
+            if saved.open && !self.dirty() && self.draft_slot.kept(drafts).is_none() {
+                if self.restore_source(saved).is_some() {
+                    waiting.unchanged(drafts);
+                    self.use_slot(slot);
+                }
+                continue;
+            }
+            let note = self.file_at(saved.file.0, &saved.file.1);
+            let note = note.and_then(|at| self.note(at));
+            if note.is_some_and(|note| saved.is_saved(note)) {
+                waiting.resolved(drafts);
+                continue;
+            }
+            let name = note.map_or_else(|| saved.file.1.clone(), |note| note.name().to_owned());
+            waiting.unchanged(drafts);
+            let left = Left {
+                name,
+                place: owner_words(&owner),
+                source: Source {
+                    open: false,
+                    ..saved
+                },
+                slot,
+                written: true,
+            };
+            self.left_drafts.insert(left.source.file.clone(), left);
+        }
+        // The entry can be open already, with the words of its file.
+        if let Some(at) = self.open.filter(|_| !self.dirty()) {
+            self.resume_draft(at);
+        }
     }
 
     /// Who has the file of a draft, if the DM can write there.

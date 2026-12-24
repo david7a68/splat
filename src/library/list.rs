@@ -307,7 +307,7 @@ impl Library {
     /// opens on Enter only.
     pub(super) fn previews(&self, at: usize) -> bool {
         let note = self.note(at);
-        note.is_some_and(|note| !note.has_own_page() && !self.left_in(note))
+        note.is_some_and(|note| !note.has_own_page() && !self.has_draft(&note.file()))
     }
 
     /// The name of the best match, when it opens on Enter only.

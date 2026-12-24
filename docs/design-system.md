@@ -1684,7 +1684,8 @@ A creature that the campaign uses offers `Start fight`, or `Add to fight` while 
 World note with a link to the campaign's creature, and opens it in World.
 
 **A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
-alone: `Save or discard the changes to this entry first.` The other entries have all their actions. While the
+alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
+<name> to <package>`, name the entry of the draft instead. The other entries have all their actions. While the
 file of the open draft changed, the page stays there, and its other actions wait and say why. A file that
 changed while its draft waited asks when the DM opens the entry. When the file moved, say `This entry moved on
 disk. Saving your draft replaces the text in <path>.` and offer `Save my draft to <path>`. The file line has

@@ -1339,6 +1339,23 @@ fn library_scope() {
     cold.click("id:library-new");
     let name = cold.update(|root, _, _| root.app.library.new_entry.name.clone());
     assert_eq!(name, "Smoke Drake", "the entry opened over the form");
+
+    // The first visit after a restart finds the draft that the DM left in the entry.
+    open_from_form(&mut cold, "Cinder Wolf");
+    cold.press("ctrl-e");
+    cold.replace_in("id:library-field-Hit Points", "41");
+    open_from_form(&mut cold, "Ember Cultist");
+    let mut cold = cold.reopen("library-first-visit");
+    assert!(!cold.read_app(|app| app.library.loaded.is_some()));
+    cold.press("ctrl-k");
+    cold.expect_index();
+    cold.type_text("Cinder Wolf");
+    cold.click("Open in Library");
+    loaded(&mut cold);
+    cold.expect_library_entry("Cinder Wolf");
+    assert!(cold.library_source_open());
+    assert!(cold.library_draft().contains("| Hit Points | 41 |"));
+    assert_eq!(cold.read_app(|app| app.library.left_drafts().count()), 0);
 }
 
 #[test]
@@ -1378,6 +1395,7 @@ fn library_file_fault() {
     shell.open_draft(ASH_DRAFT);
     assert_eq!(shell.library_draft(), kept);
     shell.click("Discard");
+    search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
@@ -4203,8 +4221,23 @@ fn share_to_package() {
     let before = requires(&before, &[crate::content_workspace::EntryRef::id(varra_id)]);
     std::fs::write(&path, &before).unwrap();
     reload(&mut shell);
-    search(&mut shell, "Watch Roster");
-    open_row(&mut shell, "Watch Roster · ");
+    let open = |shell: &mut Shell, place: &str, name: &str| {
+        scope(shell, place);
+        search(shell, name);
+        open_row(shell, &format!("{name} · "));
+        shell.expect_library_entry(name);
+    };
+    // A copy takes the saved words, so it waits for the draft of the original.
+    open(&mut shell, "Made for this campaign", "Captain Varra");
+    shell.press("ctrl-e");
+    shell.replace_in("id:library-field-Hit Points", "61");
+    open(&mut shell, "Ashen Marches", "Watch Roster");
+    shell.click("Copy Captain Varra to Ashen Marches");
+    shell.expect_contains("Save or discard the changes to “Captain Varra” first.");
+    assert_eq!(read(&path), before);
+    open(&mut shell, "Made for this campaign", "Captain Varra");
+    shell.click("Discard");
+    open(&mut shell, "Ashen Marches", "Watch Roster");
     shell.click("Copy Captain Varra to Ashen Marches");
     loaded(&mut shell);
     let linked = read(&path);

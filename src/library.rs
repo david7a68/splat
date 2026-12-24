@@ -50,6 +50,11 @@ const RECENT: usize = 5;
 const COPY_KEPT: &str = "copy draft";
 const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const SAVE_ENTRY_FIRST: &str = "Save or discard the changes to this entry first.";
+
+fn save_first(name: &str) -> String {
+    format!("Save or discard the changes to “{name}” first.")
+}
+
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -180,8 +185,12 @@ pub struct Library {
 
     wanted: Option<Wanted>,
     pub lookup_match: Option<(FileId, ReaderMatch)>,
-    draft_editor: Editor,
-    left_drafts: Vec<recovery::Left>,
+    forms_editor: Editor,
+    draft_slot: recovery::Slot,
+    /// The drafts that the DM left, by their files.
+    left_drafts: std::collections::BTreeMap<FileId, recovery::Left>,
+    /// The places of drafts that are saved or discarded.
+    ended_drafts: Vec<recovery::Slot>,
     checkpoint: Option<recovery::Stamp>,
 
     pub content_changed: ContentChanges,
@@ -235,10 +244,11 @@ impl Library {
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) {
         self.leave(&object);
+        let file = PathBuf::from(&object);
         self.acts
             .done(object, words, label, move |desk: &mut World| {
                 let (library, campaigns) = desk.library();
-                library.may_undo()?;
+                library.may_undo(Some(file.as_path()))?;
                 undo(library, campaigns)
             });
     }
@@ -248,11 +258,17 @@ impl Library {
         self.left.insert(object.to_owned(), fs::read(object).ok());
     }
 
-    fn may_undo(&self) -> Result<(), String> {
-        match () {
-            () if self.disk.is_some() => Err(CHANGED_FILE_FIRST.into()),
-            () if self.dirty() => Err(UNDO_WAITS.into()),
-            () => Ok(()),
+    /// An Undo that changes these files waits for the open draft and for the drafts of the files.
+    fn may_undo<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+        let waiting = files.into_iter().find_map(|path| {
+            let file = self.file_id(path)?;
+            self.draft_of(&file).map(save_first)
+        });
+        match waiting {
+            _ if self.disk.is_some() => Err(CHANGED_FILE_FIRST.into()),
+            _ if self.dirty() => Err(UNDO_WAITS.into()),
+            Some(why) => Err(why),
+            None => Ok(()),
         }
     }
 
@@ -284,7 +300,7 @@ impl Library {
                 return Err("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
             }
             let (library, campaigns) = desk.library();
-            library.may_undo()?;
+            library.may_undo(changing.iter().copied())?;
             let used = library
                 .loaded
                 .as_ref()
@@ -466,7 +482,7 @@ impl Library {
         let edit_as = self.fields.edit_as;
         // A draft of a package that is gone waits in the file of drafts until the package is back.
         self.left_drafts
-            .retain(|left| left.stays(loaded.owners.iter().map(Owner::key)));
+            .retain(|_, left| left.stays(loaded.owners.iter().map(Owner::key)));
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
@@ -547,8 +563,8 @@ impl Library {
 
     /// The entry has words that are not in its file.
     pub fn unsaved(&self, at: usize) -> bool {
-        self.open == Some(at) && self.dirty()
-            || self.note(at).is_some_and(|note| self.left_in(note))
+        self.note(at)
+            .is_some_and(|note| self.has_draft(&note.file()))
     }
 
     /// A draft whose file changed keeps the page until the DM chooses.

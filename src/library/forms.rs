@@ -659,7 +659,7 @@ impl Library {
 
     /// Point the encounters and groups of the campaign at the copy.
     fn use_copy(&mut self, copied: &Rc<Copied>, campaigns: &Campaigns) -> Result<(), String> {
-        self.may_undo()?;
+        self.may_undo(None)?;
         copied.check(campaigns)?;
         if copied.rosters.borrow().is_some() {
             return Err("The encounters and groups use the copy already.".into());
