@@ -167,7 +167,7 @@ impl Conflict {
             lose,
             differences: text.map_or_else(Vec::new, |text| differences(draft, text)),
             draft: draft.to_owned(),
-            unfinished: String::new(),
+            fields: String::new(),
             disk: text.map(|text| (change.path.clone(), text.to_owned())),
         })
     }
@@ -181,6 +181,9 @@ fn changed_on_disk(what: &str, name: &str) -> String {
     format!("{name} changed on disk. Your draft is safe until you choose.")
 }
 
+const RECOVERY: &str = "Recovery text from Splat, not a note. Use the fields at the end. \
+     The text before them does not have these words.";
+
 /// A conflict as the page shows it: what happened, the two choices, what differs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiskView {
@@ -192,23 +195,31 @@ pub struct DiskView {
     pub differences: Vec<(String, String)>,
     pub draft: String,
     // These words belong on the clipboard, outside the source comparison and the file.
-    unfinished: String,
+    fields: String,
     pub disk: Option<(String, String)>,
 }
 
 impl DiskView {
     pub(super) fn keep_field(&mut self, row: Option<usize>, label: &str, words: &str) {
-        if self.unfinished.is_empty() {
-            self.unfinished.push_str("\nUnfinished fields\n");
-        }
         if let Some(at) = row {
-            self.unfinished.push_str(&format!("Row {} · ", at + 1));
+            self.fields.push_str(&format!("Row {} · ", at + 1));
         }
-        self.unfinished.push_str(&format!("{label} — {words}\n"));
+        let words = match words {
+            _ if words.trim().is_empty() => "(empty)".to_owned(),
+            _ if words.contains('\n') => format!("\n{words}"),
+            _ => words.to_owned(),
+        };
+        self.fields.push_str(&format!("{label} — {words}\n"));
     }
 
+    /// The draft for the clipboard. With fields that the note does not hold, the first line
+    /// stands before the properties, so nothing reads the copy as a note with old values.
     pub fn copy_text(&self) -> String {
-        self.draft.clone() + &self.unfinished
+        if self.fields.is_empty() {
+            return self.draft.clone();
+        }
+        let (draft, fields) = (self.draft.trim_end(), &self.fields);
+        format!("{RECOVERY}\n\n{draft}\n\nFields that are not in the text above\n{fields}")
     }
 
     /// The two files side by side. Rows that name one creature in two forms match.

@@ -297,7 +297,7 @@ pub struct Form<M> {
     pub(super) extra: Mapping,
 }
 
-pub trait Kind: Clone + PartialEq {
+pub trait Kind: Clone + PartialEq + Serialize {
     const WHAT: &'static str;
     const FIELD: &'static str;
     #[doc(hidden)]
@@ -660,6 +660,42 @@ impl<M: Kind> Doc<M> {
         )
     }
 
+    /// Each edited part in words. No rule for a saved note applies to them.
+    fn copy_edits(&self, snapshot: &Snapshot, view: &mut DiskView) {
+        let yaml = |map: &Mapping| serde_yaml_ng::to_string(map).unwrap_or_default();
+        if self.now.name != self.saved.name {
+            view.keep_field(None, "Name", &self.now.name);
+        }
+        if self.row_values_changed() {
+            let rows = self.now.rows.iter().enumerate().map(|(at, row)| {
+                let (name, count) = (row.name(snapshot), row.number());
+                let mut words = format!("{}. {name} × {count} {}\n", at + 1, row.side_now(""));
+                for values in [&row.initial, &row.overrides] {
+                    if !values.is_empty() {
+                        words.push_str(&yaml(values));
+                    }
+                }
+                words
+            });
+            let label = if M::WHAT == "group" {
+                "Members"
+            } else {
+                "Roster"
+            };
+            view.keep_field(None, label, &rows.collect::<String>());
+        }
+        if self.now.more != self.saved.more {
+            let settings = serde_yaml_ng::to_string(&self.now.more).unwrap_or_default();
+            view.keep_field(None, "Settings", &settings);
+        }
+        if self.notes_changed() {
+            view.keep_field(None, "Notes", self.notes.as_str());
+        }
+        if self.loot_changed() {
+            view.keep_field(None, "Loot", &self.now.loot.join("\n"));
+        }
+    }
+
     fn copy_fields(&self, view: &mut DiskView) {
         for (key, field) in self.typed_fields(None) {
             let Some(words) = self.typed(key, field) else {
@@ -692,10 +728,16 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
         self.disk.change.as_ref()?;
-        let mut view = self.disk.view(
-            &self.text(snapshot).unwrap_or_default(),
-            (M::WHAT, &self.now.name),
-        )?;
+        let what = (M::WHAT, self.now.name.as_str());
+        let mut view = match self.text(snapshot) {
+            Ok(text) => self.disk.view(&text, what)?,
+            // An empty name can prevent the whole note from being written.
+            Err(_) => {
+                let mut view = self.disk.view(&self.source, what)?;
+                self.copy_edits(snapshot, &mut view);
+                view
+            }
+        };
         self.copy_fields(&mut view);
         if view.disk.is_some() {
             let group = M::WHAT == "group";

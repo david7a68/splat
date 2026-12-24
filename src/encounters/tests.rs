@@ -826,6 +826,29 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert_eq!(view.disk, Some((path.to_owned(), outside.clone())));
         assert!(view.draft.contains("My words"));
 
+        // No note can be made without a name. The copy has every word, and is no note.
+        let take = |desk: &mut Desk, name: String| {
+            editor.doc(
+                desk,
+                |doc| (std::mem::replace(&mut doc.name, name.clone()), doc.key),
+                |doc| (std::mem::replace(&mut doc.name, name.clone()), doc.key),
+            )
+        };
+        let (name, key) = take(&mut desk, String::new());
+        let token = Some("An ivory token".into());
+        desk.page.type_in(&key.to_string(), "loot", token);
+        let copy = desk.page.disk_views()[0].1.copy_text();
+        for words in [
+            "Notes — My words",
+            "Name — (empty)",
+            "Loot, not added — An ivory token",
+        ] {
+            assert!(copy.contains(words), "{editor:?} lost {words:?}\n{copy}");
+        }
+        assert!(Entry::parse(path, &copy).is_err(), "{copy}");
+        desk.page.type_in(&key.to_string(), "loot", None);
+        take(&mut desk, name);
+
         // The file changes again under the open comparison: that text is shown first too.
         let later = outside.replace("[DM]", "[DM, late]");
         desk.write(path, &later);
@@ -2131,6 +2154,10 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     desk.page.creature_mut().unwrap().fields.body = "Wait for the signal.".into();
     let copy = desk.page.creature_disk().unwrap().copy_text();
     assert!(copy.contains("Hit points — 3d") && copy.contains("Text — Wait for the signal."));
+    assert!(
+        Entry::parse("Moved.md", &copy).is_err(),
+        "a paste of the copy cannot pass for the note with its old numbers\n{copy}"
+    );
     desk.page.creature_mut().unwrap().fields = fields;
     desk.page.keep_creature();
     desk.remove("Moved.md");

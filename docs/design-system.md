@@ -2656,11 +2656,12 @@ the result below the stepper. An impossible result names the limit in the same p
 conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
-A clean encounter or group follows changes to its file in place. Copy gives the original draft followed by
-unfinished words with their field names and row numbers. These extra lines stay out of the source comparison
-and the file. Under the summary, name the parts that Overwrite takes from the draft. An unfinished field
-on a row counts as an edit to the roster or group members. Overwrite keeps those rows with their words and
-the other parts from the file.
+A clean encounter or group follows changes to its file in place. Copy gives the original draft. When a field
+is unfinished, or the note cannot be made (it has no name), the copy starts with a line that says it is
+recovery text, so that nothing reads it as a note. After the note it has each such field with its name and row
+number. These extra lines stay out of the source comparison and the file. Under the summary, name the parts
+that Overwrite takes from the draft. An unfinished field on a row counts as an edit to the roster or group
+members. Overwrite keeps those rows with their words and the other parts from the file.
 If Splat cannot separate Loot from notes safely, keep both versions and explain why.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
