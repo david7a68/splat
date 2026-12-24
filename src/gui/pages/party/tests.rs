@@ -1994,6 +1994,17 @@ fn party_sheet_review() {
     shell.click("Party");
     assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
     shell.click(Query::under("party-review", "Unsent sheet changes"));
+    // The row of a new character opens its form over the review.
+    shell.click_through(&["Session", "Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.click_through(&["Session", "Unsent sheet changes"]);
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+    shell.open_draft("Character draft");
+    shell.expect_unclipped("id:party-hand-discard");
+    shell.click("Name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Taryn", "the form is on screen");
+    shell.click("id:party-hand-discard");
     shell.click_through(&["Session", "Unsent sheet changes"]);
     assert_eq!(shell.page(), Page::Party);
     // An empty offline cache does not prove a character left the party.

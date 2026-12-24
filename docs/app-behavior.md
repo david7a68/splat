@@ -47,8 +47,8 @@ This reference describes how Splat behaves across pages. The
   Lookup they go through what you read there, with the search and the reading position. Unsaved
   work stays. Right-click a history arrow or press Shift+F10 on it to choose a visit.
 - Ctrl+S saves the form or document that has the keyboard. If Save is blocked, correct that form
-  first. **Drafts saved locally** in the sidebar means that the computer has a copy of words that
-  are not in their file yet. Its menu opens them.
+  first. **1 draft** in the sidebar counts work that waits for you, such as an unfinished form.
+  Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
   A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.

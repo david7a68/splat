@@ -154,7 +154,7 @@ fn packages_choose_and_discard() {
     let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
     shell.click(&format!("id:content-use-{first}"));
     shell.update_and_notify(|root| root.checkpoint());
-    shell.expect_unclipped("Unsaved changes");
+    shell.expect_unclipped("1 draft");
     shell.click("Add package…");
     assert_eq!(shell.page(), Page::Library);
     shell.click("Campaign");

@@ -320,7 +320,7 @@ fn ledger_body(
     use crate::encounters::Reveal;
     let mut wanted = match root.app.encounters.reveal.take() {
         Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
-        Some(Reveal::Run(path)) => {
+        Some(Reveal::Run(path, _)) => {
             let key = format!("run:{}", path.display());
             root.pages.encounters.list.details.show_log(&key);
             Some(key)

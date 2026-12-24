@@ -178,6 +178,11 @@ impl Open {
             || self.creature.as_ref().is_some_and(CreatureDraft::dirty)
     }
 
+    /// The last save wrote no file.
+    pub fn not_saved(&self) -> bool {
+        matches!(self.saved, Some(Err(_)))
+    }
+
     pub(super) fn groups(&self) -> impl Iterator<Item = &Doc<Team>> {
         self.group
             .iter()

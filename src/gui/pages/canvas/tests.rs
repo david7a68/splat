@@ -1644,6 +1644,8 @@ fn text_visits_finish_before_the_next_action() {
         shell.type_in("New canvas", "Low water");
         shell.press("enter t");
         shell.insert_text("A ferry at dusk");
+        shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+        shell.expect_no_target("id:rail-saved-drafts-trigger", "the card saves itself");
         shell.capture_step("session-canvas-text__write");
         shell.click("Add note");
         let picker = shell.expect_unclipped("New card position");

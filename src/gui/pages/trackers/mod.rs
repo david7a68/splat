@@ -191,6 +191,11 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
+pub(crate) fn resume_draft(root: &mut SplatRoot, owner: &str) {
+    show(root, None);
+    form::resume(root, owner);
+}
+
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
