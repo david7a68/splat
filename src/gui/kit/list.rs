@@ -42,6 +42,7 @@ pub struct Row {
     unsaved: bool,
     grows: bool,
     steady: bool,
+    only_words: bool,
     raised: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
@@ -63,6 +64,7 @@ impl Row {
             unsaved: false,
             grows: false,
             steady: false,
+            only_words: false,
             raised: false,
             listed: None,
             children: Vec::new(),
@@ -98,7 +100,7 @@ impl Row {
         })
     }
 
-    properties! { height(Pixels), grows, steady, selected(bool), unsaved(bool), }
+    properties! { height(Pixels), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
 
     pub fn object(
@@ -133,9 +135,10 @@ impl RenderOnce for Row {
             colors().hover
         };
         let id = self.press.id.clone();
-        // The list draws the button of the row's menu over the end of the row. The chosen row
-        // shows it, so its name stops there. The button of another row covers the name on hover.
-        let menu = self.selected && self.listed.is_some_and(|listed| listed.menu);
+        // The list draws the button of the row's menu over the end of the row. Words that `…` can
+        // cut use that room until the row is chosen. The button covers them on hover.
+        let runs_on = self.only_words && !self.selected && !self.unsaved;
+        let menu = !runs_on && self.listed.is_some_and(|listed| listed.menu);
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()

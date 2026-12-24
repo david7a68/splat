@@ -583,6 +583,7 @@ pub(super) fn entries_column(
             .height(height)
             .selected(open)
             .unsaved(unsaved && !columns.table)
+            .only_words(!columns.table)
             .child(content)
             .children(columns.cells(&entry))
             .drags(entry.file.map(ghost));

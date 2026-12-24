@@ -160,7 +160,7 @@ fn library_search_layout() {
             let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
-            // Beside Lookup the closed menu can cut a long section. Its hint has the count too.
+            // Beside Lookup the closed menu shows the whole of a long section. Its hint has the count too.
             let choose = |shell: &mut Shell, section| {
                 shell.update_and_notify(|root| root.app.library.choose_section(section));
             };
@@ -231,8 +231,8 @@ fn library_search_layout() {
         "a taller Library shows more whole results: {views:?}"
     );
     assert!(
-        views.minimum.cut,
-        "the longest section does not fit beside Lookup"
+        !views.minimum.cut,
+        "the longest section fits beside Lookup, with its count"
     );
     assert!(
         views.desktop.width > views.narrow.width

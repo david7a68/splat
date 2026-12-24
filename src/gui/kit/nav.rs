@@ -59,7 +59,9 @@ impl RenderOnce for NavItem {
         } else {
             self.icon
         };
-        let icon = super::icon(icon, Type::Prose, words).w(px(22.)).pl(XS);
+        let icon = super::icon(icon, Type::Prose, words)
+            .w(px(22.))
+            .pl(XS / 2.0);
         let edge = if count.is_some() { XS } else { px(0.) };
         let mut mark = (open || waiting).then(|| {
             div()

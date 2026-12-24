@@ -291,7 +291,8 @@ fn head(
     });
     let actions = kit::h_flex()
         .flex_1()
-        .min_w(PANEL_MIN_WIDTH)
+        // On the line of Back only when the save state has room beside its button.
+        .min_w(PANEL_MIN_WIDTH + S)
         .items_start()
         .gap(S)
         .children(review)

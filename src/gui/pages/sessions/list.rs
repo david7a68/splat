@@ -184,6 +184,7 @@ fn row(
     let title = kit::list::title(note.label(), selected, &terms);
     let unsaved = sessions.unsaved_note();
     let item = kit::Row::new(super::id(format!("session-row-{id}")), name.clone())
+        .only_words(true)
         .height(row_height())
         .selected(selected)
         .unsaved(unsaved.is_some_and(|draft| draft.path == note.path))
