@@ -38,7 +38,7 @@ static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
     clippy::disallowed_methods,
     reason = "test images and reports outside the campaign"
 )]
-pub(super) fn create_output(name: &str) -> std::fs::File {
+pub(crate) fn create_output(name: &str) -> std::fs::File {
     let path = DIRECTORY.join(name);
     std::fs::File::create(&path).unwrap_or_else(|error| panic!("cannot create {path:?}: {error}"))
 }
@@ -59,7 +59,7 @@ fn record(name: &str) {
     writeln!(REPORT.lock().unwrap(), "{row}").expect("write the capture report");
 }
 
-fn png(pixels: &RgbaImage) -> Vec<u8> {
+pub(crate) fn png(pixels: &RgbaImage) -> Vec<u8> {
     // Adjacent rows of the UI are mostly alike. Subtract the previous row
     // instead of trying every PNG filter on every row.
     let mut bytes = Vec::new();
@@ -94,6 +94,11 @@ impl Shell {
         self.with_window(|window, _| prepare_pixels(window, first_read));
         self.after_action();
         self.render_pixels("screenshot")
+    }
+
+    /// The frame on screen, with no draw of its own. Call `screenshot` once before.
+    pub(crate) fn shown_pixels(&mut self) -> RgbaImage {
+        self.render_pixels("a film's frame")
     }
 
     fn render_pixels(&mut self, name: &str) -> RgbaImage {

@@ -14,7 +14,7 @@ use std::fs;
 use std::path::PathBuf;
 
 pub(super) const SHRINE: &str = "Encounters/Shrine of Cinders.md";
-pub(super) const CASTER: &str = "Ember Cultist";
+pub(crate) const CASTER: &str = "Ember Cultist";
 pub(super) const WOLF: &str = "Cinder Wolf 1";
 pub(super) const OTHER: &str = "Cinder Wolf 2";
 pub(super) const HERO: &str = "Brannoch Vale";
@@ -22,7 +22,7 @@ pub(super) const PLAYER: &str = "Iselle Marrowind";
 const SABLE: &str = "Sable Harrowgate";
 const EFFECT: &str = "Effect: words for this row";
 
-pub(super) fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
+pub(crate) fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
     shell.update(|root, _, cx| {
         let result = change(root.app.encounters.run_mut().expect("an open run"));
         cx.notify();
@@ -48,7 +48,7 @@ pub(super) fn row(shell: &mut Shell, name: &str) -> Participant {
     shell.read_run(|run| run.rows()[index_in(run, name)].clone())
 }
 
-pub(super) fn hp(shell: &mut Shell, name: &str) -> i64 {
+pub(crate) fn hp(shell: &mut Shell, name: &str) -> i64 {
     row(shell, name).hp().unwrap()
 }
 
@@ -84,11 +84,11 @@ fn panel(shell: &mut Shell) -> Panel {
     shell.read_run(|run| run.page.panel)
 }
 
-pub(super) fn selected(shell: &mut Shell) -> String {
+pub(crate) fn selected(shell: &mut Shell) -> String {
     shell.read_run(|run| run.rows()[run.page.selected].name.clone())
 }
 
-pub(super) fn turn(shell: &mut Shell) -> Option<String> {
+pub(crate) fn turn(shell: &mut Shell) -> Option<String> {
     shell.read_run(|run| run.current().map(|at| run.rows()[at].name.clone()))
 }
 

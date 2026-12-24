@@ -334,6 +334,7 @@ Read the part's doc comment and its callers. See
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination, and `show_match` keeps the mark of a passage that a search found. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note, `.kept()` after a search | Supply the byte range in the current document and keep each visit with its pane |
+| Show where a change happened | [`motion`](../src/gui/kit/motion.rs) moves, opens or tints for a short time and then costs nothing | Name what changed (`who`), and draw the state as it is now |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
 | Change a value where the page shows it | [`Value`](../src/gui/kit/value.rs) underlines the value and gives it a press. [`MenuButton::value`](../src/gui/kit/menu.rs) opens its numbers under it | Say what the press does. Say in the layer who holds the value when it cannot change now |
@@ -399,6 +400,24 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
 - A Markdown view jumps with `.jump_in(&handle)`, or with `.lands(&Landing)` for a pane of several
   documents. The jump waits for pictures that have no size yet. A scroll by the DM ends that wait.
 - A press never makes the column jump under the pointer: the keyboard's own ask acts only after a key.
+- [`motion`](../src/gui/kit/motion.rs) shows where a change happened, or softens a panel that opens.
+  Nothing else moves. It has four uses, and a fifth needs one of these two reasons:
+
+  | Use | Motion | Time |
+  | --- | --- | --- |
+  | A side panel opens | What is in it comes 20 px and goes from 25% to its full strength. Its edge stands, and it closes at once | `Panel`, 130 ms |
+  | The turn goes on | The band goes to the next row. In a new round it comes from above the first row | `Quick`, 90 ms |
+  | A creature joins a fight | Its row opens, and then its words come | `Move`, 180 ms |
+  | HP changes | The bar grows, or the part that was lost stays a moment and draws in. A hit that temporary HP takes whole has no motion | `Move`, 180 ms, or `Loss`, 250 ms |
+
+  A soft colour (`Tint`, 650 ms) marks the new row, the HP and the new round. It starts to go at
+  once. The turn and the selection keep their own colour.
+  - Only the drawing moves. The state changes first, so a key or a click during a motion acts at once.
+  - A layout with words gets its last width in the first frame. Move the panel, not the lines.
+  - A part at rest asks for no frame. The first frame of a page or a row is at rest.
+  - `Less motion` in Settings, or the desktop's own choice on Linux, shows each change at once. Splat
+    reads the desktop's choice once, as it starts. The tests show each change at once too, unless one
+    calls `allow_motion`.
 
 ### The kit
 
@@ -485,6 +504,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
+| Motion (`motion`) | `motion::follow(id, &who, place, Length, begin, window, cx)`, `motion::tint(id, &what, sign, window, cx)`, `motion::entries(id, owner, keys, window, cx)`, `motion::less(bool, cx)` | Where to draw a thing on its way to its place, how strong the tint of a change still is, and how far each new row of a small list is open. See [Motion and scrolling](#motion-and-scrolling) |
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |

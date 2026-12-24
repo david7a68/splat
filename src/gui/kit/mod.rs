@@ -87,6 +87,7 @@ pub mod markdown_source;
 pub mod measure;
 pub mod menu;
 pub mod message;
+pub mod motion;
 pub mod nav;
 pub mod new_key;
 pub mod note_editor;

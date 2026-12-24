@@ -7,7 +7,7 @@ use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
-    div, px,
+    div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, TypeExt, TypeFace, colors};
@@ -203,7 +203,7 @@ pub(super) fn live(
     root: &SplatRoot,
     run: &Run,
     width: Pixels,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     kit::v_flex()
@@ -240,12 +240,24 @@ fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
 
 /// Who acts and who is next are the large words. The key of `Next turn` goes before a word is
 /// cut, then the turn takes its smaller size, then both names are cut.
-fn turn_row(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn turn_row(
+    run: &Run,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
     let c = colors();
     let narrow = width < NARROW;
     let scale = theme::RUN_REGULAR;
     let round = format!("Round {}", run.state().round);
     let round_size = px(scale.stat);
+    let new_round = kit::motion::tint(
+        "run-round-tint",
+        &(run.id(), run.state().round),
+        |(id, was)| f32::from(u8::from(*id == run.id() && run.state().round > *was)),
+        window,
+        cx,
+    );
     let around = measure::width_at(window, Type::Round, round_size, &round) + theme::L * 2.0;
     let (next_ty, next_size) = match narrow {
         true => (Type::Body, Type::Body.size_px()),
@@ -316,6 +328,12 @@ fn turn_row(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoo
                 .text_size(round_size)
                 .line_height(round_size * 1.25)
                 .text_color(c.text)
+                .relative()
+                .when(new_round > 0.0, |round| {
+                    let tint = div().absolute().inset_0().left(-theme::S).right(-theme::S);
+                    let tint = tint.rounded(theme::RADIUS_CONTROL);
+                    round.child(tint.bg(c.current_row.opacity(0.5 * new_round)))
+                })
                 .child(round),
         )
         .child(next_turn(run, key, cx))
