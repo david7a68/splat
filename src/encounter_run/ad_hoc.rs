@@ -486,12 +486,15 @@ impl Run {
                 let name = entry.name.clone();
                 let member = (entry, 1, Overrides::default());
                 let group = one_group(crate::hermetic::new_uuid(), PARTY_SIDE, name, member);
-                Command::Join(group, total, Joins::Member(carry.clone()))
+                Command::Join(group, total, Joins::Member(Box::new(carry.clone())))
             }
         };
         let left = join.absent.filter(|row| !self.state.has(*row));
         if self.arrives(super::ON_RUN, command) {
             self.take_typed(&key, Field::Total);
+            if join.absent.is_none() {
+                self.member_took_hp();
+            }
         } else if let Some(row) = left {
             // Edit needs a row for what is missing. The creature comes back absent.
             let why = self.error.take();

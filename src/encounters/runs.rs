@@ -74,6 +74,19 @@ impl Encounters {
         self.run.as_ref()
     }
 
+    /// Read it when Splat has read all that gives the party HP.
+    pub fn follow_party(&mut self) {
+        if let Some(run) = self.run.as_mut().filter(|_| self.snapshot.is_some()) {
+            run.follow_party(&self.carry);
+        }
+    }
+
+    /// The next event comes after each order that a setup knows.
+    pub fn remembered_order(&self) -> u64 {
+        let open = self.run.as_ref().map_or(0, Run::party_order);
+        open.max(self.saved_files().party_order())
+    }
+
     pub fn run_mut(&mut self) -> Option<&mut Run> {
         self.run.as_mut()
     }
@@ -189,9 +202,8 @@ impl Encounters {
     }
 
     fn open_paused(&mut self, path: &Path, active: &Campaign) -> Result<(), String> {
-        let mut run = Run::open(path, active.id)?;
+        let run = Run::open(path, active.id)?;
         self.close_ended_run(active)?;
-        run.rest_saved_setup(&self.carry);
         self.install_run(run, RunEntry::Open);
         Ok(())
     }

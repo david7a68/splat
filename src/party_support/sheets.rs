@@ -190,6 +190,12 @@ impl Party {
         self.rested.get(&member).copied()
     }
 
+    /// The members of this campaign are here, or nothing brings them.
+    pub fn is_read(&self, campaign: Option<Uuid>) -> bool {
+        let reads = self.reader.loading() && !self.reader.loaded;
+        self.campaign == campaign && !(reads && self.reader.members.is_empty())
+    }
+
     /// The answer is what each setup gives the party.
     pub fn set_story(&mut self, mut story: Story) -> Carry {
         story.rested(&self.rested);

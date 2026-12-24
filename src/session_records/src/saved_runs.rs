@@ -18,6 +18,8 @@ pub struct SavedParty {
     pub hp: BTreeMap<Uuid, (i64, i64)>,
     /// The lines of its log. None after the end: a line that comes later is no play.
     pub played: Option<usize>,
+    /// A setup knows what gave the party HP up to this order.
+    pub order: u64,
 }
 
 pub struct Observation {
@@ -138,6 +140,11 @@ impl SavedRuns {
             label.clone_from(&key.3);
             edit(label);
         }
+    }
+
+    pub fn party_order(&self) -> u64 {
+        let orders = self.files.values().map(|file| file.party.order);
+        orders.max().unwrap_or(0)
     }
 
     pub fn latest(&self) -> u64 {

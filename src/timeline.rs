@@ -998,6 +998,23 @@ impl Book {
         of_run.iter().map(|&at| (at, &self.events[at]))
     }
 
+    /// The only way from the Timeline to the HP of the party. `played`: the sessions with play.
+    /// `with_page`: those that the play of `session` orders. `remembered`: the last order that a
+    /// number of the DM or a setup knows.
+    pub fn play_story<'s>(
+        &mut self,
+        session: Option<Uuid>,
+        (played, with_page): (&[Uuid], Vec<Uuid>),
+        remembered: u64,
+        rest_id: fn(&str) -> Uuid,
+        saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
+    ) -> party_hp::Story {
+        self.remembered_order = remembered;
+        self.play(played);
+        self.plays_next = (session, with_page);
+        self.hp_story(session, rest_id, saved)
+    }
+
     /// What gave the party HP, as it is when the DM plays `session` now.
     pub fn hp_story<'s>(
         &self,

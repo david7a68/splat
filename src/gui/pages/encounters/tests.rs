@@ -8,7 +8,6 @@ use crate::design::Tone;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use gpui::{px, size};
-use splat_campaign::party_hp::fixture::{Told, told};
 use splat_content::content::overrides::Change;
 use splat_encounters_ui::encounters::{
     CreatureFields, DiskView, Ledger, Roster, RowLine, STATS, Table,
@@ -2610,7 +2609,7 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
 }
 
 #[test]
-fn starting_hp_and_temp_hp_each_override_the_last_fight() {
+fn starting_hp_and_temp_hp_each_override_party() {
     let mut shell = Shell::new("encounter-carry", Seed::OwnedGroups);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
@@ -2627,13 +2626,18 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
         (None, None, (7, 2)),
     ];
     assert!(party.len() >= cases.len());
+    shell.update_app(|app| {
+        use splat_party::party::Health;
+        for member in party.iter().map(|row| row.creature.unwrap()) {
+            app.party.set_own(member, Health::Hp, 7);
+            app.party.set_own(member, Health::Temp, 2);
+        }
+        app.party.end_edit();
+    });
+    shell.settle();
     let campaign = shell.campaign();
     shell.update_app(|app| {
         let page = &mut app.encounters;
-        let ids = party.iter().map(|row| row.creature.unwrap());
-        let after: Vec<_> = ids.clone().map(|id| (id, (7, 2))).collect();
-        let story = told(&[Told::fight(1, 1, "the bridge", &after)], true);
-        page.carry = story.carry(ids.map(|id| (id, Default::default(), [None; 2])));
         for (row, (hp, temp, _)) in party.iter().zip(cases) {
             page.set_starting(&row.key, "hp", hp.map(Ok).as_ref());
             page.set_starting(&row.key, "temporary_hp", temp.map(Ok).as_ref());

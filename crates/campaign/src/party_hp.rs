@@ -2,8 +2,9 @@
 //!
 //! [`Story`] is the one list of what gave HP: the fights and the rests that count, in the order of
 //! play. A number that the DM sets keeps its place in that list ([`Own`]). [`Story::start`] is the
-//! only rule. Party shows its answer, and each setup reads the same answer from a [`Carry`]. The
-//! fields are private, so no other code can work out a second number.
+//! only rule. Party shows its answer, and each setup reads the same answer from a [`Carry`]. A
+//! number that the DM sets in a setup keeps its place too ([`Mark`]). The fields are private, so no
+//! other code can work out a second number.
 use crate::timeline::{Event, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -201,10 +202,14 @@ impl Story {
     /// event. An order can come again, so the same order of another event is newer. A rest is never
     /// newer than itself: its order can grow while it waits.
     pub fn counts(&self, member: Uuid, own: &Own) -> bool {
-        let Some(last) = self.last(member).filter(|last| Some(*last) != own.after) else {
+        self.nothing_since(member, own.after)
+    }
+
+    fn nothing_since(&self, member: Uuid, after: Option<Stamp>) -> bool {
+        let Some(last) = self.last(member).filter(|last| Some(*last) != after) else {
             return true;
         };
-        own.after.is_some_and(|after| {
+        after.is_some_and(|after| {
             let same_rest = last.id == after.id && last.hp.is_none();
             same_rest || last.order < after.order
         })
@@ -232,7 +237,7 @@ impl Story {
 
     /// `party`: each member that Party has, with what [`Story::start`] needs.
     pub fn carry(&self, party: impl Iterator<Item = (Uuid, Sheet, [Option<Own>; 2])>) -> Carry {
-        let start = |(id, sheet, own)| (id, (sheet, self.start(id, sheet, own)));
+        let start = |(id, sheet, own)| (id, (sheet, self.start(id, sheet, own), own));
         let mut fights = self.fights_here.values();
         let from = match fights.next() {
             Some((run, ..)) if fights.any(|(other, ..)| other != run) => "several fights",
@@ -241,11 +246,9 @@ impl Story {
             None => "the Party page",
         };
         Carry {
-            rest: self.rest_here,
-            rest_order: self.rest.map_or(0, |rest| rest.order),
             from: from.to_owned(),
-            missing: self.missing.clone(),
             party: party.map(start).collect(),
+            story: self.clone(),
         }
     }
 }
@@ -253,19 +256,79 @@ impl Story {
 /// What a setup gives the party: the HP that Party shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Carry {
-    rest: bool,
-    rest_order: u64,
     from: String,
-    missing: Vec<String>,
-    party: BTreeMap<Uuid, (Sheet, Start)>,
+    party: BTreeMap<Uuid, (Sheet, Start, [Option<Own>; 2])>,
+    story: Story,
+}
+
+/// The HP and the temporary HP of a player in a setup.
+pub type Health = [Option<i64>; 2];
+
+/// What a player in a setup gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Given {
+    /// What Party gives.
+    pub party: Health,
+    /// What the setup shows: a number that the DM set in it can take the place of Party's.
+    pub shown: Health,
+    /// Only a rest gave Party's HP.
+    pub rested: bool,
+}
+
+/// Where the DM saw a number: what gave the member HP last, and the DM's number on Party.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Place {
+    after: Option<Stamp>,
+    page: Option<Own>,
+}
+
+/// A value of a player in a setup. Party gives it until the DM sets it there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Value {
+    /// What the setup had when it read Party last. Another value now is the DM's.
+    shown: Option<i64>,
+    at: Place,
+    own: Option<(Option<i64>, Place)>,
+}
+
+/// How far a setup has read the story of one player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    max: Option<i64>,
+    /// None: the encounter sets this value, so Party never gives it.
+    values: [Option<Value>; 2],
+}
+
+impl Mark {
+    /// `party`: which values Party gives. The setup has `now` and did not read Party yet.
+    pub fn new(now: Health, max: Option<i64>, party: [bool; 2]) -> Self {
+        let value = |at: usize| Value {
+            shown: now[at],
+            at: Place::default(),
+            own: None,
+        };
+        Self {
+            max,
+            values: [0, 1].map(|at| party[at].then(|| value(at))),
+        }
+    }
+
+    /// The next event comes after this order.
+    pub fn order(&self) -> u64 {
+        let values = self.values.iter().flatten();
+        let places = values.flat_map(|value| [Some(value.at), value.own.map(|(_, at)| at)]);
+        let after = places.flatten().filter_map(|place| place.after);
+        after.map(|stamp| stamp.order).max().unwrap_or(0)
+    }
 }
 
 impl Carry {
     /// The HP of a player with this maximum, and whether only a rest gave it. A player that Party
     /// does not have gets what a rest in the session gives.
     pub fn hp(&self, player: Uuid, max: Option<i64>) -> Option<(Hp, bool)> {
-        let Some((sheet, start)) = self.party.get(&player) else {
-            return max.filter(|_| self.rest).map(|max| ((max, 0), true));
+        let Some((sheet, start, _)) = self.party.get(&player) else {
+            let rest = max.filter(|_| self.story.rest_here);
+            return rest.map(|max| ((max, 0), true));
         };
         let hp = start.hp?;
         let whole = matches!(start.from, Source::Rest | Source::Sheet) && start.hp == sheet.max;
@@ -281,18 +344,72 @@ impl Carry {
     }
 
     pub fn missing(&self) -> &[String] {
-        &self.missing
+        self.story.missing()
     }
 
     /// The party is full, and only the rest of the session gave it that.
     pub fn full(&self) -> bool {
         let given = |start: &Start| matches!(start.from, Source::Fight(_) | Source::Page);
-        self.rest && !self.party.values().any(|(_, start)| given(start))
+        self.story.rest_here && !self.party.values().any(|(_, start, _)| given(start))
     }
 
-    /// The order of the newest rest, for a setup that knows only the rests up to `known`.
-    pub fn rest_after(&self, known: u64) -> Option<u64> {
-        Some(self.rest_order).filter(|order| *order > known)
+    /// The only rule of a setup. A player who has `now` gets what Party gives. A number that the DM
+    /// set in the setup stays until something newer gives the player HP: a fight, a rest or a
+    /// number on the Party page. None: Party does not know the player, so nothing changes.
+    pub fn follow(
+        &self,
+        player: Uuid,
+        max: Option<i64>,
+        now: Health,
+        mark: &mut Mark,
+    ) -> Option<Given> {
+        let ((hp, temp), rested) = self.hp(player, max)?;
+        let own = self.party.get(&player).map_or([None; 2], |(.., own)| *own);
+        let after = self.story.last(player);
+        let edited = std::mem::replace(&mut mark.max, max) != max;
+        let (mut party, mut shown) = (now, now);
+        for (at, gives) in [Some(hp), Some(temp)].into_iter().enumerate() {
+            let Some(value) = &mut mark.values[at] else {
+                continue;
+            };
+            if now[at] != value.shown || edited {
+                value.own = Some((now[at], value.at));
+            }
+            value.at = Place {
+                after,
+                page: own[at],
+            };
+            let page = own[at].filter(|own| self.story.counts(player, own));
+            let stays = value.own.filter(|(_, seen)| {
+                let same_page = page.is_none() || page == seen.page;
+                same_page && self.story.nothing_since(player, seen.after)
+            });
+            value.shown = stays.map_or(gives, |(own, _)| own);
+            (party[at], shown[at]) = (gives, value.shown);
+        }
+        Some(Given {
+            party,
+            shown,
+            rested,
+        })
+    }
+
+    /// A setup of an older Splat knows only the order of the last rest. Its HP is a number that the
+    /// DM set after that rest.
+    pub fn old_mark(&self, player: Uuid, now: Health, max: Option<i64>, rest: u64) -> Mark {
+        let own = self.party.get(&player).map_or([None; 2], |(.., own)| *own);
+        let after = Stamp {
+            id: Uuid::nil(),
+            order: rest + 1,
+            played: None,
+            hp: None,
+        };
+        let mut mark = Mark::new(now, max, [true; 2]);
+        for (value, page) in mark.values.iter_mut().flatten().zip(own) {
+            let after = Some(after);
+            value.own = Some((value.shown, Place { after, page }));
+        }
+        mark
     }
 }
 

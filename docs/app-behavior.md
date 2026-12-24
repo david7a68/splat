@@ -131,11 +131,12 @@ This reference describes how Splat behaves across pages. The
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.
-- After a long rest, saved fights past Setup keep their HP. When you resume a
-  Setup saved before that rest, party members whose maximum HP is known start
-  with the HP that Party shows, as in a new Setup. The rest can be in an older
-  session. **Use the saved HP** restores their previous HP and temporary HP,
-  with Undo.
+- After a long rest, saved fights past Setup keep their HP. A Setup has the HP
+  that Party shows, also when you open it again after a rest, a fight or a
+  change on Party. Starting HP that the encounter sets does not change. HP that
+  you set in the Setup stays until something newer gives that member HP. In a
+  Setup that you open again, **Use the saved HP** restores the previous HP and
+  temporary HP, with Undo.
 
 ## Recordings and messages
 

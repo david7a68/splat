@@ -179,9 +179,11 @@ session. A fight counts in every session where you play it. Opening it to
 read it adds no session. Conditions stay with the fight. Select **Use the
 sheets’ HP** to use sheet values instead.
 
-If you switch sessions with a new Setup open and sync off, automatic HP
-follows the new session. Setup keeps HP you set or corrected, and Undo
-restores the earlier values.
+Until the fight starts, Setup has the HP that Party shows: after a rest, a
+fight, a change on Party or a switch to another session. This also applies to
+a saved Setup that you open again. Live sync takes the HP from the sheet
+instead. Setup keeps HP you set or corrected until a newer rest or fight, or
+a newer number on Party. Undo restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 

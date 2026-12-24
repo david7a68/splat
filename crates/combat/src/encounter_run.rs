@@ -4,7 +4,7 @@ pub mod effect;
 use effect::Condition;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
-pub use splat_campaign::party_hp::Carry;
+pub use splat_campaign::party_hp::{Carry, Given, Health, Mark};
 use splat_content::content::{
     Entry,
     inspiration::Inspiration,
@@ -388,27 +388,34 @@ impl Participant {
             initial,
         })
     }
-    pub fn carry_over(&mut self, carry: &Carry, take: CarryHp) -> Option<(Option<i64>, i64)> {
-        if !is_player(self) {
-            return None;
+    /// `take`: the values that Party gives.
+    pub fn mark(&self, take: CarryHp) -> Mark {
+        let temp = matches!(take, CarryHp::Both);
+        Mark::new(self.health(), self.max_hp, [true, temp])
+    }
+
+    pub fn health(&self) -> Health {
+        [self.hp, Some(self.temporary_hp)]
+    }
+
+    /// What Party gives now. None: no player, or one that Party does not know.
+    pub fn follow(&self, carry: &Carry, mark: &mut Mark) -> Option<Given> {
+        let player = is_player(self).then_some(self.definition.id)?;
+        carry.follow(player, self.max_hp, self.health(), mark)
+    }
+
+    pub fn take_hp(&mut self, given: &Given) {
+        if self.health() == given.shown {
+            return;
         }
-        let ((hp, temp), rested) = carry.hp(self.definition.id, self.max_hp)?;
-        let hp = Some(hp);
-        let temp = match take {
-            CarryHp::Both => temp,
-            CarryHp::HpOnly => self.temporary_hp,
-        };
-        let sheet = (self.hp, self.temporary_hp);
-        if sheet == (hp, temp) {
-            return None;
-        }
+        let [hp, temp] = given.shown;
         self.set_hp(hp);
-        self.temporary_hp = temp;
-        if !rested {
+        self.temporary_hp = temp.unwrap_or(0);
+        if !given.rested {
+            let [hp, temp] = given.party;
             self.started.hp = hp;
-            self.started.temp = temp;
+            self.started.temp = temp.unwrap_or(0);
         }
-        Some(sheet)
     }
     pub fn hp(&self) -> Option<i64> {
         self.hp
@@ -970,7 +977,12 @@ pub struct Recovery {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedRun {
-    pub rest_order: u64,
+    /// Only in a setup of an older Splat, until it reads Party: the order of the last rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_order: Option<u64>,
+    /// How far this setup has read Party, by row.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub party: BTreeMap<usize, Mark>,
     pub version: u32,
     pub recovery: Recovery,
     pub campaign: Uuid,

@@ -535,9 +535,7 @@ impl Splat {
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
-        let last = self.carry_key.replace(key);
-        let switched = last.is_some_and(|last| last.0 != session)
-            && (session.is_some() || self.sessions.live_place().is_none());
+        self.carry_key = Some(key);
         let waiting = self.timeline.waiting_rests();
         let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
         self.rest_waits = !waits_in.is_empty();
@@ -548,24 +546,27 @@ impl Splat {
         let (played, with_page) = (ordered(None), ordered(session));
         let active_id = self.campaigns.active_id();
         let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
-        self.timeline.remembered_order = remembered.unwrap_or(0);
-        self.timeline.play(&played);
-        self.timeline.plays_next = (session, with_page);
-        let story = active.as_ref().map(|_| {
-            let saved = |run| {
-                let saved = self.encounters.saved_party(run)?;
-                Some((saved.played, &saved.hp))
-            };
-            self.timeline.hp_story(session, stable_id, saved)
-        });
-        let carry = self.party.set_story(story.unwrap_or_default());
-        if let Some(run) = self.encounters.run_mut() {
-            if switched {
-                run.switch_setup_session(&carry);
-            }
-            run.remember_rest(&carry);
+        let remembered = remembered.unwrap_or(0);
+        let remembered = remembered.max(self.encounters.remembered_order());
+        let saved = |run| {
+            let saved = self.encounters.saved_party(run)?;
+            Some((saved.played, &saved.hp))
+        };
+        let plays = (&*played, with_page);
+        let story = (self.timeline).play_story(session, plays, remembered, stable_id, saved);
+        self.encounters.carry = self.party.set_story(story);
+    }
+
+    /// The setup in the window has the HP that Party shows. While a file is not read, Party can
+    /// show an older number for a moment.
+    fn update_setup(&mut self) {
+        let session = self.carry_key.as_ref().and_then(|key| key.0);
+        let known = session.is_some() || self.sessions.live_place().is_none();
+        let read =
+            self.timeline.unreadable().is_none() && self.party.is_read(self.campaigns.active_id());
+        if known && read {
+            self.encounters.follow_party();
         }
-        self.encounters.carry = carry;
     }
 
     /// The page, unless it waits for a campaign.
@@ -1558,6 +1559,7 @@ impl Splat {
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
+        self.update_setup();
     }
 
     pub(crate) fn running_fight(&self) -> Option<Uuid> {
