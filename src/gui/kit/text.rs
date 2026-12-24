@@ -34,8 +34,11 @@ pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[St
     let element = div().ty(ty).text_color(color).truncate();
     #[cfg(test)]
     let element = element.child(super::probe::text(words.clone()));
-    element
-        .child(gpui::StyledText::new(words).with_highlights(marks.into_iter().map(|at| (at, mark))))
+    let text = gpui::StyledText::new(words);
+    let text = text.with_highlights(marks.into_iter().map(|at| (at, mark)));
+    #[cfg(test)]
+    let element = super::drawn_text(element, &text);
+    element.child(text)
 }
 
 /// Words with parts in their own look: a label, a name that starts its text.
