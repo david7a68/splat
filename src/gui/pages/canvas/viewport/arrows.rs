@@ -402,6 +402,10 @@ pub(super) fn handles(
             continue;
         }
         let rect = layout.rect(card);
+        let names = cards
+            .iter()
+            .filter_map(|card| group_name(card, layout, window));
+        let names: Vec<_> = names.collect();
         for (side, label) in [
             (Side::Top, "top"),
             (Side::Right, "right"),
@@ -427,6 +431,7 @@ pub(super) fn handles(
                 view.contains(&hit.origin)
                     && view.contains(&hit.bottom_right())
                     && !bar.is_some_and(|r| r.intersects(hit))
+                    && !names.iter().any(|name| name.intersects(hit))
                     && !cards.iter().any(|other| {
                         other.id != card.id && !other.is_group()
                             && layout.rect(other).intersects(hit)

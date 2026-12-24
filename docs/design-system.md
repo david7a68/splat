@@ -2562,12 +2562,12 @@ with no other actions, open the colours directly. Use the title or border of a g
 Keep an imported RGB colour until the DM changes it. Keep the colour visible inside the selection border.
 **Group** in the menu and the bar of several cards puts a frame around them, behind them and over a group that has
 them all, and asks for its name. Double-click the name of a group, press Enter on the group or choose **Rename
-group…** to edit the name. **Remove group** takes away the frame and its arrows, and keeps the cards. A group is a
-plain JSON Canvas group, so a card is in it only by its place. Drag its name to move the frame with each card that
-lies wholly inside it, as one act. A drag on the border or on the ground inside pans the board. Shift+drag of the
-name selects cards, as it does on the board. An arrow that crosses the name takes the click there. A new group
-moves the view as little as needed to show the place of its name, and the bar of the selected cards leaves the name
-of a group free.
+group…** to edit the name. The arrow keys and Shift+arrows move the group that has the keyboard, with its cards.
+**Remove group** takes away the frame and its arrows, and keeps the cards. A group is a plain JSON Canvas group, so a
+card is in it only by its place. Drag its name to move the frame with each card that lies wholly inside it, as one
+act. A drag on the border or on the ground inside pans the board. Shift+drag of the name selects cards, as it does on
+the board. An arrow that crosses the name takes the click and the drag there. A new group moves the view as little as
+needed to show the place of its name, and the bar of the selected cards leaves the name of a group free.
 Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
@@ -2604,7 +2604,7 @@ share a name.
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
 in view when the card is partly outside. Prefer a position clear of card and group names. For several cards, show the removal count at the group.
 On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
-controls, other cards, arrows and their labels. Try the middle of the edge, then each quarter
+controls, other cards, the names of groups, arrows and their labels. Try the middle of the edge, then each quarter
 point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
 from that side. Mark the top card under the pointer.
 Only the title and border of a group count. Drop on another card to save an arrow without a label.
@@ -4477,10 +4477,13 @@ there. While the first read runs, the page is empty. `Pin to DM screen…` shows
   when it shows no part of the tile that had the keyboard last, or not the title of one that Arrange added.
   Bring a tile into view when it gets the keyboard, when the DM adds it, and after a move or resize by key.
 - **A new width.** The window or a side panel can change the width of the grid, and the tiles get new places. The
-  tile that had the keyboard last stays in view when the DM saw at least half of it, or half a view of it. When
-  the DM moved the grid away from it to read another tile, the grid does not go back. When a side panel closes at
-  the width that it opened at, the earlier position returns unless the DM moved the grid.
-- In Play the wheel moves the innermost column with room in that direction, then the grid. Alt+wheel pans over
+  tile that had the keyboard last stays in view when the DM saw at least half of it, or half a view of it, or
+  when the grid did not move since the DM pressed in a part of it. A tile that is taller than the view keeps the
+  lines that the DM reads. When the DM moved the grid away from the tile to read another one, the grid does not go
+  back. When a side panel closes at the width that it opened at, the earlier position returns unless the DM moved
+  the grid.
+- In Play the wheel moves the innermost column with room in that direction, then the grid. A sideways swipe moves
+  a table or a tab strip under the pointer first, in the same way. Alt+wheel pans over
   any tile, and Alt+Up and Alt+Down pan too. In Arrange a plain wheel moves the grid, and Alt+Shift+wheel,
   Alt+PageUp and Alt+PageDown pan a narrow one sideways.
 - Keep a chosen row height on this computer for all campaigns. `Automatic` clears it. Without a choice, the used
@@ -4816,9 +4819,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   largest type. The largest size waits until every score is in one line. A wider tile never has smaller type,
   but for the step where the party's rests get their line. A small tile has tight rows of 26 px.
 - Larger text comes before the portraits. In a size, one line with every score comes first, with the portraits
-  while there is room for both. The rests in a row come before the portraits. There a condition can take the
-  save DC of its own player. Where no size has the room for whole names, the end of a long name goes before
-  passive Perception.
+  while there is room for both. The rests stand in a row only when it shows every part. There a condition can take the
+  save DC of its own player. Where no size has the room for whole names, the end of a long name goes before passive
+  Perception.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two lines, with the scores beside the name and the HP under it, or three.
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit

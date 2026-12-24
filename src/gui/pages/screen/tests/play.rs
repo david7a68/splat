@@ -738,6 +738,14 @@ fn a_narrow_page_has_its_tiles_in_one_column() {
     shell.click("Arrange");
     shell.press("alt-pagedown");
     assert!(handle.offset().x < px(0.0), "Arrange pans its columns");
+    let was = handle.offset().x;
+    let back = gpui::ScrollDelta::Pixels(gpui::point(px(40.0), px(0.0)));
+    let tile = handle.bounds().center();
+    shell.scroll(tile, back, Modifiers::default());
+    assert!(
+        handle.offset().x > was,
+        "and so does a sideways swipe over a tile"
+    );
 }
 
 /// Tiles at their least size beside a tile with more tabs than its line has room for.
@@ -1068,7 +1076,40 @@ fn a_wrong_file_stops_only_the_page() {
         }
         assert_eq!(grid.offset(), gpui::Point::default(), "close: {close}");
     }
-    shell.resize(960., 640.);
+    // The DM presses in a tile that shows only its top. It is in use, so it comes into view.
+    shell.resize(1920., 640.);
+    let part = |shell: &mut Shell| grid.bounds().bottom() - tile_box(shell, &tile).top();
+    let by = part(&mut shell) - px(60.);
+    grid.set_offset(gpui::point(px(0.), grid.offset().y + by));
+    shell.update_and_notify(|_| {});
+    assert_eq!(part(&mut shell), px(60.), "a strip of the tile");
+    let title = tile_box(&mut shell, &tile).origin + gpui::point(px(40.), px(12.));
+    shell.click_at(title);
+    shell.expect_tile_focus(&tile, "the pressed tile");
+    shell.update_and_notify(|root| root.app.sessions.notes_open = true);
+    let at = tile_box(&mut shell, &tile);
+    assert!(at.top() >= px(0.) && at.bottom() <= px(640.), "{at:?}");
+    // A tile that is taller than the view keeps the lines that the DM reads at each new width.
+    let high = placement::TALL.replace(r#""col":6,"row":8"#, r#""col":6,"row":24"#);
+    let party = r#""col":6,"row":0,"cols":6,"rows":"#;
+    let high = high.replace(&format!("{party}8"), &format!("{party}24"));
+    write_screen(&mut shell, &high);
+    shell.press("alt-2");
+    let tall = focused_tile(&mut shell).unwrap();
+    grid.set_offset(gpui::point(px(0.), px(-300.)));
+    shell.update_and_notify(|_| {});
+    let read = tile_box(&mut shell, &tall).top();
+    assert!(tile_box(&mut shell, &tall).bottom() > grid.bounds().bottom());
+    for step in ["close", "narrow", "wide", "open", "one column", "close"] {
+        match step {
+            "close" => shell.click("Close Notes"),
+            "narrow" => shell.resize(1200., 640.),
+            "wide" => shell.resize(1920., 640.),
+            "one column" => shell.resize(960., 640.),
+            _ => shell.update_and_notify(|root| root.app.sessions.notes_open = true),
+        }
+        assert_eq!(tile_box(&mut shell, &tall).top(), read, "{step}");
+    }
     write_screen(&mut shell, BROKEN);
     shell.expect_painted(
         "Splat cannot read line 3 of DM screen.json.",

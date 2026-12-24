@@ -39,7 +39,8 @@ pub(super) struct State {
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<Reveal>,
     keyboard: Option<Focus>,
-    grab: Point<Pixels>,
+    /// Where the DM holds the card or the group. A press on an arrow holds neither.
+    grab: Option<Point<Pixels>>,
     motion: Option<Motion>,
     /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
@@ -384,7 +385,7 @@ impl State {
     }
 
     fn destination(&self, window: &Window) -> (i32, i32) {
-        let at = self.point(window.mouse_position()) - self.grab;
+        let at = self.point(window.mouse_position()) - self.grab.unwrap_or_default();
         self.layout.as_ref().expect("a drawn card").position(at)
     }
 }
@@ -659,7 +660,7 @@ pub(crate) fn key_sections() -> [key_table::Section; 3] {
         key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
             .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
             .note(
-                "Type to start a text card. Enter on a group edits its name. Drag empty space to pan. Ctrl+wheel or a pinch zooms.",
+                "Type to start a text card. Enter on a group edits its name, and the arrow keys move it with its cards. Drag empty space to pan. Ctrl+wheel or a pinch zooms.",
             ),
     ]
 }
@@ -738,18 +739,17 @@ fn card_key_down(
     }
     let action = card_key(event, cx).filter(|action| !matches!(action, CardKey::Menu));
     let Some(action) = action else { return false };
-    if !matches!(action, CardKey::Neighbour)
-        && !super::board(root)
-            .and_then(|board| board.card(id))
-            .is_some_and(Card::editable)
-    {
+    let card = super::board(root).and_then(|board| board.card(id));
+    // A group is never selected. It moves when it has the keyboard.
+    let group = card.is_some_and(Card::is_group) && matches!(action, CardKey::Move | CardKey::Far);
+    if !matches!(action, CardKey::Neighbour) && !group && !card.is_some_and(Card::editable) {
         return false;
     }
     let busy = super::connect_mode(root) || cx.has_active_drag();
     let steps = match action {
         _ if busy => return true,
         // Tab only moves focus. Selecting here would move the card to the end of the tab order.
-        _ if !super::chosen(root, id) && !matches!(action, CardKey::Neighbour) => {
+        _ if !group && !super::chosen(root, id) && !matches!(action, CardKey::Neighbour) => {
             return true;
         }
         CardKey::Arrow
@@ -1101,7 +1101,7 @@ fn draggable(
     };
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, _| {
         let state = root.pages.canvas.viewport();
-        state.grab = state.point(event.position) - at;
+        state.grab = Some(state.point(event.position) - at);
     });
     kit::drag::in_place(
         frame.on_mouse_down(MouseButton::Left, press).cursor_grab(),
@@ -1119,9 +1119,10 @@ fn begin(
 ) {
     let card = super::board(root).and_then(|board| board.card(&drag.id));
     let group = card.is_some_and(Card::is_group);
-    if group && window.modifiers().shift {
-        // The name of a group is a part of the board, and Shift draws a box there. The drag starts
-        // after this call.
+    let held = root.pages.canvas.viewport().grab.is_some();
+    if group && (window.modifiers().shift || !held) {
+        // The name of a group is a part of the board. Shift draws a box there, and an arrow over it
+        // takes the press. The drag starts after this call.
         return window.defer(cx, |window, cx| {
             kit::drag::escape(window, cx);
         });
@@ -1222,6 +1223,18 @@ fn group_caption(scale: f32) -> (Type, Pixels) {
     }
 }
 
+/// The place of a group's name on the board.
+fn group_name(card: &Card, layout: &geometry::Layout, window: &Window) -> Option<Bounds<Pixels>> {
+    let Content::Group { label, .. } = &card.content else {
+        return None;
+    };
+    let (ty, inset) = group_caption(layout.scale);
+    let rect = layout.rect(card);
+    let width = kit::measure::width(window, ty, label) + inset * 2.;
+    let name = gpui::size(width.min(rect.size.width), ty.line_px() + XS * 2.);
+    (!label.is_empty()).then(|| Bounds::new(rect.origin, name))
+}
+
 /// The group whose name is at this point of the board.
 fn group_named_at(
     board: &Board,
@@ -1229,17 +1242,9 @@ fn group_named_at(
     at: Point<Pixels>,
     window: &Window,
 ) -> Option<String> {
-    let (ty, inset) = group_caption(layout.scale);
     let mut cards = board.cards().iter().rev();
-    let found = cards.find(|card| {
-        let Content::Group { label, .. } = &card.content else {
-            return false;
-        };
-        let rect = layout.rect(card);
-        let width = kit::measure::width(window, ty, label) + inset * 2.;
-        let name = gpui::size(width.min(rect.size.width), ty.line_px() + XS * 2.);
-        !label.is_empty() && Bounds::new(rect.origin, name).contains(&at)
-    });
+    let found =
+        cards.find(|card| group_name(card, layout, window).is_some_and(|name| name.contains(&at)));
     found.map(|card| card.id.clone())
 }
 
@@ -1834,6 +1839,8 @@ fn background(
     let start = hand.clone();
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         if let Some(index) = press_line(root, event.position) {
+            // The name of a group under the arrow had the press first.
+            root.pages.canvas.viewport().grab = None;
             return arrows::act(
                 root,
                 revision,

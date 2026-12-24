@@ -1,13 +1,14 @@
 //! The visit owns the words until they reach the board or return to a local draft.
 use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
 use crate::canvas::{Card, Content, TextCard};
+use crate::design::memo::Revision;
 use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, px};
 use splat_campaign::file_batch::Print;
 use splat_content::recovery::{self, Editor, Kind};
 use splat_content_ui::note_draft::SaveDeadline;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -15,6 +16,9 @@ use uuid::Uuid;
 pub(super) struct Drafts {
     editor: Editor,
     held: BTreeMap<(String, String), TextCard>,
+    /// The name now of each canvas that got another one. A removed canvas keeps its entry, because
+    /// its Undo brings it back under that name.
+    renamed: HashMap<Revision, String>,
 }
 
 impl Drafts {
@@ -35,10 +39,11 @@ impl Drafts {
         }
     }
 
-    pub(super) fn rename(&mut self, old: &str, new: &str) {
+    pub(super) fn rename(&mut self, canvas: Revision, old: &str, new: &str) {
         if old == new {
             return;
         }
+        self.renamed.insert(canvas, new.to_owned());
         let moved: Vec<_> = self.held.extract_if(.., |_, v| v.board == old).collect();
         for (_, mut card) in moved {
             new.clone_into(&mut card.board);
@@ -436,9 +441,8 @@ impl State {
             move |root| {
                 let state = &mut root.pages.canvas;
                 // The canvas can have another name since then.
-                let mut tabs = state.active.open.iter();
-                let tab = tabs.find(|(_, tab)| Some(tab.opened) == opened);
-                let board = tab.map_or(&board, |(name, _)| name).clone();
+                let now = opened.and_then(|canvas| state.active.text.renamed.get(&canvas));
+                let board = now.unwrap_or(&board).clone();
                 if matches!(&state.mode, Mode::Text(v) if v.card.board == board && v.card.id == id)
                 {
                     return Err(format!("This text card is already open on {board}.canvas."));

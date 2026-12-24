@@ -221,16 +221,12 @@ impl Layout {
             let width = form.table_width(stats.min(kept)) + condition;
             width.max(form.table_width(stats)) <= room
         };
-        // The rests go before the portraits.
-        let full = rests.and_then(|rests| {
-            let mut full = TABLES.into_iter().take(2).map(of);
-            full.find(|form| fits(form, line - rests, 4))
-        });
-        if let Some(full) = full {
-            let line = line - rests.unwrap_or_default();
+        // The rests show only under the pointer or the keyboard, so they take no part's room.
+        let full = of(TABLES[0]);
+        if let Some(rests) = rests.filter(|rests| fits(&full, line - rests, 4)) {
             return Some(Self {
-                line,
-                rests,
+                line: line - rests,
+                rests: Some(rests),
                 ..full
             });
         }
@@ -888,8 +884,8 @@ mod tests {
                         largest,
                         "{players} {height}"
                     );
-                    let with_rests = (largest && rests.0.is_some()).then_some(false);
-                    assert_eq!(rested, with_rests, "the rests come before the portraits");
+                    let with_rests = (largest && rests.0.is_some()).then_some(true);
+                    assert_eq!(rested, with_rests, "the portraits come before the rests");
                 }
             }
         });
