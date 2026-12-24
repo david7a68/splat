@@ -51,12 +51,13 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let rows = library.found().map_or(0, |found| found.len());
-        let active = root.pages.library.keys.active(rows);
-        let words: SharedString = if let Some(name) = library.waits_for_enter(active) {
+        let asked = library.view.searching() || !library.view.filter().is_empty();
+        let words: SharedString = if let Some(name) = library.waits_for_enter() {
             format!("Press Enter to open “{name}”.").into()
-        } else if library.found().is_some_and(|found| found.is_empty()) {
+        } else if asked && library.found().is_some_and(|found| found.is_empty()) {
             "Change the search or filters to see entries.".into()
+        } else if library.total() == 0 {
+            "Your first entry opens here.".into()
         } else if campaigns.active_id().is_some() || !campaigns.modules().is_empty() {
             "Choose one from the list, or make a new one.".into()
         } else {
@@ -139,11 +140,7 @@ fn tool(
 }
 
 fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'static str; 2]) {
-    let source = match library.editable() {
-        true => "Edit Markdown",
-        false => "Source",
-    };
-    let labels = ["Read", source];
+    let labels = ["Read", "Markdown"];
     let mode = kit::Segmented::new("library-mode", labels, usize::from(library.source)).on_select(
         kit::on_edit(cx, |root, at: &usize| {
             root.app.library.set_source(*at == 1);
@@ -155,6 +152,7 @@ fn modes(library: &Library, cx: &mut Context<SplatRoot>) -> (kit::Segmented, [&'
 /// The tools on one line: what does not fit goes into the menu at its end.
 fn toolbar(
     root: &mut SplatRoot,
+    initial_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -166,7 +164,7 @@ fn toolbar(
         let target = acts::target(note);
         for offer in acts::offers(root, at) {
             let act = offer.act;
-            // `Read` and `Edit Markdown` stand before the tools.
+            // `Read` and `Markdown` stand before the tools.
             if act == Act::Edit {
                 continue;
             }
@@ -180,7 +178,8 @@ fn toolbar(
     let (mode, labels) = modes(&root.app.library, cx);
     let source = root.app.library.source;
     let reserved = if unread { px(0.) } else { mode.width(window) };
-    let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
+    // On the first draw Enter needs the same Tab stop as the measured toolbar.
+    let width = window.use_keyed_state("library-toolbar-width", cx, move |_, _| initial_width);
     let mut room = *width.read(cx) - reserved;
     let mut line = kit::h_flex()
         .relative()
@@ -450,7 +449,7 @@ fn head(
     } else {
         div()
             .min_h(theme::CONTROL_HEIGHT)
-            .child(toolbar(root, window, cx))
+            .child(toolbar(root, px(width), window, cx))
             .into_any_element()
     };
     let library = &root.app.library;
@@ -483,7 +482,7 @@ fn head(
         let line = kit::wrapping_row().gap_x(S);
         line.child(kit::help(words)).children(add)
     });
-    kit::v_flex()
+    kit::pane_step::reader(kit::v_flex())
         .w_full()
         .flex_none()
         .child(tools)

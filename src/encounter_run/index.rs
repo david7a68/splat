@@ -1,7 +1,7 @@
 //! The saved runs of a campaign, read again only where their files changed.
 use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
 use crate::file_batch::Print;
-use splat_campaign::encounter_run::party_hp;
+use splat_combat::encounter_run::party_hp;
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -205,15 +205,15 @@ impl Files {
 #[cfg(test)]
 #[test]
 fn closing_a_fight_reads_only_new_or_changed_files() {
-    use splat_campaign::encounter_run::{body_reads, read_saved};
     use splat_campaign::file_batch::outside;
+    use splat_combat::encounter_run::{body_reads, read_saved};
 
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path();
     let campaign = Uuid::new_v4();
     let mut run = super::tests::started_run_in(directory, campaign);
     let mut saved = read_saved(run.path().unwrap(), campaign).unwrap();
-    let write = |name: &str, saved: &splat_campaign::encounter_run::SavedRun| {
+    let write = |name: &str, saved: &splat_combat::encounter_run::SavedRun| {
         outside::write(directory.join(name), serde_json::to_vec(saved).unwrap()).unwrap();
     };
     for n in 1..=2000 {

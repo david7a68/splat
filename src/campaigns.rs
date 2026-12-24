@@ -102,6 +102,8 @@ pub struct Campaigns {
     pub package_refresh: Option<PathBuf>,
     /// The campaign that the form opened, until another one is open.
     pub added: Option<Uuid>,
+    /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
+    pub opened: bool,
 }
 
 pub fn folder_labels<'a>(
@@ -753,6 +755,7 @@ impl Campaigns {
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         let Err(error) = self.persist(data) else {
+            self.opened = true;
             return;
         };
         let label = |id: Option<Uuid>| id.and_then(|id| self.campaign_label(id));

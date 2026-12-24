@@ -9,13 +9,18 @@ use splat::content::creature_filter::{Choices, Facet, Filter};
 pub type Query = ((index::Place, String), Sort);
 
 /// What the list is narrowed to. A search has its own filter, and so has the list of all kinds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct View {
     pub scope: Scope,
     pub section: Section,
+    #[serde(skip)]
     pub filter: Filter,
+    #[serde(skip)]
     pub all_filter: Filter,
+    #[serde(skip)]
     pub search_filter: Filter,
+    #[serde(skip)]
     pub search: String,
 }
 
@@ -68,16 +73,43 @@ impl View {
     }
 }
 
-/// A place in the history: an entry and the list beside it.
-#[derive(Clone, Debug, PartialEq)]
+/// A place in the history: an entry and the list beside it. A restart keeps the fields of `kept`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub file: FileId,
+    /// The entry in the file, if it could be read.
+    #[serde(default)]
+    pub id: Option<Uuid>,
     pub view: View,
+    #[serde(skip)]
     pub sort: Sort,
+    #[serde(default)]
     pub preview: bool,
+    #[serde(skip)]
     pub list: Option<design::list_place::ListPlace>,
     /// The group `Recent` of the list.
+    #[serde(skip)]
     pub recent: Arc<[FileId]>,
+}
+
+impl Place {
+    /// The entry, the scope and the section, for the next time that the campaign opens.
+    pub fn kept(&self) -> Self {
+        let (scope, section) = (self.view.scope, self.view.section);
+        Self {
+            file: self.file.clone(),
+            id: self.id,
+            view: View {
+                scope,
+                section,
+                ..View::default()
+            },
+            sort: Sort::default(),
+            preview: self.preview,
+            list: None,
+            recent: Arc::default(),
+        }
+    }
 }
 
 /// Where the list scrolls to.
@@ -137,7 +169,11 @@ pub struct Rows {
 
 impl Rows {
     pub fn id(&self, row: usize) -> Option<String> {
-        Some(format!("{:?}#{}", self.load, self.found.note(row)?))
+        Some(self.note_id(self.found.note(row)?))
+    }
+
+    pub fn note_id(&self, at: usize) -> String {
+        format!("{:?}#{at}", self.load)
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
@@ -231,7 +267,7 @@ impl Library {
 
     /// Search again when the words, the filter or the notes changed. Only the DM's own change opens
     /// another best match. An entry that the DM opened stays while the list holds it.
-    pub(super) fn find_rows(&mut self) {
+    pub(super) fn find_rows(&mut self, pending: Option<&str>) {
         let query = self.query();
         let Some(loaded) = &self.loaded else { return };
         let old = self.found.as_ref();
@@ -280,6 +316,10 @@ impl Library {
         if self.draft_holds() || self.search.busy() || about_stays || linked {
             return;
         }
+        // A late answer can move the row. Only a missing choice gives way to the best match.
+        if pending.and_then(|id| self.rows()?.row_of(id)).is_some() {
+            return;
+        }
         let first = || self.found().and_then(|found| found.first());
         let row = self.leading_row().or_else(|| first().filter(|_| !plain));
         let note = row.and_then(|row| self.found()?.note(row));
@@ -305,11 +345,9 @@ impl Library {
         }
     }
 
-    /// The name of the entry that Enter opens, when it opens on Enter only. `active`: the row that the
-    /// DM moved to, else the best match.
-    pub fn waits_for_enter(&self, active: Option<usize>) -> Option<&str> {
-        let row = active.or_else(|| self.leading_row())?;
-        let note = self.note(self.found()?.note(row)?)?;
+    /// The name of the best match, when it opens on Enter only.
+    pub fn waits_for_enter(&self) -> Option<&str> {
+        let note = self.note(self.found()?.note(self.leading_row()?)?)?;
         note.has_own_page().then(|| note.name())
     }
 
@@ -534,16 +572,23 @@ impl Library {
                     Scope::All => String::new(),
                     _ => format!(" in {}", scope_words(campaigns, scope)),
                 };
-                format!("No {entries} match these filters{place}. Remove a filter.")
+                let words = match view.searching() {
+                    true => format!("“{}” and ", view.search.trim()),
+                    false => String::new(),
+                };
+                format!("No {entries} match {words}these filters{place}. Remove a filter.")
             }
-            None => match self.hidden() {
-                Some((index::HiddenBy::Kind, _)) => {
-                    format!("No matches in {}.", view.section.label())
-                }
-                Some(_) => format!("No matches in {}.", scope_words(campaigns, scope)),
-                None if view.searching() => design::no_matches("entries"),
-                None => "No entries in this section.".into(),
-            },
+            None if view.searching() => {
+                let things = match self.hidden() {
+                    Some((index::HiddenBy::Kind, _)) => {
+                        format!("entries in {}", view.section.label())
+                    }
+                    Some(_) => format!("entries in {}", scope_words(campaigns, scope)),
+                    None => "entries".to_owned(),
+                };
+                design::none_match(&things, &view.search)
+            }
+            None => "No entries in this section.".into(),
         }
     }
 

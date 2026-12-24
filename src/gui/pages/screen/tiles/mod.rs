@@ -15,6 +15,7 @@ pub(super) mod party;
 pub(super) mod quick;
 mod run;
 pub(super) mod section;
+mod trackers;
 
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
@@ -52,6 +53,7 @@ pub(super) fn view(room: &mut Room, kind: &Kind) -> View {
         Kind::Run => run::view(room),
         Kind::QuickActions(actions) => quick::view(room, actions),
         Kind::Due => due::view(room),
+        Kind::Trackers => trackers::view(room),
         Kind::Rolls => rolls(room),
         Kind::CurrentScene => current::view(room),
         Kind::Section(section) => section::view(room, section),
@@ -131,6 +133,7 @@ pub(super) fn key(
             root.show_page(page, cx);
             true
         }
+        Kind::Entry(pin) if key == "enter" && own => entries::open_key(root, held, pin, window, cx),
         Kind::CurrentScene => current::key(root, key, own, cx),
         Kind::QuickActions(actions) => quick::key(root, held, actions, key),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),

@@ -13,7 +13,6 @@ pub const RESUME_FIGHT: &str = "Resume fight";
 pub const START_ANOTHER_FIGHT: &str = "Start another fight";
 pub const BACK_TO_FIGHT: &str = "Back to fight";
 pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
-pub const REST_BLOCKED_BY_RUN: &str = "Close the open fight before a rest.";
 
 /// Leave for a run opens it by its file lock, which only a window may take.
 pub struct InWindow(());
@@ -133,12 +132,14 @@ impl Encounters {
         self.snapshot.as_ref()?.runs_directory(active).ok()
     }
 
-    pub fn paused_run(&self) -> Option<&SavedRunInfo> {
+    /// The fights that can go on, the latest one first. None while a fight is open.
+    pub fn paused_runs(&self) -> impl Iterator<Item = &SavedRunInfo> {
         self.saved_files().paused().filter(|_| !self.has_run())
     }
 
-    pub fn paused_run_count(&self) -> usize {
-        self.saved_runs().unfinished_count()
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn paused_run(&self) -> Option<&SavedRunInfo> {
+        self.paused_runs().next()
     }
 
     pub fn run_takes_arrivals(&self) -> bool {
@@ -184,9 +185,9 @@ impl Encounters {
 
     /// Resume a saved fight, or show an ended one in History.
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
-        let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
+        let opened = splat_combat::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
-                self.reveal = Some(Reveal::Run(path.to_owned()));
+                self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::History));
                 return Ok(());
             }
             self.open_paused(path, active)
@@ -194,6 +195,13 @@ impl Encounters {
         if let Err(error) = opened {
             self.fail(error);
         }
+    }
+
+    /// Show a paused fight in the list, where the DM can resume it. The open editor waits.
+    pub fn show_paused_run(&mut self, path: &Path) {
+        self.aside = None;
+        self.leave();
+        self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }
 
     /// Open an ended fight and ask to take its end away.
@@ -398,7 +406,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(super) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
+    pub fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
