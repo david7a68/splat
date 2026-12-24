@@ -663,6 +663,18 @@ fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<Strin
     named
 }
 
+/// Whether a link that says `name` can mean another file of the campaign than `own`: by its name, its
+/// file or an alias. A plain note counts too.
+pub fn another_has_name(catalogue: &Catalogue, campaign: &Campaign, own: Uuid, name: &str) -> bool {
+    let name = splat::content::links::fold(name.trim());
+    let mut notes = catalogue
+        .entries
+        .values()
+        .filter(|found| found.private && found.owner == campaign.id && found.entry.id != own);
+    notes.any(|found| splat::content::links::names_of(&found.entry).contains(&name))
+        || beside_catalogue(catalogue, campaign).contains_key(&name)
+}
+
 /// The World notes with a creature, and the stat block that each names.
 pub fn world_stat_blocks<'a>(
     catalogue: &'a Catalogue,

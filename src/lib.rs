@@ -1046,8 +1046,7 @@ impl Splat {
             Ask::EncounterRenamed(old, file) => {
                 let moved = match file {
                     Ok(path) => self.sessions.move_links(&old, NewName::File(&path)),
-                    Err(why) if self.sessions.plans_name(&old) => Err(why),
-                    Err(_) => Ok(()),
+                    Err(why) => Err(why),
                 };
                 if let Err(why) = moved {
                     self.encounters.acts.refuse(why);
@@ -1418,6 +1417,7 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        self.encounters.plans_read(self.sessions.planned());
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

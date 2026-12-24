@@ -192,6 +192,7 @@ pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(Place<'_>, &str) -> Fo
 #[derive(Default)]
 struct Marks {
     code: Vec<Range<usize>>,
+    tables: Vec<Range<usize>>,
     destinations: BTreeMap<usize, (Range<usize>, bool)>,
 }
 
@@ -230,6 +231,7 @@ impl Marks {
                 // Code in the label of a link is a part of the link.
                 Event::Code(_) if at.start < wiki_end => {}
                 Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => self.code.push(at),
+                Event::Start(Tag::Table(_)) => self.tables.push(at),
                 Event::Html(_) | Event::InlineHtml(_) => {
                     if let Some(open) = words[at.clone()].find("<!--") {
                         let start = at.start + open + 4;
@@ -300,11 +302,18 @@ pub fn rename_links_with(
 /// words that the DM reads.
 pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
     let to_old = |name: &str| same_name(name, old).then(|| target.to_owned());
-    let mut edits = link_edits(words, &Marks::of(words).without_links(), to_old);
+    let marks = Marks::of(words);
+    let mut edits = link_edits(words, &marks.without_links(), to_old);
     for (at, new) in &mut edits {
-        if words[at.end..].trim_start().starts_with("]]") {
-            new.push('|');
-            new.push_str(&words[at.clone()]);
+        // The heading, and the label of a link that has one.
+        let rest = words[at.end..].split("]]").next().unwrap_or_default();
+        if !rest.contains('|') {
+            // A bar alone ends the cell of a table.
+            let in_table = marks.tables.iter().any(|table| table.contains(&at.start));
+            let bar = if in_table { "\\|" } else { "|" };
+            let end = at.end + rest.len();
+            *new = format!("{new}{}{bar}{}", rest.trim_end(), &words[at.start..end]);
+            at.end = end;
         }
     }
     (with_edits(words, &edits), edits.len())

@@ -38,7 +38,7 @@ pub enum Ask {
     PlanLink(Uuid, Result<String, String>),
     /// The old name and the new one.
     GroupRenamed(String, String),
-    /// The old name of an encounter, and the file for the links that say it, or why they stay.
+    /// The old name of an encounter, and the file for the links that say it, or why one in a plan stays.
     EncounterRenamed(String, Result<String, String>),
     NpcMade(Campaign, MadeNote),
     Copy(CopySource),

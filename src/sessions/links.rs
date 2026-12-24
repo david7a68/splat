@@ -346,11 +346,6 @@ impl Sessions {
         }
     }
 
-    /// Whether a session plan links something by this name.
-    pub fn plans_name(&self, name: &str) -> bool {
-        self.planned().says(name)
-    }
-
     /// Each link to `old` in the session notes goes to its new place.
     pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
         if let Some(draft) = &mut self.draft {

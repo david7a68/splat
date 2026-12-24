@@ -2062,13 +2062,16 @@ mod tests {
             let written = fs::read_to_string(&path).unwrap();
             assert_eq!(written, format!("{front}{expected}"));
         }
-        // A link to a file keeps the words that the DM reads.
-        let mut words = "- [[burned mill]] [[Burned Mill|the mill]] [[Burned Mills]]".to_owned();
+        // A link to a file keeps the words that the DM reads, in a table too.
+        let row = "- [[burned mill]] [[Burned Mill|the mill]] [[Burned Mill#Tactics]] [[Burned Mills]]\n\n";
+        let mut words = format!("{row}| a |\n| --- |\n| [[Burned Mill]] |\n");
         let file = NewName::File("Encounters/Mill");
         assert!(rename_links(&mut words, "Burned Mill", file));
         assert_eq!(
             words,
-            "- [[Encounters/Mill|burned mill]] [[Encounters/Mill|the mill]] [[Burned Mills]]"
+            "- [[Encounters/Mill|burned mill]] [[Encounters/Mill|the mill]] \
+             [[Encounters/Mill#Tactics|Burned Mill#Tactics]] [[Burned Mills]]\n\n\
+             | a |\n| --- |\n| [[Encounters/Mill\\|Burned Mill]] |\n"
         );
     }
 

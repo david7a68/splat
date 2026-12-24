@@ -23,7 +23,7 @@ use splat_campaign::changes::{ANY, Seen};
 use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
-use splat_session_records::encounters::{Template, Templates};
+use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 #[cfg(any(test, feature = "test-support"))]
 pub use splat_session_records::walks::rows_walked;
@@ -140,6 +140,8 @@ pub struct Encounters {
     /// The read of the plan's fights, or why there is none.
     plan_read: Revised<(Option<Revision>, Option<String>)>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
+    /// The links in the session plans, for a new name.
+    plans: Revised<PlannedIn>,
 
     // Fights.
     run: Option<crate::encounter_run::Run>,
@@ -185,6 +187,13 @@ impl Encounters {
     }
 
     // Reading.
+
+    /// The session plans as last read.
+    pub fn plans_read(&mut self, plans: &Revised<PlannedIn>) {
+        if self.plans.revision() != plans.revision() {
+            self.plans = plans.clone();
+        }
+    }
 
     pub fn busy(&self) -> bool {
         self.reading.busy()
