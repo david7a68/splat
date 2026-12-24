@@ -398,9 +398,29 @@ fn sessions_folder(campaign: &Campaign, index: &ContentIndex) -> PathBuf {
 pub struct Rename {
     pub note: Note,
     pub words: String,
+    /// How many notes use the old name without a link.
+    pub unlinked: usize,
 }
 
 impl Rename {
+    pub fn new(note: Note, index: &ContentIndex) -> Self {
+        let item = index.at_file(note.id, &note.path);
+        let unlinked = item.map_or(0, |at| {
+            super::related::named_without_link(&index.items[at], index)
+        });
+        let words = note.name.clone();
+        Self {
+            note,
+            words,
+            unlinked,
+        }
+    }
+
+    /// Enter keeps the old name as an alias when notes need it to lead here.
+    pub fn keeps_name(&self) -> bool {
+        self.unlinked > 0
+    }
+
     pub fn path(&self, index: &ContentIndex) -> Result<String, String> {
         let at = self.note.current(index)?;
         if renamed_file(&index.items[at], index).is_some() {

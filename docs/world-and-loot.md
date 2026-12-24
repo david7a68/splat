@@ -56,7 +56,9 @@
 - Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
   Select **Rename…**, or press F2 on the row. Enter a new name and select
   **Rename** to move the file and update its links and canvas cards.
-  **Rename and keep alias** lets you find the note by its old name too.
+  **Rename and keep alias** lets you find the note by its old name too. When
+  other notes use that name without a link, the dialog says how many, and Enter
+  keeps the alias.
   If the name cannot change, the dialog shows the reason. Escape closes it
   and drops the new name.
   If you moved a note outside Splat, choose **Reconnect** on its card. When

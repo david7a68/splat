@@ -207,6 +207,7 @@ impl Desk {
         self.files.rename = Some(Rename {
             note: self.note(path),
             words: words.into(),
+            unlinked: 0,
         });
         self.files.submit_rename(keep_alias);
         self.files.error.take().map_or(Ok(()), Err)
@@ -1592,7 +1593,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     let changed = desk.rename(HOB, "Rook", true).unwrap_err();
     assert!(changed.contains("changed"), "{changed}");
     desk.load();
-    desk.files.rename = Some(Rename { note, words });
+    desk.files.rename = Some(Rename {
+        note,
+        words,
+        unlinked: 0,
+    });
     // The campaign gets another name: the form and the index stay.
     let other = Campaign::local(desk.campaign().id, "Renamed", desk.dir.path());
     (desk.files).follow(Some(&other), Some(&desk.index), false);

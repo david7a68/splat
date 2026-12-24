@@ -2322,6 +2322,7 @@ second line to each row with the place, the type and the summary, and leaves out
 - **Stories** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
   reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. With
   no note open, the first live story opens. A row shows the next open task, else what the story is about.
+  A search finds each note here too. The notes that are not in the list stand last, under `Other notes`.
 
 **Move a note.** Drag a row to a place, or choose **Move to…** in its menu. The drag writes the place in the
 file of the note, and the pane keeps the note that is open. **Undo change to Place** takes it back. A place does
@@ -2780,7 +2781,8 @@ campaign, also in a comment. The words of a link change only when they are the o
 so does a link that also means another note. Each new link leads to the note after the move: when the new name leads
 to another file from there, write the path from the root of the campaign. The result names each file that keeps the
 old name and each file or folder that Splat could not read. **Rename and keep alias** also keeps the old name as an
-alias. A refusal shows beside the field and the dialog stays open. Rename and its Undo wait for unsaved words in
+alias. When notes use the old name without a link, the dialog says how many, and Enter keeps the alias: without it
+these notes no longer show under **Connections**. A refusal shows beside the field and the dialog stays open. Rename and its Undo wait for unsaved words in
 each file that they write, and name that file. The Undo gives a file that holds the words of the rename its exact
 words back, if its links then lead to the note. In each other file it takes back only the links, and in them only
 the words that the rename wrote. A file that changed and had a link with the new name before the rename keeps its

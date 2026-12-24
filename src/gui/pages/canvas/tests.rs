@@ -115,7 +115,11 @@ fn rename_mara(root: &mut crate::gui::SplatRoot) -> Option<String> {
     let note = Note::of(&index, stable_id(MARA)).unwrap();
     let words = "Mara Vane".into();
     let files = &mut root.app.world_page.files;
-    files.rename = Some(Rename { note, words });
+    files.rename = Some(Rename {
+        note,
+        words,
+        unlinked: 0,
+    });
     files.submit_rename(false);
     files.rename = None;
     files.error.take()
