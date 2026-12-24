@@ -651,7 +651,8 @@ fn library_browse() {
   draws its own words marks them with `kit::shown_text(element, &words)` under `#[cfg(test)]`, and gives
   its `StyledText` to `kit::drawn_text(element, &text)` so that `drawn_words()` and the report of clipped
   words see them as drawn; a layer that covers the page marks itself with `kit::covered`. It proves layout in view, not ink: a check that
-  the DM can see words also reads the capture. A label's tracking (hair spaces) stays in its words.
+  the DM can see words also reads the capture. A label in capitals reads as `HIT POINTS`: the probe leaves out
+  the hair spaces that `kit::text` draws between its letters.
 - Put an area's tests in its folder (`pages/<area>/tests.rs`, `#[cfg(test)] mod tests;`). Run them with
   `devenv shell -- gui-test gui::pages::<area>`.
 

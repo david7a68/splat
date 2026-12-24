@@ -657,7 +657,7 @@ fn encounter_list() {
         shell.press("down");
         assert!(shown(&mut shell, notes) && !shown(&mut shell, paused_notes));
         // The heading of the characters says once that these are maximums.
-        assert!(shell.has_text(|text| text.replace('\u{200a}', "") == "MAX HP"));
+        shell.expect_words("MAX HP");
         shell.expect_words("62");
         assert!(!shell.shows_text("62 max"));
         shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
@@ -1179,6 +1179,21 @@ fn history_opens_a_run_in_place() {
     reads_done(&mut narrow);
     narrow.click("Ready to run 2");
     narrow.expect_unclipped("Edit Goblin Crossing");
+    // The reason for a key that did nothing ends when the keyboard leaves the list.
+    let reason = "Its saved fights keep it. Delete them first.";
+    narrow.click("Select Goblin Crossing");
+    narrow.press("delete");
+    narrow.expect_words(reason);
+    let more = Query::under("encounter-details", "More actions for Goblin Crossing");
+    narrow.click(more);
+    narrow.press("escape");
+    // The buttons of the rows are stops on the way.
+    let back = (0..12).any(|_| {
+        narrow.press("shift-tab");
+        narrow.has_target("Keyboard row")
+    });
+    assert!(back, "Shift+Tab goes back to the list");
+    assert!(!narrow.shows_text(reason), "an old reason");
     narrow.click_starting("History ");
     let edited = std::fs::read_to_string(&note).unwrap() + "\n";
     std::fs::write(&note, edited).unwrap();

@@ -5680,7 +5680,6 @@ fn reader_words(shell: &mut Shell, name: &str) -> Vec<(String, gpui::Bounds<gpui
                 && bounds.bottom() <= window.height
                 && bounds.right() <= window.width
         })
-        .map(|(words, bounds)| (words.replace('\u{200A}', ""), bounds))
         .collect()
 }
 
