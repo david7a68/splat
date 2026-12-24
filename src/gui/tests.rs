@@ -2224,3 +2224,53 @@ fn a_list_keeps_its_place_after_a_visit() {
     let selected = shell.read_app(|app| app.timeline_page.selected.clone());
     assert_eq!(selected.as_deref(), Some(event.as_str()));
 }
+
+/// A search with no match says its words. Clear is under the line, and Escape goes from the empty
+/// search to the list.
+#[test]
+fn a_search_with_no_match_is_cleared_under_its_line() {
+    let mut shell = Shell::new("gpui-no-match", Seed::Campaign);
+    shell.expect_index();
+    for (page, field, things) in [
+        (
+            Page::Encounters,
+            "Search encounters, groups and fights by name",
+            "encounters",
+        ),
+        (Page::Library, "Search the Library", "entries"),
+        (Page::Timeline, "Search the timeline", "events"),
+    ] {
+        shell.show_page(page);
+        if page == Page::Library {
+            shell.wait_until("the Library is read", |root| root.app.library.settled());
+        }
+        if page == Page::Timeline {
+            shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
+        }
+        shell.type_in(field, "zzqq");
+        shell.expect_words(&format!("No {things} match “zzqq”."));
+        for (width, height) in [(960., 640.), (1920., 1080.), (1200., 800.)] {
+            shell.resize(width, height);
+            shell.expect_unclipped("Clear the search");
+            shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
+        }
+        // The button, or the first Escape, empties the search. The next Escape goes to the list.
+        for clear in ["the button", "Escape"] {
+            shell.replace_in(field, "zzqq");
+            match clear {
+                "Escape" => shell.press("escape"),
+                _ => shell.click("Clear the search"),
+            }
+            shell.expect_no_target("Clear the search", clear);
+            shell.expect_focus(field);
+        }
+        shell.press("escape");
+        let field = shell.expect_unclipped(field);
+        let focused = super::kit::probe::focused();
+        assert!(
+            focused.is_none_or(|(at, _)| !field.contains(&at.center())),
+            "{things}: the keyboard is in the list"
+        );
+        shell.expect_unclipped("Keyboard row");
+    }
+}

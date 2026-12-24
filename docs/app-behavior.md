@@ -41,8 +41,10 @@ This reference describes how Splat behaves across pages. The
   the words around them in its text. A person or a place comes before the sessions that only
   name them, and the newest session comes first. One Latin letter finds only names with a word
   that starts with it. Under the results, press a kind (**Creatures 12**) to see only that kind. Your words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
-  words, Lookup lists the entries you opened last in this window. If a name or a link matches
+  words, Lookup lists the entries you opened last in this campaign, also after a restart. If a name or a link matches
   several notes, choose one by its type and path.
+- When a search finds nothing, press **Clear search** under the line, or Escape. Escape again goes to
+  the list.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,
   sessions, encounters, Library entries, Timeline events and character sheets you opened. In
   Lookup they go through what you read there, with the search and the reading position. Unsaved

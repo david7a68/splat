@@ -768,7 +768,10 @@ fn join_form(
         }));
     let help = SharedString::from("Leave empty to roll it.");
     let initiative = kit::field("Initiative", Some(help), error.map(Into::into), initiative);
-    let missing = stat_block.is_none().then_some("Choose a stat block first.");
+    let waits = match (stat_block, form.stat_block) {
+        (Some(_), Some(id)) => index.one_file(id).err(),
+        _ => Some("Choose a stat block first.".to_owned()),
+    };
     let close = |reader: &mut crate::world::reader::Reader, _: &ContentIndex| reader.adding = None;
     let leave = on_note::<()>(cx, host, id, close);
     let cancel = kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
@@ -776,7 +779,7 @@ fn join_form(
         .on_click(on_note(cx, host, id, close));
     let add = kit::Button::secondary(host.id("world-join-add"), "Add to fight")
         .density(read)
-        .blocked(missing.or(error))
+        .blocked(waits.or_else(|| error.map(str::to_owned)))
         .on_click(on_note(cx, host, id, |reader, _| reader.press_join()));
     let title = format!("Add {} to the fight", item.entry.name);
     kit::pane_step::form(Default::default(), move |window, cx| leave(&(), window, cx))

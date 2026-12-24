@@ -1024,7 +1024,11 @@ fn find_table(
     let owner = list.id(&format!("table-choice:{}:{words}", shown.start));
     let ids: Vec<_> = rows.iter().map(|table| table.key.clone()).collect();
     let active = active_choice(root, &owner, &ids, true);
-    let field = kit::TextField::new(list.id("find-table"), words)
+    let search = list.id("find-table");
+    let none = rows
+        .is_empty()
+        .then(|| kit::NoMatches::new(search.clone(), "tables", &words));
+    let field = kit::TextField::new(search, words)
         .search()
         .name("Find a roll table")
         .placeholder("Find a roll table…")
@@ -1039,10 +1043,8 @@ fn find_table(
         }
     };
     let field = picker_keys(field, owner, ids, true, pick, cx);
-    let mut panel = kit::v_flex().gap(XS).children(cancel).child(field);
-    if rows.is_empty() {
-        panel = panel.child(kit::help(crate::design::no_matches("tables")));
-    }
+    let panel = kit::v_flex().gap(XS).children(cancel).child(field);
+    let panel = panel.children(none);
     let mut choices = kit::v_flex().gap(XS);
     for (at, table) in rows.into_iter().enumerate() {
         let key = table.key.clone();

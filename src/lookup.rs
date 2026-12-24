@@ -1810,6 +1810,26 @@ impl ContentIndex {
         self.files_with_id(id).last().copied()
     }
 
+    /// The one file with the id. A sync conflict can leave several with other numbers. No act can
+    /// know which one the DM means, so the answer names them.
+    pub fn one_file(&self, id: Uuid) -> Result<usize, String> {
+        match self.files_with_id(id) {
+            [at] => Ok(*at),
+            [] => Err("Lookup does not have this entry any more.".to_owned()),
+            [first, ..] => {
+                let files = self.files_with_id(id).iter();
+                let paths: Vec<_> = files
+                    .map(|at| self.items[*at].entry.path.as_str())
+                    .collect();
+                Err(format!(
+                    "Several files have the id of {}: {}. Make one of them a separate entry first.",
+                    self.items[*first].entry.name,
+                    paths.join(", ")
+                ))
+            }
+        }
+    }
+
     pub fn at_file(&self, id: Uuid, path: &str) -> Option<usize> {
         let exact = |at: &usize| self.items[*at].entry.path == path;
         self.files_with_id(id).iter().copied().find(exact)

@@ -1947,7 +1947,9 @@ fn a_members_changes_and_its_replacement() {
     let members = shell.group_members().unwrap_or_default();
     shell.click_starting("Replace ");
     shell.type_in("Replacement creature", "not a creature anywhere");
-    assert!(shell.shows_text(&crate::design::no_matches("creatures")));
+    shell.expect_words("No creatures match “not a creature anywhere”.");
+    shell.click("Clear the search");
+    shell.type_in("Replacement creature", "not a creature anywhere");
     shell.click("Clear replacement search");
     shell.click_through(&["Next replacements", "Previous replacements"]);
     shell.type_in("Replacement creature", "Ember");
@@ -2014,7 +2016,7 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     shell.type_text("Guard");
     shell.press("shift-f10");
     shell.expect_target("Add to Group 2 · New group", "Lookup names the second card");
-    shell.press("down enter");
+    shell.press("end enter");
     assert_eq!(
         shell
             .own_groups()

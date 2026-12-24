@@ -901,6 +901,7 @@ fn replacement(
         }
     };
     let owner = key.clone();
+    let none = (total == 0).then(|| kit::NoMatches::new(id("search"), "creatures", &query));
     let field = kit::TextField::new(id("search"), query)
         .search()
         .name("Replacement creature")
@@ -920,10 +921,7 @@ fn replacement(
         }
     };
     let field = picker_keys(field, picker, names, true, pick, cx);
-    let mut block = kit::v_flex().gap(XS).pb(S).child(field);
-    if total == 0 {
-        block = block.child(kit::help(crate::design::no_matches("creatures")));
-    }
+    let mut block = kit::v_flex().gap(XS).pb(S).child(field).children(none);
     if packages {
         block = block.child(packages_link(id("packages"), cx));
     }

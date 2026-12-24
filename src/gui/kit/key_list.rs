@@ -958,7 +958,13 @@ impl<V: 'static> Keys<V> {
         if items.is_empty() {
             return false;
         }
-        self.set_active(view, row);
+        // A list that opens each row it moves to marks the open one, and its keys act on that row.
+        // The menu of another row leaves the mark there.
+        if !matches!(self.follow, Follow::Each(..)) {
+            self.set_active(view, row);
+        } else if from_key {
+            (self.owner)(view).reveal(row);
+        }
         if let Some(list) = &(self.owner)(view).id {
             super::menu::open_row(menu_id(list, &id), items, window, cx);
         }
@@ -1123,7 +1129,39 @@ impl<V: 'static> Keys<V> {
     }
 
     pub fn field(&self, field: super::TextField, cx: &mut Context<V>) -> Div {
-        div().child(field.list_keys(self.handler(true, cx)))
+        let (keys, taken) = (self.clone(), field.escape_is_taken());
+        // Ctrl+C with no selected words copies the link of the active row.
+        let (rows, view) = (self.clone(), cx.entity().downgrade());
+        let copy = move |window: &mut Window, cx: &mut App| {
+            let copied = view.update(cx, |view, cx| {
+                rows.follow(view);
+                let copied = rows.command(view, CopyLink, None, window, cx);
+                if copied {
+                    cx.notify();
+                }
+                copied
+            });
+            copied.unwrap_or(false)
+        };
+        let field = field.list_copy(copy).list_keys(self.handler(true, cx));
+        let field = div().child(field);
+        if taken {
+            return field;
+        }
+        // The first Escape empties the search, and the next one goes to the list.
+        field.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "escape"
+                && !key.modifiers.modified()
+                && keys.count > 0
+                && !super::field::has_own_escape(window)
+            {
+                let focus = (keys.owner)(view).focus_handle(cx);
+                window.focus(&focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
     }
 
     /// Draws each row's ring, menu and mouse presses. `range` is what can be on screen: Tab stops
