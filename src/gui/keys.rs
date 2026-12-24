@@ -272,6 +272,16 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
             root.app.sessions.stop_recording(&root.ctx);
             cx.notify();
         }
+        AppKey::StopRecording => {
+            let app = &root.app;
+            let needs = match app.campaigns.active_campaign() {
+                Some(_) => app.sessions.record_blocked(&app.processing),
+                None => Some("Open a campaign first.".into()),
+            };
+            let needs = needs.unwrap_or("To start, choose Record on the Session page.".into());
+            root.undo.notice = Some(format!("Nothing is recording. {needs}"));
+            cx.notify();
+        }
         AppKey::NextPane => step_pane(true, &root.focus, window, cx),
         AppKey::PreviousPane => step_pane(false, &root.focus, window, cx),
         AppKey::NextTab => step_tab(true, window, cx),

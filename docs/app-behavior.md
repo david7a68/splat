@@ -133,7 +133,8 @@ This reference describes how Splat behaves across pages. The
 
 - The sidebar has one slot for recording or processing. Select it to open the
   recording. A live microphone takes priority over processing. The Session header
-  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. The recording's row
+  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. With no recording, the
+  key says what a recording needs. The recording's row
   keeps a failure or a stop.
 - **Continue processing** goes on from the parts that are done. **Process again…** needs a
   complete transcript and asks before it replaces the result. Neither sends audio again when the
