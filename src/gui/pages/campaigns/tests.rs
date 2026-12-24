@@ -1085,12 +1085,12 @@ fn list_formats_campaign() {
     for (folder, user) in guides {
         shell.click("Find a needed entry");
         shell.press("down shift-f10");
-        let action = format!("Open {folder} · Book · Guide · Guide.md");
+        let action = format!("Open Book · {folder} · Guide · Guide.md");
         shell.expect_unclipped(Query::menu(&action));
         shell.click(Query::menu(&action));
         shell.expect_index();
         assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(user));
-        assert!(shell.shows_text(&format!("Rule · {folder} · Book")));
+        assert!(shell.shows_text(&format!("Rule · Book · {folder}")));
     }
     shell.click("Clear package search");
     shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
@@ -1108,7 +1108,7 @@ fn list_formats_campaign() {
     let labels: Vec<_> = repairs.map(|(label, _)| label).collect();
     for folder in ["north", "south"] {
         assert!(labels.iter().any(|label| label.starts_with(&format!(
-            "Repair {folder} · Book · Guide · Guide.md in Library"
+            "Repair Book · {folder} · Guide · Guide.md in Library"
         ))));
     }
 }

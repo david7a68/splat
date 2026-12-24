@@ -93,6 +93,14 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
             ));
         }
         lines.extend(campaign_list::form_error_inline(root, cx));
+        // Cancel closes the form, and its Undo stays.
+        lines.extend(kit::acts(
+            "local-add",
+            c.forms.shown(|owner| list && owner == "local"),
+            cx,
+            |r| &mut r.app.campaigns,
+            |c| &mut c.forms,
+        ));
     } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }

@@ -170,7 +170,7 @@ impl Site {
             CampaignForm => {
                 let c = &app.campaigns;
                 let editing = c.editing().is_some_and(|id| owner == id.to_string());
-                let local = c.form_open && !c.import_open() && owner == "local";
+                let local = owner == "local";
                 (
                     Settings.name(),
                     account && (editing || local)

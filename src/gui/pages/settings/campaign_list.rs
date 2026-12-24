@@ -368,15 +368,7 @@ pub(crate) fn campaign_form(
         .child(kit::help(crate::campaigns::FOLDER_HELP))
         .children(actions);
     if !c.import_open() {
-        let scope = kit::PaneStop::new("local-campaign-add");
-        let clear = kit::acts(
-            "local-add",
-            c.forms.shown(|owner| owner == "local"),
-            cx,
-            |r| &mut r.app.campaigns,
-            |c| &mut c.forms,
-        );
-        form = scope.surface(form).children(clear);
+        form = kit::PaneStop::new("local-campaign-add").surface(form);
     }
     form.into_any_element()
 }
