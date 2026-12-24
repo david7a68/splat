@@ -11,7 +11,7 @@ mod entries;
 mod lookup;
 mod placement;
 mod play;
-mod rests;
+pub(crate) mod rests;
 pub(super) mod rows;
 mod sections;
 mod start;

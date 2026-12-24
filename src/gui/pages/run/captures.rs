@@ -10,6 +10,7 @@ use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
 use crate::gui::kit::{self, probe};
+use crate::gui::pages::screen::tests::rests::rolls_of;
 use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
 use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, point, px};
@@ -968,6 +969,46 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
         shell.press("escape");
         on_run(shell, Run::undo);
         assert!(!shell.has_target(down), "Undo ends the line");
+
+        // The DM waits for the number of a roll, so it always shows. The words of the reminder have
+        // the room beside it, and the next roll moves nothing.
+        let line = |shell: &mut Shell| {
+            ["id:run-undo", "id:run-redo", "id:run-turn-reminders"]
+                .map(|id| shell.expect_unclipped(id))
+        };
+        let before = line(shell);
+        rolls_of(shell, 12, 1..2, "Kestrel Dunmoor", false);
+        let after = line(shell);
+        assert_eq!(after[..2], before[..2], "Undo and Redo stay");
+        let roll = shell.expect_unclipped("Show recent D&D Beyond rolls");
+        let desktop = shell.size().width >= px(1920.0);
+        let reminder = shell.read_run(|run| run.turn_reminders().unwrap().whole);
+        word(shell, after[2], if desktop { &reminder } else { &count });
+        if narrow {
+            shell.expect_unclipped("label:12");
+        } else {
+            word(shell, roll, "12   Kes");
+        }
+        shell.capture_step("fight-words__05-roll");
+        rolls_of(shell, 104, 2..3, "Bo", true);
+        assert_eq!(line(shell), after, "the next roll moves nothing");
+        // A total of three digits is whole, also beside a count of two digits.
+        let total = |shell: &mut Shell, beside: &str| {
+            let place = shell.expect_unclipped("Private roll. Show recent D&D Beyond rolls");
+            let words = shell.drawn_words().into_iter();
+            let mut words = words.filter(|(_, at)| place.contains(&at.center()));
+            assert!(
+                words.any(|(words, _)| words.contains("104")),
+                "the total beside {beside}"
+            );
+        };
+        total(shell, "one reminder");
+        for at in 1..=10 {
+            give(shell, &wolf, &format!("Mark {at} on its turn"));
+        }
+        assert_eq!(shell.read_run(|run| run.turn_reminders().unwrap().more), 10);
+        total(shell, "eleven");
+        shell.capture_step("fight-words__06-high-roll");
         (asks, off)
     });
     for (size, (asks, off)) in [("compact", &views.compact), ("desktop", &views.desktop)] {

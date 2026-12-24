@@ -13,6 +13,24 @@ use gpui::{
 use splat_party::combat_sync::SyncState;
 use theme::{Density, RunScale, Type, TypeExt, TypeFace, colors};
 
+fn reminder_button(id: gpui::ElementId, words: String, full: &str) -> kit::Button {
+    kit::Button::quiet(id, words)
+        .density(Density::Read)
+        .icon(icons::PIN)
+        .name(full.to_owned())
+        .hint(full.to_owned())
+}
+
+/// The room that shows all the words, and the room for the number only.
+fn reminder_widths(reminders: &Reminders, window: &Window) -> (Pixels, Pixels) {
+    let width = |words| {
+        let button = reminder_button("run-turn-reminders".into(), words, &reminders.full);
+        button.width(window).ceil()
+    };
+    let number = (reminders.more + 1).to_string();
+    (width(reminders.whole.clone()), width(number))
+}
+
 pub(crate) fn turn_reminder(
     id: impl Into<gpui::ElementId>,
     reminders: Reminders,
@@ -26,13 +44,7 @@ pub(crate) fn turn_reminder(
         more,
         full,
     } = reminders;
-    let button = |words: String| {
-        kit::Button::quiet(id.clone(), words)
-            .density(Density::Read)
-            .icon(icons::PIN)
-            .name(full.clone())
-            .hint(full.clone())
-    };
+    let button = |words: String| reminder_button(id.clone(), words, &full);
     // All the words, else the start of the first reminder and how many more there are.
     let around = button(String::new()).width(window);
     let count = (more + 1).to_string();
@@ -378,6 +390,9 @@ fn turn_row(
         .child(next_turn(run, key, cx))
 }
 
+/// `Undo: 4 damage` is whole, with the start of a name.
+const UNDO_LEAST: Pixels = px(194.0);
+
 fn tools(
     root: &SplatRoot,
     run: &Run,
@@ -397,24 +412,51 @@ fn tools(
         .density(Density::Read);
     let tabs = (!narrow).then(|| super::panel::fight_tabs(run, cx));
     let tabs_width = tabs.as_ref().map_or(px(0.0), |tabs| tabs.width(window));
-    let taken = kit::IconButton::SIZE + add.width(window) + fight.width(window);
-    let free = width - taken - tabs_width - theme::S * 5.0;
-
-    // Undo has one width in all states, so that Redo does not move under the pointer. The slot has
-    // what the DM must hear now. Else it has the names, which the menu of the fight has too.
     let reader = &root.app.party.reader;
-    let roll = crate::gui::live_rolls::latest(reader, cx);
+    let rolled = reader.rolls.entries().front().is_some();
+    let taken = kit::IconButton::SIZE + fight.width(window) + tabs_width + theme::S * 5.0;
+    let free = |add: &kit::Button| width - taken - add.width(window);
+
+    // Undo has its width from the room beside the words of `Add to fight`, so that Redo keeps its
+    // place under the pointer when a roll comes. Only a long reminder makes Undo smaller.
+    let undo = (free(&add) * 0.5).clamp(UNDO_LEAST, px(300.0));
+    let wide = free(&add) - undo >= px(360.0);
+    let add = match rolled && !wide {
+        true => add.glyph(icons::ADD),
+        false => add,
+    };
+    let free = free(&add);
+
+    // The slot has what the DM must hear now. Else it has the names, which the menu of the fight has
+    // too. A roll always shows, because the DM waits for it. The reminder has the room beside it. That
+    // room is the same for each roll, so that the next one moves nothing.
     let reminders = run.turn_reminders();
-    let hears = reminders.is_some() || roll.is_some();
-    let undo = (free * 0.5).clamp(px(194.0), px(300.0));
+    let hears = reminders.is_some() || rolled;
+    let claim = match rolled {
+        true => crate::gui::live_rolls::LEAST + theme::S,
+        false => px(0.0),
+    };
+    let needs = reminders.as_ref().map(|it| reminder_widths(it, window));
+    let undo = match needs {
+        Some((whole, _)) => undo.min(free - whole - claim).max(UNDO_LEAST),
+        None => undo,
+    };
+    // The total of a roll is never cut. Beside ten reminders or more Undo gives the last pixels.
+    let gap = if narrow { theme::XS } else { theme::S };
+    let total = crate::gui::live_rolls::total_width(reader, window);
+    let undo = match (needs, total) {
+        (Some((_, number)), Some(total)) => undo.min(free - number - gap - total),
+        _ => undo,
+    };
     let slot = (free - undo).max(px(0.0));
-    let wide = slot >= px(360.0);
+    let room = slot - claim;
+    let left = match needs {
+        Some((whole, _)) if whole <= room => slot - whole - gap,
+        Some((_, number)) => slot - room.max(number) - gap,
+        None => slot,
+    };
+    let roll = crate::gui::live_rolls::latest_in(reader, left, window, cx);
     let reminder = reminders.map(|words| {
-        let room = match (&roll, wide) {
-            (None, _) => slot,
-            (_, true) => slot / 2.0,
-            (_, false) => px(0.0),
-        };
         div()
             .flex_none()
             .child(turn_reminder("run-turn-reminders", words, room, window))
@@ -439,7 +481,7 @@ fn tools(
         .flex_1()
         .min_w_0()
         .overflow_hidden()
-        .gap(theme::S)
+        .gap(gap)
         .children(reminder)
         .children(roll)
         .children(named);
