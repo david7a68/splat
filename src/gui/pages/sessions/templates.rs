@@ -196,10 +196,9 @@ fn editor(
 
 /// The template is for a type of World note: one of Splat's, or one that the notes here use.
 fn of_world(root: &SplatRoot, name: &str) -> bool {
-    use crate::world::WorldType;
-    let types = root.app.lookup.custom_types();
-    let own = types.and_then(|(_, types)| types.place(&WorldType::from_words(name)));
-    own.is_some() || crate::sessions::world_template(name)
+    let index = root.app.lookup.index();
+    let own = index.is_some_and(|index| crate::world::is_own_template(&index, name));
+    own || crate::sessions::world_template(name)
 }
 
 /// The fields that Splat fills in a new note, put in at the caret.
