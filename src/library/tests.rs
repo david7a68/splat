@@ -1212,15 +1212,17 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
 #[test]
 fn the_caret_finds_the_row_of_what_is_missing() {
     let mut library = Library::default();
-    let text = "---\r\n---\r\n| **AC** |  |\r\n| hit points | |\r\n\r\n## Actions\r\n";
-    library.draft.replace(text);
-    for (gap, before) in [
-        ("Armor Class", "| **AC** | "),
-        ("Hit Points", "| hit points | "),
-        ("actions", "## Actions\r\n"),
-    ] {
-        let at = library.caret(Focus::Gap(gap)).unwrap();
-        assert!(text[..at].ends_with(before), "{gap}: {:?}", &text[..at]);
+    for armor in ["| AC | ", "| **AC** | "] {
+        let text = format!("---\r\n---\r\n{armor} |\r\n| hit points | |\r\n\r\n## Actions\r\n");
+        library.draft.replace(text.as_str());
+        for (gap, before) in [
+            ("Armor Class", armor),
+            ("Hit Points", "| hit points | "),
+            ("actions", "## Actions\r\n"),
+        ] {
+            let at = library.caret(Focus::Gap(gap)).unwrap();
+            assert!(text[..at].ends_with(before), "{gap}: {:?}", &text[..at]);
+        }
     }
 }
 

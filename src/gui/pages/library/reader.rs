@@ -51,7 +51,9 @@ pub(super) fn pane(
     } else {
         let library = &root.app.library;
         let campaigns = &root.app.campaigns;
-        let words: SharedString = if let Some(name) = library.waits_for_enter() {
+        let rows = library.found().map_or(0, |found| found.len());
+        let active = root.pages.library.keys.active(rows);
+        let words: SharedString = if let Some(name) = library.waits_for_enter(active) {
             format!("Press Enter to open “{name}”.").into()
         } else if library.found().is_some_and(|found| found.is_empty()) {
             "Change the search or filters to see entries.".into()

@@ -470,13 +470,29 @@ fn library_creature_layout() {
             let mut texts = texts.iter();
             texts.any(|(words, at)| words.starts_with(**part) && at.bottom() < foot)
         };
-        PARTS.iter().filter(whole).count()
+        let heading = |name| {
+            let mut texts = texts.iter();
+            let heading = texts.find(|(words, at)| words == name && at.bottom() < foot);
+            heading.map(|(_, at)| *at)
+        };
+        let places = ["Traits", "Actions"].map(heading);
+        (PARTS.iter().filter(whole).count(), places)
     });
+    let parts = views.map(|(parts, _)| *parts);
     assert!(
-        views.minimum <= views.compact
-            && views.compact * 2 < views.desktop
-            && [views.tall, views.full_4k] == [PARTS.len(); 2],
+        parts.minimum <= parts.compact
+            && parts.compact * 2 < parts.desktop
+            && parts.desktop >= 8
+            && [parts.tall, parts.full_4k] == [PARTS.len(); 2],
         "a larger window shows more parts of the creature: {views:?}"
+    );
+    // The traits go on under the values, and the actions stand high in the second column.
+    let [Some(traits), Some(actions)] = views.desktop.1 else {
+        panic!("both headings show at 1920 × 1080: {views:?}");
+    };
+    assert!(
+        actions.left() > traits.right() && actions.bottom() < traits.top(),
+        "{views:?}"
     );
 }
 
@@ -1236,9 +1252,13 @@ fn library_scope() {
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some(run));
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    shell.world_entry("NPCs/Rook Ambry the Elder.md", "npc", "");
     library(&mut shell);
     reload(&mut shell);
     search(&mut shell, "Rook Ambry");
+    shell.expect_words("Press Enter to open “Rook Ambry”.");
+    shell.press("down");
+    shell.expect_words("Press Enter to open “Rook Ambry the Elder”.");
     open_row(&mut shell, "Rook Ambry · NPC · In World");
     assert_eq!(shell.page(), Page::World);
     assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
@@ -1589,6 +1609,21 @@ fn remove_package_in_use() {
     shell.click("Add Cinder Wolf");
     library(&mut shell);
     manage_packages(&mut shell);
+    // The words below name three of them.
+    let losing = shell.read_app(|app| {
+        let package = app.campaigns.modules()[0].id;
+        app.encounters.with_creatures_of(package)
+    });
+    let encounters = [
+        "Deep Ford",
+        "Encounters · Bridge Ambush",
+        "Encounters · Shrine of Cinders",
+        "Night · Bridge Ambush",
+    ];
+    assert_eq!(
+        losing,
+        [encounters.map(String::from).to_vec(), vec!["Wisps".into()]]
+    );
     shell.click(remove);
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));

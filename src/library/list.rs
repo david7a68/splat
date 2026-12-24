@@ -305,9 +305,11 @@ impl Library {
         }
     }
 
-    /// The name of the best match, when it opens on Enter only.
-    pub fn waits_for_enter(&self) -> Option<&str> {
-        let note = self.note(self.found()?.note(self.leading_row()?)?)?;
+    /// The name of the entry that Enter opens, when it opens on Enter only. `active`: the row that the
+    /// DM moved to, else the best match.
+    pub fn waits_for_enter(&self, active: Option<usize>) -> Option<&str> {
+        let row = active.or_else(|| self.leading_row())?;
+        let note = self.note(self.found()?.note(row)?)?;
         note.has_own_page().then(|| note.name())
     }
 
