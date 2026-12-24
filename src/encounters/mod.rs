@@ -46,6 +46,7 @@ mod list;
 mod open;
 mod plan;
 mod reading;
+mod roster_words;
 mod runs;
 mod save;
 mod search;
@@ -108,6 +109,7 @@ pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
     snapshot: Option<Snapshot>,
+    roster_words: roster_words::RosterWords,
     basis: Option<Basis>,
     reading: Reading,
     #[cfg(any(test, feature = "test-support"))]

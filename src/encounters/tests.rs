@@ -2161,6 +2161,89 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     assert!(desk.alone().dirty());
 }
 
+/// A reader has the numbers, the sides and the lines of the roster that a fight starts with.
+#[test]
+fn a_reader_shows_the_roster_that_a_fight_starts_with() {
+    let mut desk = Desk::new();
+    let scout = desk.scout;
+    let file = desk.text("Guard.md");
+    let keyed = file.replacen(
+        "splat_kind:",
+        "splat_key: table:creatures/guard\nsplat_kind:",
+        1,
+    );
+    assert_ne!(keyed, file);
+    desk.write("Guard.md", &keyed);
+    let note = |kind: &str, fields: &str| {
+        let id = Uuid::new_v4();
+        let head =
+            format!("splat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Bridge");
+        let text = format!("---\n{head}\n{fields}---\n\nThe ice is thin.\n");
+        (
+            Entry::parse("Bridge.md", &text).unwrap(),
+            Revised::new(()).revision(),
+        )
+    };
+    let slot = |key: &str, creature: &str, side: &str, more: &str| {
+        format!(
+            "  - {{key: {key}, creature: {creature}, side: {side}, controller: {{kind: manual, role: gm}}{more}}}\n"
+        )
+    };
+    let (by_id, by_key) = (format!("{{id: {scout}}}"), "{key: 'table:creatures/guard'}");
+    let encounter = |rounds: u32| {
+        let roster = [
+            slot("a", by_key, "party", ", count: 2"),
+            slot("b", &by_id, "enemies", ", count: 3"),
+            slot("c", &by_id, "enemies", ""),
+            slot("d", &by_id, "enemies", ", initial: {hp: 3}"),
+            slot(
+                "e",
+                by_key,
+                "enemies",
+                ", overrides: {name: Fang, max_hp: {add: 10}}",
+            ),
+        ];
+        let rest = format!(
+            "  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: {rounds}}}\n"
+        );
+        note(
+            "encounter",
+            &format!("splat_encounter:\n  roster:\n{}{rest}", roster.concat()),
+        )
+    };
+    desk.read();
+    let mut words = |(entry, revision): &(Entry, Revision)| {
+        let words = desk.page.roster_words(entry, *revision);
+        words.expect("a roster that Splat can read").0.to_string()
+    };
+    let table = "| Enemies | AC | HP |\n| --- | --- | --- |\n\
+         | [[Guard\\|Fang]] | 15 | 20 |\n\
+         | 4 × [[Scout]] | 15 | 10 |\n\
+         | [[Scout]] | 15 | 3/10 |\n\n\
+         **Party:** 2 × [[Guard]]\n\n";
+    assert_eq!(words(&encounter(20)), format!("{table}The ice is thin."));
+    let limit = "**Round limit:** 12\n\n";
+    assert_eq!(
+        words(&encounter(12)),
+        format!("{table}{limit}The ice is thin.")
+    );
+
+    let members = format!(
+        "  side: enemies\n  members:\n  - {{creature: {by_id}, count: 2}}\n\
+         \x20 - {{creature: {by_id}, overrides: {{side: watch}}}}\n"
+    );
+    let group = note(
+        "encounter_group",
+        &format!("splat_encounter_group:\n{members}"),
+    );
+    assert_eq!(
+        words(&group),
+        "| Enemies | AC | HP |\n| --- | --- | --- |\n| 2 × [[Scout]] | 15 | 10 |\n\n\
+         | Watch | AC | HP |\n| --- | --- | --- |\n| [[Scout]] | 15 | 10 |\n\n\
+         The ice is thin."
+    );
+}
+
 #[test]
 fn a_removed_note_comes_back_and_never_over_another() {
     let mut desk = Desk::patrol();

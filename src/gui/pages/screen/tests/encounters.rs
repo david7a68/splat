@@ -126,6 +126,14 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     let link = link_of(&format!("fight-{RUN}"));
     shell.click(&link);
     shell.expect_entry(RUN, "a planned fight too");
+    let difficulty = shell.read_app(|app| {
+        let fights = app.encounters.plan_fights();
+        let mut fights = fights.iter().filter(|fight| fight.name == RUN);
+        fights.next().unwrap().difficulty.form().unwrap()
+    });
+    for words in ["Enemies", "AC", "HP", "Difficulty:", &difficulty] {
+        shell.expect_tile_text("lookup", words, "Lookup shows what the fight starts with");
+    }
     assert_eq!(shell.page(), Page::Screen);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     shell.click(&format!("Edit group for {GROUP_GOBLINS}"));
@@ -404,6 +412,29 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
             fight_by(&mut shell, way);
             assert_eq!(now(&mut shell), (Page::Run, session), "{way} in play");
             shell.expect_absent(started, "play goes on");
+            if way == "bar" {
+                // The fight goes on in a second session: the bar and the tile both have it there.
+                pause(&mut shell);
+                shell.click("End play");
+                new_session_on_page(&mut shell, "The ford");
+                shell.click_through(&["Play session", "DM screen"]);
+                add_to_plan(&mut shell, &[RUN]);
+                let second = shell.explicit_play();
+                assert_ne!(second, session);
+                shell.expect_no_target("id:play-resume", "a fight of another evening");
+                fight_by(&mut shell, "Resume");
+                shell.update_and_notify(|root| {
+                    root.app.encounters.run_mut().unwrap().next_turn();
+                });
+                let run = shell.read_run(|run| run.id());
+                let owner = shell.read_app(|app| app.timeline.run_session(run));
+                assert_eq!(owner, session, "it started in the first session");
+                pause(&mut shell);
+                assert_eq!(rows(&mut shell)[0], format!("Read fight: {RUN}"));
+                shell.expect_unclipped(&format!("Resume fight for {RUN}"));
+                fight_by(&mut shell, way);
+                assert_eq!(now(&mut shell), (Page::Run, second), "the bar too");
+            }
         }
         if at == 0 {
             // In play there is no offer to resume, and the page still names the session.

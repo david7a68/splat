@@ -750,12 +750,14 @@ pub(super) struct Paused {
 }
 
 impl Paused {
-    /// During play only the fights of its session: an old one stays in Encounters.
+    /// During play only the fights that started or went on in its session, as in the tile: an old
+    /// one stays in Encounters.
     pub(super) fn all(root: &SplatRoot) -> Vec<Self> {
         let app = &root.app;
         let played = app.sessions.explicit_play();
         let of_play = |run: &&SavedRunInfo| {
-            played.is_none() || run.id.and_then(|id| app.timeline.run_session(id)) == played
+            let of_session = |id| app.timeline.run_is_in(id, played);
+            played.is_none() || run.id.is_some_and(of_session)
         };
         let runs = app.encounters.paused_runs().filter(of_play);
         let runs = runs.map(|run| {
