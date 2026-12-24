@@ -1105,6 +1105,7 @@ pub struct Dropdown<K: PartialEq + Debug + 'static> {
     extra: Vec<MenuItem>,
     group_at: Option<usize>,
     locks: Vec<(K, SharedString)>,
+    letters: bool,
     on_select: Option<super::OnSelect<K>>,
 }
 
@@ -1141,6 +1142,7 @@ impl<K: PartialEq + Debug + 'static> Dropdown<K> {
             extra: Vec::new(),
             group_at: None,
             locks: Vec::new(),
+            letters: false,
             on_select: None,
         }
     }
@@ -1164,6 +1166,12 @@ impl<K: PartialEq + Debug + 'static> Dropdown<K> {
         words + S * 2. + XS + glyph + HAIRLINE_WIDTH * 2.
     }
 
+    /// The page holds the keyboard place of the closed menu.
+    pub fn track(mut self, handle: &FocusHandle) -> Self {
+        self.frame.track = Some(handle.clone());
+        self
+    }
+
     /// The trigger's own words for one choice.
     pub fn trigger_label(mut self, key: K, label: impl Into<SharedString>) -> Self {
         if self.chosen.as_ref() == Some(&key) && self.frame.words.is_some() {
@@ -1180,6 +1188,8 @@ impl<K: PartialEq + Debug + 'static> Dropdown<K> {
     properties! {
         /// A rule lies before this choice.
         group_at(usize),
+        /// In a form a choice only fills the form, so a letter also chooses in the closed menu.
+        letters,
     }
 
     pub fn command(mut self, item: MenuItem) -> Self {
@@ -1188,6 +1198,37 @@ impl<K: PartialEq + Debug + 'static> Dropdown<K> {
     }
 
     event_handler!(on_select(&K));
+}
+
+/// A letter goes to the next of these rows that starts with it, and chooses it.
+fn letter_keys<K: PartialEq + 'static>(
+    column: Div,
+    rows: Vec<(K, SharedString)>,
+    chosen: Option<K>,
+    on_select: Option<super::OnSelect<K>>,
+) -> Div {
+    let at = rows
+        .iter()
+        .position(|(key, _)| Some(key) == chosen.as_ref());
+    // With no choice yet the walk starts at the first row.
+    let from = at.unwrap_or((rows.len() * 2).saturating_sub(1));
+    column.on_key_down(move |event, window, cx| {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let choose = |row: usize, window: &mut Window, cx: &mut App| {
+            let to = rows.get(row).filter(|_| Some(row) != at);
+            if let (Some((key, _)), Some(on_select)) = (to, &on_select) {
+                on_select(key, window, cx);
+            }
+        };
+        let words = |row: usize| &rows[row].1;
+        let key = &event.keystroke;
+        if super::focus::typed_row(key, from, rows.len(), words, choose, window, cx) {
+            cx.stop_propagation();
+        }
+    })
 }
 
 pub(super) fn blocked_reason(reason: SharedString) -> AnyElement {
@@ -1208,6 +1249,7 @@ pub(super) struct ChoiceFrame {
     pub width: Option<Pixels>,
     pub density: Density,
     pub focus: bool,
+    pub track: Option<FocusHandle>,
     pub one_line: bool,
     pub shortcut: Option<SharedString>,
     pub ty: Type,
@@ -1225,6 +1267,7 @@ impl ChoiceFrame {
             width: None,
             density: Density::Read,
             focus: false,
+            track: None,
             one_line: false,
             shortcut: None,
             ty: Type::Body,
@@ -1239,7 +1282,8 @@ impl ChoiceFrame {
         let clipped = one_line || small || self.trigger_label.is_some();
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
-        let keyboard = super::focus::own_handle(&self.id, window, cx);
+        let keyboard = self.track;
+        let keyboard = keyboard.unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
         if self.focus && enabled {
             window.focus(&keyboard, cx);
         }
@@ -1332,7 +1376,14 @@ impl<K: PartialEq + Debug + 'static> RenderOnce for Dropdown<K> {
         let open = is_open(&id, window, cx);
         let column = self.frame.column(window, cx);
         if !open {
-            return column;
+            return match self.letters && blocked.is_none() {
+                true => {
+                    let mut rows = self.options;
+                    rows.retain(|(key, _)| self.locks.iter().all(|(locked, _)| locked != key));
+                    letter_keys(column, rows, self.chosen, self.on_select)
+                }
+                false => column,
+            };
         }
         let mut choices: Vec<MenuItem> = self
             .options

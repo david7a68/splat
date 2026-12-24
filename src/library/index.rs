@@ -107,7 +107,8 @@ pub struct Found {
     notes: Arc<[u32]>,
     /// The rows that are headings, with their words and what the rows under them have in common.
     headings: Vec<(usize, &'static str, Place)>,
-    rows: Vec<Option<u32>>,
+    /// Each note with its row, in the order of the notes. A search keeps only its matches.
+    rows: Vec<(u32, u32)>,
     answer: Option<Answer>,
     /// The notes that have a part of the search only in their text.
     excerpts: HashMap<usize, OnceLock<Option<String>>>,
@@ -179,7 +180,10 @@ impl Found {
     /// Take the row of a deleted note away, with a heading that has no other row. The next read of
     /// the files makes the list again.
     pub fn remove(&mut self, note: usize) {
-        let Some(row) = self.row_of(note) else { return };
+        let Some(at) = self.place_of(note) else {
+            return;
+        };
+        let row = self.rows.remove(at).1 as usize;
         let heading = |row: usize| self.notes.get(row).is_none_or(|at| *at == HEADING);
         let alone = row > 0 && heading(row - 1) && heading(row + 1);
         let first = row - usize::from(alone);
@@ -187,9 +191,8 @@ impl Found {
         let mut notes = self.notes.to_vec();
         notes.drain(first..=row);
         self.notes = notes.into();
-        self.rows[note] = None;
         self.headings.retain(|(at, ..)| !alone || *at != first);
-        for later in self.rows.iter_mut().flatten() {
+        for (_, later) in &mut self.rows {
             *later -= if *later as usize > row {
                 number(gone)
             } else {
@@ -203,7 +206,13 @@ impl Found {
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {
-        self.rows.get(note)?.map(|row| row as usize)
+        Some(self.rows[self.place_of(note)?].1 as usize)
+    }
+
+    fn place_of(&self, note: usize) -> Option<usize> {
+        self.rows
+            .binary_search_by_key(&number(note), |(at, _)| *at)
+            .ok()
     }
 
     /// These rows after a load, while the search has no new answer. `files`: those before the load.
@@ -357,6 +366,13 @@ impl Search {
         }
         (!keep).then(|| index.find_in(place, query, filter, false))
     }
+}
+
+fn rows_of(list: &[u32]) -> Vec<(u32, u32)> {
+    let rows = list.iter().enumerate().filter(|(_, at)| **at != HEADING);
+    let mut rows: Vec<_> = rows.map(|(row, &at)| (at, number(row))).collect();
+    rows.sort_unstable();
+    rows
 }
 
 impl LibraryIndex {
@@ -573,10 +589,9 @@ impl LibraryIndex {
             order.then(a_row.cmp(b_row))
         });
         let notes: Arc<[u32]> = rows.into_iter().map(|(.., number)| number).collect();
-        let rows = self.rows_of(&notes);
         Found {
+            rows: rows_of(&notes),
             notes,
-            rows,
             ..found
         }
     }
@@ -637,16 +652,6 @@ impl LibraryIndex {
 
     pub fn find(&self, place: Place, query: &str, filter: &Filter) -> Found {
         self.find_in(place, query, filter, true)
-    }
-
-    /// The row of each note in a list.
-    fn rows_of(&self, list: &[u32]) -> Vec<Option<u32>> {
-        let mut rows = vec![None; self.order.len()];
-        let notes = list.iter().enumerate().filter(|(_, at)| **at != HEADING);
-        for (row, &at) in notes {
-            rows[at as usize] = Some(number(row));
-        }
-        rows
     }
 
     fn find_in(&self, (scope, section): Place, query: &str, filter: &Filter, text: bool) -> Found {
@@ -755,7 +760,7 @@ impl LibraryIndex {
 
     fn found(&self, notes: Arc<[u32]>, answer: Option<Answer>, typo_from: usize) -> Found {
         Found {
-            rows: self.rows_of(&notes),
+            rows: rows_of(&notes),
             notes,
             headings: Vec::new(),
             answer,

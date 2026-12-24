@@ -1545,7 +1545,7 @@ fn library_scope() {
 
 #[test]
 fn library_file_fault() {
-    let mut shell = Shell::new("library-file-fault", Seed::Campaign);
+    let mut shell = Shell::small("library-file-fault", Seed::Campaign);
     let path = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
     let text = std::fs::read(&path).unwrap();
     let mut not_text = text.clone();
@@ -1553,6 +1553,12 @@ fn library_file_fault() {
     not_text[at] = 0xff;
     std::fs::write(&path, &not_text).unwrap();
     library(&mut shell);
+    // The page starts narrow, with a menu for its sections.
+    shell.click("Section");
+    shell.press("escape");
+    shell.resize(1200., 800.);
+    shell.settle();
+    shell.expect_bounds("Keyboard row", "the open section has the keyboard");
     scope(&mut shell, "Ashen Marches");
     search(&mut shell, "Cinder Wolf");
     let row =
@@ -1574,6 +1580,24 @@ fn library_file_fault() {
     let open = shell.expect_unclipped("id:library-about");
     let ring = shell.expect_bounds("Keyboard row", "the keyboard is in the sections");
     assert!(open.contains(&ring.center()), "it goes to the open section");
+    // The sections become a menu and a list again, and the keyboard goes with them.
+    for keys in ["", "enter", "enter escape"] {
+        shell.resize(960., 640.);
+        shell.settle();
+        let menu = shell.expect_bounds("Section", "the narrow page has a menu");
+        let at = crate::gui::kit::probe::focused()
+            .expect("the menu has the keyboard")
+            .0;
+        assert!(menu.contains(&at.center()), "{at:?}");
+        if !keys.is_empty() {
+            shell.press(keys);
+        }
+        shell.resize(1200., 800.);
+        shell.settle();
+        let open = shell.expect_unclipped("id:library-about");
+        let ring = shell.expect_bounds("Keyboard row", "the keyboard left the menu");
+        assert!(open.contains(&ring.center()), "it goes to the open section");
+    }
     search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     shell.expect_bounds("Try again", "the fault opens while the draft waits");
@@ -3085,6 +3109,27 @@ fn a_new_entry_starts_from_its_section() {
     shell.click("Kind of entry");
     shell.capture("library-new__00-kinds__1200x800");
     shell.press("escape");
+    // The closed menu has the keyboard: letters choose there too.
+    for (letters, kind) in [("spel", "spell"), ("f", "feat")] {
+        for letter in letters.chars() {
+            shell.press(&letter.to_string());
+        }
+        assert_eq!(form(&mut shell).0, kind);
+    }
+    // A letter finds a package by its name, and the campaign by its own.
+    shell.click("Destination");
+    shell.press("escape");
+    let place = |shell: &mut Shell| shell.read_app(|app| app.library.new_entry.destination);
+    shell.press("a");
+    assert!(matches!(
+        place(&mut shell),
+        Some(crate::library::OwnerKey::Package(_))
+    ));
+    shell.press("c a m p");
+    assert!(matches!(
+        place(&mut shell),
+        Some(crate::library::OwnerKey::Campaign(_))
+    ));
     shell.press("ctrl-s");
     loaded(&mut shell);
     shell.expect_library_entry("Lamp bearer");

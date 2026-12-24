@@ -1,5 +1,5 @@
 use super::WithTooltip as _;
-use super::text::{label, text};
+use super::text::text;
 use super::{Copied, IconButton};
 use crate::design::{Aligned, aligned};
 use crate::gui::icons;
@@ -113,7 +113,8 @@ impl RenderOnce for DraftComparison {
         let current = kept.current;
         let copied = kept.copied.as_ref().and_then(Copied::owner).copied();
         let child = |name: &'static str| ElementId::from((self.id.clone(), name));
-        let mut line = flex_row().gap(S).min_h(Density::Read.control());
+        let mut line = flex_row().items_center().gap(S);
+        line = line.min_h(Density::Read.control());
         if let Some(start) = current
             && aligned.groups.len() > 1
             && let Ok(at) = aligned.groups.binary_search(&start)
@@ -150,8 +151,9 @@ impl RenderOnce for DraftComparison {
         let order = if self.file_first { [1, 0] } else { [0, 1] };
         for side in order {
             let heading = ["Your draft", "In the file now"][side];
-            let words = label(heading, 0).flex_1().min_w_0();
-            let mut column = flex_row().flex_1().min_w_0().gap(XS);
+            let words = text(Type::Label, colors().text, heading).truncate();
+            let words = words.flex_1().min_w_0();
+            let mut column = flex_row().items_center().flex_1().min_w_0().gap(XS);
             column = column.child(super::target(words, heading));
             if let Some(start) = current
                 && aligned.rows[start].sides[side].is_some()
