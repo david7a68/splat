@@ -464,6 +464,28 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.expect_unclipped(in_table("due", "Review in Trackers: Bell"));
     shell.expect_unclipped(in_table("due", "Dismiss Bell without applying changes"));
     shell.capture("screen-due__02-rolls__1920x1080");
+    // In a narrow tile, the long link shows only where the whole line has room.
+    let (four, three) = (
+        r#""col": 4, "row": 0, "cols": 4"#,
+        r#""col": 4, "row": 0, "cols": 3"#,
+    );
+    write_screen(&mut shell, &tiles_file().replace(four, three));
+    let mut links = std::collections::BTreeSet::new();
+    for width in (1140..1200).step_by(2) {
+        shell.resize(width as f32, 1080.);
+        let drawn = shell.drawn_words().into_iter().map(|(words, _)| words);
+        links.extend(drawn.filter(|words| words.starts_with("Open")));
+        let [row, menu] = ["Open in Trackers: Bell", "More actions for Bell"]
+            .map(|name| shell.expect_bounds(in_table("due", name), "a part of the row"));
+        let room = row.right() - crate::gui::theme::S;
+        assert!(
+            menu.right() <= room + px(0.5),
+            "{width}: {menu:?}, {room:?}"
+        );
+    }
+    assert!(links.iter().eq(["Open", "Open in Trackers"]), "{links:?}");
+    shell.resize(SIZES[1].0, SIZES[1].1);
+    write_screen(&mut shell, &tiles_file());
     shell.press("alt-2 down enter");
     shell.expect_focus("Roll Rival Track");
     shell.click("Roll Rival Track");

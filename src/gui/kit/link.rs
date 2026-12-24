@@ -14,7 +14,7 @@ pub struct Link {
     color: Hsla,
     /// The words name the object that opens. Its line shows on hover and on focus only.
     is_name: bool,
-    mark: &'static str,
+    mark: Option<(&'static str, Hsla)>,
     fit: Fit,
     expanded: Option<bool>,
     opens: Option<super::link_card::Destination>,
@@ -43,7 +43,7 @@ impl Link {
             ty: Type::Body,
             color: colors().text,
             is_name: false,
-            mark: "",
+            mark: None,
             fit: Fit::Whole,
             expanded: None,
             opens: None,
@@ -76,10 +76,10 @@ impl Link {
         self.small()
     }
 
-    /// The comma or the full stop directly after the words. It lies in the ring, which would cross
-    /// it else.
-    pub fn ends_with(mut self, mark: &'static str) -> Self {
-        self.mark = mark;
+    /// The comma or the full stop directly after the words, in the color of its sentence. It lies in
+    /// the ring, which would cross it else.
+    pub fn ends_with(mut self, mark: &'static str, color: Hsla) -> Self {
+        self.mark = (!mark.is_empty()).then_some((mark, color));
         self
     }
 
@@ -174,15 +174,13 @@ impl RenderOnce for Link {
             .children(self.reveal);
         let link = match self.fit {
             Fit::Whole => link.flex_none().mr(-XS).child(label.whitespace_nowrap()),
-            Fit::Wrap => link.min_w_0().flex_shrink_1().child(label.min_w_0()),
-            Fit::Cut => {
-                let label = label.min_w_0().truncate();
-                link.min_w_0().flex_shrink_1().child(label)
-            }
+            // It gives way to the size of a target, and no more.
+            Fit::Wrap => link.flex_shrink_1().child(label.min_w_0()),
+            Fit::Cut => link.flex_shrink_1().child(label.min_w_0().truncate()),
         };
-        let link = link.children((!self.mark.is_empty()).then(|| {
-            let mark = super::markdown::select::label(self.mark);
-            let mark = div().flex_none().underline().child(mark);
+        let link = link.children(self.mark.map(|(mark, color)| {
+            let mark = super::markdown::select::label(mark);
+            let mark = div().flex_none().text_color(color).underline().child(mark);
             mark.text_decoration_color(gpui::transparent_black())
         }));
         #[cfg(test)]
@@ -283,16 +281,25 @@ mod tests {
     use gpui::{IntoElement as _, ParentElement as _, Styled as _, px};
     use std::rc::Rc;
 
-    /// A column that cuts at its right edge, as one beside a scroll bar does.
+    /// A column that cuts at its right edge, as one beside a scroll bar does. A link beside words that
+    /// take the whole line keeps the size of a target.
     #[test]
     fn the_ring_of_a_long_link_stays_in_its_column() {
         const WHOLE: &str = "The lantern keeper of the northern harbour";
+        let beside = |link: kit::Link| {
+            let words = gpui::div().flex_none().w(px(150.));
+            gpui::div().flex().w(px(160.)).child(words).child(link)
+        };
         let mut shell = Shell::new("link-ring", Seed::Empty);
         shell.show_preview(Rc::new(move |_, _, _| {
             kit::focus::cut_past_ring(kit::v_flex())
                 .w(px(160.))
                 .child(kit::Link::new("cut", WHOLE).cut().name("cut"))
                 .child(kit::Link::new("wrap", WHOLE).wrap().name("wrap"))
+                .child(beside(kit::Link::new("a", "Hill").cut().name("short cut")))
+                .child(beside(
+                    kit::Link::new("b", "Hill").wrap().name("short wrap"),
+                ))
                 .into_any_element()
         }));
         for name in ["cut", "wrap"] {
@@ -301,6 +308,10 @@ mod tests {
         }
         for name in ["cut", "wrap"] {
             shell.expect_unclipped(name);
+        }
+        for name in ["short cut", "short wrap"] {
+            let target = shell.expect_bounds(name, "a link beside long words");
+            assert!(target.size.width >= super::MIN_TARGET, "{name}: {target:?}");
         }
     }
 }

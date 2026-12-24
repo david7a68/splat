@@ -27,7 +27,7 @@ pub fn with_link(
     let body = wrapping_row()
         .gap_x(XS)
         .child(text(Type::Body, muted, before).min_w_0())
-        .child(link.ends_with(after));
+        .child(link.ends_with(after, muted));
     content(icon, title, body, action)
 }
 

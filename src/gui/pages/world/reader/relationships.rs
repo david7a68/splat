@@ -170,7 +170,7 @@ pub(super) fn links(
         let link = kit::Link::object(id, one.name, Some(to.clone()));
         let link = link.wrap().on_click(open(to));
         if !several {
-            return row.child(link.ends_with(end));
+            return row.child(link.ends_with(end, c.text));
         }
         let many = words(c.result.warning, format!("{SEVERAL}{end}"));
         row.child(kit::h_flex().min_w_0().child(link).child(many))
