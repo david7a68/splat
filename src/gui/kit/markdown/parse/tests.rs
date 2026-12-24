@@ -295,10 +295,13 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
     let spaces: Vec<_> = paragraphs(&blocks).map(|p| (p.depth, p.after)).collect();
     assert_eq!(spaces, [(1, S), (1, XS), (2, M), (0, S)]);
     // In a note to read, only an empty line stands between two items, as in the editor.
+    let quote = read("> - one\n> - two\n>\n> - three", of(note)).blocks;
     let note = read("- one\n- two\n  1. inner\n\n- three", of(note)).blocks;
     let spaces: Vec<_> = paragraphs(&note).map(|p| p.after).collect();
     let next = -crate::gui::theme::LINE_GAP;
     assert_eq!(spaces, [next, next, S, M]);
+    let spaces: Vec<_> = paragraphs(&quote).map(|p| p.after).collect();
+    assert_eq!(spaces[..2], [next, S], "the empty line of a quote is `>`");
     let linked = paragraphs(&blocks).last().unwrap();
     assert_eq!(linked.words.line, XL, "a linked line is a full target tall");
     assert_eq!(display_field_value(r#"["a","b"]"#), "a, b");
