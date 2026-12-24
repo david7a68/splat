@@ -521,7 +521,7 @@ impl NoteEditor {
         } else if editor.escape_armed {
             context.add("NoteEscaped");
         }
-        if !self.in_tile {
+        if !self.in_tile && editor.picker.open.is_none() {
             context.add(NOTE_LEVELS);
         }
         let right = state.clone();

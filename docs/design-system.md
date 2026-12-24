@@ -4701,7 +4701,7 @@ The group stands under the account, above About Splat. **Text and display** has 
 once and are kept on this computer.
 
 - **Text size** is 100%, 115%, 130% or 150%. Ctrl+= and Ctrl+- step through the sizes, and Ctrl+0 goes back to
-  100%. On a canvas these keys zoom the board, and in a note outside the DM screen Ctrl+0 makes the line plain text. The whole window grows with the text, so every size, space and
+  100%. On a canvas these keys zoom the board, and in a note outside a tile Ctrl+0 makes the line plain text. The whole window grows with the text, so every size, space and
   control comes from the same tokens and a line keeps its shape. Layouts follow the room that is left. Splat
   never leaves less room than the smallest window has: in a small window the text grows as far as that allows,
   and the line under the setting gives the size in use. A larger window then uses the size that the DM chose.
