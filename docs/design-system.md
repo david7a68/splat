@@ -1443,7 +1443,7 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
 - **A row opens its own work.** The press shows the DM's words, also when their field was closed. Another open
   form keeps its draft and gives way. A search or a tab that hides the object gives way too. A paused fight
   shows its row in Ready, where Resume is.
-- **Unfinished answers** opens Questions at the draft. When a draft's object or editor is not there, its row
+- **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes.
 - `Draft not read` and `Draft not saved` open a panel with the campaign, the reason, `Copy path` and the next
@@ -1624,7 +1624,8 @@ the links wrap in a narrow pane.
 **The tools** in Library fit one row: the ways to show the entry (`Read`, `Edit`, `Markdown`), the fight
 action, `Pin…`, then the other actions. What does not fit goes into the menu at the right, and at the
 narrowest widths these ways too. `Delete entry` is always last in that menu, in red. Back, Forward and another
-entry close the menu. `Markdown` is read only for a book, and says how to make a copy to edit.
+entry close the menu. `Markdown` is read only for a book. The line of the file says `Built-in · Read only`, with
+`Copy to edit…` beside it.
 
 **The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
 reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Rename…` and
@@ -2171,7 +2172,8 @@ packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campa
 **The choices.** The page opens on the first package. A package row shows the box, the name and the count. The
 box includes the whole package, the name shows its entries. Only a whole package has a full tick and
 `Whole package · 2,065`. When the DM ticks every entry one by one, the box stays mixed and the row says
-`6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. Count
+`6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. The
+list beside it counts entries in its kinds (`All kinds`) and nowhere else. Count
 required entries separately (`5 of 6 chosen · 1 required`). The package's heading also says what the campaign uses.
 `Clear <N>` on a list stops when other entries need all of it: `339 entries stay, because other entries need them.`
 The package stays whole, so entries that the DM adds later stay included.
@@ -2333,7 +2335,7 @@ file of the note, and the pane keeps the note that is open. **Undo change to Pla
 not go into itself or into a place that it holds. When the file has another place than Splat showed, name the
 file and write nothing. The menu of a place has **New NPC here…** and **New location here…**.
 
-Under the notes, one line that does not scroll has **Questions** and **Things to check** with their counts. Each
+Under the notes, one line that does not scroll has **Tasks and questions** and **Things to check** with their counts. Each
 opens its list. The notes that Splat cannot read stand under `Cannot be read`, each with its cause. An unfinished
 repair of a readable file stands under `Repair drafts`. Use `kit::FoldHeading` for each group heading that folds.
 World keeps the open note, the group of the list, its details and its folds for each campaign, also after a
@@ -2732,10 +2734,11 @@ clears Forward.
 
 ### Questions and checks
 
-**Questions** lists the tasks of the World notes, `Open` or `Resolved`, with a filter for the words and the
+**Tasks and questions** lists the tasks of the World notes, `Open` or `Resolved`, with a filter for the words and the
 source. It also lists each item, and each paragraph that ends with `?`, under a heading `Open questions` or
 `Questions`. Such a line has no checkbox and no answer: a press opens it in its note. The name of each note
-heads its questions, with its summary beside it. **Answer…** stands in one column at the right. The checkbox
+heads its questions, with its summary beside it. **Answer…** stands in one column at the right, for a task whose words end with `?` or that
+stands under such a heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
 the decision and ticks the task. Each act has an Undo. Every write needs the line to be as it was read. If it is
 not, say `This question changed in <note>. Nothing was written.`
@@ -4047,6 +4050,8 @@ ended fight it shows the saved log here without resuming play.
 **Add long rest after this fight** stands on its own line. Notes that mention the event and fields in
 the file that Splat does not know come last.
 
+**The first event.** An empty timeline has `Start Day 1` and `Other event ▾`, a menu with the other kinds.
+
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
 the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
@@ -4158,9 +4163,9 @@ when the DM deletes the only one.
 
 The grid shows without a session when the DM uses it already: the campaign has a fight or an event in the
 Timeline, or the DM arranged the tiles or pinned one. `Show the tiles` under the steps keeps the built-in tiles as
-the DM's own (`DM screen.json`), with Undo. A fault keeps the grid too, with its message: Splat shows the steps only
-when it read the fights, the sessions, the Timeline and the layout (`start::first`). While the first read runs, the
-page is empty. `Pin to DM screen…` shows the grid for the choice of a place.
+the DM's own (`DM screen.json`), with Undo. A fault keeps the grid too: Splat shows the steps only when it read the
+fights, the sessions, the Timeline and the layout (`start::first`). A fault in `DM screen.json` shows its message
+there. While the first read runs, the page is empty. `Pin to DM screen…` shows the grid for the choice of a place.
 
 ### Grids
 
@@ -4616,7 +4621,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Compare** stands after the cards, over `Party inventory`. It puts two tables in the place of the sheet: passive
   scores and saves (`Str`, `Dex`), then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
   members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
-  only its icon, so that five cards fit. A party without a character has no `Compare`.
+  only its icon, so that five cards fit. A party has `Compare` from two characters on.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px. A page below 720 px has it and `Combat sync`
   in the line above the list or the sheet, and not in the header, so the words of the switch and of the state show.
@@ -4911,9 +4916,10 @@ apply](#how-settings-apply) for saving.
 
 - Sign-in is optional, and the help says so. `Connect…` opens the form under the status with the masked cookie
   field, how to find the cookie, what Splat does with it and `Remember my D&D Beyond sign-in on this computer`,
-  off at first. `Cancel` closes the form and clears the paste.
+  off at first. The steps to the cookie are open when no sign-in is saved. `Cancel` and `Connect` stand at the
+  text edge under the reason. `Cancel` closes the form and clears the paste.
 - `Settings::status` gives the one state for this page and the rail. A failed sign-in says so with its reason
-  and keeps the form.
+  and keeps the form. The rail leaves that out while this page shows it.
 - Ask before a sign-in replaces or removes a saved one, and before `Disconnect`. The safe choice comes first.
 - When the system's key store refuses a save or a removal, say what may still be stored and offer `Try again`.
 - **About Splat** gives the version, `Keys` (F1), `Report a problem`, which opens the issue page, and

@@ -76,7 +76,7 @@ fn the_steps_show_only_for_a_campaign_that_uses_nothing_yet() {
         assert_eq!(shell.has_target(STEP), steps, "{state}");
         match state {
             "broken-screen" => shell.expect_words("Splat cannot read line 3 of DM screen.json."),
-            "new" | "broken-campaign" => {}
+            "new" => {}
             _ => _ = shell.expect_unclipped("tile Party"),
         }
     }
@@ -121,4 +121,12 @@ fn show_the_tiles_keeps_them() {
     shell.press("ctrl-shift-z");
     assert_eq!(fs::read(&file).unwrap(), kept, "Redo");
     shell.expect_unclipped("tile Party");
+
+    // A change after the Undo starts from a campaign with no tiles of its own.
+    shell.press("ctrl-z");
+    shell.update_app(|app| app.screen.rename_grid("table", "Fights").unwrap());
+    assert!(file.exists());
+    shell.press("ctrl-z");
+    assert!(!file.exists(), "no tiles stay after both");
+    shell.expect_unclipped(STEP);
 }

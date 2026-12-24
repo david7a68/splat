@@ -596,6 +596,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.capture("campaign-rules__03b-both-folders__1200x800");
     shell.press("ctrl-s");
     assert!(!shell.read(|root| root.app.sessions.folder_unsaved()));
+    shell.expect_words("Saved");
     shell.click_through(&["D&D Beyond campaign link", "Not linked"]);
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
     let undo = format!("Undo rename {}", shell.campaign().name);

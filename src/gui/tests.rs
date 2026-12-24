@@ -594,6 +594,11 @@ fn the_text_size_changes_the_whole_window() {
 fn the_global_keys_open_and_close_panels() {
     let mut setup = Shell::small("setup-notes", Seed::Empty);
     setup.click("Library");
+    // The empty page of the Library leads to the start page, which has the form.
+    setup.click("id:library-no-campaign");
+    setup.expect_unclipped("Campaign name");
+    assert!(setup.has_text(|text| text == "Welcome to Splat"));
+    setup.click("Library");
     // The panel says what notes need, on the page where the DM is. A second press closes it.
     setup.press("ctrl-j");
     setup.expect_words("Notes belong to a campaign.");
@@ -601,7 +606,7 @@ fn the_global_keys_open_and_close_panels() {
     setup.press("ctrl-j");
     assert!(setup.page() == Page::Library && !setup.notes_open());
     setup.press("ctrl-j");
-    setup.click("Go to campaign setup");
+    setup.click("id:notes-panel-campaign");
     assert!(setup.page() == Page::Settings && !setup.notes_open());
     setup.show_page(Page::Sessions);
     setup.press("ctrl-j");

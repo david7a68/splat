@@ -100,10 +100,10 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     let party = &root.app.party;
     let size = px(splat_party::party::SHEET_PORTRAIT);
     let member = draft.id().and_then(|id| party.by_hand.member(id));
-    let title = if draft.of.is_some() {
-        &draft.saved.name
-    } else {
-        super::NEW_CHARACTER
+    let title = match draft.form.name.trim() {
+        _ if draft.of.is_some() => &draft.saved.name,
+        "" => super::NEW_CHARACTER,
+        typed => typed,
     };
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let hp = member.and_then(|member| super::values::of_hand(root, member, cx));

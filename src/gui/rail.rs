@@ -302,6 +302,12 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoEle
             "Connect it to sync the sheets of this fight."
         }
         Account::NotConnected => return None,
+        // The form on the page has the same words.
+        Account::Failed
+            if app.page == Page::Settings && app.settings_tab == crate::SettingsTab::Account =>
+        {
+            return None;
+        }
         Account::RemovalFailed | Account::Failed => {
             "Open Campaigns and account to see what failed and try again."
         }

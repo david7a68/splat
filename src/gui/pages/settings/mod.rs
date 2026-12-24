@@ -17,7 +17,8 @@ pub struct State {
     scan: Option<archives::Scan>,
     account_question: Option<account::Question>,
 
-    pub(crate) cookie_help_open: bool,
+    /// The DM folded or opened the steps to the sign-in cookie.
+    pub(crate) cookie_help_open: Option<bool>,
     reload: Option<Reload>,
 
     rename: Option<campaign_list::Rename>,

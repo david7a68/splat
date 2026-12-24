@@ -705,7 +705,7 @@ fn library_browse() {
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
     shell.click("Markdown");
     assert!(shell.library_source_open());
-    shell.expect_contains("Copy to… makes one you can edit.");
+    shell.expect_unclipped(Query::link("Copy to edit…"));
     let words = |shell: &mut Shell| {
         shell.update(|root, _, cx| {
             root.pages

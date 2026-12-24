@@ -869,7 +869,7 @@ fn world_long_lists_layout() {
             let words = shell.visible_words();
             words.filter(|words| words.starts_with(prefix)).count()
         };
-        shell.click_starting("Questions ·");
+        shell.click_starting("Tasks and questions ·");
         shell.capture_layout("world-questions");
         let name = shell.expect_bounds(Query::link("Keeper 01"), "the note heads its questions");
         let words = shell.expect_bounds(Query::link("Where is chart 01?"), "a question");
@@ -880,7 +880,7 @@ fn world_long_lists_layout() {
         assert!(name.bottom() <= words.top() && name.left() < words.left());
         assert!(answers[0].top() == words.top() && answers[0].right() == answers[1].right());
         let questions = rows(shell, "Where is chart");
-        shell.type_in("Filter questions", "chart 12");
+        shell.type_in("Filter tasks and questions", "chart 12");
         shell.settle();
         assert!(shell.has_target("Where is chart 12?"));
         assert!(!shell.has_target("Where is chart 13?"));
@@ -901,7 +901,11 @@ fn world_long_lists_layout() {
         shell.expect_contains("Notes/Missing 01.md");
         [questions, missing, inside]
     });
-    let names = ["Questions", "Things to check", "The notes of a place"];
+    let names = [
+        "Tasks and questions",
+        "Things to check",
+        "The notes of a place",
+    ];
     for (i, name) in names.into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
         assert!(
@@ -1007,14 +1011,14 @@ fn world_missing_link_repair() {
 fn world_facts_questions_tick_and_undo() {
     let mut shell = world("world-facts", default_size());
     let horn = shell.flat_note("Lore/Horn Rings.md", "splat_type: lore\nsplat_in: ''\nsplat_status: ''\nsplat_part_of: []",
-        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [x] A horn ring marks an ancestor.\n",
+        "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [ ] Draw the ring.\n- [x] A horn ring marks an ancestor.\n",
     );
     shell.reload_index(Some(horn));
     shell.show_note(horn);
     shell.click("Text");
     shell.press("ctrl-end");
     shell.type_text("Typed before the tick.");
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     assert!(
         read_note(shell.campaign().path.join("Lore/Horn Rings.md"))
             .ends_with("Typed before the tick."),
@@ -1022,6 +1026,9 @@ fn world_facts_questions_tick_and_undo() {
     );
     assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
     let question = "Resolve: Can a horn ring be sold?";
+    shell.expect_unclipped("Answer Can a horn ring be sold?");
+    shell.expect_unclipped("Resolve: Draw the ring.");
+    shell.expect_no_target("Answer Draw the ring.", "a task asks nothing");
     shell.expect_bounds(question, "the question has its tick box");
     let path = shell.campaign().path.join("Lore/Horn Rings.md");
     let open = read_note(&path);
@@ -1061,7 +1068,7 @@ fn world_facts_questions_tick_and_undo() {
     assert_eq!(read_note(&path), ticked, "the form covers the question");
     shell.expect_contains("Press again to undo.");
     shell.press("escape");
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
     shell.click("Recent actions");
@@ -3182,7 +3189,7 @@ fn world_at_960() {
     let rows = Query::under("column-world_list_panel", "Notes");
     let rows = shell.expect_bounds(rows, "the list");
     let filter = shell.expect_bounds("Filter notes", "the filter");
-    let questions = shell.target_starting("Questions · ");
+    let questions = shell.target_starting("Tasks and questions · ");
     let questions = shell.expect_bounds(questions.as_str(), "the questions");
     assert!(
         rows.top() - filter.bottom() <= px(8.),
@@ -5050,7 +5057,7 @@ fn world_answers_stay_with_their_questions() {
     let esen = shell.flat_note("Esen.md", "splat_type: npc", "- [ ] Has Esen arrived?\n");
     let path = shell.campaign().path.join("Ira.md");
     shell.reload_index(Some(ira));
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     shell.click("Answer Who sent Ira?");
     shell.press("escape");
     shell.expect_focus("Answer Who sent Ira?");
@@ -5060,7 +5067,7 @@ fn world_answers_stay_with_their_questions() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_world_note(ira, "a blank answer lets the reader follow");
     assert!(!shell.read_app(|app| app.world_page.has_answers()));
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     for (question, words) in [
         ("Who sent Ira?", "  The ferryman"),
         ("Has Esen arrived?", "At dusk"),
@@ -5094,7 +5101,7 @@ fn world_answers_stay_with_their_questions() {
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_words("Kept the draft open because it had unsaved changes.");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     shell.press("end");
     shell.wait(std::time::Duration::from_millis(150));
     assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
@@ -5111,8 +5118,8 @@ fn world_answers_stay_with_their_questions() {
     let old = read_note(&path);
     let changed =
         |to: &str| old.replace("- [ ] Who sent Ira?", &format!("From the bridge.\n\n{to}"));
-    shell.click_starting("Questions ·");
-    shell.type_in("Filter questions", "Who sent");
+    shell.click_starting("Tasks and questions ·");
+    shell.type_in("Filter tasks and questions", "Who sent");
     for question in [
         "- [ ] Where is Ira?",
         "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
@@ -5821,7 +5828,7 @@ fn unfinished_answers_return_from_the_rail() {
         "- [ ] When?\n- [ ] Where?\n- [ ] Why?\n",
     );
     shell.reload_index(Some(id));
-    shell.click_starting("Questions ·");
+    shell.click_starting("Tasks and questions ·");
     for (question, words) in [("When?", "Yesterday"), ("Where?", "By the ford")] {
         shell.click(&format!("Answer {question}"));
         shell.insert_text(words);

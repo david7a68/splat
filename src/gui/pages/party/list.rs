@@ -198,7 +198,7 @@ pub(super) fn list(
 
 type Press = fn(&mut SplatRoot);
 
-/// What opens in the place of the sheet: the comparison, when there is a character, and the shared
+/// What opens in the place of the sheet: the comparison, from two characters, and the shared
 /// inventory.
 fn views(root: &SplatRoot, shared: bool) -> Vec<(&'static str, &'static str, bool, Press)> {
     let party = &root.pages.party;
@@ -218,7 +218,7 @@ fn views(root: &SplatRoot, shared: bool) -> Vec<(&'static str, &'static str, boo
     };
     let open = root.app.inventory_selected() && !party.comparing;
     let inventory = shared.then_some((INVENTORY, icons::LOOT, open, inventory));
-    let compare = root.app.party.has_members().then_some(compare);
+    let compare = (root.app.party.member_count() > 1).then_some(compare);
     compare.into_iter().chain(inventory).collect()
 }
 

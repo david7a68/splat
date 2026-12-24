@@ -195,6 +195,8 @@ pub struct Sessions {
     folder_error: Option<FolderFault>,
     folder_text: String,
     saved_folder_text: String,
+    /// The last Save wrote the folder that the field shows.
+    pub(super) folder_saved: bool,
     folder_files: Option<Result<usize, String>>,
     folder_read: super::folder_read::SessionFolder,
     notes: design::memo::Revised<Vec<Note>>,
@@ -451,6 +453,7 @@ impl Sessions {
             self.folder_text =
                 folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
             self.saved_folder_text.clone_from(&self.folder_text);
+            self.folder_saved = false;
             match super::open_folder_typed(campaign) {
                 Ok(folder) => self.folder = Some(folder),
                 Err(fault) => self.folder_error = Some(fault),

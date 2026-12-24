@@ -107,7 +107,7 @@ pub(crate) fn render(
     }
     pane = pane.child(faults);
     if ready {
-        pane = pane.child(kit::rule()).child(lists(root, room, window, cx));
+        pane = pane.child(lists(root, room, window, cx));
     }
     div()
         .id("campaign-content-keys")
@@ -591,7 +591,8 @@ fn lists(
 /// The open package: what the campaign uses of it, and the choices for the whole.
 fn package_head(row: &PackageRow, found: Option<&Found>, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let package = row.id;
-    let head = list_head(row.name.clone(), row.total);
+    // `All kinds` gives the count.
+    let head = list_head(row.name.clone(), 0);
     let (choose, clear) = ("content-choose-all", "content-choose-none");
     // With a search or a kind, the buttons act on what the list shows.
     let Some(found) = found else {

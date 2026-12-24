@@ -1,6 +1,6 @@
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Button, Checkbox, Link, Message, Section, TextField, Tone};
-use crate::gui::theme::{Density, L, READER_MEASURE, S, XS};
+use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, TypeFace as _, XS};
 use crate::settings::Account::*;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
@@ -26,7 +26,7 @@ pub(super) fn render(
         .min_h(Density::Read.control())
         .gap(S)
         .child(kit::status(&kit::Status::of(&settings.status())));
-    if open && !busy || account == Restoring {
+    if account == Restoring {
         let cancel = Button::quiet("account-connect-open", "Cancel")
             .name("Cancel sign-in")
             .density(Density::Read)
@@ -93,14 +93,16 @@ pub(super) fn render(
             Link::new("account-sign-in-link", "Open D&D Beyond sign-in")
                 .on_click(|_, _, cx| cx.open_url(SIGN_IN_URL)),
         );
+        // A DM with no saved sign-in needs the steps before the field.
         let help_open = root.pages.settings.cookie_help_open;
+        let help_open = help_open.unwrap_or(!settings.can_forget());
         let mut help = Section::new(
             "account-cookie-help",
             "How to get your sign-in cookie",
             help_open,
         )
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-            root.pages.settings.cookie_help_open = *open;
+            root.pages.settings.cookie_help_open = Some(*open);
         }));
         if help_open {
             help = help
@@ -141,31 +143,33 @@ pub(super) fn render(
                 r.app.settings.remember = !r.app.settings.remember
             })),
         );
-        let reason = settings.connect_reason();
-        let connect = if busy {
-            Button::secondary("account-cancel", "Cancel")
+        let reason = settings.connect_reason().filter(|_| !busy);
+        let actions = if busy {
+            kit::button::line([Button::secondary("account-cancel", "Cancel")
                 .name("Cancel sign-in")
-                .on_click(kit::clicked(cx, close_sign_in))
+                .on_click(kit::clicked(cx, close_sign_in))])
         } else {
-            Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
-                .blocked(reason)
-                .on_click(kit::clicked(cx, connect))
+            let cancel = Button::quiet("account-connect-open", "Cancel")
+                .name("Cancel sign-in")
+                .on_click(kit::clicked(cx, close_sign_in));
+            let connect =
+                Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
+                    .blocked(reason)
+                    .on_click(kit::clicked(cx, connect));
+            kit::button::form_actions(cancel, connect)
         };
-        column = column.child(
-            kit::h_flex()
-                .justify_end()
-                .w_full()
-                .gap(S)
-                .children(reason.map(kit::secondary_text))
-                .child(connect),
-        );
+        // The line keeps its room without words, so no button moves under a press.
+        let reason = kit::v_flex()
+            .min_h(Type::Small.line_px())
+            .children(reason.map(kit::secondary_text));
+        column = column.child(reason).child(actions);
     }
     super::revealed(root, super::Reveal::Connect, column.into_any_element())
 }
 
 fn close_sign_in(root: &mut SplatRoot) {
     root.app.settings.cancel_sign_in();
-    root.pages.settings.cookie_help_open = false;
+    root.pages.settings.cookie_help_open = None;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -224,7 +228,7 @@ pub(super) fn dialog(
                 return;
             }
             if asked == Question::Disconnect {
-                r.pages.settings.cookie_help_open = false;
+                r.pages.settings.cookie_help_open = None;
                 r.app.settings.disconnect(&r.ctx);
             } else if question(r) == Some(asked) {
                 r.app.settings.connect(&r.ctx);

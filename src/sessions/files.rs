@@ -685,6 +685,7 @@ impl Sessions {
     pub fn set_folder_text(&mut self, words: &str) {
         if self.folder_text != words {
             words.clone_into(&mut self.folder_text);
+            self.folder_saved = false;
             self.acts.changed("folder");
         }
     }
@@ -719,6 +720,7 @@ impl Sessions {
             changed,
             waits: waits.map(Into::into),
             failed: matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
+            saved: self.folder_saved,
             ..Default::default()
         }
     }
@@ -801,6 +803,7 @@ impl Sessions {
             }
         }
         self.saved_folder_text.clone_from(&self.folder_text);
+        self.folder_saved = true;
         self.folder_error = None;
         self.asks.push(Ask::Manifest(campaign.path));
         self.acts.clear();
