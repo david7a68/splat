@@ -92,6 +92,8 @@ pub(super) struct Seen {
     page_ask: Option<(Bounds<Pixels>, Align)>,
     word: Option<Word>,
     in_view: Option<WeakFocusHandle>,
+    /// The press that goes on now does not move the keyboard.
+    pub(super) stays: bool,
 }
 
 pub fn note_focus(window: &Window, cx: &mut App) {
@@ -271,7 +273,14 @@ pub fn tab_stop_due<E>(element: E, focus: &FocusHandle, ring: Ring, due: bool) -
 where
     E: InteractiveElement + Styled + ParentElement,
 {
-    let mut element = element.track_focus(focus);
+    let mut element = element
+        .track_focus(focus)
+        .on_any_mouse_down(|_, window, cx| {
+            // The control draws the press before this, and takes the keyboard after it.
+            if super::layer::of(window, cx).focus.stays {
+                window.prevent_default();
+            }
+        });
     if due {
         #[cfg(test)]
         super::probe::note_reveal();

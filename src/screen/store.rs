@@ -403,8 +403,8 @@ pub struct DmScreen {
     /// The screens of the campaigns that were open before, with their results.
     others: HashMap<PathBuf, DmScreen>,
     pub select: Option<(TileKey, Option<String>, bool)>,
-    /// The page goes to this tile. `Show` in the result of a pin asks for it.
-    pub show: Option<TileKey>,
+    /// The page goes to this tab. `Show` in the result of a pin asks for it.
+    pub show: Option<TabKey>,
     /// Arrange goes to what the last Undo or Redo changed.
     pub turned: Option<Turned>,
 }
@@ -894,9 +894,8 @@ impl DmScreen {
         if visit.start == *now {
             return Some("The layout is as it was.");
         }
-        (visit.left != *now).then_some(
-            "The layout also changed outside Arrange. Take back your own steps with Ctrl+Z.",
-        )
+        (visit.left != *now)
+            .then_some("The layout also changed outside Arrange. Put the tiles back yourself.")
     }
 
     /// Every grid is again as it was when Arrange began. This is one step too.

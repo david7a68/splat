@@ -229,12 +229,15 @@ impl Line {
     }
 }
 
+fn bullet(line: &str) -> Option<&str> {
+    let markers = ["- ", "* ", "+ "];
+    markers.iter().find_map(|marker| line.strip_prefix(marker))
+}
+
 fn list_marker(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
-    for marker in ["- ", "* ", "+ "] {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            return Some(rest);
-        }
+    if let Some(rest) = bullet(trimmed) {
+        return Some(rest);
     }
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && digits < 10 {
@@ -246,13 +249,17 @@ fn list_marker(line: &str) -> Option<&str> {
     None
 }
 
-/// Where the words of a list item start.
-pub(super) fn item_words(line: &str) -> Option<usize> {
+fn past_quotes(line: &str) -> &str {
     let mut text = line.trim_start();
     while let Some(rest) = text.strip_prefix('>') {
         text = rest.trim_start();
     }
-    list_marker(text).map(|rest| line.len() - rest.len())
+    text
+}
+
+/// Where the words of a list item start.
+pub(super) fn item_words(line: &str) -> Option<usize> {
+    list_marker(past_quotes(line)).map(|rest| line.len() - rest.len())
 }
 
 fn heading_words(line: &str) -> Option<(usize, &str)> {
@@ -336,6 +343,42 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn row_words(raw: &str, names: &HashMap<String, String>) -> String {
+    let cells = raw.replace("\\|", "\u{1}");
+    cells
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| plain_named(&cell.replace('\u{1}', "|"), names))
+        .filter(|cell| !cell.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The words of each line without its marks, as [`lines`] reads them. Each line keeps its place in
+/// the note, and the number at its start: `1345. The siege` can be a year.
+pub(crate) fn plain_lines(body: &str) -> String {
+    let (visible, code) = (visible(body), Fenced::of(body));
+    let words = visible.lines().map(|line| {
+        let text = past_quotes(line);
+        if code.holds(text.as_ptr() as usize - visible.as_ptr() as usize) {
+            return plain(line);
+        }
+        if text.starts_with('|') {
+            return match separator_row(text) {
+                true => String::new(),
+                false => row_words(text.trim_end(), &HashMap::new()),
+            };
+        }
+        let item =
+            |rest: &str| plain(task_prefix(rest.trim_start()).map_or(rest, |(_, rest)| rest));
+        let heading = heading_words(text).map(|(_, words)| plain(words));
+        heading
+            .or_else(|| bullet(text).map(item))
+            .unwrap_or_else(|| plain(text))
+    });
+    words.collect::<Vec<_>>().join("\n")
+}
+
 fn split_label(raw: &str) -> (Option<String>, &str) {
     let Some(rest) = raw.trim_start().strip_prefix("**") else {
         return (None, raw);
@@ -412,14 +455,7 @@ fn line(
         split_label(raw)
     };
     let text = if kind == Kind::Row {
-        let cells = raw.replace("\\|", "\u{1}");
-        cells
-            .trim_matches('|')
-            .split('|')
-            .map(|cell| plain_named(&cell.replace('\u{1}', "|"), names))
-            .filter(|cell| !cell.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
+        row_words(raw, names)
     } else {
         plain_named(rest, names)
     };
@@ -543,10 +579,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     let mut header_row = false;
     let visible = visible(body);
     for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
-        let mut text = shown.trim_start();
-        while let Some(rest) = text.strip_prefix('>') {
-            text = rest.trim_start();
-        }
+        let text = past_quotes(shown);
         if code.holds(offsets[number] + shown.len() - text.len()) {
             close(&mut found, &mut open, &heading, names);
             continue;

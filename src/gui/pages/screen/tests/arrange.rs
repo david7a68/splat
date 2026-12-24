@@ -803,6 +803,13 @@ fn a_tile_goes_to_another_grid() {
         shell.press("ctrl-shift-z");
         shell.expect_grid("Table copy", "and so does Redo");
         shell.expect_tile_focus("party", "with the keyboard");
+        shell.click("Add tile");
+        shell.click(Query::menu("Empty tile"));
+        shell.click("Tile actions for “Empty tile”");
+        shell.click(Query::menu("Move to grid “Table”"));
+        shell.expect_grid("Table copy", "the page stays");
+        shell.click("Show");
+        shell.expect_grid("Table", "Show goes to a tile without tabs too");
     }
 }
 
