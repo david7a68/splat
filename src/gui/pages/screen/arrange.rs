@@ -575,8 +575,10 @@ fn send(
         return;
     };
     root.app.screen_kept.select_tab(campaign, &sent, tab);
+    // No tab has an empty name, so `Show` of an empty tile brings the tile alone.
+    let to = super::current_tab(root, &sent).unwrap_or_else(|| sent.with(""));
     let acts = &mut root.app.screen.acts;
-    acts.offer(super::SHOW, move |screen| screen.show = Some(sent.clone()));
+    acts.offer(super::SHOW, move |screen| screen.show = Some(to.clone()));
 }
 
 /// `act` takes the tile off its grid. The keyboard goes to the tile that has its place in the order.

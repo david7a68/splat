@@ -74,8 +74,8 @@ struct Pinned {
 
 enum Leads {
     Nowhere,
-    /// `Show` goes to this tile.
-    Tile(TileKey),
+    /// `Show` goes to this tab.
+    Tab(TabKey),
     /// `Play session` starts the play of this session, which the page shows.
     Play(uuid::Uuid),
 }
@@ -187,12 +187,14 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         arrange::turned(root, &turned, window, cx);
     }
     settings::open_draft(root, window, cx);
-    if let Some(tile) = root.app.screen.show.take()
+    if let Some(tab) = root.app.screen.show.take()
         && let Some(campaign) = root.app.campaigns.active_id()
     {
         root.show_page(crate::Page::Screen, cx);
-        show_grid(root, campaign, &tile.grid);
-        arrange::focus(root, &tile, window, cx);
+        show_grid(root, campaign, &tab.tile.grid);
+        // The tile comes also when its tab has gone.
+        tabs::show(root, &tab, window, cx);
+        arrange::focus(root, &tab.tile, window, cx);
     }
 }
 
@@ -1014,11 +1016,11 @@ pub(crate) fn pin_footer(
     if let Some((id, words, leads)) = &root.pages.screen.pinned.as_ref()?.chose {
         let (tone, button) = match leads {
             Leads::Nowhere => (kit::Tone::Info, None),
-            Leads::Tile(tile) => {
-                let tile = tile.clone();
+            Leads::Tab(tab) => {
+                let tab = tab.clone();
                 let show = kit::Button::quiet("pin-show", SHOW).density(theme::Density::Read);
                 let show = show.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.screen.show = Some(tile.clone());
+                    root.app.screen.show = Some(tab.clone());
                 }));
                 (kit::Tone::Info, Some(show))
             }

@@ -362,6 +362,7 @@ fn a_change_from_another_path_stops_the_way_back() {
     let held = desk.disk();
     let why = desk.screen.layout_waits().expect("why it waits");
     assert!(why.contains("changed outside Arrange"), "{why}");
+    assert!(!why.contains("Ctrl+Z"), "the key can refuse: {why}");
     assert_eq!(desk.screen.put_layout_back(), Err(why.to_owned()));
     assert_eq!(desk.disk(), held, "the pin stays");
     desk.step(false).expect("the pin goes first");

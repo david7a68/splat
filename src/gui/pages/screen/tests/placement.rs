@@ -241,9 +241,32 @@ fn a_row_pins_from_its_menu() {
     let done = "Pinned “Verori” to the DM screen, with “Lookup” in Table.";
     shell.expect_painted(done, "the result says where it is");
     shell.capture("screen-pin-row__03-result__1200x800");
-    shell.click("Show");
+    // The button shows the press, and the keyboard stays with the DM.
+    let keyboard = |shell: &mut Shell| shell.read_window(|window, cx| window.focused(cx));
+    let show = shell.expect_unclipped("Show");
+    let (before, ground) = (
+        keyboard(&mut shell),
+        show.origin + gpui::point(px(8.), px(2.)),
+    );
+    shell.mouse(
+        crate::gui::harness::MouseInput::Down,
+        show.center(),
+        Default::default(),
+    );
+    let picture = shell.capture_pixels("screen-pin-row__04-pressed__1200x800");
+    let pressed = crate::gui::theme::colors().selected;
+    assert!(
+        shell.has_ink(&picture, ground, pressed),
+        "the pressed button"
+    );
+    assert_eq!(keyboard(&mut shell), before);
+    shell.release(show.center());
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_tab_of("lookup", "Verori", "the page opens at the pin");
+    // Another tab came in front, and `Show` brings that of the pin.
+    shell.click("tab Lookup");
+    shell.click_through(&["Recent actions", "Show"]);
+    shell.expect_tab_of("lookup", "Verori", "the tab of the pin");
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
     assert!(

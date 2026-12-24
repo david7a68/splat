@@ -138,9 +138,15 @@ pub(crate) fn beside_keyboard(window: &Window, cx: &App) -> Option<Bounds<Pixels
 }
 
 /// A press of the pointer leaves the keyboard where the DM writes: the control can go away with
-/// its result, and the next words with it.
+/// its result, and the next words with it. The control still shows the press, so the default ends
+/// only at the control ([`super::focus::tab_stop_due`]) or here.
 fn keeps_keyboard<E: InteractiveElement>(element: E) -> E {
-    element.capture_any_mouse_down(|_, window, _| window.prevent_default())
+    element
+        .capture_any_mouse_down(|_, window, cx| {
+            layer::of(window, cx).focus.stays = true;
+            window.defer(cx, |window, cx| layer::of(window, cx).focus.stays = false);
+        })
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// An action such as removing a pasted picture has no keyboard equivalent. The DM can

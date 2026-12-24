@@ -62,9 +62,7 @@ impl Written {
     }
 
     pub fn visible_words(&self) -> String {
-        let lines = world::lines::visible(&self.text);
-        let lines = lines.lines().map(world::lines::plain);
-        lines.collect::<Vec<_>>().join("\n")
+        world::lines::plain_lines(&self.text)
     }
 
     /// The lines of its visible words that have one of the terms, each with its number, its start

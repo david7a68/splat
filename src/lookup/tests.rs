@@ -526,7 +526,8 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     // A word and a number stand apart, but the name of a number and the number do not. The row shows
     // the line that has all the words, with the number whole.
     let coins = "Silver coins lay on a CR 1/4 crab.\n\nFog.\n\nThe silver key opened the gate.\n\n\
-        The ogre is CR 1.\n\nThe needle trap has DC 15.";
+        The ogre is CR 1.\n\nThe needle trap has DC 15.\n\n\
+        > - [x] Read the *sealed* letter\n\n1345. The siege began\n\n## Harbour bell\n\n| Toll | 3 gulls |\n| --- | --- |";
     lookup.set_written(vec![
         written(15, "Trap 15 (DC 16)", "Reeds, 1 DC 150 trap."),
         written(9, "Session 9: Island", "Reeds."),
@@ -544,6 +545,11 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ("silver key", "The silver key opened the gate."),
         ("cr 1", "The ogre is CR 1."),
         ("dc 15", "The needle trap has DC 15."),
+        // The words of a line, without the marks of the file.
+        ("sealed letter", "Read the sealed letter"),
+        ("1345", "1345. The siege began"),
+        ("harbour bell", "Harbour bell"),
+        ("3 gulls", "Toll · 3 gulls"),
     ] {
         let titles = titles(&mut lookup, words);
         let row = titles

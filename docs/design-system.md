@@ -1147,7 +1147,8 @@ button at the right edge. A newer result replaces it. **N older** opens the earl
 still apply here, with each Undo at one right edge and the other actions on a line below the words. A success
 has its icon and no bar: the bar is for what needs the DM. The message closes after about eight seconds unless the pointer or keyboard is on it.
 It closes at once when a pane gets a newer refusal or question, or when the DM writes under it.
-A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was.
+A press of the pointer in the message or on **Recent actions** leaves the keyboard where it was,
+and the button shows the press.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
 **Recent actions** above Lookup in the rail reopens actions for the objects in view. This includes actions with
 no keyboard equivalent, such as taking back the file of a pasted picture.
@@ -2000,8 +2001,8 @@ has its count (`Creatures 12`, `Spells 3`). A press puts its `type:` in the sear
 They have one line, and the kinds that do not fit are in its menu `More` (`Kinds` when none fits). The rows are 40 px: the name
 and muted details, then an excerpt with the found words in the text colour and `Strong` weight (`kit::marked`), with no ground. A row that matched by its name
 has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
-note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
-and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
+note, or the first words under a heading. The row's accessible name says both lines. The excerpt has no
+mark of a list, a tick, emphasis or a link (`world::lines::plain_lines`), and keeps the number of a numbered line. Search what the reader and the row show, never hidden data or comments. Exact titles and aliases come first, across entries,
 sessions and events, then headings, facts and text (see **Searches**). A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.
 
@@ -4435,7 +4436,7 @@ write names its target and changes the newest valid layout; a target that is gon
     offers the halves, and a drop of `Pin…` near the edge of a tile takes one.
   - **Another grid.** Tile actions has `Move to grid “Notes”` for each other grid. The tile gets the same cells
     where they are free, else the first free place of its size (`DmScreen::send_tile`). The page stays, the next
-    tile has the keyboard, and `Show` in the result goes to the tile. One Undo puts both grids back. A grid
+    tile has the keyboard, and `Show` in the result goes to the tile and its tab. One Undo puts both grids back. A grid
     that has Lookup takes no second one, and the item says so.
   - **Keys.** On a focused tile the arrows move it, Shift with an arrow changes its span, and Delete removes it.
     Delete on a tab of its title line removes only that tab.
@@ -4464,7 +4465,8 @@ write names its target and changes the newest valid layout; a target that is gon
   back or forward, and the keys say why: `Nothing was put back. DM screen.json changed since.`
 - **Put the layout back** stands before `Done`. It makes every grid as it was when Arrange began, and is one
   step too, so Ctrl+Z brings the changes back. It waits while nothing changed (`The layout is as it was.`), and
-  when a pin from another page or a change of the file came between.
+  when a pin from another page or a change of the file came between. The reason names no key: Ctrl+Z can refuse the
+  older steps too.
 - **Done** closes the layout message. A tile and a pin use the same result line as their pages.
   The footer keeps questions and refusals. A dialog shows its own refusal and stays open.
 
@@ -4657,7 +4659,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - A pin to a section needs one heading of that name, checked again at the pin. When the layout changed, say
   `The grid changed. Refresh the map and choose again.`
 - On the DM screen, bring the chosen tile into view. On another page, the result says
-  `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tile, and Undo.
+  `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tab, and Undo.
   For an entry that the tile had, it says `“Aboleth” is on the DM screen, with “Party” in Table.`
 - Name a tile by its shown tab and the number of others (`Fight +2`). Number tiles whose names repeat.
 
