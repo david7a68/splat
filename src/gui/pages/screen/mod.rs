@@ -1085,7 +1085,8 @@ fn footer(
         .role(gpui::Role::Group)
         .aria_label(name)
         .child(content)
-        .child(measure);
+        .child(measure)
+        .child(kit::results::keep_clear());
     Some(kit::target(footer, name).into_any_element())
 }
 
