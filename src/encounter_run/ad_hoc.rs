@@ -311,18 +311,7 @@ impl Run {
             return Some(ENDED.to_owned());
         }
         let base = Base::of(stat_block, DEFAULT_SIDE);
-        if base.max_hp.is_none() {
-            return Some(format!(
-                "{} has no maximum HP. Find it in Add to fight, and type its HP.",
-                base.name
-            ));
-        }
-        base.initiative_bonus.is_none().then(|| {
-            format!(
-                "{} has no initiative bonus. Find it in Add to fight, and type a total.",
-                base.name
-            )
-        })
+        values_missing(&base.name, base.max_hp, base.initiative_bonus)
     }
 
     pub fn add_entry_to_fight(
@@ -348,19 +337,35 @@ impl Run {
         self.apply(Command::Join(group, None, joins))
     }
 
-    /// One more of the creature in a row, on the side of that row.
-    pub fn add_one_more(&mut self, index: usize) {
-        let Some(row) = self.rows().get(index) else {
-            return;
-        };
-        let (creature, side) = (Arc::clone(&row.definition), row.side.clone());
-        if let Some(reason) = self.add_to_fight_reason(&creature) {
-            self.error = Some(reason);
-            return;
+    /// The name and the changes of one more creature like this row. A maximum that the DM typed in
+    /// the row is one of the changes. Rolled HP is not.
+    pub fn one_more(&self, index: usize) -> Result<(String, Overrides), String> {
+        if !self.takes_arrivals() {
+            return Err(ENDED.to_owned());
         }
-        let name = Base::of(&creature, &side).name;
-        let member = (creature, 1, Overrides::default());
-        let group = one_group(crate::hermetic::new_uuid(), &side, name, member);
+        let row = self.rows().get(index).ok_or("This creature is gone.")?;
+        let changes = row.changes.as_ref();
+        let mut changes = changes.map_or_else(Overrides::default, |it| it.overrides.clone());
+        let base = Base::of(&row.definition, &row.side);
+        let starts = changes.resolve(&base)?;
+        if row.max_hp != starts.max_hp && row.hp_by != super::start::HpBy::Rolled {
+            changes.max_hp = row.max_hp.map(Change::Set);
+        }
+        let max_hp = row.max_hp.or(starts.max_hp);
+        match values_missing(&starts.name, max_hp, starts.initiative_bonus) {
+            Some(reason) => Err(reason),
+            None => Ok((starts.name, changes)),
+        }
+    }
+
+    pub fn add_one_more(&mut self, index: usize) {
+        let (name, changes) = match self.one_more(index) {
+            Ok(more) => more,
+            Err(reason) => return self.error = Some(reason),
+        };
+        let row = &self.rows()[index];
+        let member = (Arc::clone(&row.definition), 1, changes);
+        let group = one_group(crate::hermetic::new_uuid(), &row.side, name, member);
         self.run_command(Command::Join(group, None, Joins::Creature));
     }
 
@@ -377,6 +382,18 @@ impl Run {
         sides.insert(0, DEFAULT_SIDE.to_owned());
         sides
     }
+}
+
+/// What a creature needs before one press can add it.
+fn values_missing(name: &str, max_hp: Option<i64>, bonus: Option<i64>) -> Option<String> {
+    let (what, act) = match (max_hp, bonus) {
+        (None, _) => ("maximum HP", "type its HP"),
+        (_, None) => ("initiative bonus", "type a total"),
+        _ => return None,
+    };
+    Some(format!(
+        "{name} has no {what}. Find it in Add to fight, and {act}."
+    ))
 }
 
 pub struct CreatureAdd {

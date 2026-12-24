@@ -2426,7 +2426,7 @@ fn the_fight_holds_the_values_until_it_ends() {
             let carry = &app.encounters.carry;
             let party = app.party.glances(&Default::default());
             let page = party.iter().find(|one| one.id == "9100002").unwrap().hp;
-            (page, carry.hp(member, None).map(|((hp, _), _)| hp))
+            (page, carry.hp(member, None).and_then(|([hp, _], _)| hp))
         })
     };
     assert_eq!(next(&mut shell), (Some(22), Some(22)));
@@ -3034,7 +3034,7 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     );
     let carried = shell.read_app(|app| {
         let carry = &app.encounters.carry;
-        next.map(|(member, _)| (member, carry.hp(member, None).map(|((hp, _), _)| hp)))
+        next.map(|(member, _)| (member, carry.hp(member, None).and_then(|([hp, _], _)| hp)))
     });
     assert_eq!(carried, next, "each member has its own number");
 

@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
     Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, Run, RunGroup, SINCE_SAVED,
-    hp_words,
+    hp_line, hp_words,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -119,18 +119,15 @@ impl Run {
         let back = self.back_to_sheets();
         if !back.is_empty() {
             let values = hp_words(&back);
-            let (words, choice) = if carried.saved {
-                (
-                    format!("{SINCE_SAVED} Saved: {values}."),
-                    "Use the saved HP",
-                )
+            let values: Vec<_> = values.iter().map(String::as_str).collect();
+            let values = splat_combat::encounter_run::some_names(&values);
+            let words = if carried.saved {
+                format!("{SINCE_SAVED} Saved: {values}.")
             } else {
                 let from = &carried.from;
-                (
-                    format!("Party HP carries over from {from}. On the sheets: {values}."),
-                    "Use the sheets’ HP",
-                )
+                format!("Party HP carries over from {from}. Starting values: {values}.")
             };
+            let choice = format!("Use the {} HP", carried.back_word());
             notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
         }
         notes
@@ -209,13 +206,9 @@ impl Run {
                 self.page.asks.extend(ask);
             }
             Fix::UseSheets => {
-                let (label, line) = if self.carried.saved {
-                    ("use saved HP", "Party HP set to the saved values")
-                } else {
-                    ("HP from the sheets", "Party HP set from the sheets")
-                };
-                let rows = self.back_to_sheets();
-                self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
+                let (word, rows) = (self.carried.back_word(), self.back_to_sheets());
+                let line = format!("Party HP set to the {word} values: {}.", hp_line(&rows));
+                self.party_hp(format!("use {word} HP"), line, rows);
             }
             Fix::LowerTempHp => {
                 if let Some((rows, amount)) = self.kept_temp.take() {

@@ -247,8 +247,8 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         assert_eq!(tick(&mut party), confirmed);
         let carry = party.set_story(told(&tonight, true));
         let hp = |member| carry.hp(member, None).unwrap().0;
-        assert_eq!(hp(mira) == (4, 0), !confirmed);
-        assert_eq!(hp(ash), (8, 1));
+        assert_eq!(hp(mira) == [Some(4), Some(0)], !confirmed);
+        assert_eq!(hp(ash), [Some(8), Some(1)]);
         assert!(!tick(&mut party), "a reply changes starting HP only once");
         party.choose(a.to_owned());
         // Reopen the snapshot from before either reply. Both sheets still

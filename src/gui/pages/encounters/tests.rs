@@ -2805,7 +2805,7 @@ fn starting_hp_and_temp_hp_each_override_party() {
     });
     shell.settle();
     shell.expect_contains("Kestrel Dunmoor at 11/41 with 5 temporary HP");
-    shell.click("Use the sheets’ HP");
+    shell.click("Use the starting HP");
     shell.read_run(|run| {
         let player = run
             .state()
