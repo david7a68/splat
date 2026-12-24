@@ -798,6 +798,11 @@ impl Shell {
         self.read_app(|app| app.trackers.due())
     }
 
+    /// The rail's line for work that waits is amber: a file took no save.
+    pub(crate) fn rail_warns(&mut self) -> bool {
+        self.update(|root, _, _| root.unsaved_work().iter().any(|work| work.stuck))
+    }
+
     pub(crate) fn library_dirty(&mut self) -> bool {
         self.read_app(|app| app.library.dirty())
     }
@@ -1241,16 +1246,23 @@ impl Shell {
         }
     }
 
-    /// Goes to a draft by its row in the rail's menu.
+    /// Goes to a draft by its row in the rail's menu: its name and its page.
     #[track_caller]
-    pub(crate) fn open_draft(&mut self, name: &str) {
+    pub(crate) fn open_draft(&mut self, row: &str) {
         self.update_and_notify(super::SplatRoot::checkpoint);
-        self.choose_menu("id:rail-saved-drafts-trigger", name);
+        self.choose_menu("id:rail-saved-drafts-trigger", row);
     }
 
     pub(crate) fn choose_menu(&mut self, trigger: &str, item: &str) {
         self.click(trigger);
         self.click(Query::menu(item));
+    }
+
+    /// Shows the controls that change the values of the note in Lookup.
+    pub(crate) fn edit_fields(&mut self) {
+        if !self.read_app(|app| app.lookup.reader.edits_values()) {
+            self.choose_menu("id:lookup-world-file-more", "Edit fields");
+        }
     }
 
     /// Type with the selection that the click leaves.
@@ -1546,6 +1558,16 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
+    /// An OS repeat after key_down, even if the first press moved focus.
+    pub(crate) fn repeat_key(&mut self, key: &str) {
+        let sent = self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: self.key(key),
+            is_held: true,
+            prefer_character_input: false,
+        }));
+        self.after_dispatch(sent);
+    }
+
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         let sent = self.release_key(self.key(keystroke));
         self.after_dispatch(sent);
@@ -1621,6 +1643,17 @@ impl Shell {
         let color = gpui::Rgba::from(color);
         let color = [color.r, color.g, color.b].map(|channel| channel * 255.0);
         (0..3).all(|part| (f32::from(ink[part]) - color[part]).abs() <= 8.5)
+    }
+
+    /// Whether the dots of a link to no note are in this part of the window.
+    pub(crate) fn has_missing_mark(&mut self, part: Bounds<Pixels>) -> bool {
+        let picture = self.screenshot();
+        let color = crate::gui::theme::colors().result.warning;
+        let part = part.intersect(&Bounds::new(Point::default(), self.size()));
+        let [left, top, right, bottom] =
+            [part.left(), part.top(), part.right(), part.bottom()].map(|at| f32::from(at) as u32);
+        let mut places = (left..right).flat_map(|x| (top..bottom).map(move |y| (x, y)));
+        places.any(|(x, y)| self.has_ink(&picture, point(px(x as f32), px(y as f32)), color))
     }
 
     /// Settling can draw more frames, so take both samples around the draws.

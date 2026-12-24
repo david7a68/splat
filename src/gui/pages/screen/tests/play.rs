@@ -674,9 +674,9 @@ fn the_starter_grid_is_ready_to_write() {
     }
     shell.expect_unclipped("Undo task “Warn the clerk.” in “At the pier”");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
-    shell.press("ctrl-shift-j");
-    shell.type_text(" Late.");
-    shell.expect_session_words(&format!("{note} Late."), "the log takes the words");
+    shell.press("ctrl-j");
+    shell.type_text("Late.");
+    shell.expect_session_words(&format!("{note}\n\nLate."), "the log takes the words");
     shell.expect_index();
     shell.press("left ctrl-k");
     shell.type_text("goblin");
@@ -686,10 +686,13 @@ fn the_starter_grid_is_ready_to_write() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.press("escape");
     shell.type_text(" again");
-    shell.expect_session_words(&format!("{note} Late again."), "back at the caret");
+    shell.expect_session_words(&format!("{note}\n\nLate again."), "back at the caret");
     shell.press("ctrl-k ctrl-k enter escape");
     shell.type_text(" now");
-    shell.expect_session_words(&format!("{note} Late again now."), "back from the reader");
+    shell.expect_session_words(
+        &format!("{note}\n\nLate again now."),
+        "back from the reader",
+    );
     shell.capture("screen-starter__lookup-return__960x640");
     assert!(!shell.notes_open(), "with no docked panel");
     // A field on the page usually gives Escape to the Notes panel after it loses focus.

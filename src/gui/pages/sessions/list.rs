@@ -56,7 +56,8 @@ fn keys(
             taken
         },
     )
-    .start_at(open)
+    // While the DM searches, the best match comes first, and `render` suggests it for Enter.
+    .start_at(open.filter(|_| root.app.sessions.list_search.trim().is_empty()))
     .rows(
         move |_| std::rc::Rc::clone(&index),
         |root, id| {
@@ -72,7 +73,7 @@ fn keys(
                 .gv_note_of(id)
                 .filter(|n| n.also.is_empty());
             let copy = note.and_then(|n| {
-                use splat_content_ui::note_editor::LinkContext::Prose;
+                use splat_note_editor::LinkContext::Prose;
                 let file = super::note::document(&root.app.campaigns, &n.path)?;
                 let index = root.app.lookup.index()?;
                 let at = index.at_file(file.id(), file.path())?;
@@ -114,6 +115,8 @@ fn keys(
     )
 }
 
+const SEARCH: &str = "session-search";
+
 fn search(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
@@ -122,7 +125,7 @@ fn search(
 ) -> AnyElement {
     let words = root.app.sessions.list_search.clone();
     let field = kit::TextField::search_for(
-        "session-search",
+        SEARCH,
         words,
         "Search the sessions",
         "Find a session…",
@@ -225,16 +228,15 @@ pub(super) fn render(
     temporary: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let model = root.app.sessions.gv_list();
     let keys = keys(root, &model, temporary);
     let opens = std::mem::take(&mut root.pages.sessions.list_opens);
     let search = search(root, &keys, opens, cx);
     let body = if model.rows.is_empty() {
-        kit::text(Type::Body, c.muted, crate::design::no_matches("sessions"))
-            .py(XS)
-            .into_any_element()
+        let words = &root.app.sessions.list_search;
+        kit::NoMatches::new(SEARCH, "sessions", words).into_any_element()
     } else {
+        let searched = !root.app.sessions.list_search.trim().is_empty();
         let handle = root.pages.sessions.list_keys.scroll().clone();
         let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
             .view(&root.app.sessions.list_search.trim().to_lowercase());
@@ -247,6 +249,8 @@ pub(super) fn render(
         });
         if opens && let Some(open) = sessions.gv_list_selected(&model) {
             keys.set_active(root, open);
+        } else if searched && keys.active(root).is_none() {
+            keys.suggest(root, Some(0), true);
         }
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();

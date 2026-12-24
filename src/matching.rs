@@ -129,11 +129,12 @@ pub fn cut_from(words: &str, at: usize, lead: usize, width: usize) -> String {
     format!("{}{shown}{}", mark(start > 0), mark(end < words.len()))
 }
 
+/// The first place that has one of `terms`, with its numbers whole, as the index finds them: `cr 1`
+/// is not in `CR 1/4`.
 pub fn first_found(words: &str, terms: &[String]) -> Option<Range<usize>> {
     let first = |term: &String| {
-        find_ignoring_case(words, 0..words.len(), term)
-            .into_iter()
-            .next()
+        let mut places = find_ignoring_case(words, 0..words.len(), term).into_iter();
+        places.find(|at| !shelf::cuts_number(words, at.clone()))
     };
     terms
         .iter()

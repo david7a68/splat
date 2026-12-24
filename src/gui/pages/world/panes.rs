@@ -276,7 +276,7 @@ fn card_view(
         let page = &mut root.app.world_page;
         page.edit_card(|card| card.place = place.map(std::sync::Arc::new));
     });
-    let template = crate::world::template_hint(index, &WorldType::NPC);
+    let template = crate::world::own_template_hint(index, &WorldType::NPC);
     let parts = kit::npc_card::npc_parts(
         ("world-npc-name".into(), "world-npc-reroll".into(), false),
         &card.npc,
@@ -493,8 +493,9 @@ pub(super) fn conflict_message(
         })
     };
     let overwrite = button("overwrite", crate::design::OVERWRITE_DRAFT);
-    let message = kit::Message::new(kit::Tone::Warning, words).copy_draft(part("copy"), draft);
+    let message = kit::Message::new(kit::Tone::Warning, words);
     let message = first.into_iter().fold(message, kit::Message::action);
+    let message = message.copy_draft(part("copy"), draft);
     let reload = button("reload", crate::design::RELOAD_DRAFT);
     let message = message.action(reload.on_click(press(false, cx)));
     if !ask {

@@ -190,7 +190,7 @@ fn fields(
                 .child(guest)
                 .children(on_disk.map(kit::secondary_text))
                 .child(kit::help(
-                    "A guest stays in the party and counts toward encounter budgets until you remove them.",
+                    "Guest is only a label here and in encounters. Delete the character when the player leaves.",
                 )),
         )
 }

@@ -1,7 +1,7 @@
 //! The party at a glance: each member's numbers, and which of them fit on one line.
 use crate::combat_sync::fraction;
 use crate::design::{self, Color};
-use splat_campaign::encounter_run::effect::Condition;
+use splat_combat::encounter_run::effect::Condition;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

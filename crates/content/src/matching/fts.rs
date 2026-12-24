@@ -1,5 +1,5 @@
 use crate::matching::shelf::{Form, ends_in_number, in_number};
-use crate::matching::{Rank, Typed, asked::stem, words};
+use crate::matching::{asked::stem, words};
 use fst::{Automaton, IntoStreamer, Set, SetBuilder, Streamer, automaton::Str};
 use levenshtein_automata::LevenshteinAutomatonBuilder as Builder;
 use rusqlite::{Connection, Result, params};
@@ -257,59 +257,5 @@ impl Vocabulary {
                 add(std::str::from_utf8(key).expect("indexed words are UTF-8"));
             }
         }
-    }
-
-    pub fn search(
-        &self,
-        db: &Connection,
-        typed: &Typed,
-        mut hit: impl FnMut(i64, Rank),
-    ) -> Result<()> {
-        let q = typed.phrase();
-        if q.is_empty() {
-            return Ok(());
-        }
-        // Emit more precise matches first. A row keeps its first rank.
-        let mut read = |sql: &str, query: String, rank| -> Result<()> {
-            let mut stmt = db.prepare_cached(sql)?;
-            let mut rows = stmt.query([query])?;
-            while let Some(row) = rows.next()? {
-                hit(row.get(0)?, rank);
-            }
-            Ok(())
-        };
-        let (table, query) = anywhere(q);
-        read(table, query, Rank::typed(7))?;
-        // A single word and its prefixes were already found as literals, but not a part of a number.
-        let single = words(q).next() == Some(q) && !q.contains(|c: char| c.is_ascii_digit());
-        let mut exact = Vec::new();
-        let mut prefix = Vec::new();
-        let mut fuzzy = Vec::new();
-        let mut corrected = false;
-        for (w, edits) in typed.terms() {
-            let w = token(w);
-            let start = format!("\"w{w}\"*");
-            let mut choices: Vec<_> = self
-                .nearby(w, edits)
-                .into_iter()
-                .filter(|term| !term.starts_with(w))
-                .map(|term| format!("\"w{term}\""))
-                .collect();
-            corrected |= !choices.is_empty();
-            if !single {
-                exact.push(format!("\"w{w}\""));
-                prefix.push(start.clone());
-                choices.push(start);
-            }
-            fuzzy.push(format!("({})", choices.join(" OR ")));
-        }
-        if !exact.is_empty() {
-            read(TERMS, exact.join(" AND "), Rank::typed(8))?;
-            read(TERMS, prefix.join(" AND "), Rank::typed(9))?;
-        }
-        if corrected {
-            read(TERMS, fuzzy.join(" AND "), Rank::text_typo())?;
-        }
-        Ok(())
     }
 }

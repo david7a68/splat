@@ -2,6 +2,7 @@
 //! exactly. Each filter knows its own span so editing one leaves the others alone.
 
 use super::ContentIndex;
+use crate::library::presentation::Section;
 use splat_content::matching::choices::{ChoiceRow, Found};
 use std::ops::Range;
 
@@ -27,9 +28,75 @@ impl Op {
     pub fn label(self) -> &'static str {
         match self {
             Self::In => "In place",
-            Self::Type => "Note type",
+            Self::Type => "Type",
             Self::Mentions => "Mentions",
         }
+    }
+}
+
+/// What a result of Lookup is. `type:` takes it, and the line under the results counts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Entry(Section),
+    Session,
+    Event,
+}
+
+impl Kind {
+    pub const ALL: [Self; 11] = [
+        Self::Entry(Section::Creatures),
+        Self::Entry(Section::Spells),
+        Self::Entry(Section::Items),
+        Self::Entry(Section::Characters),
+        Self::Entry(Section::Rules),
+        Self::Entry(Section::Glossary),
+        Self::Entry(Section::Encounters),
+        Self::Entry(Section::World),
+        Self::Entry(Section::Other),
+        Self::Session,
+        Self::Event,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Entry(section) => section.label(),
+            Self::Session => "Sessions",
+            Self::Event => "Events",
+        }
+    }
+
+    /// The kind that these words name: `creatures`, `creature` or `monster`.
+    pub fn named(words: &str) -> Option<Self> {
+        let words = words.trim().to_lowercase();
+        if words.strip_suffix('s').unwrap_or(&words) == "monster" {
+            return Some(Self::Entry(Section::Creatures));
+        }
+        Self::ALL.into_iter().find(|kind| {
+            let label = kind.label().to_lowercase();
+            label == words || label.strip_suffix('s') == Some(&*words)
+        })
+    }
+
+    /// The search that finds only this kind.
+    pub fn only(self, search: &str) -> String {
+        let mut words = Op::Type.prefix().to_owned();
+        let label = self.label().to_lowercase();
+        match label.contains(' ') {
+            true => words += &format!("\"{label}\""),
+            false => words += &label,
+        }
+        format!("{words} {}", search.trim_start())
+    }
+
+    /// The search without each `type:` that names a kind, and those kinds.
+    pub fn taken(search: &str) -> (String, Vec<Self>) {
+        let named = |clause: &Clause| {
+            Self::named(&clause.value).filter(|_| clause.op == Op::Type && clause.complete())
+        };
+        let mut filters = Query::parse(search).filters;
+        filters.retain(|clause| named(clause).is_some());
+        let kinds = filters.iter().filter_map(named).collect();
+        (omit(search, &filters), kinds)
     }
 }
 

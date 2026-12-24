@@ -32,23 +32,27 @@ This reference describes how Splat behaves across pages. The
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
+  Press Ctrl+Shift+K to look the selected words up instead.
   Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
   search. Escape or the **Close** button closes the panel. Escape in a history opened from
   Trackers returns to the tracker first. From Trackers, Ctrl+K returns to Lookup.
   If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows
-  the words around them in its text. One Latin letter finds only names that start with it. Your
-  words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
-  words, Lookup lists the entries you opened last in this window. If a name or a link matches
+  the words around them in its text. A person or a place comes before the sessions that only
+  name them, and the newest session comes first. One Latin letter finds only names with a word
+  that starts with it. Under the results, press a kind (**Creatures 12**) to see only that kind. Your words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
+  words, Lookup lists the entries you opened last in this campaign, also after a restart. If a name or a link matches
   several notes, choose one by its type and path.
+- When a search finds nothing, press **Clear search** under the line, or Escape. Escape again goes to
+  the list.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,
   sessions, encounters, Library entries, Timeline events and character sheets you opened. In
   Lookup they go through what you read there, with the search and the reading position. Unsaved
   work stays. Right-click a history arrow or press Shift+F10 on it to choose a visit.
 - Ctrl+S saves the form or document that has the keyboard. If Save is blocked, correct that form
-  first. **Drafts saved locally** in the sidebar means that the computer has a copy of words that
-  are not in their file yet. Its menu opens them.
+  first. **1 draft** in the sidebar counts work that waits for you, such as an unfinished form.
+  Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
   A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.
@@ -86,7 +90,8 @@ This reference describes how Splat behaves across pages. The
   Opening the line adds nothing to the file.
 - In the reader, a bold phrase opens Lookup when it resolves to an entry.
   Tab reaches each link. Enter or Space opens it. Inside the block you are
-  editing, Ctrl+click or Ctrl+Enter follows a Markdown or wiki link.
+  editing, Ctrl+Enter follows a Markdown or wiki link. Ctrl+click opens a note beside, in Lookup, from any
+  block and any value.
   Use `Edit label` on the link's menu to change its words.
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
@@ -129,7 +134,8 @@ This reference describes how Splat behaves across pages. The
 
 - The sidebar has one slot for recording or processing. Select it to open the
   recording. A live microphone takes priority over processing. The Session header
-  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. The recording's row
+  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. With no recording, the
+  key says what a recording needs. The recording's row
   keeps a failure or a stop.
 - **Continue processing** goes on from the parts that are done. **Process again…** needs a
   complete transcript and asks before it replaces the result. Neither sends audio again when the

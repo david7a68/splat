@@ -143,6 +143,12 @@ impl State {
             .chain(self.unsaved_text().filter(|_| active))
     }
 
+    /// The timer writes this card to its board. Nothing asks the DM.
+    pub(crate) fn saves_itself(&self, card: &TextCard) -> bool {
+        matches!(&self.mode, Mode::Text(v)
+            if matches!(v.save, Save::Dirty(_)) && std::ptr::eq(&v.card, card))
+    }
+
     // World saves open editors before it checks what a rename would overwrite.
     pub(crate) fn protect_text(&mut self, campaign: Uuid) -> impl Iterator<Item = super::DraftUse> {
         if matches!(&self.mode, Mode::Text(v) if matches!(v.save, Save::Dirty(_))) {
