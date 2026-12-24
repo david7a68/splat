@@ -50,7 +50,8 @@ kit::key_table::actions! {
         Settings [Chord::Ctrl(",")] => "Open Settings",
         LargerText [Chord::Ctrl("="), Chord::Ctrl("+")] => "Make the text larger",
         SmallerText [Chord::Ctrl("-")] => "Make the text smaller",
-        UsualText [Chord::Ctrl("0")] => "Go back to the usual text size",
+        UsualText [Chord::Ctrl("0")] =>
+            "Go back to the usual text size. A note that you write in comes first",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
             "Quit. Splat keeps your drafts, and asks first if you could lose work",
@@ -69,11 +70,6 @@ const EVERYDAY: &[AppKey] = &[
     AppKey::Escape,
     AppKey::Keys,
 ];
-const LINK: KeyRow<()> = KeyRow::new(
-    (),
-    &[Chord::Ctrl("k")],
-    "Link the selected words, or change the link",
-);
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
 const RENAME: KeyRow<()> = KeyRow::new((), &[Chord::Plain("f2")], "Rename the open item");
 const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Markdown");
@@ -262,9 +258,8 @@ fn shown(
             &rows,
         ));
     }
-    let mut note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
+    let note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
         .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table.");
-    note.push(&LINK);
     let mut closed = vec![
         Section::new("On every page", &rest)
             .orders(ORDERED)
@@ -393,6 +388,8 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
         {
             cx.propagate();
         }
+        // A binding runs before a key listener, and the note's own Ctrl+0 is a listener.
+        AppKey::UsualText if kit::note_editor::takes_level_keys(window) => cx.propagate(),
         AppKey::LargerText => set_text_size(root, root.app.text_size.step(true), cx),
         AppKey::SmallerText => set_text_size(root, root.app.text_size.step(false), cx),
         AppKey::UsualText => set_text_size(root, Default::default(), cx),

@@ -276,11 +276,17 @@ impl Places {
         let Some(now) = app.place() else {
             return false;
         };
+        // Back and Forward set `here` themselves, so this comes before the check of a new place.
+        let kept = now.campaign.zip(now.item.kept());
+        let kept =
+            kept.filter(|(id, item)| self.arriving.is_none() && self.last.get(id) != Some(item));
+        let moved = kept.is_some();
+        self.last.extend(kept);
         let same = |here: &Place| (here.campaign, &here.item) == (now.campaign, &now.item);
         if let Some(here) = self.here.as_mut().filter(|here| same(here)) {
             // The entry did not open, or it stood here already: this visit goes on.
             here.lookup = false;
-            return false;
+            return moved;
         }
         // Revealing another row can update the stored scroll position before a pause
         // opens that row. It is still part of the same walk through the list.
@@ -288,18 +294,13 @@ impl Places {
             && self.here.as_ref().is_some_and(|here| here.holds(&now))
         {
             self.here = Some(now);
-            return false;
+            return moved;
         }
         let next = preview.map_or(Arrival::Visit, Arrival::Preview);
         let walking = matches!(next, Arrival::Preview(_)) && self.arrival == next;
         if self.arrival != Arrival::History {
             self.arrival = next;
         }
-        let kept = now.campaign.zip(now.item.kept());
-        let kept =
-            kept.filter(|(id, item)| self.arriving.is_none() && self.last.get(id) != Some(item));
-        let moved = kept.is_some();
-        self.last.extend(kept);
         if let Some(here) = self.here.replace(now) {
             let now = self.here.as_ref();
             // A search previews its first match while the DM types: that is no visit.

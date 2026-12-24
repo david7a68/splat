@@ -349,8 +349,15 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
         return false;
     }
     let steps = matches!(key, "down" | "up") && !reading && !frame.is_focused(window);
-    steps && step_in(&frame, key == "down", window, cx)
-        || super::scroll::key_step(&scroll, gpui::Axis::Vertical, key, window)
+    if steps && step_in(&frame, key == "down", window, cx) {
+        return true;
+    }
+    let scrolled = super::scroll::key_step(&scroll, gpui::Axis::Vertical, key, window);
+    // A reader who moves on leaves the button, so a later Enter cannot press it out of view.
+    if scrolled && reading && !super::field::typing(window) {
+        window.focus(&frame, cx);
+    }
+    scrolled
 }
 
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {

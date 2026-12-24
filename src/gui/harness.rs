@@ -325,6 +325,7 @@ impl Shell {
         let started = profile::start();
         // A timer of the frame logic comes due only when the test moves the clock.
         splat_design::frame_clock::hold();
+        crate::hermetic::closed::documents_in(home.path().join("Documents"));
         // Never this computer's Trash.
         let data = home.path().join(".data");
         std::fs::create_dir_all(&data).expect("the data folder of the shell");

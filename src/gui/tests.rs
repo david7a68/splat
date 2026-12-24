@@ -447,14 +447,32 @@ fn the_keys_panel_reads_by_keyboard() {
     assert_eq!(at(), px(0.));
     shell.press("pagedown pagedown pagedown");
     assert_eq!(at(), most);
-    // Reading must not press Report.
-    shell.press("enter pageup pageup pageup");
-    shell.press("shift-tab");
-    let button = shell.expect_unclipped("Copy system details");
-    assert!(scroll.bounds().contains(&button.center()));
-    assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-    shell.press("enter");
+    // Reading must not press a button, even after Tab once gave it the keyboard.
+    let address = |shell: &mut Shell| {
+        let page = super::keys::issue_page();
+        shell.has_text(|text| text.contains(&page))
+    };
+    for (keys, name) in [
+        ("shift-tab", "Copy system details"),
+        ("shift-tab shift-tab", "Report a problem"),
+    ] {
+        // Enter in the filter does nothing.
+        shell.press("enter");
+        shell.press(keys);
+        let button = shell.expect_unclipped(name);
+        assert!(scroll.bounds().contains(&button.center()), "{name}");
+        shell.press("pageup pageup pageup enter space");
+        assert_eq!(at(), px(0.), "{name}");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+        assert!(!address(&mut shell), "{name}");
+        // The filter is the first stop again.
+        shell.press("tab");
+    }
+    shell.press("shift-tab enter");
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
+    assert!(!address(&mut shell));
+    shell.press("shift-tab enter");
+    assert!(address(&mut shell));
     shell.click("Find a key");
     shell.type_text("next pane");
     assert!(shell.shows_text(PANE) && !shell.shows_text("Go to Encounters"));
@@ -1204,6 +1222,23 @@ fn a_campaign_opens_where_the_dm_left_it() {
     let tab = shell.read_app(|app| app.settings_tab);
     assert_eq!(tab, SettingsTab::Recording);
     switch(&mut shell, EMBERFALL);
+
+    // Back and Forward change the last place, as a press does.
+    let settings = |shell: &mut Shell| (shell.page(), shell.read_app(|app| app.settings_tab));
+    shell.click("Settings");
+    for (keys, tab) in [
+        ("alt-left", SettingsTab::Account),
+        ("alt-left alt-right", SettingsTab::Recording),
+    ] {
+        shell.click_through(&["Campaigns and account", "Recording and processing"]);
+        shell.press(keys);
+        assert!(settings(&mut shell) == (Page::Settings, tab), "{keys}");
+        shell = shell.restart(NAME, Exit::Quit);
+        assert!(
+            settings(&mut shell) == (Page::Settings, tab),
+            "{keys}, a restart"
+        );
+    }
 
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
