@@ -1069,10 +1069,11 @@ impl RelativeLink {
     pub fn target(self, index: &ContentIndex) -> Result<String, String> {
         match self {
             Self::Note(at, section) => {
-                let entry = &index.items[at].entry;
+                let (entry, own) = (&index.items[at].entry, index.items[at].is_private());
                 let path = entry.path.strip_suffix(".md").unwrap_or(&entry.path);
-                // At the top of the campaign a path is a name, which other notes can have too.
-                match path.contains('/') {
+                // At the top of the campaign a path is a name, which other notes can have too. The
+                // campaign can have the path of an entry of a package.
+                match own && path.contains('/') {
                     true => Ok(format!("{path}{section}")),
                     false => Ok(format!("{}{section}", entry.id)),
                 }
@@ -1143,6 +1144,17 @@ impl ContentIndex {
         inside.or_else(|| link.placed(folder))
     }
 
+    /// The note at a path that a link in `from` counts to. An entry of a package leads to its package.
+    fn at_placed(&self, path: &str, from: Option<&NoteFile>) -> Option<usize> {
+        let from = from.and_then(|file| self.at_file(file.id(), file.path()));
+        match from.map(|at| self.items[at].folder) {
+            Some(folder) if folder != Folder::Campaign => {
+                self.at_location(folder, &format!("{}.md", path.trim_end_matches(".md")))
+            }
+            _ => self.at_path(path),
+        }
+    }
+
     pub fn relative_link(
         &self,
         destination: &str,
@@ -1150,7 +1162,10 @@ impl ContentIndex {
     ) -> Option<RelativeLink> {
         let link = splat::content::links::RelativePath::of(destination)?;
         let placed = self.placed(&link, from);
-        if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
+        if let Some(at) = placed
+            .as_deref()
+            .and_then(|path| self.at_placed(path, from))
+        {
             return Some(RelativeLink::Note(at, link.section));
         }
         if link.only_placed() {
@@ -1466,7 +1481,10 @@ impl ContentIndex {
         }
         if let Some(relative) = RelativePath::wiki(link.name) {
             let placed = self.placed(&relative, from);
-            return match placed.as_deref().and_then(|path| self.at_path(path)) {
+            return match placed
+                .as_deref()
+                .and_then(|path| self.at_placed(path, from))
+            {
                 Some(at) => Go::Item(at, link.heading.map(last)),
                 None => self.canvas_or_missing(placed.as_deref(), link.name),
             };

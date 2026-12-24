@@ -1926,9 +1926,12 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock) [ask](splat-note:Gate(East)#Wall)\n";
     // Only the reader of the link can tell that this names the file.
     let key = "The [key][e], [wall][W] and [w].\n\n[e]: Notes%2FG%61te(East).md\n[w]: <Notes/Gate\\(East\\).md#Wall> \"Wall\"\n";
+    // Code is no definition, a path can stand in the next line, blanks in a key count as one, and a
+    // quotation has definitions too. A name in a line of text and in a footnote is no path.
+    let forms = "```\n[c]: Notes/Gate\\(East\\).md\n```\n\n[a][c], [b][big  key], [d][q] and [e][n].[^1]\n\n[c]: Notes/Gate\\(East\\).md#One\n[big key]:\n  Notes/Gate\\(East\\).md#Two\n\n> [q]: Notes/Gate\\(East\\).md#Three\n\n[n]: Gate\\(East\\)\n[Owner]: Gate(East)\n[^1]: Gate(East)\n";
     let wall = "The [wall](Notes/Gate\\(East\\).md#Wall).\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
-    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
+    let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n[g]: Notes/Gate(East).md\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 12h: 3 · See [the gate][g]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
     let played = format!(
         "---\nsession_id: {}\n---\nMet at [[Gate(East)]].\n",
         Uuid::from_u128(12)
@@ -1948,6 +1951,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         (from, &typed(9, "East Gate", "splat_type: location", "")),
         ("Map.md", map),
         ("Ref.md", key),
+        ("Forms.md", forms),
         ("Wall.md", wall),
         ("Routes/Ferry.md", ferry),
         ("Notes/Key.md", "[[./Gate(East).md#Lock|key]]"),
@@ -1967,7 +1971,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     desk.files.rename_file(&desk.note(from));
     assert!(desk.exists("Notes/East Gate.md") && !desk.exists(from));
     let result = &desk.files.acts.newest_first().next().unwrap().words;
-    let all = "The file is now East Gate.md. Links in 8 files now name it.";
+    let all = "The file is now East Gate.md. Links in 9 files now name it.";
     let unread = outside.map(|_| format!("Kept {}: ", in_sessions("13.md")));
     if let Some(file) = &unread {
         assert!(result.starts_with(file), "{result}");
@@ -2001,6 +2005,9 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         desk.read("Ref.md"),
         "The [key][e], [wall][W] and [w].\n\n[e]: Notes%2FEast%20Gate.md\n[w]: <Notes/East Gate.md#Wall> \"Wall\"\n"
     );
+    let (code, defined) = forms.split_at(forms.find("[a][c]").unwrap());
+    let defined = defined.replace("Gate\\(East\\)", "East%20Gate");
+    assert_eq!(desk.read("Forms.md"), format!("{code}{defined}"));
     assert_eq!(
         desk.read("Wall.md"),
         "The [wall](Notes/East%20Gate.md#Wall).\n"
@@ -2011,7 +2018,9 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     );
     assert_eq!(
         desk.read(book),
-        timeline.replace("[[Gate(East)#", "[[East Gate#"),
+        timeline
+            .replace("[[Gate(East)#", "[[East Gate#")
+            .replace("Notes/Gate(East)", "Notes/East%20Gate"),
         "the session link stays"
     );
     for (path, before) in [(night, played), (fourteen, met)] {
@@ -2034,6 +2043,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
             [played.into(), met.into()]
         )
     );
+    assert_eq!(desk.read("Forms.md"), forms);
 }
 
 /// The note of the next session is beside this one, and neither is in the campaign.

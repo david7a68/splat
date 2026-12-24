@@ -1132,6 +1132,20 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     assert_eq!(leads(&index, &up, Some(&session)), "A/Twin.md");
     let gone = "../Played/A/Twin";
     assert_eq!(leads(&index, gone, Some(&session)), format!("no {gone}"));
+    // An entry of a package leads to its package, though the campaign has a file at that path.
+    let (shelf, modules) = package();
+    for (path, name) in [("Barge.md", "Barge"), ("Rules/Dock.md", "Dock")] {
+        put(shelf.path(), path, &creature(name, ""));
+    }
+    let shelved = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let in_package = |path: &str| shelved.at_location(Folder::Package(modules[0].id), path);
+    let (dock, barge) = (in_package("Rules/Dock.md"), in_package("Barge.md"));
+    let dock = NoteFile::of(&shelved.items[dock.unwrap()].entry);
+    let id = shelved.items[barge.unwrap()].entry.id.to_string();
+    let link = shelved.relative_link("../Barge.md", Some(&dock)).unwrap();
+    assert_eq!(link.target(&shelved), Ok(id));
+    let wiki = shelved.resolve_link("../Barge", Some(&dock));
+    assert!(matches!(wiki, Go::Item(at, _) if Some(at) == barge));
     // A canvas that comes or goes changes its links, also when another app does it.
     put(root, "Canvases/Neap.canvas", "{}");
     std::fs::remove_file(root.join("Canvases/Low water.canvas")).unwrap();
