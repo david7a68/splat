@@ -1756,6 +1756,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("end enter");
     let field = keyboard();
+    assert!(field.is_some(), "the form has the keyboard");
     assert_ne!(
         field,
         shell.bounds("New character…"),

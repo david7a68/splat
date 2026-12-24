@@ -1717,10 +1717,10 @@ fn remove_package_in_use() {
         app.encounters.with_creatures_of(package)
     });
     let encounters = [
+        "Bridge Ambush · Encounters",
+        "Bridge Ambush · Night",
         "Deep Ford",
-        "Encounters · Bridge Ambush",
-        "Encounters · Shrine of Cinders",
-        "Night · Bridge Ambush",
+        "Shrine of Cinders · Encounters",
     ];
     assert_eq!(
         losing,
