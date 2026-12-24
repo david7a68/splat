@@ -276,7 +276,7 @@ pub(super) fn section_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element()
 }
 
-pub(super) fn quick_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> kit::Link {
+pub(super) fn quick_button(tab: &TabKey, cx: &Context<SplatRoot>) -> kit::Link {
     let id = format!("screen-choose-actions-{}", tab.element_name());
     let kind = SettingsKind::QuickActions;
     kit::Link::new(id, kind.action()).on_click(on_settings(tab, kind, cx))

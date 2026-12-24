@@ -78,6 +78,11 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
             Some((_, At::Control(origin))) if !left_templates || origin.writing() => {
                 origin.clone().resume(&root.focus, window, cx);
             }
+            _ if on_page && !root.app.lookup.drawn() => {
+                if let Some(tile) = super::pages::screen::last_tile(root) {
+                    window.focus(&tile, cx);
+                }
+            }
             _ => {}
         }
         if left_templates {
