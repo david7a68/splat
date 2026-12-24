@@ -866,7 +866,7 @@ fn members(
     let words = group.notes.as_str().to_owned();
     let path = group.path.clone();
     let (ids, owner_key) = (format!("group-side:{id}"), key.to_string());
-    let choice = row::side_choice(
+    let (choice, _) = row::side_choice(
         root,
         (ids.clone(), &owner_key, "side", "Default side"),
         &side,

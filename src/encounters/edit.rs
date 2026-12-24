@@ -359,9 +359,17 @@ impl Encounters {
             let as_made =
                 |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
             made.iter().all(as_made).then_some(())?;
-            rows.retain(|row| index(&made, &row.key).is_none());
+            // A count or a replacement changes a row in place. Only a removed or
+            // moved row needs its neighbours to find its old place.
+            rows.retain(|row| {
+                !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
+            });
             for (place, row) in &was {
-                place.restore(rows, row.clone());
+                if let Some(at) = index(rows, &row.key) {
+                    rows[at] = row.clone();
+                } else {
+                    place.restore(rows, row.clone());
+                }
             }
             typed.extend(half.clone());
             if let Some(draft) = &mut world.open.draft {
@@ -390,6 +398,20 @@ impl Encounters {
         let Some(table) = self.table_of(key) else {
             return;
         };
+        let rows = self.rows(table);
+        let at = index(rows, key).expect("the row in its table");
+        let next = self
+            .move_target(table, at, &RowMove::Down)
+            .or_else(|| self.move_target(table, at, &RowMove::Up))
+            .or_else(|| {
+                let party = row_count::is_party(rows[at].side_now(""));
+                if party {
+                    rows.iter().position(|r| r.key != key)
+                } else {
+                    rows.iter().rposition(|r| r.key != key)
+                }
+            });
+        self.row_focus = next.map(|at| rows[at].key.clone());
         let name = self.row_title(key);
         let said = (format!("Removed “{name}”."), format!("Undo remove {name}"));
         self.row_act(table, key, said, &Sides::default(), |rows| {
@@ -432,8 +454,8 @@ impl Encounters {
         let count = copy.number();
         let made = copy.key.clone();
         let said = if split {
+            // The split has its own key. Undo restores the source and its previous step.
             copy.count = RowCount::ONE;
-            self.row_changed(table, key);
             (
                 format!("Separated one “{name}” from {count}."),
                 format!("Undo split {name}"),

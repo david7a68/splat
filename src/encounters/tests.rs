@@ -1360,6 +1360,23 @@ fn undo_puts_back_only_what_its_act_left() {
         "A"
     );
     desk.page.set_initiative_group(&guard, "");
+    desk.page.duplicate_row(&guard);
+    let last = desk.keys()[2].clone();
+    desk.page.change_one(&scout).unwrap();
+    desk.page.move_row(&guard, &RowMove::Down);
+    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.keys(), [scout.clone(), last.clone(), guard.clone()]);
+    assert_eq!(desk.page.row(&scout).unwrap().number(), 4);
+    assert_eq!(desk.undo("Undo move Guard"), None);
+    desk.page.duplicate_row(&scout);
+    let copy = desk.keys()[1].clone();
+    let duplicate = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page.change_one(&copy).unwrap();
+    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.page.open.row_acts.next(false).unwrap().id, duplicate);
+    assert_eq!(desk.undo("Undo add Scout"), None);
+    assert_eq!(desk.keys(), [scout.clone(), guard.clone(), last]);
+    assert_eq!(desk.undo("Undo add Guard"), None);
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 

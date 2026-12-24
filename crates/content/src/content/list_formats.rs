@@ -247,7 +247,12 @@ fn read_changes(
             } else {
                 rest.trim()
             };
-            let number: i64 = amount.parse().map_err(|_| unread_change(term))?;
+            let number: i64 = amount
+                .strip_prefix('=')
+                .unwrap_or(amount)
+                .trim_start()
+                .parse()
+                .map_err(|_| unread_change(term))?;
             if out.contains_key(*key) {
                 return Err(format!("Changes: duplicate {stat}").into());
             }
@@ -280,7 +285,8 @@ fn change_text(overrides: &Value, start: Option<i64>) -> String {
             terms.push(format!("{label} {n:+}{unit}"));
         }
         if let Some(n) = overrides[*key]["set"].as_i64() {
-            terms.push(format!("{label} {n}{unit}"));
+            let fixed = if n < 0 { "=" } else { "" };
+            terms.push(format!("{label} {fixed}{n}{unit}"));
         }
     }
     if let Some(side) = overrides["side"].as_str() {

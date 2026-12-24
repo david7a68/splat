@@ -1253,8 +1253,36 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     );
     shell.click(&format!("Undo add {}", duplicated[monster]));
     assert_eq!(shell.roster_names().unwrap(), moved,);
+    // Removing the middle row by keyboard goes forward. At the end it goes back.
+    let last = shell
+        .roster_lines()
+        .into_iter()
+        .rfind(|line| !line.party)
+        .unwrap()
+        .key;
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        let menu = format!("id:roster-menu:{last}-button");
+        shell.scroll_into_view(&menu);
+        shell.click(&menu);
+        shell.click("Duplicate");
+        let rows = shell.roster_lines();
+        let at = rows.iter().position(|line| line.key == last).unwrap();
+        copies.push(rows[at + 1].key.clone());
+    }
+    for (remove, next) in [(&copies[1], &copies[0]), (&copies[0], &last)] {
+        let menu = format!("id:roster-menu:{remove}-button");
+        shell.scroll_into_view(&menu);
+        shell.click(&menu);
+        shell.press("end enter");
+        shell.expect_focus(&format!("id:roster-edit:{next}"));
+    }
+    let first = shell.roster_lines()[0].key.clone();
+    shell.scroll_into_view(&format!("id:roster-menu:{first}-button"));
     open_first_roster_menu(&mut shell);
     shell.click("Remove");
+    let next = shell.roster_lines()[0].key.clone();
+    shell.expect_focus(&format!("id:roster-edit:{next}"));
     shell.click("Discard");
     let back = shell.roster_names().unwrap_or_default();
     assert_eq!(back, names, "Discard brings back the saved encounter");
@@ -3435,7 +3463,13 @@ fn editor_layout(name: &str, roster: Roster) {
         shell.click(&format!("id:{side}:{key}"));
         shell.type_in("Other…", "cultists of Varra");
         shell.scroll_into_view(field);
-        assert!(shell.expect_unclipped(field).size.width >= px(159.));
+        let typed = shell.expect_unclipped(field);
+        // The fold heading spans the full width of this form.
+        let form = shell.expect_bounds(&format!("id:changes-more:{key}"), "the open row");
+        assert!(
+            typed.size.width >= px(159.) && (typed.right() - form.right()).abs() <= px(1.),
+            "the side should reach the edge of its form: {typed:?} in {form:?}"
+        );
         shell.capture_layout(&format!("{name}-side"));
         shell.press("enter");
         let actual =

@@ -3,7 +3,7 @@
 use super::*;
 use crate::design::reader::human_label;
 use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
-use gpui::px;
+use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
 use splat_encounters_ui::encounters::{
@@ -399,7 +399,7 @@ fn form(
     };
     let changed = values.side.as_deref();
     if row.edits_base_side() {
-        let side = side_choice(
+        let (side, typing) = side_choice(
             root,
             (format!("roster-side:{key}"), key, "side", "Side"),
             &row.side,
@@ -408,6 +408,7 @@ fn form(
         );
         common = common.child(
             kit::v_flex()
+                .when(typing, |column| column.w_full())
                 .child(inline("Side", side))
                 .children(hostility(
                     root,
@@ -420,7 +421,7 @@ fn form(
     } else {
         let side = changed.unwrap_or(&now.base.side);
         let ids = format!("changes-side:{key}");
-        let choice = side_choice(
+        let (choice, typing) = side_choice(
             root,
             (ids.clone(), key, "changed side", "Changed side"),
             side,
@@ -440,6 +441,7 @@ fn form(
         let hostile = changed.and_then(|side| hostility(root, ids, table, side, cx));
         common = common.child(
             kit::v_flex()
+                .when(typing, |column| column.w_full())
                 .child(inline("Side", choice).children(changed.map(|_| same)))
                 .children(hostile),
         );
@@ -802,7 +804,7 @@ pub(super) fn side_choice(
     side: &str,
     pick: fn(&mut Encounters, &str, &str),
     cx: &mut Context<SplatRoot>,
-) -> Div {
+) -> (Div, bool) {
     let page = &root.app.encounters;
     let choices = page.sides();
     let mut sides: Vec<_> = choices.names().map(str::to_owned).collect();
@@ -833,7 +835,7 @@ pub(super) fn side_choice(
         ));
     let row = kit::wrapping_row().gap(S).child(menu);
     if !other {
-        return row;
+        return (row, false);
     }
     let owner = key.to_owned();
     let end = move |root: &mut SplatRoot, take: bool| {
@@ -851,7 +853,7 @@ pub(super) fn side_choice(
     };
     let (enter, blur, escape) = (end.clone(), end.clone(), end);
     let text = typed.unwrap_or_default().to_owned();
-    row.w_full().child(
+    let row = row.w_full().child(
         div().flex_1().min_w(px(160.)).child(
             kit::TextField::new(name_id(format!("{id}:other")), text)
                 .name(format!("Other side for {name}"))
@@ -864,7 +866,8 @@ pub(super) fn side_choice(
                 .on_blur(kit::on_act(cx, move |root| blur(root, true)))
                 .on_escape(kit::on_act(cx, move |root| escape(root, false))),
         ),
-    )
+    );
+    (row, true)
 }
 
 /// Whether a side of the DM's own fights the party.

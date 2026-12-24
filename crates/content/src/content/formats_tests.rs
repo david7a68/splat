@@ -334,6 +334,18 @@ fn roster_machine_comments_do_not_take_the_note() {
         changed,
         original.replace("| enemies |", "| enemies (player) |")
     );
+    // A signed adjustment still adds. A fixed negative bonus needs its own spelling.
+    let minus = original.replace("HP +5", "Initiative -1");
+    let read = |text| {
+        parse(text).fields["splat_encounter"]["roster"][0]["overrides"]["initiative_bonus"].clone()
+    };
+    assert_eq!(read(&minus)["add"].as_i64(), Some(-1));
+    let fixed = edit(&minus, "splat_encounter", |model| {
+        model["roster"][0]["overrides"]["initiative_bonus"] =
+            serde_yaml_ng::from_str("{set: -1}").unwrap();
+    });
+    assert_eq!(read(&fixed)["set"].as_i64(), Some(-1));
+    assert_eq!(fixed, minus.replace("Initiative -1", "Initiative =-1"));
     for note in [
         "%% splat slot=actor_one %% Watch the door",
         "Watch %% splat slot=actor_one %% the door",
