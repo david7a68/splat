@@ -338,7 +338,7 @@ fn world_list_and_new_npc() {
     shell.expect_bounds("Show in list", "the new story is outside the search");
     shell.click("Show in list");
     assert!(row_shown(&mut shell, "The crossing"));
-    shell.click("Storylines");
+    group_by(&mut shell, "Stories");
     assert!(!row_shown(&mut shell, "The guild"));
     assert!(row_shown(&mut shell, "The crossing"));
     let campaign = shell.campaign();
@@ -495,6 +495,20 @@ fn world_location_folds_keep_the_list_in_place() {
     );
 }
 
+/// The groups of the list when it is too narrow for their row.
+const GROUPS: &str = "id:world-group-list-button";
+
+/// Groups the list or shows its details, in the row of choices or in its menu.
+fn group_by(shell: &mut Shell, choice: &str) {
+    if shell.has_target(GROUPS) {
+        shell.choose_menu(GROUPS, choice);
+    } else if choice == "Show details" {
+        shell.click(choice);
+    } else {
+        shell.click(&format!("id:world-group-{choice}"));
+    }
+}
+
 fn row_shown(shell: &mut Shell, name: &str) -> bool {
     shell.settle();
     let prefix = format!("{name} · ");
@@ -618,7 +632,7 @@ fn list_tools(mut shell: Shell) {
         );
     }
     shell.reload_index(Some(mill));
-    shell.click("Types");
+    group_by(&mut shell, "Types");
     let npcs = shell.target_starting(Query::from("NPCs ").role(gpui::Role::Button));
     assert!(row_shown(&mut shell, "Mill Keeper") && row_shown(&mut shell, "Old Mill"));
     // The file holds `missing`.
@@ -681,10 +695,10 @@ fn list_tools(mut shell: Shell) {
     shell.press("enter");
     shell.settle();
     shell.expect_world_note(ferry, "Enter opens the only match");
-    shell.click("Directory");
-    assert!(shell.read_app(|app| app.world_page.at.search.is_empty()));
-    shell.click("Outline");
-    assert!(shell.read_app(|app| app.world_page.at.search == "Ferry"));
+    group_by(&mut shell, "Stories");
+    shell.expect_words("No notes match “Ferry”.");
+    group_by(&mut shell, "Types");
+    assert!(row_shown(&mut shell, "Ferry"), "each group has the search");
     shell.update_app(|app| app.world_page.at.search = "clue".into());
     shell.update_app(|app| {
         app.world_page.at.search = "".into();
@@ -804,7 +818,45 @@ fn world_long_lists_layout() {
         let words: String = missing.collect();
         shell.flat_note("Trail.md", "splat_type: lore", &words);
         shell.show_page(Page::World);
+        shell.flat_note("The bell.md", "splat_type: storyline", "Who rings it?\n");
         shell.open_note(hill);
+        // It is one list, so a group and the details move no other part of the page.
+        let field = shell.expect_unclipped("id:world-search");
+        for (group, row) in [
+            ("Types", "NPCs "),
+            ("Stories", "The bell · "),
+            ("Places", "Bell Hill · "),
+        ] {
+            group_by(shell, group);
+            shell.settle();
+            let names = probe::names();
+            assert!(names.iter().any(|name| name.starts_with(row)), "{names:?}");
+            assert_eq!(shell.expect_unclipped("id:world-search"), field, "{group}");
+            shell.capture_layout(&format!("world-list-{}", group.to_lowercase()));
+        }
+        if shell.has_target(GROUPS) {
+            shell.click(GROUPS);
+            shell.expect_unclipped(Query::menu("Show details"));
+            shell.capture_layout("world-list-groups-menu");
+            shell.press("escape");
+        }
+        let hill_row = format!("id:world-note-{}", hill.as_u128() as u64);
+        shell.right_click(&hill_row);
+        shell.click("Show only this place");
+        let inside = shell.whole_rows("world-note-");
+        group_by(shell, "Show details");
+        shell.expect_bounds(
+            "Keeper 01 · NPC · Guards the pier.",
+            "a row with its details",
+        );
+        assert_eq!(shell.expect_unclipped("id:world-search"), field, "details");
+        assert!(
+            shell.whole_rows("world-note-") < inside,
+            "a second line each"
+        );
+        shell.capture_layout("world-list-details");
+        group_by(shell, "Show details");
+        shell.click("Show all places");
         shell.scroll_into_view("Show 24 more");
         shell.capture_layout("world-connections-rows");
         shell.click("Show 24 more");
@@ -847,9 +899,10 @@ fn world_long_lists_layout() {
         shell.click("New note for Missing 01");
         assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
         shell.expect_contains("Notes/Missing 01.md");
-        [questions, missing]
+        [questions, missing, inside]
     });
-    for (i, name) in ["Questions", "Things to check"].into_iter().enumerate() {
+    let names = ["Questions", "Things to check", "The notes of a place"];
+    for (i, name) in names.into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
         assert!(
             views.minimum > 0
@@ -5185,6 +5238,7 @@ fn a_thread_draft_belongs_to_its_note() {
 fn world_continuity() {
     const NAME: &str = "world-continuity";
     use crate::gui::pages::sessions::tests::{fixture_session, session_file};
+    use splat::content::creature_filter::{Facet, Filter};
     let mut shell = Shell::with_size(NAME, Seed::Campaign, default_size());
     let town = shell.flat_note(
         "Places/Bellhaven.md",
@@ -5254,16 +5308,31 @@ fn world_continuity() {
     shell.click_starting("Bellhaven · ");
     assert_eq!(shell.selected_world_note(), Some(town));
     show(&mut shell, town);
-    shell.click_through(&["Directory", "Only here"]);
+    shell.update_and_notify(|root| {
+        let mut places = Filter::default();
+        places.toggle(Facet::WorldType, "Location");
+        root.app.world_page.set_filter(places);
+        root.app.world_page.at.search = "Bellhaven".into();
+    });
+    assert!(
+        !row_shown(&mut shell, "Ira"),
+        "the search leaves the keeper out"
+    );
+    shell.right_click(&format!("id:world-note-{}", town.as_u128() as u64));
+    shell.click("Show only this place");
     assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
+    shell.expect_no_target("Clear world search", "a place shows all its notes");
     show(&mut shell, pilot);
     shell.expect_bounds("Show in list", "the apprentice is in a nested place");
     shell.click("Show in list");
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("id:nav-back");
     assert_eq!(shell.selected_world_note(), Some(pilot));
-    assert!(!row_shown(&mut shell, "Esen"), "Back restores Only here");
-    shell.click("Include nested locations");
+    assert!(
+        !row_shown(&mut shell, "Esen"),
+        "Back restores the one place"
+    );
+    shell.click("Include nested places");
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("Show all places");
     show(&mut shell, hall);
@@ -5278,7 +5347,7 @@ fn world_continuity() {
             "{why}"
         );
     }
-    shell.click_through(&["Clear world search", "Outline"]);
+    shell.click("Clear world search");
     for key in ["enter", "ctrl-s"] {
         shell.click_through(&["New ▾", "NPC…"]);
         shell.expect_words("Will create a file in Pilots/");
@@ -5412,23 +5481,24 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     let path = shell.campaign().path.join(file);
     shell.show_page(Page::World);
     shell.reload_index(Some(story));
-    shell.click("Storylines");
+    group_by(&mut shell, "Stories");
     shell.settle();
     shell.expect_world_note(story, "the journal opens its first story");
-    shell.click("Directory");
+    shell.click("Canvases");
     let back = shell.expect_unclipped("id:nav-back").center();
-    shell.hint_at(back, "Back to Storylines (Alt+Left)");
+    shell.hint_at(back, "Back to Notes (Alt+Left)");
     let tab = |shell: &mut Shell| shell.read_app(|app| app.world_page.place().tab());
     for (key, expected) in [
-        ("alt-left", "Storylines"),
-        ("alt-left", "Outline"),
-        ("alt-right", "Storylines"),
+        ("alt-left", "Notes"),
+        ("alt-right", "Canvases"),
+        ("alt-left", "Notes"),
     ] {
         shell.press(key);
         assert_eq!(shell.page(), Page::World, "{key} stays in World");
         assert_eq!(tab(&mut shell), expected, "{key} goes one tab");
     }
     shell.expect_world_note(story, "the tab comes back with its story");
+    shell.expect_unclipped("Journal");
     let linked = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         let item = &index.items[index.position(story).unwrap()];
@@ -5666,6 +5736,24 @@ fn world_file_commands() {
     assert_eq!(std::fs::read(&path).ok(), Some(note));
     linked("[[Ash]] and [[Ash#Door]].");
     assert_eq!(shell.selected_world_note(), Some(ash));
+    // The id of a note that Splat did not write comes from its path. The list follows the new one.
+    std::fs::write(root.join("Pier.md"), "# Pier\n").unwrap();
+    let una = "splat_type: npc\nsplat_in: '[[Pier]]'";
+    shell.flat_note("NPCs/Una.md", una, "Waits.\n");
+    shell.reload_index(None);
+    let pier = note_id(shell, "Pier");
+    shell.open_note(pier);
+    shell.right_click(&row(pier));
+    shell.click("Show only this place");
+    assert!(row_shown(shell, "Una"));
+    shell.choose_menu("More actions for Pier", "Rename…");
+    shell.replace_in("New name", "Quay");
+    shell.click("Rename and keep alias");
+    assert_ne!(note_id(shell, "Quay"), pier);
+    assert!(
+        row_shown(shell, "Una"),
+        "the list keeps to the renamed place"
+    );
 }
 
 #[test]

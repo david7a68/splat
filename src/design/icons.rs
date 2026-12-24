@@ -62,6 +62,7 @@ pub const SAVE_DC: &str = "\u{E40C}"; // SHIELD_CHECK
 pub const TRACKER_HISTORY: &str = "\u{E1A0}"; // CLOCK_COUNTER_CLOCKWISE
 pub const SESSION_LIST: &str = "\u{EC24}"; // SIDEBAR_SIMPLE
 pub const OUTLINE: &str = "\u{E2F2}"; // LIST_BULLETS
+pub const DETAILS: &str = "\u{E5A2}"; // ROWS
 pub const CONCENTRATING: &str = "\u{E6A2}"; // SPARKLE
 pub const BUSY: &str = "\u{E66A}"; // SPINNER
 pub const MAJOR_EVENT: &str = "\u{E46A}"; // STAR

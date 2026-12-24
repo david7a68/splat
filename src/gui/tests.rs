@@ -805,7 +805,7 @@ fn the_global_keys_open_and_close_panels() {
 #[test]
 fn a_side_panel_moves_no_list() {
     use crate::library::{Scope, Section};
-    use crate::world::page::Layout;
+    use crate::world::page::{Layout, Scope as Within};
     use splat_content::content::creature_filter::{Facet, Filter};
     let first = |shell: &mut Shell, id: &str| {
         let mut top = px(f32::MAX);
@@ -848,6 +848,8 @@ fn a_side_panel_moves_no_list() {
             (!stays).then(|| format!("{state}: {alone}, beside Lookup {beside}, then {after}"))
         };
         let mut moved = Vec::new();
+        let (place, nested) = (hill, true);
+        let one_place = Layout::Within(Within { place, nested });
         for (state, layout, words, part) in [
             ("World places", Layout::Places, "", Filter::default()),
             ("World search", Layout::Types, "Aldith", Filter::default()),
@@ -858,15 +860,11 @@ fn a_side_panel_moves_no_list() {
                 filter(Facet::WorldType, "NPC"),
             ),
             ("World stories", Layout::Storylines, "", Filter::default()),
-            (
-                "World directory",
-                Layout::Directory(None),
-                "",
-                Filter::default(),
-            ),
+            ("World one place", one_place, "", Filter::default()),
         ] {
             shell.update_and_notify(|root| {
                 root.app.world_page.show_list(layout);
+                root.app.world_page.set_details(layout == one_place);
                 root.app.world_page.at.search = words.into();
                 root.app.world_page.set_filter(part.clone());
             });
@@ -883,14 +881,23 @@ fn a_side_panel_moves_no_list() {
                     "{state}: Filter starts at {words}, the search field at {field}"
                 );
             }
-            if layout == Layout::Storylines {
-                let beside = |shell: &mut Shell, part: Filter| {
+            // The groups stand beside Filter as a row or as a drop-down.
+            for key in ["ctrl-k", "escape"] {
+                shell.press(key);
+                let mut groups = |part: Filter| {
                     shell.update_and_notify(|root| root.app.world_page.set_filter(part.clone()));
-                    shell.expect_unclipped("Reminders").left()
+                    shell.settle();
+                    let list = "id:world-group-list-button";
+                    let row = "id:world-group-Places";
+                    let shown = if shell.has_target(list) { list } else { row };
+                    shell.expect_unclipped(shown)
                 };
-                let filtered = beside(shell, filter(Facet::WorldType, "NPC"));
-                let all = beside(shell, Filter::default());
-                assert_eq!(filtered, all, "a filter moves no control beside it");
+                let filtered = groups(filter(Facet::WorldType, "NPC"));
+                let all = groups(Filter::default());
+                assert_eq!(
+                    filtered, all,
+                    "{state}: a filter moves no control beside it"
+                );
             }
         }
         shell.show_page(Page::Library);
@@ -1239,7 +1246,7 @@ fn the_switcher_lists_and_changes_the_campaign() {
 /// The page, its tab and the open item come back at a start and with their campaign.
 #[test]
 fn a_campaign_opens_where_the_dm_left_it() {
-    use crate::world::page::View;
+    use crate::world::page::{Layout, View};
     use splat_content::content::creature_filter::{Facet, Filter};
     const NAME: &str = "last-place";
     let mut shell = Shell::new(NAME, Seed::Campaign);
@@ -1247,14 +1254,19 @@ fn a_campaign_opens_where_the_dm_left_it() {
     let file = shell.campaign().path.join("Places/Old Tower.md");
     shell.show_page(Page::World);
     shell.reload_index(Some(tower));
-    shell.click("Directory");
+    shell.update_and_notify(|root| root.app.world_page.show_list(Layout::Types));
+    shell.choose_menu("id:world-group-list-button", "Show details");
     shell.update_and_notify(|root| root.app.world_page.press_note(tower));
     shell.settle();
     let world = |shell: &mut Shell| {
-        let tab = shell.read_app(|app| app.world_page.place().tab());
-        (shell.page(), tab, shell.selected_world_note())
+        let list = |app: &crate::Splat| {
+            let page = &app.world_page;
+            (page.place().tab(), page.at.layout, page.details())
+        };
+        let list = shell.read_app(list);
+        (shell.page(), list, shell.selected_world_note())
     };
-    let left = (Page::World, "Directory", Some(tower));
+    let left = (Page::World, ("Notes", Layout::Types, true), Some(tower));
     assert_eq!(world(&mut shell), left);
     let mut shell = shell.restart(NAME, Exit::Quit);
     assert_eq!(world(&mut shell), left, "after a restart");
@@ -1277,7 +1289,8 @@ fn a_campaign_opens_where_the_dm_left_it() {
     shell.update_and_notify(|root| root.app.world_page.open_view(View::Questions));
     shell.settle();
     let mut shell = shell.restart(NAME, Exit::Quit);
-    let questions = (Page::World, "Questions", Some(tower));
+    let list = ("Questions", Layout::Types, true);
+    let questions = (Page::World, list, Some(tower));
     assert_eq!(
         world(&mut shell),
         questions,
@@ -1323,7 +1336,6 @@ fn a_campaign_opens_where_the_dm_left_it() {
     // The page still opens when its note is gone. Another note is there, so the World is not empty.
     shell.flat_note("Places/Mill.md", "splat_type: location", "A wheel.\n");
     shell.show_page(Page::World);
-    shell.click("Directory");
     shell.update_and_notify(|root| root.app.world_page.press_note(tower));
     shell.settle();
     std::fs::remove_file(file).unwrap();

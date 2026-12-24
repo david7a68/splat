@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ pub type GroupKey = (u8, String);
 
 const PLACES: &str = "Places";
 
-/// The heading of a group of the places and the directory.
+/// The heading of a group of the places.
 fn heading(words: &str) -> GroupKey {
     let order = match words {
         PLACES => 1,
@@ -55,14 +55,28 @@ pub enum View {
     Problems,
 }
 
+/// How the one list groups the notes.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Layout {
     #[default]
     Places,
+    /// Only the notes of one place.
+    Within(Scope),
     Types,
-    Directory(Option<Scope>),
+    /// The stories, by their stage.
     Storylines,
+    /// The notes that the reminders of the stories name.
     Reminders,
+}
+
+impl Layout {
+    pub fn by_place(self) -> bool {
+        matches!(self, Self::Places | Self::Within(_))
+    }
+
+    pub fn by_stage(self) -> bool {
+        matches!(self, Self::Storylines | Self::Reminders)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -97,13 +111,11 @@ pub struct Place {
 impl Place {
     /// The tab of the page, or the view that covers it.
     pub fn tab(&self) -> &'static str {
-        match (self.view, self.layout) {
-            (View::Canvases, _) => "Canvases",
-            (View::Questions, _) => "Questions",
-            (View::Problems, _) => PROBLEMS_TITLE,
-            (View::Reader, Layout::Places | Layout::Types) => "Outline",
-            (View::Reader, Layout::Directory(_)) => "Directory",
-            (View::Reader, Layout::Storylines | Layout::Reminders) => "Storylines",
+        match self.view {
+            View::Canvases => "Canvases",
+            View::Questions => "Questions",
+            View::Problems => PROBLEMS_TITLE,
+            View::Reader => "Notes",
         }
     }
 
@@ -156,6 +168,8 @@ pub struct Left {
     scroll: f32,
     view: View,
     layout: Layout,
+    /// Each row also says the place, the type and the summary of its note.
+    details: bool,
     folded: Arc<BTreeSet<GroupKey>>,
     closed_places: Arc<BTreeSet<Uuid>>,
 }
@@ -165,9 +179,6 @@ pub struct Left {
 struct ListView {
     left: Left,
     filter: Filter,
-    searches: HashMap<Layout, (String, Filter)>,
-    outline: Layout,
-    stories: Option<Layout>,
 }
 
 struct GroupsKept {
@@ -725,7 +736,6 @@ impl WorldPage {
 
     pub fn open_place(&mut self, campaign: Uuid, place: &Place) {
         self.follow_campaign(campaign);
-        self.show_list(place.layout);
         self.leave_pane();
         self.at = place.clone();
         self.reveal = place.note;
@@ -771,8 +781,16 @@ impl WorldPage {
                     };
                     lookup.creation_undone(id, card);
                 }
-                Went::Moved { from, to, .. } if self.at.note == Some(from) => self.press_note(to),
-                Went::Moved { .. } => {}
+                Went::Moved { from, to, .. } => {
+                    if let Layout::Within(scope) = &mut self.at.layout
+                        && scope.place == from
+                    {
+                        scope.place = to;
+                    }
+                    if self.at.note == Some(from) {
+                        self.press_note(to);
+                    }
+                }
             }
         }
         if let Some(id) = self.files.show.take() {
@@ -793,7 +811,7 @@ impl WorldPage {
             return None;
         }
         let id = match self.at.layout {
-            Layout::Directory(Some(scope)) => scope.place,
+            Layout::Within(scope) => scope.place,
             _ => source?,
         };
         SuggestedPlace::of(index, id)
@@ -1418,10 +1436,7 @@ impl WorldPage {
         self.at.view != View::Canvases
             && index.broken_world.is_empty()
             && index.world_checks.requests().is_empty()
-            && matches!(
-                self.at.layout,
-                Layout::Places | Layout::Types | Layout::Directory(None)
-            )
+            && matches!(self.at.layout, Layout::Places | Layout::Types)
             && self.at.search.trim().is_empty()
             && self.at.filter.is_empty()
             && self.form.is_none()
@@ -1495,14 +1510,8 @@ impl WorldPage {
         free.then_some(self.at.search.trim())
     }
 
-    pub fn show_outline(&mut self) {
-        let layout = self.list_view().outline;
-        self.show_list(layout);
-    }
-
-    pub fn show_journal(&mut self, index: &ContentIndex) {
-        let layout = self.list_view().stories.unwrap_or(Layout::Storylines);
-        self.show_stories(layout, index);
+    pub fn show_notes(&mut self) {
+        self.at.view = View::Reader;
     }
 
     pub fn show_stories(&mut self, layout: Layout, index: &ContentIndex) {
@@ -1518,29 +1527,27 @@ impl WorldPage {
         }
     }
 
-    /// Changes the layout. The outline, the directory and the stories each keep their search.
+    /// Groups the list in another way. The search, the filter and the open note stay.
     pub fn show_list(&mut self, layout: Layout) {
-        let scope = |layout| match layout {
-            Layout::Types => Layout::Places,
-            Layout::Directory(_) => Layout::Directory(None),
-            other => other,
-        };
-        let (from, to) = (scope(self.at.layout), scope(layout));
-        if from != to {
-            let search = std::mem::take(&mut self.at.search);
-            let filter = std::mem::take(&mut self.at.filter);
-            let searches = &mut self.list_view().searches;
-            searches.insert(from, (search, filter));
-            (self.at.search, self.at.filter) = searches.remove(&to).unwrap_or_default();
-            self.widened = None;
-        }
         self.at.layout = layout;
-        match layout {
-            Layout::Places | Layout::Types => self.list_view().outline = layout,
-            Layout::Storylines | Layout::Reminders => self.list_view().stories = Some(layout),
-            Layout::Directory(_) => {}
-        }
-        self.at.view = View::Reader;
+        self.show_notes();
+    }
+
+    /// Lists the notes of one place, and all of them: a search or a filter was for the list before.
+    pub fn show_only(&mut self, place: Uuid) {
+        let nested = false;
+        self.show_list(Layout::Within(Scope { place, nested }));
+        self.at.search.clear();
+        self.set_filter(Filter::default());
+    }
+
+    pub fn details(&self) -> bool {
+        let view = self.campaign.and_then(|id| self.lists.get(&id));
+        view.is_some_and(|view| view.left.details)
+    }
+
+    pub fn set_details(&mut self, shown: bool) {
+        self.list_view().left.details = shown;
     }
 
     pub fn set_filter(&mut self, filter: Filter) {
@@ -1551,13 +1558,10 @@ impl WorldPage {
     /// Shows the open note in the list, without the search that hides it.
     pub fn show_in_list(&mut self) {
         self.at.list_visit += 1;
-        if matches!(self.at.layout, Layout::Storylines | Layout::Reminders) {
-            self.show_outline();
+        if self.at.layout != Layout::Types {
+            self.at.layout = Layout::Places;
         }
         self.at.search.clear();
-        if matches!(self.at.layout, Layout::Directory(Some(_))) {
-            self.show_list(Layout::Directory(None));
-        }
         self.reveal = self.at.note;
     }
 
@@ -1578,7 +1582,7 @@ impl WorldPage {
         let tree = self.tree_shown();
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
-            Layout::Directory(_) => heading("Directory"),
+            Layout::Within(_) => heading(PLACES),
             _ if tree && on_tree(index, position) => heading(PLACES),
             _ if tree => heading("No place"),
             _ => index.world_group_key(position),
@@ -1648,7 +1652,7 @@ impl WorldPage {
     /// Whether the group shows its heading.
     pub fn has_heading(&self, groups: &WorldGroups, key: &GroupKey) -> bool {
         match self.at.layout {
-            Layout::Directory(_) => false,
+            Layout::Within(_) => false,
             Layout::Places => groups.len() > 1 || key.1 != PLACES,
             _ => true,
         }
@@ -1669,9 +1673,23 @@ impl WorldPage {
             row.detail = next.or_else(target).unwrap_or_default();
             row.status.clear();
         }
-        if self.at.layout == Layout::Places
+        // The tree says the place of a note, and the heading of a type says its type.
+        let details = self.details();
+        if details {
+            let kind = match self.at.layout.by_place() {
+                true => note_kind(item),
+                false => String::new(),
+            };
+            row.detail = joined([row.detail.as_str(), kind.as_str(), item.summary()]);
+        }
+        let said = match self.at.layout {
+            Layout::Within(scope) => index.position(scope.place),
+            _ => None,
+        };
+        if (details || self.at.layout.by_place())
             && !self.tree_shown()
-            && let Some(parent) = index.place_of(index.items[position].entry.id)
+            && let Some(parent) = index.place_of(item.entry.id)
+            && said != Some(parent)
         {
             let place = index.shown_name(parent);
             for line in [&mut row.detail, &mut row.kept] {
@@ -1679,6 +1697,14 @@ impl WorldPage {
             }
         }
         row
+    }
+}
+
+pub fn note_kind(item: &crate::lookup::Item) -> String {
+    if item.is_world_note() {
+        "Note".to_owned()
+    } else {
+        world::type_label(&world::world_type(&item.entry))
     }
 }
 
@@ -1744,10 +1770,9 @@ fn on_tree(index: &ContentIndex, at: usize) -> bool {
 /// Whether the changes since `generation` leave each note in its group.
 fn stable_groups(layout: Layout, index: &ContentIndex, generation: u64) -> bool {
     let story = |&at: &usize| world::stories::is_story(&index.items[at]);
-    let stories = matches!(layout, Layout::Storylines | Layout::Reminders);
     index
         .changed_since(generation)
-        .is_some_and(|changed| !stories || !changed.iter().any(story))
+        .is_some_and(|changed| !layout.by_stage() || !changed.iter().any(story))
 }
 
 fn groups_of(
@@ -1796,18 +1821,16 @@ fn groups_of(
                     .for_each(&mut add);
             }
         }
-        Layout::Directory(scope) => {
-            let contents = scope.map(|scope| index.contents(scope.place, scope.nested));
-            let mut rows: Vec<_> = match &contents {
-                Some(set) if plain => set.iter().map(|&at| (at, 0)).collect(),
-                _ => found()
-                    .filter(|at| contents.as_ref().is_none_or(|set| set.contains(at)))
-                    .map(|at| (at, 0))
-                    .collect(),
-            };
+        Layout::Within(scope) => {
+            let mut inside = index.contents(scope.place, scope.nested);
+            if !plain {
+                let found: HashSet<_> = notes.iter().collect();
+                inside.retain(|at| found.contains(at));
+            }
+            let mut rows: Vec<_> = inside.into_iter().map(|at| (at, 0)).collect();
             if !rows.is_empty() {
                 rows.sort_unstable_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-                groups.insert(heading("Directory"), rows);
+                groups.insert(heading(PLACES), rows);
             }
         }
         Layout::Places if plain => {
