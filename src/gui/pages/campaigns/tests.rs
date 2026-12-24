@@ -680,12 +680,18 @@ fn packages_repair_an_invalid_note() {
     let valid = crate::library::note_text("Broken", "rule", None);
     let words = valid.clone();
     shell.update_app(move |app| app.library.edit_draft(&words));
-    // The key of a blocked act moves to its button, which says why.
+    // The draft waits while the DM adds a package.
     shell.click("Campaign");
     shell.press("ctrl-n");
-    assert_eq!(shell.page(), Page::Campaign);
-    shell.expect_contains("Save or discard to copy, add an entry");
-    shell.click("Library");
+    assert_eq!(shell.page(), Page::Library);
+    let form = shell.read_app(|app| app.library.form);
+    assert_eq!(form, crate::library::Form::Packages);
+    shell.press("escape");
+    shell.open_draft(&format!(
+        "{BROKEN} in the {} campaign · Library",
+        active.name
+    ));
+    assert_eq!(shell.library_draft(), valid);
     shell.click("id:library-save");
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), valid);

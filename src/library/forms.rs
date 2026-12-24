@@ -238,11 +238,6 @@ impl Library {
         loaded.is_some_and(|(id, loaded)| loaded.whole.contains(&id))
     }
 
-    pub fn edit_blocker(&self) -> Option<String> {
-        let name = self.open_name().filter(|_| self.dirty())?;
-        Some(format!("Save or discard “{name}” first."))
-    }
-
     /// Why New entry waits.
     pub fn new_entry_blocked(&self, campaigns: &Campaigns) -> Option<&'static str> {
         self.page_locked().or_else(|| {
@@ -258,8 +253,8 @@ impl Library {
     }
 
     pub fn create_blocked(&self, campaigns: &Campaigns) -> Option<String> {
-        if let Some(why) = self.edit_blocker() {
-            return Some(why);
+        if let Some(why) = self.page_locked() {
+            return Some(why.into());
         }
         let Some(owner) = self.new_owner(campaigns) else {
             return Some("Choose a destination first.".into());
@@ -398,7 +393,11 @@ impl Library {
         Ok(())
     }
 
+    /// The list of packages changes only without an open draft.
     pub fn open_package_form(&mut self, focus: PackageFocus) {
+        if !self.leave_draft() {
+            return;
+        }
         self.show_form(Form::Packages);
         self.focus_package = Some(focus);
     }
@@ -658,7 +657,7 @@ impl Library {
 
     /// Point the encounters and groups of the campaign at the copy.
     fn use_copy(&mut self, copied: &Rc<Copied>, campaigns: &Campaigns) -> Result<(), String> {
-        self.may_undo()?;
+        self.may_undo(None)?;
         copied.check(campaigns)?;
         if copied.rosters.borrow().is_some() {
             return Err("The encounters and groups use the copy already.".into());
@@ -715,7 +714,7 @@ impl Library {
         losing: [Vec<String>; 2],
         campaigns: &mut Campaigns,
     ) {
-        if self.page_locked().is_some() {
+        if self.page_locked().is_some() || !self.leave_draft() {
             return;
         }
         let mut labels = campaigns.labeled_packages();

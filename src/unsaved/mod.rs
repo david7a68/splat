@@ -274,7 +274,9 @@ impl Splat {
             return Some("Resolve the file that is not saved to change campaigns.");
         }
         let mut works = self.editors().into_iter();
-        let held = works.any(|work| self.holds(&work, switching));
+        // A draft that waits in the Library is for an entry of this campaign.
+        let held = self.library.left_drafts().next().is_some()
+            || works.any(|work| self.holds(&work, switching));
         held.then_some("Save or discard your changes to change campaigns.")
     }
 

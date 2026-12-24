@@ -198,6 +198,7 @@ fn page_sections(page: Page, new: Option<SharedString>) -> Vec<Section> {
     }
     match page {
         Page::World => own.push_words(&RENAME, "Rename the open note or the row"),
+        Page::Library => own.push_words(&RENAME, "Rename the open entry or the row"),
         Page::Sessions => own.push_words(&RENAME, "Rename the open session or the row"),
         _ => {}
     }

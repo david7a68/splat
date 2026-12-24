@@ -549,32 +549,97 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
 }
 
 #[test]
-fn a_link_or_the_history_opens_beside_a_draft() {
+fn a_draft_waits_while_the_dm_opens_another_entry() {
     let mut bench = Bench::new(&["Ash", "Birch"]);
     bench.open("Ash.md");
     let place = bench.library.place().unwrap();
     let draft = bench.draft("Birch.md", "My words.");
-    let ash = bench.at("Ash.md");
+    let (ash, birch) = (bench.at("Ash.md"), bench.at("Birch.md"));
     let id = bench.library.note_file(ash).unwrap().id;
-    let (kept, birch) = (bench.library.selected(), bench.at("Birch.md"));
-    assert_eq!(kept, Some(birch));
+    // A link in the entry opens beside it.
+    bench.library.open_link(ash);
+    assert_eq!(bench.library.selected(), Some(birch));
+    assert_eq!(bench.library.peek_id(), Some(id));
+    bench.library.take_peek();
     let routes: [fn(&mut Bench, usize, &Place); 3] = [
-        |b, _, place| assert!(!b.library.open_place(place)),
-        |b, at, _| _ = b.library.open_link(at),
-        |b, at, _| _ = b.library.press(at),
+        |b, _, place| assert!(b.library.open_place(place)),
+        |b, at, _| assert!(b.library.press(at)),
+        |b, at, _| {
+            let id = b.library.note_file(at).unwrap().id;
+            b.library.edit_copy(id, Some(b.campaign.id));
+            b.frame();
+        },
     ];
     for route in routes {
         route(&mut bench, ash, &place);
-        assert_eq!(bench.library.selected(), kept);
+        assert_eq!(bench.library.selected(), Some(ash));
+        let library = &bench.library;
+        assert!(!library.dirty() && library.unsaved(birch) && !library.unsaved(ash));
+        bench.open("Birch.md");
         assert_eq!(bench.library.draft_text(), draft);
-        let peek = bench.library.peek_id();
-        assert_eq!(peek, Some(id), "the entry opens in Lookup");
-        bench.library.take_peek();
+        assert!(bench.library.source, "the draft comes back in the editor");
     }
-    bench.library.edit_copy(id, Some(bench.campaign.id));
+}
+
+#[test]
+fn each_draft_stays_with_its_entry() {
+    let mut bench = Bench::new(&["Ash", "Birch", "Cedar"]);
+    let mut drafts = Drafts::new(Some(bench.campaign.id));
+    let before = bench.files();
+    let ash = bench.draft("Ash.md", "Of ash.");
+    let birch = bench.draft("Birch.md", "Of birch.");
+    bench.open("Cedar.md");
+    let unsaved = |bench: &Bench| {
+        let unsaved = |path| bench.library.unsaved(bench.at(path));
+        ["Ash.md", "Birch.md", "Cedar.md"].map(unsaved)
+    };
+    assert_eq!(unsaved(&bench), [true, true, false]);
+    bench.open("Ash.md");
+    assert_eq!(bench.library.draft_text(), ash);
+
+    // After a crash, the one that was open opens again.
+    restart(&mut bench, &mut drafts, |_| {});
+    assert_eq!(bench.library.open_name(), Some("Ash"));
+    assert_eq!(bench.library.draft_text(), ash);
+    assert_eq!(unsaved(&bench), [true, true, false]);
+    assert_eq!(bench.files(), before);
+
+    bench.library.save();
+    assert_eq!(bench.read("Ash.md"), ash);
     bench.frame();
-    assert_eq!(bench.library.draft_text(), draft);
-    assert!(bench.refusal().is_some());
+    bench.library.recover(&mut drafts, &bench.campaigns);
+    assert_eq!(unsaved(&bench), [false, true, false]);
+
+    // Newer words of an entry end the Undo of its older ones.
+    bench.open("Birch.md");
+    assert_eq!(bench.library.draft_text(), birch);
+    bench.library.discard();
+    let undo = "Undo discard of Birch";
+    assert!(bench.undos().contains(&undo));
+    let newer = bench.draft("Birch.md", "Newer words.");
+    bench.open("Cedar.md");
+    assert!(!bench.undos().contains(&undo));
+
+    // A file that changed while its draft waits asks when its entry opens, and then holds the page.
+    let outside = rule("Birch") + "Outside.\n";
+    bench.write("Birch.md", &outside);
+    bench.watch();
+    for crash in [false, true] {
+        if crash {
+            restart(&mut bench, &mut drafts, |_| {});
+        } else {
+            bench.open("Birch.md");
+        }
+        assert_eq!(bench.library.draft_text(), newer);
+        assert!(bench.library.draft_stays());
+        bench.library.press(bench.at("Cedar.md"));
+        assert_eq!(bench.library.open_name(), Some("Birch"));
+        assert_eq!(bench.read("Birch.md"), outside);
+    }
+    bench.library.lose_draft();
+    bench.library.recover(&mut drafts, &bench.campaigns);
+    assert_eq!(unsaved(&bench), [false; 3]);
+    assert!(drafts.is_empty());
 }
 
 #[test]
@@ -672,22 +737,13 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
             });
             let result = result.map(|words| (words.to_owned(), true));
             let offers = match way {
-                "Copy" if state != "a draft" => vec!["Show the original".to_owned()],
+                "Copy" => vec!["Show the original".to_owned()],
                 _ => Vec::new(),
             };
-            if state == "a draft" {
-                assert_eq!(bench.library.draft_text(), draft, "{case}");
-                let peek = bench.library.peek_id().is_some();
-                assert_eq!(peek, result.is_none(), "{case}: Lookup");
-                assert_eq!(bench.files() == before, way != "Copy", "{case}");
-                // The form has the reason, so the page says nothing more.
-                let result = result.filter(|_| way != "Create entry");
-                if way == "Create entry" {
-                    let why = bench.library.create_blocked(&bench.campaigns);
-                    assert_eq!(why.as_deref(), Some("Save or discard “Ash” first."));
-                }
-                let result = result.map(|(words, undo)| (words, undo, offers));
-                assert_eq!(newest, result, "{case}");
+            if (way, state) == ("A link", "a draft") {
+                assert_eq!(bench.library.draft_text(), draft);
+                assert!(bench.library.peek_id().is_some(), "it opens in Lookup");
+                assert!(newest.is_none() && bench.files() == before);
                 continue;
             }
             let edits = result.is_some();
@@ -711,6 +767,10 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
                     assert_eq!(now.section, Section::Spells, "{case}");
                     assert!(bench.library.selected_row().is_some(), "{case}");
                 }
+            }
+            if state == "a draft" {
+                bench.open("Ash.md");
+                assert_eq!(bench.library.draft_text(), draft, "{case}");
             }
         }
     }
@@ -856,6 +916,11 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(bench.library.open_name(), Some("Oath"));
     bench.library.edit_draft("Unsent words.");
     assert!(bench.undo("Undo create Oath").is_some(), "a draft is open");
+    bench.open("Ash.md");
+    let why = bench.undo("Undo create Oath").expect("a draft waits");
+    assert!(why.contains("“Oath”") && file.exists(), "{why}");
+    bench.open("House/Oath.md");
+    assert_eq!(bench.library.draft_text(), "Unsent words.");
     let text = String::from_utf8(created).unwrap();
     bench.library.edit_draft(&text);
     assert_eq!(bench.undo("Undo create Oath"), None);
@@ -884,6 +949,34 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     fs::write(&file, crlf + "Outside.").unwrap();
     assert!(bench.library.delete(bench.at("House/Oath.md")).is_err());
     assert!(file.exists());
+}
+
+#[test]
+fn an_entry_of_a_package_is_deleted_and_comes_back() {
+    let mut bench = Bench::new(&["Ash", "Birch"]);
+    bench.write("Birch.md", rule("Birch") + "See [[Ash]].\n");
+    bench.watch();
+    let ash = bench.at("Ash.md");
+    bench.library.choose(ash, &bench.campaigns);
+    bench.frame();
+    let before = bench.files();
+    assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
+    let words = "Deleted “Ash”. Links to it in Birch now lead nowhere. Marches chose it.";
+    let newest = bench.library.acts.newest_first().next();
+    assert_eq!(newest.map(|act| act.words.clone()).as_deref(), Some(words));
+    assert!(!bench.file("Ash.md").exists());
+    bench.frame();
+    // A package that is not in Splat now gets no file back.
+    let module = bench.module.clone();
+    bench.campaigns.unregister_module(&module).unwrap();
+    bench.frame();
+    assert!(bench.undo("Undo delete Ash").is_some());
+    assert!(!bench.file("Ash.md").exists());
+    bench.campaigns.register_module(module).unwrap();
+    bench.frame();
+    assert_eq!(bench.undo("Undo delete Ash"), None);
+    assert_eq!(bench.files(), before);
+    assert_eq!(bench.library.open_name(), Some("Ash"));
 }
 
 #[test]
@@ -1491,10 +1584,34 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.library.save();
     let saved = bench.read("Wolf.md");
     assert!(saved.contains("| Gear | Rope |") && saved.contains("| Hit Points | 22 |"));
+
+    // The first visit after a restart opens one entry, and it has the draft that the DM left.
+    let words = bench.draft("Ash.md", "Later.");
+    bench.open("Wolf.md");
+    bench.library.recover(&mut drafts, &bench.campaigns);
+    let ash = entry_file(bench.library.note(bench.at("Ash.md")).unwrap()).unwrap();
+    drafts.restart();
+    bench.library = Library::default();
+    bench.library.read_file(ash, Some(bench.campaign.id));
+    for _ in 0..2 {
+        bench.frame();
+        bench.library.recover(&mut drafts, &bench.campaigns);
+    }
+    assert_eq!(bench.library.draft_text(), words);
+    assert!(bench.library.source && bench.library.dirty());
+    assert_eq!(bench.library.left_drafts().count(), 0);
+    assert_eq!(drafts.sources().len(), 1, "one entry has one draft");
 }
 
 #[test]
 fn a_draft_waits_for_its_package_and_the_forms_keep_their_words() {
+    for left in [false, true] {
+        draft_waits_for_its_package(left);
+    }
+}
+
+/// `left`: the DM went on to another entry before the package went away.
+fn draft_waits_for_its_package(left: bool) {
     let mut bench = Bench::new(&["Wolf"]);
     let mut drafts = Drafts::new(Some(bench.campaign.id));
     let words = bench.draft("Wolf.md", "My words.");
@@ -1503,7 +1620,17 @@ fn a_draft_waits_for_its_package_and_the_forms_keep_their_words() {
     fs::write(other.path.join("Birch.md"), rule("Birch")).unwrap();
     bench.campaigns.register_module(other).unwrap();
     bench.library.recover(&mut drafts, &bench.campaigns);
+    if left {
+        // A new package loads only while no draft is open.
+        assert!(bench.library.leave_draft());
+        bench.frame();
+        bench.open("Birch.md");
+        bench.library.recover(&mut drafts, &bench.campaigns);
+    }
     bench.campaigns.unregister_module(&module).unwrap();
+    if left {
+        bench.frame();
+    }
     restart(&mut bench, &mut drafts, |_| {});
     assert!(!bench.library.dirty(), "no other file gets the draft");
     let mut waiting = Library::waiting_sources(&drafts);
@@ -1544,6 +1671,10 @@ fn a_draft_waits_for_its_package_and_the_forms_keep_their_words() {
     bench.campaigns.register_module(module).unwrap();
     bench.frame();
     bench.library.recover(&mut drafts, &bench.campaigns);
+    if left {
+        assert!(!bench.library.dirty() && bench.library.unsaved(bench.at("Wolf.md")));
+        bench.open("Wolf.md");
+    }
     assert_eq!(bench.library.draft_text(), words, "the package is back");
 }
 

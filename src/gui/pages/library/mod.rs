@@ -15,6 +15,7 @@ use crate::design::Acts;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::library::{FileId, Form, Query, Reading, World};
 use crate::lookup::ContentIndex;
+pub(crate) use acts::rename;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     Styled, Window, div, px,
@@ -205,6 +206,9 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
         super::encounters::add_to::From::Library,
         cx,
     ));
+    let open = root.app.library.open_id();
+    let file = super::world::file_acts(root, "library-file-result", open, false, cx);
+    lines.extend(file);
     lines.extend(kit::acts(
         "library-acts",
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
@@ -251,6 +255,7 @@ pub(crate) fn render(
             kit::clicked(cx, |root| root.app.library.open_new_entry()),
         )
     });
+    let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
     div()
         .id("library-page")
         .flex()
@@ -259,6 +264,7 @@ pub(crate) fn render(
         .child(header)
         .children(held)
         .child(div().flex_1().min_h_0().child(body))
+        .children(rename)
         .into_any_element()
 }
 

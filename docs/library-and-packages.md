@@ -131,8 +131,10 @@ Alt+Left to return to the review.
 - If two files share an identity, select **Make `filename` a separate entry**.
   Review which encounters would change source. The repair offers Undo.
 
-Drafts stay while you change pages. Save or discard them before switching
-campaigns or closing Splat. To check several files at once, use the
+Each entry keeps its own draft while you open other entries and pages, and
+through a restart. Its row has the **Unsaved** mark, and the draft comes back
+when you open the entry. Save or discard the drafts before switching
+campaigns. To check several files at once, use the
 [read-only file checker](obsidian-file-layouts.md#check-files).
 
 [Back to the user guide](user-guide.md).

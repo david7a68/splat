@@ -172,6 +172,7 @@ pub(crate) fn rename_key(
     }
     let taken = match root.app.page {
         Page::World => world::rename(root),
+        Page::Library => library::rename(root, window, cx),
         Page::Sessions => sessions::rename(root),
         _ => false,
     };

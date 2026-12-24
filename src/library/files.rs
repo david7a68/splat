@@ -263,7 +263,7 @@ impl ReadOnly {
     fn cause(self) -> &'static str {
         match self {
             Self::File => "This file is read only. Make it writable, then",
-            Self::Folder => "The campaign folder is read only. Make it writable, then",
+            Self::Folder => "The folder of this file is read only. Make it writable, then",
         }
     }
 
