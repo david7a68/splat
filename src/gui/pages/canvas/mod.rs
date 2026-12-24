@@ -11,6 +11,7 @@ mod viewport;
 pub(crate) use viewport::{key_section, zoom_key};
 
 use crate::canvas::{self, Board};
+use crate::design::ResultOrder;
 use crate::design::acts::Acts;
 use crate::design::memo::{Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
@@ -96,6 +97,11 @@ impl Selection {
     }
 }
 
+enum Compact {
+    Move,
+    Created(String, ResultOrder),
+}
+
 struct Tab {
     /// The first revision names this tab through a rename and its Undo.
     opened: Revision,
@@ -103,6 +109,7 @@ struct Tab {
     labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
+    compact: Option<(ResultOrder, Compact)>,
     selection: Option<Selection>,
     unreadable: bool,
     view: viewport::State,
@@ -116,6 +123,7 @@ impl Tab {
             board,
             labels: Vec::new(),
             acted: None,
+            compact: None,
             selection: None,
             unreadable: false,
             view: Default::default(),
@@ -577,6 +585,15 @@ impl State {
         }
     }
 
+    fn compact(&mut self, display: Compact) {
+        let Some(key) = self.tab().map(Tab::key) else {
+            return;
+        };
+        if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
+            self.tab_mut().unwrap().compact = Some((id, display));
+        }
+    }
+
     fn wrote(&mut self, placed: Option<(String, Option<Uuid>)>) {
         let Some(tab) = self.tab_mut() else { return };
         let Some(wrote) = tab.board.wrote.take() else {
@@ -768,7 +785,7 @@ impl State {
                         tab.board.name()
                     ));
                 }
-                files.make_from_card(&mut tab.board, &id, &words)?;
+                tab.board.make_note(files, &id, &words)?;
                 self.select(Some(id));
             }
             (Field::Rename, Some(tab)) => {
@@ -1214,7 +1231,7 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
         site: tab.suggest(Default::default()),
         from: None,
     });
-    match put(root, &entry.path, typed, placement) {
+    match put(root, &entry.path, typed, placement, &entry.name) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
             choose_card(root, &id);
@@ -1230,6 +1247,7 @@ fn put(
     file: &str,
     note: Option<Uuid>,
     placement: Placement,
+    name: &str,
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
@@ -1238,7 +1256,13 @@ fn put(
         Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
             let from = from.as_ref().map(viewport::Pull::start);
-            tab.board.place(file, note, site.at, size, from)
+            let result = tab.board.place(file, note, site.at, size, from);
+            if from.is_none()
+                && let Some(wrote) = &mut tab.board.wrote
+            {
+                wrote.words = format!("Added {name}.");
+            }
+            result
         }
     };
     let undo = tab.board.placement_undo();

@@ -6,6 +6,7 @@ use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
 use crate::lookup::card::Destination;
+use crate::lookup::filters::Kind;
 use crate::lookup::panel_view::{RESULTS_LISTED, Results, SEARCH_HINT, Showing};
 use crate::lookup::{GeneratedCard, Lookup, NoteFile, SearchFocus, WrittenIn};
 use crate::world::WorldType;
@@ -175,7 +176,7 @@ pub(crate) fn view(
     if lookup.search_pending() {
         column = column.child(kit::searching());
     } else if lookup.results_shown() {
-        column = column.child(results(root, &keys, page, cx));
+        column = column.child(results(root, &keys, page, width, window, cx));
     } else if matches!(lookup.showing(), Showing::Entry(_) | Showing::Written(_))
         && lookup.here.highlight.is_none()
         && crate::lookup::filters::Query::parse(lookup.query()).filtered()
@@ -424,6 +425,8 @@ fn results(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
     page: usize,
+    width: gpui::Pixels,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let count = root.app.lookup.result_count();
@@ -446,14 +449,72 @@ fn results(
     let more = one || count < lookup.match_count();
     let all = more.then(|| {
         let words = format!("Show all {}", lookup.match_count());
-        kit::button::flush_line([Button::quiet("lookup-show-all", words)
+        Button::quiet("lookup-show-all", words)
             .hint("List every match, without more typing")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.here.seen.show_all = true
-            }))])
+            }))
     });
-    kit::v_flex().child(list).children(all).into_any_element()
+    // A small tile keeps its room for the results.
+    let kinds = if page > 1 { lookup.kinds() } else { &[] };
+    let line = result_line(all.into_iter().collect(), kinds, width, window, cx);
+    kit::v_flex().child(list).children(line).into_any_element()
+}
+
+/// The acts under the results, then each kind with its count. All of it has one line, so the entry
+/// under it keeps its room: the kinds that do not fit are in a menu.
+fn result_line(
+    mut acts: Vec<Button>,
+    kinds: &[(Kind, usize)],
+    width: gpui::Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    let more = |shown| {
+        let words = if shown { "More" } else { "Kinds" };
+        Button::quiet("lookup-more-kinds", words)
+            .name("Other kinds")
+            .icon_after(icons::DOWN)
+            .density(Density::Read)
+    };
+    let mut room = width - M * 2.0;
+    for act in &acts {
+        room -= act.width(window);
+    }
+    let mut menu = None;
+    for (at, &(kind, count)) in kinds.iter().enumerate() {
+        let words = format!("{} {count}", kind.label());
+        let id = SharedString::from(format!("lookup-kind-{}", kind.label()));
+        let show = kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.lookup.show_kind(kind)
+        });
+        let button = Button::quiet(id.clone(), words.clone())
+            .hint("Show only these")
+            .density(Density::Read)
+            .on_click(show);
+        room -= button.width(window);
+        // The last kind needs no room for the menu.
+        let kept = if at + 1 == kinds.len() {
+            gpui::px(0.0)
+        } else {
+            more(true).width(window)
+        };
+        if menu.is_none() && room >= kept {
+            acts.push(button);
+            continue;
+        }
+        let show = kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.lookup.show_kind(kind)
+        });
+        let rest = menu.unwrap_or_else(|| kit::MenuButton::new("lookup-kinds", more(at > 0)));
+        menu = Some(rest.item(kit::MenuItem::keyed(id, words).on_click(show)));
+    }
+    if acts.is_empty() && menu.is_none() {
+        return None;
+    }
+    let line = div().min_w_0().child(kit::button::flush_line(acts));
+    Some(kit::h_flex().gap(S).child(line).children(menu))
 }
 
 /// The marks of its faults stay beside the title when a narrow row cuts the detail.
@@ -671,7 +732,7 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })
@@ -931,15 +992,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let view = super::WrittenView::of(&mut root.pages.lookup, &root.app.lookup, note, query);
     if let Some(document) = document.as_ref().filter(|_| jump && session) {
         let first = view.first.clone();
-        view.excerpt =
-            first.map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll));
+        view.excerpt = first
+            .map(|range| kit::markdown::Excerpt::new(document.id(), range, &view.scroll).kept());
     }
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
         .relative()
         .child(kit::markdown::select::entry(owner, None))
         .gap(XS)
-        .child(kit::text(Type::Display, colors().text, note.title.clone()))
         .child(kit::secondary_text(note.detail.clone()))
         .children(copy)
         .child(kit::gap(L));
@@ -948,13 +1008,14 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         for (number, (line, word, occurrence)) in view.lines.iter().enumerate() {
             let (find, word, occurrence) = (find.clone(), word.clone(), *occurrence);
             column = column.child(
-                Link::new(("lookup-found", number), line.clone())
+                Link::object(("lookup-found", number), line.clone(), None)
                     .wrap()
                     .on_click(move |_, window, cx| find.excerpt(&word, occurrence, window, cx)),
             );
         }
         column = column.child(kit::rule());
     }
+    let name = crate::gui::pages::reader::entry::name_line(&note.title, None);
     let text = SharedString::from(note.text.clone());
     let text = kit::markdown::Markdown::new(("lookup-written-text", at), text)
         .document(document)
@@ -968,6 +1029,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
+        .header(name)
         .child(column)
         .into_any_element()
 }

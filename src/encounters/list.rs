@@ -380,8 +380,8 @@ impl Encounters {
 
     /// The saved fight at `path`, when it still is the ended one that the row showed.
     pub fn read_fight(&self, target: &RunTarget, active: &Campaign) -> Result<ReadRun, String> {
-        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_combat::encounter_run::saved_summary(&saved);
         if !summary.ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Reload from disk.".into());
         }
@@ -541,21 +541,61 @@ impl Encounters {
         self.focus_name = true;
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
-                let open = world.open.id() == Some(id);
-                if world.has_draft(id) {
-                    return Err(creature::unsaved(&name));
-                }
-                if world.saved_runs().any_of(id) {
-                    return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
-                }
-                act.undo()?;
-                if open {
-                    world.leave();
-                }
-                world.read_after_write();
-                Ok(())
+                world.unmake(id, &name, || act.undo())
             });
         Ok(())
+    }
+
+    /// Takes back the file of an act that made it, or puts it there again. The file stays while it
+    /// has other work.
+    fn unmake(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        step: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let open = self.open.id() == Some(id);
+        if self.has_draft(id) {
+            return Err(creature::unsaved(name));
+        }
+        if self.saved_runs().any_of(id) {
+            return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
+        }
+        step()?;
+        if open {
+            self.leave();
+        }
+        self.read_after_write();
+        Ok(())
+    }
+
+    /// Makes an encounter with only the party and a name, and gives the link to it. The open
+    /// editor keeps its work.
+    pub fn make_named(&mut self, name: &str) -> Result<String, String> {
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_mut().ok_or(STILL_READING)?;
+        let taken = |known: &NameIndex| known.taken(name, Uuid::nil());
+        if taken(&snapshot.encounter_names) || taken(&snapshot.group_names) {
+            return Err(format!(
+                "An encounter or a group is named {name}. Choose it, or type another name."
+            ));
+        }
+        let mut made = Encounter::for_party(snapshot);
+        name.clone_into(&mut made.name);
+        if let Some(fault) = made.fault(snapshot) {
+            return Err(fault.words);
+        }
+        let mut act = made.save(&campaign, snapshot)?;
+        snapshot.put_saved(&made)?;
+        self.asks.push(Ask::CampaignWritten);
+        let (id, name) = (made.id, name.to_owned());
+        self.acts.swap(
+            format!("note:{id}"),
+            format!("Made the encounter “{name}”."),
+            format!("Undo create {name}"),
+            move |world| world.unmake(id, &name, || act.swap()),
+        );
+        splat_session_records::encounters::file_link(&made.path, &made.name)
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {

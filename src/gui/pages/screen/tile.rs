@@ -715,16 +715,38 @@ pub(super) struct RowControls {
 }
 
 impl RowControls {
+    /// Words that say what the press does.
     pub fn link(
+        &self,
+        words: impl Into<SharedString>,
+        act: RowAct,
+        room: &Room,
+    ) -> Option<AnyElement> {
+        self.draw_link(words.into(), None, act, room, kit::Link::act)
+    }
+
+    /// The name of the object that the press opens.
+    pub fn name_link(
         &self,
         words: impl Into<SharedString>,
         to: Option<crate::lookup::card::Destination>,
         act: RowAct,
         room: &Room,
     ) -> Option<AnyElement> {
+        self.draw_link(words.into(), to, act, room, |link| link)
+    }
+
+    fn draw_link(
+        &self,
+        words: SharedString,
+        to: Option<crate::lookup::card::Destination>,
+        act: RowAct,
+        room: &Room,
+        look: fn(kit::Link) -> kit::Link,
+    ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         self.linked.set(true);
-        let link = kit::Link::object(row_id("link", &self.name), words, to).cut();
+        let link = look(kit::Link::object(row_id("link", &self.name), words, to)).cut();
         let link = link.keyboard(focus, None, None).on_click(press(act, room));
         Some(in_row(link).into_any_element())
     }

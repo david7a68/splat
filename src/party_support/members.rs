@@ -6,9 +6,9 @@ use crate::content::{Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
-use splat_campaign::file_batch::{Print, remove_seen, write};
+use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
 use splat_content::recovery;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -17,6 +17,7 @@ mod yaml_edit;
 
 pub const FOLDER: &str = "Characters";
 pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
+const NAME_TAKEN: &str = "Another note in Characters has this name. Change the name to save.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -539,6 +540,8 @@ pub struct ByHand {
     pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
     portraits_for: Option<(Option<u64>, Revision)>,
+    /// The notes that came, went or changed since the last [`ByHand::take_changed`].
+    changed: BTreeSet<String>,
 }
 
 impl ByHand {
@@ -574,6 +577,7 @@ impl ByHand {
             self.root = campaign;
             self.form = None;
             self.reload();
+            self.changed.clear();
         }
         let open = self.form.as_ref().map(Draft::key);
         self.acts.open(open.unwrap_or_default());
@@ -586,6 +590,13 @@ impl ByHand {
             let old = self.member(member.id).filter(|old| old.text == member.text);
             member.portrait = old.and_then(|old| old.portrait.clone());
         }
+        let notes = |read: &Read| -> BTreeSet<_> {
+            let notes = read.members.iter();
+            notes.map(|m| (m.path.clone(), m.text.clone())).collect()
+        };
+        let changed = &notes(&self.read) ^ &notes(&read);
+        self.changed
+            .extend(changed.into_iter().map(|(path, _)| path));
         self.read.set(read);
         if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty())
             && self.on_disk(draft) != OnDisk::Same
@@ -593,6 +604,11 @@ impl ByHand {
         {
             self.open(id);
         }
+    }
+
+    /// For the other readers of the campaign's notes.
+    pub fn take_changed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn dirty(&self) -> bool {
@@ -859,7 +875,15 @@ impl ByHand {
             reason = "the party form owns this member draft"
         )]
         let written = planned.and_then(|(path, old, text)| {
-            splat_content_ui::file_act::save_entry(&root, &path, old, &text)
+            let written = splat_content_ui::file_act::save_entry(&root, &path, old, &text);
+            match written {
+                Err(why)
+                    if draft.of.is_none() && why == Refusal::Exists.words(Path::new(&path)) =>
+                {
+                    Err(NAME_TAKEN.into())
+                }
+                other => other,
+            }
         });
         match written {
             Ok((entry, _)) => {

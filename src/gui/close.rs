@@ -149,7 +149,7 @@ pub fn prompt(
         dialog = if work.place.is_empty() {
             dialog.child(kit::body_text(line))
         } else {
-            let link = kit::Link::new(format!("close-editor-{at}"), line);
+            let link = kit::Link::object(format!("close-editor-{at}"), line, None);
             dialog.child(link.wrap().on_click(leave(work)))
         };
     }

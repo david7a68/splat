@@ -3,6 +3,7 @@
 use crate::{
     design::{self, Acts, icons},
     lookup::{Changed, ContentIndex, GeneratedCard, Lookup, WorldGroups},
+    matching::shelf::Answer,
     npc_generator::{OpenCard, Reroll},
     persistence::Campaign,
     world::{
@@ -19,6 +20,7 @@ use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -160,6 +162,7 @@ struct GroupsKept {
     generation: u64,
     can_name_note: bool,
     groups: Arc<WorldGroups>,
+    answer: Option<Rc<Answer>>,
 }
 
 /// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
@@ -568,7 +571,13 @@ impl WorldPage {
             self.reader.show_passage(Some(id), target);
             self.press_note(id);
         } else {
+            let named = target.is_none() && !self.at.search.trim().is_empty();
             self.open_passage(id, target);
+            if named {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.campaign, id, None);
+                self.at.passage = None;
+            }
         }
     }
 
@@ -1017,7 +1026,10 @@ impl WorldPage {
     /// The unreadable notes that match the search: path, cause and the whole words.
     pub fn broken_rows(&self) -> impl Iterator<Item = &(String, String, String)> {
         let search = self.at.search.to_lowercase();
-        let found = move |path: &str| path.to_lowercase().contains(&search);
+        let found = move |path: &str| {
+            let path = path.to_lowercase();
+            search.split_whitespace().all(|word| path.contains(word))
+        };
         self.broken.iter().filter(move |(path, ..)| found(path))
     }
 
@@ -1313,11 +1325,16 @@ impl WorldPage {
                 return kept.groups.clone();
             }
         }
-        let groups = Arc::new(groups_of(layout, index, &search, filter));
+        let (groups, answer) = groups_of(layout, index, &search, filter);
+        let groups = Arc::new(groups);
         let named = |&(at, _): &(usize, usize)| index.items[at].name_match(&search).is_some();
         let can_name_note = world::files::valid_note_name(&search)
             && filter.is_empty()
             && !index.has_file_named(&search)
+            && !self
+                .broken
+                .iter()
+                .any(|(path, ..)| crate::lookup::file_keys(path)[0] == search)
             && !crate::lookup::filters::Query::parse(&search).filtered()
             && !groups.values().flatten().any(named);
         self.groups = Some(GroupsKept {
@@ -1326,9 +1343,15 @@ impl WorldPage {
             generation,
             can_name_note,
             groups: groups.clone(),
+            answer: answer.map(Rc::new),
             search,
         });
         groups
+    }
+
+    /// What the search of these groups found. None without words.
+    pub fn answer(&self) -> Option<Rc<Answer>> {
+        self.groups.as_ref()?.answer.clone()
     }
 
     /// The search words, when they can name a new note.
@@ -1565,18 +1588,28 @@ fn stable_groups(layout: Layout, index: &ContentIndex, generation: u64) -> bool 
         .is_some_and(|changed| !stories || !changed.iter().any(story))
 }
 
-fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter) -> WorldGroups {
+fn groups_of(
+    layout: Layout,
+    index: &ContentIndex,
+    search: &str,
+    filter: &Filter,
+) -> (WorldGroups, Option<Answer>) {
     let plain = search.is_empty() && filter.is_empty();
-    let found = |filter: &Filter| {
-        let groups = index.world_groups_filtered(search, filter);
+    let mut stories = Filter::default();
+    stories.toggle(Facet::WorldType, "Storyline");
+    let own = match layout {
+        Layout::Storylines => &stories,
+        _ => filter,
+    };
+    let (notes, answer) = index.world_found(search, own);
+    let found = || {
+        let groups = index.world_groups(notes.iter().copied());
         groups.into_values().flatten().map(|(at, _)| at)
     };
     let mut groups = WorldGroups::new();
     match layout {
         Layout::Storylines => {
-            let mut stories = Filter::default();
-            stories.toggle(Facet::WorldType, "Storyline");
-            for at in found(&stories) {
+            for at in found() {
                 let item = &index.items[at];
                 let kept = |facets| filter.matches(facets);
                 if world::stories::is_story(item) && index.world_facets_of(at).is_some_and(kept) {
@@ -1596,7 +1629,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             if plain {
                 index.stories.places().for_each(add);
             } else {
-                found(filter)
+                found()
                     .filter(|&at| index.stories.at(at).next().is_some())
                     .for_each(&mut add);
             }
@@ -1605,7 +1638,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             let contents = scope.map(|scope| index.contents(scope.place, scope.nested));
             let mut rows: Vec<_> = match &contents {
                 Some(set) if plain => set.iter().map(|&at| (at, 0)).collect(),
-                _ => found(filter)
+                _ => found()
                     .filter(|at| contents.as_ref().is_none_or(|set| set.contains(at)))
                     .map(|at| (at, 0))
                     .collect(),
@@ -1617,7 +1650,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
         }
         Layout::Places if plain => {
             let (mut tree, mut unplaced): (Vec<_>, Vec<_>) =
-                found(filter).partition(|&at| on_tree(index, at));
+                found().partition(|&at| on_tree(index, at));
             if !unplaced.is_empty() {
                 index.sort_positions(&mut unplaced);
                 let rows = unplaced.into_iter().map(|at| (at, 0)).collect();
@@ -1628,9 +1661,9 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
                 groups.insert(heading(PLACES), index.location_tree(&tree));
             }
         }
-        Layout::Places | Layout::Types => return index.world_groups_filtered(search, filter),
+        Layout::Places | Layout::Types => groups = index.world_groups(notes.iter().copied()),
     }
-    groups
+    (groups, answer)
 }
 
 #[cfg(test)]

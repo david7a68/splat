@@ -34,6 +34,22 @@ pub struct Creature {
 }
 
 impl Creature {
+    pub fn stat_id(&self) -> Uuid {
+        self.stat.unwrap_or(self.id)
+    }
+
+    pub fn kind(&self) -> String {
+        use splat_content::content::creature_filter::Facet;
+        let Some(facts) = &self.facets else {
+            return String::new();
+        };
+        let sizes = facts.values(Facet::Size).collect::<Vec<_>>().join(" or ");
+        let types = facts.values(Facet::Type).collect::<Vec<_>>().join(" or ");
+        format!("{sizes} {}", types.to_lowercase())
+            .trim()
+            .to_owned()
+    }
+
     pub fn can_repeat(&self) -> bool {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
@@ -518,7 +534,7 @@ impl Snapshot {
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
-        self.creature(id).and_then(|row| row.stat).unwrap_or(id)
+        self.creature(id).map_or(id, |row| row.stat_id())
     }
 
     pub fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {

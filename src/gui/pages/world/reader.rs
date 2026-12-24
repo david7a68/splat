@@ -31,6 +31,7 @@ use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
+pub(crate) use values::plain as plain_values;
 
 pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     at: 0,
@@ -104,7 +105,9 @@ pub(super) fn render(
         .find(&jump.find, "Find in note")
         .messages(footer)
         .child(body);
-    session_header(pane, root, Host::World, item, cx)
+    let open = session_open(root, Host::World, item, cx);
+    open.into_iter()
+        .fold(pane, kit::Pane::header)
         .note_column()
         .into_any_element()
 }
@@ -210,6 +213,7 @@ pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
     log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     form_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
+    values_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -330,7 +334,7 @@ fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Ho
         Keyboard::Field(field)
     } else if kit::field::has_own_escape(window) {
         Keyboard::Own
-    } else if reader.form || reader.picker.is_some() {
+    } else if reader.form || reader.picker.is_some() || reader.ends_editing() {
         Keyboard::Form
     } else {
         return None;
@@ -370,7 +374,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
         Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
         Keyboard::Own => return false,
         Keyboard::Field(field) => host.reader(root).finish_field(field),
-        Keyboard::Form => host.reader(root).save_form(None),
+        Keyboard::Form => host.reader(root).save_values(),
     }
     settle_shown(root, host);
     true
@@ -464,15 +468,14 @@ pub(crate) fn link_choices(
     )
 }
 
-pub(crate) fn session_header(
-    pane: kit::Pane,
+fn session_open(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     cx: &mut Context<SplatRoot>,
-) -> kit::Pane {
+) -> Option<AnyElement> {
     if item.note_role() != Some(crate::world::Role::Session) {
-        return pane;
+        return None;
     }
     let target = host.jump(root).visit(item.entry.id).target.clone();
     let (path, name) = (item.entry.path.clone(), item.entry.name.clone());
@@ -485,7 +488,7 @@ pub(crate) fn session_header(
         root.app.lookup.close();
         root.app.page = crate::Page::Sessions;
     }));
-    pane.header(kit::button::line([open]))
+    Some(kit::button::line([open]).into_any_element())
 }
 
 fn open_session(
@@ -551,23 +554,46 @@ pub(crate) fn render_reader(
             host.id(("world-entry", id.as_u128() as u64)),
             Some(crate::lookup::NoteFile::of(&item.entry)),
         ));
-    let title = title_line(root, host, at, index, campaign, window, cx);
+    let title = match host {
+        Host::World => Some(title_line(root, at, index, campaign, window, cx)),
+        Host::Lookup => subtitle(root, item, index),
+    };
     let values = values::values(root, host, item, index, window, cx);
-    let top = kit::v_flex().flex_1().min_w_0().child(title).child(values);
+    let top = kit::v_flex()
+        .flex_1()
+        .min_w_0()
+        .children(title)
+        .child(values);
+    let top = top.when(host == Host::Lookup, |top| {
+        let acts = kit::wrapping_row().gap_x(theme::S).gap_y(theme::XS);
+        top.child(acts.children(acts_of(root, host, at, index, cx)))
+    });
+    let top = top.children(values::fight(root, host, item, index, cx));
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
-    let top = top.children(values::picture(host, item, index));
-    column = column.child(top.max_w(theme::LIST_MEASURE));
+    let picture = values::picture(host, item, index);
+    let art = || entry::art_beside(&item.entry, cx).filter(|_| host == Host::Lookup);
+    let art = picture.is_none().then(art).flatten();
+    // The art of an entry stays beside its text in a wide panel.
+    let measure = match art {
+        Some(_) => theme::READER_MEASURE,
+        None => theme::LIST_MEASURE,
+    };
+    let top = top.children(picture).children(art);
+    column = column.child(top.max_w(measure));
 
     let log = host.reader(root).log_view(item, index);
     let reader = host.reader(root);
     let field_open = reader.types();
     let form_open = reader.form || field_open;
+    let values_open = host == Host::Lookup && reader.edits_values();
     let page = host.rest(root);
     let owner = (campaign.id, id);
     let jump = host.jump(root);
     jump.log_origin
         .show(owner, log.is_some(), &page, window, cx);
     jump.form_origin.show(owner, form_open, &page, window, cx);
+    jump.values_origin
+        .show(owner, values_open, &page, window, cx);
     host.reader(root).form_focused = (log.is_some() && log_focused) || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
     column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
@@ -780,6 +806,10 @@ fn show_target(
                 return (!drawn).then_some(missing);
             };
             handle.follow(now, window, cx);
+            if matches!(target, Passage::Excerpt(_, Some(_))) {
+                handle.show_match(bytes, window, cx);
+                return None;
+            }
             if target.heading().is_none() || !headings.holds(bytes.start) {
                 handle.show_passage(bytes, window, cx);
                 return None;
@@ -1040,22 +1070,130 @@ fn text_state(
     Some(column.children(compared).into_any_element())
 }
 
-fn title_line(
+/// The words above the values of an entry in Lookup, where its name stands in the header.
+fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyElement> {
+    if edit::editable_text(item, index) {
+        return None;
+    }
+    let find = &root.pages.lookup.jump.find;
+    if item.is_world_note() || item.entry.kind == "world" {
+        let facts = root.app.lookup.reader.title_facts(item, index);
+        let words = kit::secondary_text(facts.kind_line);
+        return Some(kit::find::searched(Some(find), words));
+    }
+    let member = party::member_line(root, item.entry.id);
+    // As in the header: another object opens in Library, where its title is not the same.
+    let find = member.as_ref().map(|_| find);
+    let words = entry::lookup_subtitle(item, member);
+    Some(kit::find::searched(find, words))
+}
+
+/// What a World note is, in one word or two.
+fn type_words(item: &Item) -> String {
+    match item.is_world_note() {
+        true => "Plain note".into(),
+        false => crate::world::type_label(&crate::world::world_type(&item.entry)),
+    }
+}
+
+/// The name of what Lookup reads. It stays in view while the entry scrolls.
+pub(crate) fn lookup_header(
+    root: &mut SplatRoot,
+    at: usize,
+    index: &ContentIndex,
+    campaign: &Campaign,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let host = Host::Lookup;
+    let item = &index.items[at];
+    let id = item.entry.id;
+    let changes = edit::editable_text(item, index);
+    let title = root.app.lookup.reader.title_facts(item, index).title;
+    let more = kit::focus::own_handle(&host.id("world-file-more"), window, cx);
+    if root.app.lookup.reader.edits_values() {
+        root.pages.lookup.jump.values_origin.stands_for(&more);
+    }
+    let world = item.is_world_note() || item.entry.kind == "world";
+    // Another object opens in Library at the same match, and its title is not the same there.
+    let find = world || party::member_line(root, id).is_some();
+    let find = find.then(|| host.jump(root).find.clone());
+    let name = entry::name_line(&title, changes.then(|| type_words(item)));
+    let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
+    let mut first: Vec<_> = fight_item(root, host, item, index, cx)
+        .into_iter()
+        .collect();
+    if changes && !root.app.lookup.reader.edits_values() {
+        // The controls stand at the top of the note, which can be far above the view.
+        let edit = act(cx, move |root, _, _, window, cx| {
+            let reader = host.reader(root);
+            if reader.showing() == Some(id) {
+                reader.edit_values();
+                kit::pane_step::request((type_menu_id(host), 0u32).into(), window, cx);
+            }
+        });
+        first.push(kit::MenuItem::new("Edit fields").on_click(edit));
+    }
+    let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
+    let line = kit::flex_row()
+        .items_start()
+        .gap(theme::XS)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(kit::find::searched(find.as_ref(), name)),
+        )
+        .children(sections)
+        .children(menu);
+    let open = session_open(root, host, item, cx);
+    kit::v_flex().child(line).children(open).into_any_element()
+}
+
+/// The act of a fight. With no run open, a note without a stat block has it in its menu.
+fn press_fight(
+    host: Host,
+    id: Uuid,
+    cx: &mut Context<SplatRoot>,
+) -> super::Handler<gpui::ClickEvent> {
+    super::act(cx, move |root, _, _, _, _| {
+        let reader = host.reader(root);
+        let shown = reader.showing() == Some(id);
+        if let Some(fight) = shown.then(|| reader.press_fight()).flatten() {
+            crate::gui::pages::screen::fight_with(root, &fight);
+        }
+    })
+}
+
+fn fight_item(
+    root: &mut SplatRoot,
+    host: Host,
+    item: &Item,
+    index: &ContentIndex,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::MenuItem> {
+    let fight = host.reader(root).title_facts(item, index).fight?;
+    let start = host.reader(root).sides.is_none() && fight.creature.is_none();
+    start.then(|| {
+        kit::MenuItem::new("Start fight")
+            .blocked(root.app.encounters.unplanned_blocked(&fight))
+            .on_click(press_fight(host, item.entry.id, cx))
+    })
+}
+
+fn acts_of(
     root: &mut SplatRoot,
     host: Host,
     at: usize,
     index: &Arc<ContentIndex>,
-    campaign: &Campaign,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let item = &index.items[at];
     let id = item.entry.id;
-    let read = theme::Density::Read;
     let quiet = |key, label| {
         // Lookup has no gutter: the words of each row start at the text edge.
         let button = kit::Button::quiet(host.id(key), label);
-        button.density(read).flush()
+        button.density(theme::Density::Read).flush()
     };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
     let pin = placement::pin_control(host.id("world-pin")).flush();
@@ -1064,7 +1202,9 @@ fn title_line(
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();
     let mut actions = Vec::new();
-    if let Some(fight) = &facts.fight {
+    if let Some(fight) = &facts.fight
+        && (reader.sides.is_some() || fight.creature.is_some())
+    {
         let name = &fight.name;
         let button = if reader.sides.is_none() {
             quiet("world-start-fight", "Start fight")
@@ -1080,13 +1220,7 @@ fn title_line(
                 None => button.opens_form(),
             }
         };
-        let press = super::act(cx, move |root, _, _, _, _| {
-            let reader = host.reader(root);
-            let shown = reader.showing() == Some(id);
-            if let Some(fight) = shown.then(|| reader.press_fight()).flatten() {
-                crate::gui::pages::screen::fight_with(root, &fight);
-            }
-        });
+        let press = press_fight(host, id, cx);
         actions.push(button.on_click(press).into_any_element());
     }
     actions.extend(pin.flatten());
@@ -1098,42 +1232,52 @@ fn title_line(
             actions.extend(super::stories::for_note(index, at, host, cx));
         }
     }
-    if edit::editable_text(item, index) {
+    if root.app.world_note_unsaved(id) && host == Host::Lookup {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
+    actions
+}
+
+fn title_line(
+    root: &mut SplatRoot,
+    at: usize,
+    index: &Arc<ContentIndex>,
+    campaign: &Campaign,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let host = Host::World;
+    let item = &index.items[at];
+    let id = item.entry.id;
+    let mut actions = acts_of(root, host, at, index, cx);
+    let changes = edit::editable_text(item, index);
+    if changes {
         actions.push(sections::menu(root, host, campaign.id, id, cx).into_any_element());
     }
-    if host == Host::World {
-        if root.pages.world.list.copied_title(id) {
-            actions.push(kit::secondary_text("Copied").into_any_element());
-        }
-        if root.pages.world.hide_connections && connections::any(root, item, index) {
-            let show = kit::Button::quiet("world-show-connections", "Show connections")
-                .density(read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.pages.world.hide_connections = false;
-                }));
-            actions.push(show.into_any_element());
-        }
+    if root.pages.world.list.copied_title(id) {
+        actions.push(kit::secondary_text("Copied").into_any_element());
+    }
+    if root.pages.world.hide_connections && connections::any(root, item, index) {
+        let show = kit::Button::quiet("world-show-connections", "Show connections")
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.pages.world.hide_connections = false;
+            }));
+        actions.push(show.into_any_element());
     }
     if root.app.world_note_unsaved(id) {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
-    let menu = super::files::title_menu(root, host, item, campaign, cx);
-    let object = host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world";
-    let member = object.then(|| party::member_line(root, id)).flatten();
-    // Another object opens in Library at the same match, and its title is not the same there.
-    let find = (!object || member.is_some()).then(|| host.jump(root).find.clone());
-    let head_words = if object {
-        entry::lookup_head(item, &facts.title, member, cx)
-    } else {
-        // A note that the DM can change has its type in the line of its values.
-        let changes = edit::editable_text(item, index);
-        let kind_line = if changes { "" } else { &facts.kind_line };
-        entry::title_with_art(&facts.title, kind_line, Some(&item.entry), cx)
-    };
-    let width = match host {
-        Host::Lookup => theme::READER_MEASURE,
-        Host::World => theme::LIST_MEASURE,
-    };
+    let first = fight_item(root, host, item, index, cx)
+        .into_iter()
+        .collect();
+    let more = kit::focus::own_handle(&host.id("world-file-more"), window, cx);
+    let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
+    let facts = host.reader(root).title_facts(item, index);
+    // A note that the DM can change has its type in the line of its values.
+    let kind_line = if changes { "" } else { &facts.kind_line };
+    let head_words = entry::title_with_art(&facts.title, kind_line, Some(&item.entry), cx);
+    let find = host.jump(root).find.clone();
     // The menu of the file stays beside the actions that wrap.
     let row = kit::wrapping_row()
         .gap_x(theme::S)
@@ -1150,8 +1294,8 @@ fn title_line(
         .items_start()
         .gap_x(theme::M)
         .child(
-            head.max_w(width)
-                .child(kit::find::searched(find.as_ref(), head_words)),
+            head.max_w(theme::LIST_MEASURE)
+                .child(kit::find::searched(Some(&find), head_words)),
         )
         .child(row)
         .into_any_element()
@@ -1333,6 +1477,13 @@ fn properties(host: Host, item: &Item) -> Option<gpui::Div> {
     Some(column.child(section))
 }
 
+fn type_menu_id(host: Host) -> &'static str {
+    match host {
+        Host::World => "world-make-type",
+        Host::Lookup => "lookup-make-type",
+    }
+}
+
 fn type_menu(
     host: Host,
     item: &Item,
@@ -1340,10 +1491,6 @@ fn type_menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = item.entry.id;
-    let menu = match host {
-        Host::World => "world-make-type",
-        Host::Lookup => "lookup-make-type",
-    };
     let action = match item.is_world_note() {
         true => kit::world_type::Action::Change("Plain note".into(), "Give this note a type"),
         false => {
@@ -1351,14 +1498,20 @@ fn type_menu(
             kit::world_type::Action::Change(kind, "Change type")
         }
     };
-    kit::world_type::menu_for(menu, action, window, cx, move |root, kind, _, _| {
-        super::footer::protect(root);
-        if host.reader(root).showing() == Some(id)
-            && let Some((_, index)) = super::world(root)
-        {
-            host.reader(root).make_type(&kind);
-            host.settle(root, &index);
-        }
-        kit::Answer::Took
-    })
+    kit::world_type::menu_for(
+        type_menu_id(host),
+        action,
+        window,
+        cx,
+        move |root, kind, _, _| {
+            super::footer::protect(root);
+            if host.reader(root).showing() == Some(id)
+                && let Some((_, index)) = super::world(root)
+            {
+                host.reader(root).make_type(&kind);
+                host.settle(root, &index);
+            }
+            kit::Answer::Took
+        },
+    )
 }

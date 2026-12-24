@@ -174,7 +174,7 @@ enum Search {
     #[default]
     Idle,
     Pending(mpsc::Receiver<Matches>),
-    Ready(Matches),
+    Ready(Box<Matches>),
 }
 
 /// How the index follows the files.
@@ -1006,11 +1006,17 @@ impl Lookup {
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let line = matches.excerpt(self.here.highlight?)?.0;
-        let hit = matching::first_found(&line, &matches.terms)?;
+        let row = self.here.highlight?;
+        let line = matches.excerpt(row)?.0;
+        let hit = matching::first_found(&line, &matches.line_words(row))?;
+        let words = line[hit].to_owned();
+        // The reader counts the places inside a longer number too.
+        let text = crate::body_search::prose(&item.entry);
+        let first = matching::first_found(&text, std::slice::from_ref(&words));
+        let before = 0..first.map_or(0, |first| first.start);
         Some(ReaderMatch {
-            words: line[hit].to_owned(),
-            occurrence: 0,
+            occurrence: matching::find_ignoring_case(&text, before, &words).len(),
+            words,
             options: Default::default(),
             source: None,
         })
@@ -1111,6 +1117,29 @@ impl Lookup {
         }
     }
 
+    /// The words of the search to find in the open session note or event. The reader goes to the
+    /// line that the row shows. All the words count when the title has them all, or without a row.
+    pub fn found_words(&self) -> Vec<String> {
+        let all = || Some(self.index.as_ref()?.search_words(&self.here.query));
+        let shown = self.found_row().map(|(found, row)| {
+            let shown = found.line_words(row);
+            if shown.is_empty() {
+                found.terms(row)
+            } else {
+                shown
+            }
+        });
+        shown.or_else(all).unwrap_or_default()
+    }
+
+    fn found_row(&self) -> Option<(&Matches, usize)> {
+        self.matches().zip(self.here.highlight)
+    }
+
+    pub fn has_found_row(&self) -> bool {
+        self.found_row().is_some()
+    }
+
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {
         let found = self.matches()?;
         Some((found, *found.hits.get(row)?))
@@ -1131,7 +1160,7 @@ impl Lookup {
         };
         self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
         self.here.highlight = highlight;
-        self.here.search = Search::Ready(found);
+        self.here.search = Search::Ready(Box::new(found));
         self.open_requested_match();
     }
 
@@ -1186,6 +1215,11 @@ impl Lookup {
             self.show_typed(Showing::Entry(at), target.is_some());
             let id = index.items[at].entry.id;
             self.reader.show_passage(Some(id), target.clone());
+            if target.is_none() && index.items[at].in_world() {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.index_campaign(), id, 0);
+                self.here.seen.passage = 0;
+            }
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
@@ -1215,6 +1249,19 @@ impl Lookup {
 
     pub fn match_count(&self) -> usize {
         self.matches().map_or(0, |found| found.hits.len())
+    }
+
+    /// The kinds of the results and their counts, when the list does not show all of them at once.
+    pub fn kinds(&self) -> &[(filters::Kind, usize)] {
+        let found = self.matches();
+        let found = found.filter(|found| found.hits.len() > RESULTS_SHOWN + 1);
+        found.map_or(&[], |found| &found.kinds)
+    }
+
+    pub fn show_kind(&mut self, kind: filters::Kind) {
+        let words = kind.only(&self.here.query);
+        self.set_query(&words);
+        self.focus_search = SearchFocus::Selected;
     }
 
     pub fn search_pending(&self) -> bool {
@@ -1291,7 +1338,7 @@ impl Lookup {
             detail: String::new(),
             line: found.second_line(row),
             folder: false,
-            terms: found.terms.clone(),
+            terms: found.terms(row),
             selected: Some(row) == self.here.highlight,
             file: None,
             event: None,
