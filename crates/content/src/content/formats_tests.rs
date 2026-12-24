@@ -378,33 +378,152 @@ fn a_group_can_grow_and_shrink_without_a_final_newline() {
 }
 
 #[test]
-fn a_package_and_a_rule_change_only_their_own_lines() {
+fn a_rule_changes_only_its_own_line() {
     let id = "00000000-0000-0000-0000-000000000002";
     let other = "00000000-0000-0000-0000-000000000003";
     let slot = "dnd2024:rules/combat_initiative";
-    let text = fixture("campaign")
-        .replace("Keep this prose.", &format!("- [x] Ask players ^{id}"))
-        .replace(
-            "## Packages",
-            &format!("## Packages\n\nA ^{id}\n- [x] Core ^{id}"),
-        );
     let text = format!(
-        "{text}| Combat initiative | Campaign initiative %% splat rule={slot} id={id} %% |\n"
-    );
-    let packages = "splat_packages";
-    assert_eq!(
-        edit(&text, packages, |p| p.as_sequence_mut().unwrap().clear()),
-        text.replace("[x] Core", "[ ] Core")
-    );
-    assert_eq!(
-        edit(&text, packages, |p| p[0]["name"] = "New Core".into()),
-        text.replace("[x] Core", "[x] New Core")
+        "{}| Combat initiative | Campaign initiative %% splat rule={slot} id={id} %% |\n",
+        fixture("campaign")
     );
     assert_eq!(
         edit(&text, "splat_rule_choices", |rules| rules[slot]["id"] =
             other.into()),
         text.replace(&format!("id={id}"), &format!("id={other}"))
     );
+}
+
+#[test]
+fn an_act_on_a_package_changes_only_its_task_and_its_undo_wants_the_words_it_left() {
+    use list_formats::{Take, swap_package_row, take_package, two_tasks};
+    let id = |n: u128| uuid::Uuid::from_u128(n);
+    let entry = |n: u128, name: &str, kind: &str| {
+        let mut entry = parse(&fixture("creature"));
+        (entry.id, entry.name, entry.path) = (id(n), name.into(), format!("{name}.md"));
+        (entry.kind, entry.key) = (kind.into(), None);
+        entry
+    };
+    let entries = [
+        entry(1, "Marches", "package"),
+        entry(2, "Ash", "creature"),
+        entry(3, "Wolf", "creature"),
+    ];
+    let entries = formats::Readable::new(&entries);
+    let names = super::package_names::PackageNames {
+        known: entries.clone(),
+        ..Default::default()
+    };
+    let task = format!("Marches ^{}", id(1));
+    let (ash, wolf) = (id(2), id(3));
+    let new = |name: &str, id| format!("[[{name}|{name}]] %% splat id={id} %%");
+    let (new_ash, new_wolf) = (new("Ash", ash), new("Wolf", wolf));
+    let own = |_| true;
+    let (one, other, both) = ([ash], [wolf], [ash, wolf]);
+    let only = |entries| Take::Only { entries, own: &own };
+    let ticked = |words: &str| format!("- [x] {task}\n  - Only: {words}\n");
+    let clear = |words: &str| format!("- [ ] {task}\n  - Only: {words}\n");
+    let whole = format!("- [x] {task}\n");
+    let note = "  %% Mine %%\n";
+    let rows = [
+        // A new task, and an act that has nothing to do.
+        ("".into(), Take::All, whole.clone()),
+        ("".into(), only(&one), ticked(&new_ash)),
+        ("".into(), Take::Nothing, "".into()),
+        // The label, the ID, the links and the lines of the DM stay.
+        (
+            format!("* [x] My rules ^{}\n", id(1)),
+            Take::Nothing,
+            format!("* [ ] My rules ^{}\n", id(1)),
+        ),
+        (
+            "- [ ] [[Marches]]\n".into(),
+            Take::All,
+            "- [x] [[Marches]]\n".into(),
+        ),
+        (
+            ticked("[[Ash|the ash]],[[Gone]]"),
+            only(&both),
+            ticked(&format!("[[Ash|the ash]], [[Gone]], {new_wolf}")),
+        ),
+        (
+            ticked("[[Ash|the ash]],[[Gone]]"),
+            only(&one),
+            ticked("[[Ash|the ash]],[[Gone]]"),
+        ),
+        (
+            ticked("[[Ash]], [[Wolf]]"),
+            only(&other),
+            ticked("[[Wolf]]"),
+        ),
+        (ticked("[[Wolf]]"), only(&[]), clear("[[Wolf]]")),
+        (
+            clear("[[Ash]], [[Wolf|dog]]"),
+            Take::Also(wolf),
+            ticked("[[Wolf|dog]]"),
+        ),
+        (
+            ticked("[[Ash]]"),
+            Take::Also(wolf),
+            ticked(&format!("[[Ash]], {new_wolf}")),
+        ),
+        (whole.clone(), Take::Also(wolf), whole.clone()),
+        (
+            format!("- [x] {task}\n{note}  - Only: [[Ash]]\n"),
+            Take::All,
+            format!("- [x] {task}\n{note}"),
+        ),
+    ];
+    let package = (Some(id(1)), "Marches");
+    let swap = |now: &str, row: [&String; 2]| {
+        swap_package_row(now, package, row.map(String::as_str), &names).unwrap()
+    };
+    let campaign = |row: &str, more: &str| {
+        let text = fixture("campaign");
+        text.replace("## Packages\n\n", &format!("## Packages\n\n{row}{more}"))
+    };
+    for (row, take, wanted) in &rows {
+        let text = campaign(row, "");
+        let taken = take_package(&text, package, *take, &entries, &names).unwrap();
+        let [before, after] = &taken.row;
+        assert!(taken.text.contains(wanted.as_str()), "{}", taken.text);
+        if !row.is_empty() {
+            assert_eq!(taken.text, campaign(wanted, ""));
+            assert_eq!((before, after), (row, wanted));
+        }
+        if before == after {
+            continue;
+        }
+        // Another line of the file can change. The line of the package cannot.
+        let now = taken.text.clone() + "\nWe meet on Sunday.\n";
+        let undone = swap(&now, [after, before]).unwrap();
+        assert_eq!(undone, text.clone() + "\nWe meet on Sunday.\n");
+        assert!(swap(&undone, [before, after]).unwrap().contains(after));
+        let outside = [
+            now.replace(&task, &format!("{task} "))
+                .replace("My rules", "Our rules"),
+            now.replace(after, &format!("{after}  - Only: [[Ash|mine]]\n")),
+        ];
+        for outside in outside
+            .iter()
+            .filter(|text| **text != now && !after.is_empty())
+        {
+            assert_eq!(swap(outside, [after, before]), None, "{outside}");
+        }
+    }
+    let two = campaign(&whole, "- [ ] [[Marches]]\n");
+    let error = take_package(&two, package, Take::Nothing, &entries, &names).err();
+    assert_eq!(error, Some(two_tasks("Marches")));
+    let undo = swap_package_row(&two, package, [&whole, ""], &names).err();
+    assert_eq!(undo, Some(two_tasks("Marches")));
+
+    // A new task has its own line, also with a heading directly below the last one.
+    let head = "# Mine\n\n## Packages\n\n- [x] Other ^00000000-0000-0000-0000-000000000009\n";
+    for rest in ["## Rule choices\n", "\n## Rule choices\n", ""] {
+        let text = format!("{head}{rest}");
+        let taken = take_package(&text, package, Take::All, &entries, &names).unwrap();
+        assert_eq!(taken.text, format!("{head}{whole}{rest}"));
+        assert_eq!(swap(&taken.text, [&whole, &String::new()]), Some(text));
+    }
 }
 
 #[test]

@@ -1,12 +1,14 @@
-//! The list of the World page: checks, notes in their groups, and the files to repair.
+//! The list of the World page: notes in their groups, the files to repair, and the checks under them.
 use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
 use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
-use crate::lookup::{ContentIndex, filters::Query};
-use crate::world::Passage;
+use crate::lookup::ContentIndex;
+use crate::matching::{Rank, shelf::Answer};
 use crate::world::page::{GroupKey, Layout, ListRow, Pane, Scope, View};
+use crate::world::reader::can_go_in;
+use crate::world::{Passage, SuggestedPlace};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
@@ -18,10 +20,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
+const SEARCH: &str = "world-search";
+
 #[derive(Clone, PartialEq)]
 enum Flat {
-    Nothing(String),
-    Check(View, &'static str, String),
+    Nothing(&'static str),
+    /// The search found nothing. The part for it stands over the list, with what makes a note.
+    NoMatches,
     Heading {
         key: GroupKey,
         count: usize,
@@ -42,17 +47,12 @@ enum Flat {
 }
 
 impl Flat {
-    fn check_id(title: &str) -> String {
-        format!("check:{title}")
-    }
-
     fn file_id(path: &str) -> String {
         format!("file:{path}")
     }
 
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(Self::check_id(title).into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
             Self::File { path, .. } => Some(Self::file_id(path).into()),
             _ => None,
@@ -63,7 +63,7 @@ impl Flat {
         match self {
             Self::Note { id, .. } => kit::RowKey::of(id),
             Self::Heading { key, .. } => kit::RowKey::of(&("heading", key)),
-            Self::Nothing(_) => kit::RowKey::of(&"nothing"),
+            Self::Nothing(_) | Self::NoMatches => kit::RowKey::of(&"nothing"),
             row => kit::RowKey::of(&row.id()),
         }
     }
@@ -89,21 +89,19 @@ type Excerpt = Option<(String, Option<Passage>)>;
 struct Rows {
     all: Vec<Flat>,
     ids: Rc<kit::RowIndex>,
-    terms: Vec<String>,
+    answer: Option<Rc<Answer>>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
 
 impl Rows {
     fn excerpt(&self, at: usize, index: &ContentIndex, row: &ListRow) -> Excerpt {
-        if self.terms.is_empty() {
-            return None;
-        }
+        let answer = self.answer.as_deref()?;
         let item = &index.items[at];
         let make = || {
-            let found = index.world_excerpt(at, &self.terms, &row.kept);
-            let words = &self.terms[0];
+            let found = index.excerpt(answer, at, &row.kept);
             let path = &item.entry.path;
-            if index.shared_link_name(words) && matches!(item.name_match(words), Some((0, _))) {
+            // Another note has the same name, so the file tells them apart.
+            if index.rank(answer, at) == Rank::typed(0) && index.shared_link_name(answer.phrase()) {
                 let mut line = format!("{} · {path}", note_kind(item));
                 if !row.kept.is_empty() && row.kept != *path {
                     line += &format!(" · {}", row.kept);
@@ -143,7 +141,6 @@ struct Key {
     search: String,
     filter: Filter,
     folds: u64,
-    checks: Vec<(View, &'static str, String)>,
     repairs: Vec<Flat>,
 }
 
@@ -211,55 +208,58 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
         _ => None,
     });
     if let Some((row, id)) = next {
-        root.app.world_page.press_note(id);
+        root.app.world_page.start_note(id);
         keys(rows.all.len()).set_active(root, row);
     }
 }
 
 /// The row that Enter opens: the note whose name matches best, unless two match exactly.
-fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize> {
-    let words = Query::parse(search).text.trim().to_lowercase();
-    let ranks = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(row, item)| match item {
-            Flat::Note { at, .. } if !words.is_empty() => {
-                let found = index.items[*at].name_match(&words);
-                Some((found.map_or(u8::MAX, |(tier, _)| tier), row))
-            }
-            Flat::Note { .. } | Flat::File { .. } => Some((u8::MAX, row)),
-            _ => None,
-        });
-    let exact = ranks.clone().filter(|(rank, _)| *rank == 0).take(2).count();
-    ranks.min().filter(|_| exact < 2).map(|(_, row)| row)
+fn search_row(index: &ContentIndex, rows: &Rows) -> Option<usize> {
+    let ranks = rows.all.iter().enumerate();
+    let ranks = ranks.filter_map(|(row, item)| match item {
+        Flat::Note { at, .. } => {
+            let answer = rows.answer.as_deref();
+            let rank = answer.map(|answer| index.rank(answer, *at));
+            Some((rank.unwrap_or(Rank::LAST), row))
+        }
+        Flat::File { .. } => Some((Rank::LAST, row)),
+        _ => None,
+    });
+    let ranks: Vec<_> = ranks.collect();
+    let exact = ranks.iter().filter(|(rank, _)| *rank == Rank::typed(0));
+    let one = exact.take(2).count() < 2;
+    ranks.into_iter().min().filter(|_| one).map(|(_, row)| row)
 }
 
 /// The rows on the page. A folded group or place leaves out what it holds.
 fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
     let page = &mut root.app.world_page;
     let groups = page.groups(index);
-    let checks = key.checks.iter().cloned();
-    let mut rows: Vec<_> = checks
-        .map(|(view, title, detail)| Flat::Check(view, title, detail))
-        .collect();
+    let mut rows = Vec::new();
     let searching = !key.search.trim().is_empty();
     let stories = matches!(key.layout, Layout::Storylines | Layout::Reminders);
+    // A file that cannot be read is an answer too.
+    let file = searching && page.broken_rows().next().is_some();
     if groups.is_empty()
+        && !file
         && (key.repairs.is_empty() || searching || !key.filter.is_empty() || stories)
     {
-        rows.push(Flat::Nothing(if searching {
-            filters::empty(&key.search, Some(index), "notes")
-        } else if !key.filter.is_empty() {
-            "No notes match. Clear the filters to see all notes.".into()
-        } else {
-            match key.layout {
+        let next = filters::next_step(&key.search, Some(index)).filter(|_| searching);
+        rows.push(match next {
+            Some(words) => Flat::Nothing(words),
+            None if searching => Flat::NoMatches,
+            None if !key.filter.is_empty() => {
+                Flat::Nothing("No notes match. Clear the filters to see all notes.")
+            }
+            None => Flat::Nothing(match key.layout {
                 Layout::Storylines => "No storylines yet.",
-                Layout::Reminders => "No reminders yet.",
+                Layout::Reminders => {
+                    "No reminders yet. In a storyline, type a line like “- [[Court]]: Ask about the seal.” under Reminders."
+                }
                 Layout::Directory(Some(_)) => "No notes in this place.",
                 _ => "No world notes yet.",
-            }
-            .into()
-        }));
+            }),
+        });
     }
     for (at, (group, notes)) in groups.iter().enumerate() {
         let heading = page.has_heading(&groups, group);
@@ -320,7 +320,7 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     cache.rows = Rc::new(Rows {
         ids,
         all: made,
-        terms: crate::matching::search_terms(&Query::parse(&key.search).text, true),
+        answer: root.app.world_page.answer(),
         excerpts: Default::default(),
     });
     cache.key = Some(key);
@@ -347,7 +347,6 @@ pub(super) fn render(
         search: search.clone(),
         filter: filter.clone(),
         folds: page.folds,
-        checks: page.check_rows(),
         repairs: repairs(root),
     };
     let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
@@ -379,7 +378,7 @@ pub(super) fn render(
                 offset_in_item: px(0.0),
             });
         }
-        let first = search_row(index, &rows.all, &search);
+        let first = search_row(index, &rows);
         let result = |row: &Flat| matches!(row, Flat::Note { .. } | Flat::File { .. });
         let reveal = first.is_some_and(|at| rows.all[..at].iter().any(result));
         keys(count).suggest(root, first, reveal);
@@ -427,16 +426,10 @@ pub(super) fn render(
                 .child(div().flex_none().child(show)),
         )
     } else {
-        filter_bar.below(div())
+        filter_bar
     };
-    let open = open.or_else(|| {
-        if let Some(repair) = page.open_repair() {
-            return Some(Flat::file_id(&repair.path));
-        }
-        let checks = &root.pages.world.list.key.as_ref()?.checks;
-        let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
-        Some(Flat::check_id(title))
-    });
+    let open = open.or_else(|| Some(Flat::file_id(&page.open_repair()?.path)));
+    let checks = checks(page, cx);
     let mut keys = keys(count).start_at(open).with_reader(true, may_leave);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
@@ -449,7 +442,9 @@ pub(super) fn render(
     let beside = kit::FilterBar::room_beside(room, window);
     let (tools, fits) = tools(root, index, beside, window, cx);
     let filter_bar = filter_bar.beside(tools).keeps_room(fits);
-    let field = kit::TextField::new("world-search", search)
+    let none = matches!(rows.all.first(), Some(Flat::NoMatches));
+    let none = none.then(|| kit::NoMatches::new(SEARCH, "notes", &search));
+    let field = kit::TextField::new(SEARCH, search)
         .search()
         .clearable("world-search-clear", "Clear world search")
         .placeholder("Find a note…")
@@ -461,17 +456,19 @@ pub(super) fn render(
     let create = root.app.world_page.search_name(index).map(|name| {
         let name = name.to_owned();
         let label = format!("Create “{name}”…");
-        let create =
-            kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
-                let page = &mut root.app.world_page;
-                if let Some(index) = root.app.lookup.index()
-                    && page.search_name(&index) == Some(name.as_str())
-                {
-                    page.press_new("note", Some(&index));
-                }
-            }));
-        kit::button::flush_line([create])
+        kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
+            let page = &mut root.app.world_page;
+            if let Some(index) = root.app.lookup.index()
+                && page.search_name(&index) == Some(name.as_str())
+            {
+                page.press_new("note", Some(&index));
+            }
+        }))
     });
+    let create = match none {
+        Some(none) => none.act(create).into_any_element(),
+        None => kit::button::flush_line(create).into_any_element(),
+    };
     let widened = root.app.world_page.widened.as_ref().map(|name| {
         let words = format!("Filter widened to show {name}.");
         kit::text::one_line(theme::Type::Small, theme::colors().muted, words).pb(theme::XS)
@@ -505,14 +502,38 @@ pub(super) fn render(
     kit::v_flex()
         .size_full()
         .child(kit::on_prepaint(move |bounds, _, _| {
-            measured.set(kit::KeyList::menu_row_width(bounds.size.width));
+            measured.set(kit::KeyList::menu_row_width(bounds.size.width) + kit::IconButton::SIZE);
         }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar))
-        .children(create)
+        .child(create)
         .children(widened)
         .child(div().flex_1().min_h_0().child(list))
+        .children(checks)
         .into_any_element()
+}
+
+/// The questions and the things to check have one line under the notes, which does not scroll.
+fn checks(page: &crate::world::page::WorldPage, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+    let rows = page.check_rows();
+    let line = (!rows.is_empty()).then(kit::wrapping_row)?;
+    let buttons = rows.into_iter().enumerate();
+    let buttons = buttons.map(|(at, (view, title, count, detail))| {
+        kit::Button::quiet(("world-check", at), format!("{title} {count}"))
+            .name(format!("{title} · {detail}"))
+            .hint(detail)
+            .density(theme::Density::Scan)
+            .selected(page.view() == view)
+            // The arrows go on from here to the first note.
+            .on_click(cx.listener(move |root, _, window, cx| {
+                root.app.world_page.open_view(view);
+                let list = &mut root.pages.world.list.keys;
+                list.reset();
+                list.focus(window, cx);
+                cx.notify();
+            }))
+    });
+    Some(line.pt(theme::XS).gap(theme::XS).children(buttons))
 }
 
 /// The choices of one layout: its groups, its place, or journal and reminders. They get smaller when
@@ -685,7 +706,6 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
             let page = &mut root.app.world_page;
             match flat {
-                Flat::Check(view, ..) => page.open_view(*view),
                 Flat::Note { id, .. } => {
                     let target = index.position(*id).and_then(|at| {
                         let row = page.list_row(&index, at);
@@ -719,11 +739,63 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                 kit::RowCommand::keyed(kit::RowAction::CopyLink, "Copy link", copy),
                 kit::RowCommand::keyed(kit::RowAction::Beside, "Open in Lookup", beside),
             ];
+            rows.extend(crate::gui::pages::screen::placement::pin_command(root, id));
+            place_commands(root, id, &mut rows);
             super::files::commands(root, id, &mut rows);
             rows
         },
     )
     .menus_on(|id| id.parse::<Uuid>().is_ok())
+}
+
+/// What the DM can do with the place of a row: a new note in it, or another place for it.
+fn place_commands(root: &SplatRoot, id: Uuid, rows: &mut Vec<kit::RowCommand<SplatRoot>>) {
+    let Some(index) = root.app.lookup.index() else {
+        return;
+    };
+    let Some(at) = index.position(id) else {
+        return;
+    };
+    if SuggestedPlace::eligible(&index, at) {
+        for (kind, label) in [("npc", "New NPC here…"), ("location", "New location here…")] {
+            rows.push(kit::RowCommand::menu(
+                label,
+                move |root: &mut SplatRoot, _, cx| {
+                    let index = root.app.lookup.index();
+                    let place = index.and_then(|index| SuggestedPlace::picked(&index, id));
+                    root.app.world_page.begin_form(kind, "", place);
+                    cx.notify();
+                },
+            ));
+        }
+    }
+    if crate::world::edit::editable(&index.items[at], &index) {
+        rows.push(kit::RowCommand::menu(
+            "Move to…",
+            move |root: &mut SplatRoot, window, cx| {
+                let Some(index) = root.app.lookup.index() else {
+                    return;
+                };
+                if let Some(at) = index.position(id) {
+                    let page = &mut root.app.world_page;
+                    page.press_open(&index, at, None);
+                    page.reader.open_item(&index.items[at]);
+                    page.reader.press_change("in");
+                    super::reader::values::open_places(window, cx);
+                }
+                cx.notify();
+            },
+        ));
+    }
+}
+
+/// A note dropped on a place goes there.
+fn drop_place(root: &SplatRoot, file: &kit::drag::Entry, place: Uuid) -> bool {
+    root.app.lookup.index().is_some_and(|index| {
+        let (note, place) = (index.at_entry_file(file).ok(), index.position(place));
+        let ends = note.zip(place);
+        ends.is_some_and(|(note, place)| can_go_in(&index, note, place))
+    })
 }
 
 fn draw(
@@ -736,18 +808,10 @@ fn draw(
 ) -> AnyElement {
     let page = &root.app.world_page;
     match &rows.all[at] {
-        Flat::Nothing(message) => {
-            kit::text(theme::Type::Body, theme::colors().muted, message.clone())
-                .py(theme::XS)
-                .into_any_element()
-        }
-        Flat::Check(view, title, detail) => {
-            let open = page.view() == *view;
-            kit::two_line_row(("world-check", at), *title, detail.clone(), open)
-                .bind(keys, at, entity.clone())
-                .height(px(40.0))
-                .into_any_element()
-        }
+        Flat::Nothing(message) => kit::text(theme::Type::Body, theme::colors().muted, *message)
+            .py(theme::XS)
+            .into_any_element(),
+        Flat::NoMatches => div().into_any_element(),
         Flat::Heading {
             key,
             count,
@@ -810,11 +874,35 @@ fn draw(
                 )
             });
             let path = index.items[at_note].entry.path.clone();
-            div()
+            let place = div()
                 .id(("world-note-place", id.as_u128() as u64))
                 .tooltip(kit::tooltip::tip(SharedString::from(path)))
-                .child(row)
-                .into_any_element()
+                .child(row);
+            if !SuggestedPlace::eligible(&index, at_note) {
+                return place.into_any_element();
+            }
+            let (id, accepts, drops) = (*id, entity.clone(), entity.clone());
+            kit::drag::target(
+                place,
+                move |file: &kit::drag::Entry, cx| {
+                    let root = accepts.upgrade();
+                    root.is_some_and(|root| drop_place(root.read(cx), file, id))
+                },
+                |_| kit::drag::Mark::Into,
+                move |file, _, cx| {
+                    let _ = drops.update(cx, |root, cx| {
+                        let page = &mut root.app.world_page;
+                        if let Err(why) = page.reader.put_in(file.id, id) {
+                            page.acts.refuse(why);
+                        } else if page.selected().is_none() {
+                            // The result stands with a note.
+                            page.press_note(file.id);
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+            .into_any_element()
         }
         Flat::File { path, cause, hover } => {
             let (open, c) = (page.repair_open(path), theme::colors());
@@ -867,21 +955,31 @@ fn note_row(
     words: ListRow,
     (window, room): (&Window, gpui::Pixels),
 ) -> kit::Row {
-    let (item, terms) = (&index.items[at], &rows.terms);
+    let item = &index.items[at];
+    let answer = rows.answer.as_deref();
+    let terms = &answer.map(|answer| answer.words(at as u32));
+    let terms = terms.as_deref().unwrap_or_default();
     let id = item.entry.id;
     let found = rows.excerpt(at, index, &words).map(|(line, _)| line);
     let second = found.unwrap_or(words.detail);
     let selected = root.app.world_page.row_selected(id);
     let name = format!("{} · {second}", words.name);
-    let title = kit::list::title(words.name.clone(), selected, terms);
+    // The fill marks the open note. Bold words would be wider, and cut the name.
+    let title = kit::list::title(words.name.clone(), false, terms)
+        .when(words.away, |title| title.text_color(theme::colors().muted));
     let line = |detail: &str| {
         kit::list::detail(detail, |words, color| {
             kit::marked(theme::Type::Small, color, words.to_owned(), terms)
         })
     };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
+        .only_words(true)
         .selected(selected)
-        .unsaved(root.app.world_note_unsaved(id));
+        .unsaved(root.app.world_note_unsaved(id))
+        .drags(index.entry_file(at).map(|file| {
+            let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
+            (file, ghost)
+        }));
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);
@@ -899,7 +997,7 @@ fn note_row(
                 .children((!detail.is_empty()).then(|| line(&detail))),
         );
     }
-    let short = kit::measure::width(window, theme::Type::Strong, &words.name)
+    let short = kit::measure::width(window, theme::Type::Body, &words.name)
         + kit::measure::width(window, theme::Type::Small, &second)
         <= room;
     if second.is_empty() || plain && short {

@@ -177,7 +177,9 @@ session IDs in `continued_in`, separated by commas without spaces. Omit an empty
 The `order` value in a Splat comment gives the order of fights and live long
 rests. When the DM counts a recorded long rest for starting HP, `hp_order`
 gives its place for that calculation only. It has no effect on **Continue
-fight**. A recorded fight with a result needs a positive play order.
+fight**. A played fight with a result needs a positive play order. When you undo
+the start and the event keeps your Result text, Splat writes `order=0` until
+you start the fight again. A missing order with a result is still an error.
 
 ## Encounters and groups
 
