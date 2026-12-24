@@ -1,8 +1,10 @@
 //! A common reading layout for all non-creature entries.
 use super::presentation;
 use crate::design::reader as style;
-use serde_yaml_ng::Value;
+use serde_yaml_ng::{Mapping, Value};
 use splat::content::Entry;
+use splat::content::overrides::Overrides;
+use splat::content::row_count::{RowCount, is_party};
 
 /// The `Label: value` lines at the start of a built-in entry, then the rest of its text.
 pub fn source_facts(source: &str) -> (Vec<(String, String)>, String) {
@@ -444,6 +446,89 @@ pub(crate) fn facts_search(entry: &Entry) -> String {
     crate::note_editor::comments::without_comments(&words).into_owned()
 }
 
+/// An encounter or a group as the DM looks at it: the enemies first, each with the count, AC and
+/// HP after the changes of its line, then the party by name, then the notes. `None` when the file
+/// has no roster that Splat can read.
+pub fn roster_body<'a>(
+    entry: &Entry,
+    find: impl Fn(&splat::content::Reference) -> Option<&'a Entry>,
+) -> Option<String> {
+    let encounter = entry.fields.get("splat_encounter");
+    let group = entry.fields.get("splat_encounter_group");
+    let roster = match (encounter, group) {
+        (Some(encounter), _) => &encounter["roster"],
+        (None, group) => &group?["members"],
+    };
+    let group_side = group.and_then(|group| group["side"].as_str());
+    // Each side with its lines: the creature, its AC and HP, and how many there are.
+    type Line = ([String; 3], u64);
+    let mut sides: Vec<(&str, Vec<Line>)> = Vec::new();
+    for slot in roster.as_sequence()? {
+        let side = slot["side"].as_str().or(group_side)?.trim();
+        let changes = Overrides::parse(slot["overrides"].as_mapping().unwrap_or(&Mapping::new()));
+        let reference = serde_yaml_ng::from_value(slot["creature"].clone()).ok();
+        let line = match reference.and_then(|reference| find(&reference)) {
+            Some(creature) => {
+                let changed = changes.and_then(|changes| changes.resolve_for(creature, side));
+                let changed = changed.ok();
+                let stat = |now: Option<i64>, key| {
+                    let now = now.or_else(|| creature.stat(key));
+                    now.map_or_else(|| "?".to_owned(), |now| now.to_string())
+                };
+                let ac = stat(
+                    changed.as_ref().and_then(|now| now.armor_class),
+                    "armor_class",
+                );
+                let hp = stat(changed.as_ref().and_then(|now| now.max_hp), "max_hp");
+                let name = changed.map(|now| now.name);
+                let link = match name.filter(|name| *name != creature.name) {
+                    Some(name) => format!("[[{}|{name}]]", creature.name),
+                    None => format!("[[{}]]", creature.name),
+                };
+                [link, ac, hp]
+            }
+            None => {
+                let name = changes.ok().and_then(|changes| changes.name);
+                let name = name.unwrap_or_else(|| "A creature that Splat cannot find".to_owned());
+                [name, "?".to_owned(), "?".to_owned()]
+            }
+        };
+        let count = slot["count"].as_u64().map_or(RowCount::ONE, RowCount::new);
+        let at = sides.iter().position(|(other, _)| *other == side);
+        let at = at.unwrap_or_else(|| {
+            sides.push((side, Vec::new()));
+            sides.len() - 1
+        });
+        let lines = &mut sides[at].1;
+        match lines.iter_mut().find(|(other, _)| *other == line) {
+            Some((_, more)) => *more += count.get(),
+            None => lines.push((line, count.get())),
+        }
+    }
+    let (party, others): (Vec<_>, Vec<_>) = sides.into_iter().partition(|(side, _)| is_party(side));
+    let of = |link: &str, count: u64| match count {
+        1 => link.to_owned(),
+        _ => format!("{count} × {link}"),
+    };
+    let mut body = String::new();
+    for (side, lines) in others {
+        let side = style::human_label(side);
+        body.push_str(&format!("| {side} | AC | HP |\n| --- | --- | --- |\n"));
+        for ([link, ac, hp], count) in lines {
+            let link = of(&link, count).replace('|', "\\|");
+            body.push_str(&format!("| {link} | {ac} | {hp} |\n"));
+        }
+        body.push('\n');
+    }
+    for (side, lines) in party {
+        let names = lines.iter().map(|([link, ..], count)| of(link, *count));
+        let names = names.collect::<Vec<_>>().join(", ");
+        body.push_str(&format!("**{}:** {names}\n\n", style::human_label(side)));
+    }
+    body.push_str(&splat::content::list_formats::prose(entry));
+    Some(body)
+}
+
 pub fn represented_item_source(entry: &Entry, source: &str) -> bool {
     let Some((caption, json)) = source.trim().split_once("\n\n") else {
         return false;
@@ -508,6 +593,54 @@ mod tests {
         let source = "Wondrous Item, Common\\\nCurse: fades at noon";
         let kept = presentation::without_shown(source, &shown_facts(&item));
         assert_eq!(kept, "Curse: fades at noon");
+    }
+
+    #[test]
+    fn an_encounter_shows_the_enemies_first_with_the_changes_of_their_lines() {
+        let yaml = |text: &str| serde_yaml_ng::from_str::<Mapping>(text).unwrap();
+        let creature = |name: &str, id: u32, stats: &str| {
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-{id:012}\n\
+                 splat_kind: creature\nsplat_name: {name}\n---\n"
+            );
+            let mut entry = Entry::parse(&format!("Creatures/{name}.md"), &text).unwrap();
+            entry.fields.extend(yaml(stats));
+            entry
+        };
+        let stats = "splat_stats: {armor_class: {value: 13}, max_hp: {value: 11}}";
+        let wolf = creature("Wolf", 2, stats);
+        let guard = creature("Guard", 3, "{}");
+        let id = |entry: &Entry| format!("{{id: {}}}", entry.id);
+        let fields = format!(
+            "splat_encounter:\n  roster:\n\
+             \x20 - {{key: a, creature: {guard}, side: party, count: 2}}\n\
+             \x20 - {{key: b, creature: {wolf}, side: enemies, count: 3}}\n\
+             \x20 - {{key: c, creature: {wolf}, side: enemies}}\n\
+             \x20 - {{key: d, creature: {wolf}, side: enemies, overrides: {{name: Fang, max_hp: {{add: 10}}}}}}\n\
+             \x20 completion: {{mode: manual}}\n\x20 limits: {{rounds: 20}}\n",
+            guard = id(&guard),
+            wolf = id(&wolf),
+        );
+        let mut entry = Entry::parse(
+            "Encounters/Bridge.md",
+            "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
+             splat_kind: encounter\nsplat_name: Bridge\n---\n\nThe ice is thin.\n",
+        )
+        .unwrap();
+        entry.fields.extend(yaml(&fields));
+        let all = [&wolf, &guard];
+        let body = roster_body(&entry, |reference| {
+            let mut all = all.into_iter();
+            all.find(|entry| *reference == splat::content::Reference::Id(entry.id))
+        });
+        assert_eq!(
+            body.unwrap(),
+            "| Enemies | AC | HP |\n| --- | --- | --- |\n\
+             | 4 × [[Wolf]] | 13 | 11 |\n\
+             | [[Wolf\\|Fang]] | 13 | 21 |\n\n\
+             **Party:** 2 × [[Guard]]\n\n\
+             The ice is thin."
+        );
     }
 
     #[test]

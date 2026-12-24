@@ -181,6 +181,8 @@ pub struct LogView {
     pub stamp: Option<(String, String)>,
     pub words: String,
     pub name: String,
+    /// The end of the Log, which the new line comes after.
+    pub last: Vec<String>,
     pub select: bool,
     pub focus: bool,
 }
@@ -300,7 +302,7 @@ pub struct AddToFight {
 pub struct LinkChoice {
     pub positions: Vec<usize>,
     pub words: String,
-    heading: Option<String>,
+    pub heading: Option<String>,
 }
 
 pub struct TitleFacts {
@@ -330,9 +332,13 @@ pub struct Reader {
     typed: Option<(Uuid, InlineField)>,
     /// All text fields stand open in one form.
     pub form: bool,
+    /// Lookup shows the controls of the values, after `Edit fields`.
+    editing: bool,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<&'static str>,
+    /// The value whose choices start with its name, which no note has.
+    pub finding_lost: Option<&'static str>,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
@@ -348,6 +354,8 @@ pub struct Reader {
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
     pub played: Option<String>,
     pub played_id: Option<Uuid>,
+    /// The session that a Log line gets while none is in play: the last one that was played.
+    pub last_session: Option<(Uuid, String)>,
     pub day: Option<u64>,
 }
 
@@ -436,7 +444,7 @@ impl Reader {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.form = false;
+        (self.form, self.editing) = (false, false);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
@@ -1054,7 +1062,14 @@ impl Reader {
 
 /// The link fields: the value picker and a note made for a link.
 impl Reader {
+    /// Opens the choices of a value that names no note, with that name in the search.
+    pub fn press_lost(&mut self, key: &'static str) {
+        self.press_change(key);
+        self.finding_lost = Some(key);
+    }
+
     pub fn press_change(&mut self, key: &'static str) {
+        self.finding_lost = None;
         let Some((campaign, index, at)) = self.shown() else {
             return;
         };
@@ -1082,14 +1097,47 @@ impl Reader {
         }
     }
 
-    /// Closes the picker, else the form.
+    /// Closes the picker, else the form, else the controls of the values.
     pub fn escape(&mut self) -> bool {
         let picker = self.picker.take().is_some();
         let form = !picker && self.form;
         if form {
             self.save_form(None);
         }
-        picker || form
+        picker || form || std::mem::take(&mut self.editing)
+    }
+
+    /// Ctrl+S with the keyboard beside the fields. A picker waits for its own keys.
+    pub fn save_values(&mut self) {
+        self.editing &= self.form || self.picker.is_some();
+        self.save_form(None);
+    }
+
+    /// Done ends the form and the controls. Words that cannot be saved keep their field.
+    pub fn done(&mut self) {
+        self.save_form(None);
+        self.editing = false;
+    }
+
+    pub fn edit_values(&mut self) {
+        self.editing = true;
+    }
+
+    /// Escape ends the controls of the values. An open field has its own answer.
+    pub fn ends_editing(&self) -> bool {
+        self.editing && self.open_fields().next().is_none()
+    }
+
+    /// The controls that change the values show. An open field and a linked note that waits for
+    /// `Create and link` keep them.
+    pub fn edits_values(&self) -> bool {
+        let owner = self.campaign.as_ref().map(|campaign| campaign.id);
+        let links = || {
+            owner
+                .zip(self.showing())
+                .is_some_and(|owner| self.texts.links.borrow().contains_key(&owner))
+        };
+        self.editing || self.open_fields().next().is_some() || links()
     }
 
     pub fn choose_place(&mut self, at: usize) {
@@ -1449,13 +1497,39 @@ impl Reader {
         due.min()
     }
 
+    /// Save now what the timer would save.
+    pub fn save_fields(&mut self) {
+        self.save_fields_if(|_| true);
+    }
+
+    /// Whether a field or a Log line of the note has words that no timer saves.
+    pub fn field_waits(&self, note: Uuid) -> bool {
+        let (mut fields, mut logs) = self.dirty();
+        let timer = |draft: &FieldDraft| {
+            matches!(draft.state, FieldState::Waiting(_)) && self.saves_by_timer(draft.field)
+        };
+        fields.any(|draft| draft.note == note && !timer(draft)) || logs.any(|log| log.note == note)
+    }
+
+    /// The file did not take a field of the note, or holds another value.
+    pub fn field_stuck(&self, note: Uuid) -> bool {
+        let stuck =
+            |state: &FieldState| matches!(state, FieldState::Failed(_) | FieldState::Conflict(_));
+        let mut fields = self.dirty().0;
+        fields.any(|draft| draft.note == note && stuck(&draft.state))
+    }
+
     pub fn save_fields_due(&mut self, now: Instant) {
+        self.save_fields_if(|due| due <= now);
+    }
+
+    fn save_fields_if(&mut self, is_due: impl Fn(Instant) -> bool) {
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
         for at in (0..self.fields.len()).rev() {
             let draft = &self.fields[at];
             if Some(draft.campaign) == campaign
                 && self.saves_by_timer(draft.field)
-                && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
+                && matches!(draft.state, FieldState::Waiting(deadline) if is_due(deadline.due))
             {
                 self.save_typed(at);
             }
@@ -1529,6 +1603,15 @@ impl Reader {
 impl FieldDraft {
     fn object(&self) -> String {
         object(self.campaign, self.note, self.field.key())
+    }
+}
+
+/// The start of a line, for a message about it.
+fn start_of(words: &str) -> String {
+    const LETTERS: usize = 60;
+    match words.char_indices().nth(LETTERS) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words.to_owned(),
     }
 }
 
@@ -1633,9 +1716,13 @@ impl Reader {
     }
 
     fn current_stamp(&self) -> LogStamp {
+        let (session, link) = match &self.last_session {
+            Some((id, link)) if self.played.is_none() => (Some(*id), Some(link.clone())),
+            _ => (self.played_id, self.played.clone()),
+        };
         LogStamp {
-            session: self.played_id,
-            link: self.played.clone(),
+            session,
+            link,
             day: self.day,
         }
     }
@@ -1719,7 +1806,13 @@ impl Reader {
                 next.unwrap_or_else(|| "Remove the session and day".to_owned()),
             )
         });
+        let log = item.lines.iter().rev().filter(|line| line.in_log());
+        let log = log.filter(|line| line.kind != lines::Kind::Heading);
+        let log = log.map(|line| plain_named_links(&line.words(), &index.session_names));
+        let mut last: Vec<_> = log.take(2).collect();
+        last.reverse();
         Some(LogView {
+            last,
             more: lines.next().is_some(),
             reminder: open.reminder().map(stories::Reminder::describe),
             stamp,
@@ -1768,7 +1861,11 @@ impl Reader {
                 "Undo log and clear".to_owned(),
             ),
             None => (
-                format!("Added to the Log for “{}”.", item.entry.name),
+                format!(
+                    "Added to the Log for “{}”: {}",
+                    item.entry.name,
+                    start_of(words)
+                ),
                 "Undo add Log line".to_owned(),
             ),
         };
@@ -1960,9 +2057,12 @@ impl Reader {
         let Some(form) = self.join_form(item.entry.id).cloned() else {
             return;
         };
-        let stat = form.stat_block.and_then(|id| index.position(id));
-        let (Some(stat), Ok(total)) = (stat, form.total()) else {
+        let (Some(stat), Ok(total)) = (form.stat_block, form.total()) else {
             return;
+        };
+        let stat = match index.one_file(stat) {
+            Ok(stat) => stat,
+            Err(why) => return self.acts.refuse(why),
         };
         let stat = &index.items[stat].entry;
         if form.save && self.join_saves(item) {
@@ -2047,6 +2147,16 @@ impl Reader {
     }
 
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        self.value_rows_of(item, index, |_| true)
+    }
+
+    /// The rows of the wanted keys. The links of the others are not resolved.
+    pub fn value_rows_of(
+        &self,
+        item: &Item,
+        index: &ContentIndex,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<ValueRow> {
         let entry = &item.entry;
         let definition = world_type(entry).definition();
         let editable = edit::editable(item, index);
@@ -2062,7 +2172,7 @@ impl Reader {
             .chain(fields)
             .filter(|key| !FIRST_VALUES.contains(key));
         let rows = FIRST_VALUES.iter().copied().chain(others);
-        let rows = rows.filter_map(|key| {
+        let rows = rows.filter(|key| wanted(key)).filter_map(|key| {
             let field = InlineField::of_key(key);
             let blocked = details::unread(entry, key);
             let value = match field {
@@ -2071,6 +2181,7 @@ impl Reader {
                 Some(field) => {
                     let words = match field {
                         InlineField::Status if stories::is_story(item) => stories::group(item).1,
+                        InlineField::Status => super::status_words(entry),
                         _ => field.read(entry),
                     };
                     match words.trim().is_empty() {

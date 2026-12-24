@@ -1,7 +1,8 @@
 //! A condition on one participant of a run, with the time, uses or recharge the DM gave.
-use crate::content::overrides::same_condition;
-use crate::content::spell_list;
 use serde::{Deserialize, Serialize};
+pub use splat_content::combat::CONDITIONS;
+use splat_content::content::overrides::same_condition;
+use splat_content::content::spell_list;
 use splat_content::dice::Random;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -125,7 +126,7 @@ impl Effect {
                 let ready = (u32::from(recharge[0])..=u32::from(recharge[1])).contains(&rolled);
                 *spent = !ready;
                 let state = if ready { "ready again" } else { "still spent" };
-                let line = format!("{who}: {name}: Rolled {rolled} · {state}.");
+                let line = format!("{who}: {name}: rolled {rolled}, {state}.");
                 return Ok(Some((line, true)));
             }
             (Move::Recharge, Time::Recharge { spent, .. }) => {
@@ -464,24 +465,6 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     found
 }
 
-pub const CONDITIONS: [(u64, &str); 15] = [
-    (1, "Blinded"),
-    (2, "Charmed"),
-    (3, "Deafened"),
-    (4, "Exhaustion"),
-    (5, "Frightened"),
-    (6, "Grappled"),
-    (7, "Incapacitated"),
-    (8, "Invisible"),
-    (9, "Paralyzed"),
-    (10, "Petrified"),
-    (11, "Poisoned"),
-    (12, "Prone"),
-    (13, "Restrained"),
-    (14, "Stunned"),
-    (15, "Unconscious"),
-];
-
 fn official_name(name: &str) -> Option<&'static str> {
     CONDITIONS
         .into_iter()
@@ -708,11 +691,11 @@ mod tests {
                 "Fire Breath recharge 5-6, start of turn",
                 &[
                     (Move::Recharge, "spent", "Drake: Fire Breath spent."),
-                    (own, "spent", "Drake: Fire Breath: Rolled 2 · still spent."),
+                    (own, "spent", "Drake: Fire Breath: rolled 2, still spent."),
                     (
                         Move::Recharge,
                         "ready",
-                        "Drake: Fire Breath: Rolled 5 · ready again.",
+                        "Drake: Fire Breath: rolled 5, ready again.",
                     ),
                     (own, "ready", ""),
                     (Move::Recharge, "spent", "Drake: Fire Breath spent."),

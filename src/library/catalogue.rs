@@ -236,7 +236,9 @@ pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -
     format!("{} · {BUILTIN_NAME}", kind.unwrap_or(&line))
 }
 
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub enum Scope {
     #[default]
     Uses,
@@ -415,6 +417,14 @@ fn own_names(entry: &Entry) -> impl Iterator<Item = String> {
     std::iter::once(entry.id.to_string()).chain(entry.key.clone())
 }
 
+/// The links of a note. YAML gives the names in its properties.
+fn links_as_read(text: &str) -> impl Iterator<Item = String> {
+    let (_, front, body) = crate::link_rename::parts(text);
+    let front = crate::link_rename::names_as_read(front);
+    let links = [&*front, body].map(crate::world::links_in);
+    links.into_iter().flatten()
+}
+
 fn keys_of(note: &Note) -> HashSet<(What, String)> {
     use content::uses::UseTarget;
     let stem = Path::new(&note.path)
@@ -426,7 +436,7 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         .collect();
     keys.insert((What::Path, note.path.clone()));
     if note.owner.editable() {
-        for link in crate::world::links_in(&note.text) {
+        for link in links_as_read(&note.text) {
             keys.extend(
                 content::links::LinkText::of(&link)
                     .lower()
@@ -920,8 +930,7 @@ impl Loaded {
         };
         let mut links = find(What::Link, &words);
         links.retain(|&user| {
-            let targets = crate::world::links_in(&self.notes[user].text);
-            targets.iter().any(|target| words.contains(target))
+            links_as_read(&self.notes[user].text).any(|target| words.contains(&target))
         });
         links.extend(find(What::Points, &own));
         links.extend(find(What::Points, &words));

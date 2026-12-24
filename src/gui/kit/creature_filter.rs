@@ -24,7 +24,7 @@ const MENU_WIDTH: gpui::Pixels = px(280.0);
 #[derive(IntoElement)]
 pub struct FilterBar {
     host: Host,
-    choices: Option<Arc<Choices>>,
+    choices: Option<(ElementId, Arc<Choices>)>,
     beside: Option<AnyElement>,
     below: Option<AnyElement>,
     search_actions: Option<(AnyElement, usize)>,
@@ -42,12 +42,29 @@ impl FilterBar {
         window: &Window,
         cx: &App,
     ) -> Self {
+        Self::with_shortcuts(id, filter, choices, &[], window, cx)
+    }
+
+    /// Put frequent choices directly on the bar. Only the open menu asks for values.
+    pub fn with_shortcuts(
+        id: impl Into<ElementId>,
+        filter: &Filter,
+        choices: impl FnOnce() -> Arc<Choices>,
+        shortcuts: &'static [Facet],
+        window: &Window,
+        cx: &App,
+    ) -> Self {
         let id = id.into();
-        let choices = super::menu::is_open(&Self::menu_id(&id), window, cx).then(choices);
+        let menus = shortcuts.iter().map(|facet| child(&id, facet.label()));
+        let choices = std::iter::once(Self::menu_id(&id))
+            .chain(menus)
+            .find(|menu| super::menu::is_open(menu, window, cx))
+            .map(|menu| (menu, choices()));
         Self {
             host: Host {
                 id,
                 filter: filter.clone(),
+                shortcuts,
                 on_change: None,
             },
             choices,
@@ -118,6 +135,7 @@ fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
 struct Host {
     id: ElementId,
     filter: Filter,
+    shortcuts: &'static [Facet],
     on_change: Option<OnChange>,
 }
 
@@ -151,7 +169,7 @@ pub(crate) fn remove_label(label: &str) -> String {
 }
 
 impl RenderOnce for FilterBar {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (host, filter) = (&self.host, &self.host.filter);
         let (search_actions, search_count) = self.search_actions.unzip();
         let facts = filter.count();
@@ -160,15 +178,45 @@ impl RenderOnce for FilterBar {
             // Keep the trigger inside the bar so its frame clears the splitter.
             .selected(count > 0)
             .name(format!("Filter {}", self.entries));
+        // With a filter on it has a fill, which needs its padding.
+        if count == 0 {
+            trigger = trigger.flush();
+        }
         if self.keeps_room {
             trigger = trigger.reserve_label(widest_trigger());
         }
-        let menu = self.choices.as_ref().map(|choices| {
+        if !host.shortcuts.is_empty() {
+            trigger = trigger.compact();
+        }
+        let choices_for = |id: &ElementId| {
+            let (menu, choices) = self.choices.as_ref()?;
+            (id == menu).then_some(choices)
+        };
+        let menu_id = Self::menu_id(&host.id);
+        let menu = choices_for(&menu_id).map(|choices| {
             let of = (choices, self.facts, self.entries);
             menu(host, of, self.counts_help.as_ref(), search_actions, window)
         });
-        let menu_id = Self::menu_id(&host.id);
         let trigger = MenuButton::popover(menu_id, trigger, div().children(menu));
+        let shortcuts = host.shortcuts.iter().map(|&facet| {
+            let id = child(&host.id, facet.label());
+            let label = if facet == Facet::Challenge {
+                "CR"
+            } else {
+                facet.label()
+            };
+            let button = Button::quiet(child(&id, "button"), format!("{label} {}", icons::DOWN))
+                .name(format!("Filter by {label}"))
+                .compact();
+            let body = choices_for(&id).map(|choices| {
+                if !choices.contains_key(&facet) {
+                    return super::secondary_text("No values to filter.").into_any_element();
+                }
+                let rows = values(host.clone(), facet, choices.clone(), window, cx);
+                scroll(&id, div().w(MENU_WIDTH).max_w_full().child(rows), window)
+            });
+            MenuButton::popover(id, button, div().children(body))
+        });
         let mut chips: Vec<_> = chips(filter)
             .into_iter()
             .map(|(facet, value, label)| {
@@ -187,9 +235,18 @@ impl RenderOnce for FilterBar {
             chips.push(clear.on_click(host.press(|filter| *filter = Filter::default())));
         }
         let Some(controls) = self.beside else {
-            return wrapping_row().gap(S).child(trigger).children(chips);
+            let gap = if host.shortcuts.is_empty() { S } else { XS };
+            return wrapping_row()
+                .gap(gap)
+                .child(trigger)
+                .children(shortcuts)
+                .children(chips);
         };
-        let top = wrapping_row().gap(XS).child(trigger).child(controls);
+        let top = wrapping_row()
+            .gap(XS)
+            .child(trigger)
+            .children(shortcuts)
+            .child(controls);
         let bar = (!chips.is_empty() || self.below.is_some()).then(|| {
             let bar = wrapping_row().min_h(Density::Scan.control()).gap(XS);
             bar.children(chips).children(self.below)
@@ -205,7 +262,9 @@ fn menu(
     search_actions: Option<AnyElement>,
     window: &Window,
 ) -> AnyElement {
-    let shown = |facet: &Facet| facts.contains(facet) && choices.contains_key(facet);
+    let shown = |facet: &Facet| {
+        facts.contains(facet) && !host.shortcuts.contains(facet) && choices.contains_key(facet)
+    };
     let mut shown = Facet::ALL.into_iter().filter(shown).peekable();
     if search_actions.is_none() && shown.peek().is_none() {
         let words = super::secondary_text(format!("No {entries} to filter."));
@@ -230,9 +289,12 @@ fn menu(
         }));
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
-    let rows = rows.children(search_actions);
+    scroll(&host.id, rows.children(search_actions), window)
+}
+
+fn scroll(id: &ElementId, rows: impl IntoElement, window: &Window) -> AnyElement {
     div()
-        .id(child(&host.id, "facts"))
+        .id(child(id, "facts"))
         .max_h(window.viewport_size().height * 0.6)
         .overflow_y_scrollbar()
         .child(div().pr(SCROLL_BAR_WIDTH).child(rows))

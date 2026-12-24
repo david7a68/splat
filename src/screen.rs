@@ -13,6 +13,7 @@ pub use pins::{Found, Pin, resolve, resolve_at};
 use serde_json::{Map, Value};
 pub use settings::{Kept, RowHeight};
 pub use splat_sessions_ui::resolved;
+use std::ops::Range;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
@@ -77,6 +78,53 @@ impl Place {
 
     pub fn holds(self, least: Span) -> bool {
         self.span.cols >= least.cols && self.span.rows >= least.rows
+    }
+
+    /// The rows of the place, or its columns.
+    fn cells(self, rows: bool) -> Range<u32> {
+        match rows {
+            true => self.row..self.end_row(),
+            false => self.col.into()..u32::from(self.col + self.span.cols),
+        }
+    }
+
+    fn with_cells(self, rows: bool, to: Range<u32>) -> Option<Self> {
+        let Self {
+            mut col,
+            mut row,
+            mut span,
+        } = self;
+        let count = to.end.checked_sub(to.start)?;
+        if rows {
+            (row, span.rows) = (to.start, count);
+        } else {
+            col = u16::try_from(to.start).ok()?;
+            span.cols = u16::try_from(count).ok()?;
+        }
+        Self::new(col, row, span)
+    }
+}
+
+/// The line where tiles meet. When it moves, the tiles at one side get what the others give.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seam {
+    /// The line goes across, between two rows. Else it goes down, between two columns.
+    pub across: bool,
+    pub at: u32,
+    /// The cells beside the line.
+    pub along: Range<u32>,
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+impl Seam {
+    pub fn tiles(&self) -> impl Iterator<Item = &String> {
+        self.before.iter().chain(&self.after)
+    }
+
+    /// The line at the right edge of a tile, or at its lower edge.
+    pub fn ends(&self, tile: &str, across: bool) -> bool {
+        self.across == across && self.before.iter().any(|id| id == tile)
     }
 }
 
@@ -252,6 +300,121 @@ impl Grid {
     pub fn end_row(&self) -> u32 {
         let ends = self.tiles.iter().map(|tile| tile.place.end_row());
         ends.max().unwrap_or(0)
+    }
+
+    pub fn seams(&self) -> Vec<Seam> {
+        let mut seams: Vec<Seam> = Vec::new();
+        for across in [false, true] {
+            for tile in &self.tiles {
+                if !seams.iter().any(|seam| seam.ends(&tile.id, across)) {
+                    seams.extend(self.seam(tile, across));
+                }
+            }
+        }
+        seams
+    }
+
+    /// The line at the end of `tile`, with each tile that must change with it.
+    fn seam(&self, tile: &Tile, across: bool) -> Option<Seam> {
+        let at = tile.place.cells(across).end;
+        let beside = |side: &[&Tile], tile: &Tile| {
+            let cells = tile.place.cells(!across);
+            side.iter().any(|other| {
+                let other = other.place.cells(!across);
+                cells.start < other.end && other.start < cells.end
+            })
+        };
+        let (mut before, mut after) = (vec![tile], Vec::new());
+        loop {
+            let count = before.len() + after.len();
+            let starts = self.tiles.iter();
+            let starts = starts.filter(|tile| tile.place.cells(across).start == at);
+            after = starts.filter(|tile| beside(&before, tile)).collect();
+            let ends = self.tiles.iter();
+            let ends = ends.filter(|tile| tile.place.cells(across).end == at);
+            before = ends
+                .filter(|other| other.id == tile.id || beside(&after, other))
+                .collect();
+            if before.len() + after.len() == count {
+                break;
+            }
+        }
+        let cells = || before.iter().chain(&after).map(|t| t.place.cells(!across));
+        let along = cells().map(|c| c.start).min()?..cells().map(|c| c.end).max()?;
+        let ids = |tiles: &[&Tile]| tiles.iter().map(|tile| tile.id.clone()).collect();
+        (!after.is_empty()).then(|| Seam {
+            across,
+            at,
+            along,
+            before: ids(&before),
+            after: ids(&after),
+        })
+    }
+
+    /// The new places when the line goes to `to`, or as far as each tile keeps its least size and
+    /// takes no cell of another. Empty when the line cannot move.
+    pub fn slide(&self, seam: &Seam, to: u32) -> Vec<(String, Place)> {
+        let mut places = Vec::new();
+        let mut at = seam.at;
+        while at != to {
+            at = if to > at { at + 1 } else { at - 1 };
+            match self.slid(seam, at) {
+                Some(next) => places = next,
+                None => break,
+            }
+        }
+        places
+    }
+
+    fn slid(&self, seam: &Seam, at: u32) -> Option<Vec<(String, Place)>> {
+        let mut places = Vec::with_capacity(seam.before.len() + seam.after.len());
+        for (ids, before) in [(&seam.before, true), (&seam.after, false)] {
+            for id in ids {
+                let tile = self.tile(id)?;
+                let cells = tile.place.cells(seam.across);
+                let cells = match before {
+                    true => cells.start..at,
+                    false => at..cells.end,
+                };
+                let place = tile.place.with_cells(seam.across, cells)?;
+                if !tile.fits(place) {
+                    return None;
+                }
+                places.push((id.clone(), place));
+            }
+        }
+        let moves = |tile: &Tile| places.iter().any(|(id, _)| *id == tile.id);
+        let mut others = self.tiles.iter().filter(|tile| !moves(tile));
+        let clear = others.all(|other| {
+            let mut places = places.iter();
+            places.all(|(_, place)| !place.overlaps(other.place))
+        });
+        clear.then_some(places)
+    }
+
+    /// The largest place, up to the usual size, that has the cell in it and starts nearest to it.
+    pub fn place_at(&self, (col, row): (u16, u32), spec: Spec) -> Option<Place> {
+        let Spec { least, default, .. } = spec;
+        let mut best = None;
+        for cols in least.cols..=default.cols {
+            for rows in least.rows..=default.rows {
+                for (left, up) in (0..cols).flat_map(|left| (0..rows).map(move |up| (left, up))) {
+                    let Some((col, row)) = col.checked_sub(left).zip(row.checked_sub(up)) else {
+                        continue;
+                    };
+                    let place = Place::new(col, row, Span { cols, rows });
+                    let Some(place) = place.filter(|place| self.is_free(*place, None)) else {
+                        continue;
+                    };
+                    let size = u32::from(cols) * rows;
+                    let score = (size, std::cmp::Reverse(u32::from(left) + up));
+                    if best.is_none_or(|(least, _)| score > least) {
+                        best = Some((score, place));
+                    }
+                }
+            }
+        }
+        best.map(|(_, place)| place)
     }
 
     pub fn reach(&self, tile: &Tile, cols: i64, rows: i64) -> Place {

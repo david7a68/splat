@@ -98,10 +98,11 @@ impl Field {
                 if !ids.is_empty() {
                     terms.push(format!("continued_in={}", ids.join(",")));
                 }
-                for (key, order) in [("order", event.played_order), ("hp_order", event.hp_order)] {
-                    if order > 0 {
-                        terms.push(format!("{key}={order}"));
-                    }
+                if event.played_order > 0 || event.has_fight_result() {
+                    terms.push(format!("order={}", event.played_order));
+                }
+                if event.hp_order > 0 {
+                    terms.push(format!("hp_order={}", event.hp_order));
                 }
                 if let Some(within) = &event.within {
                     terms.push(format!("journey={} at={}", within.journey, within.at));
@@ -304,7 +305,7 @@ fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
     Some((label, value.trim(), start))
 }
 
-fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
+fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut flags = Vec::new();
     let mut active = false;
@@ -396,6 +397,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
         row.own(line, field);
     }
     let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
     rows.retain_mut(|row| {
         if row.event.run.is_some() && row.event.kind != Kind::Encounter {
             let words = "This event links to a fight. Record a rest separately.";
@@ -407,11 +409,12 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
         }
         let first = seen.insert(row.event.id.clone());
         if !first {
+            duplicates.insert(row.event.id.clone());
             flags.push(Flag::new(row.head.line, "Duplicate timeline id".into()));
         }
         first
     });
-    (rows, flags)
+    (rows, flags, duplicates)
 }
 
 fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mut Vec<Flag>) {
@@ -452,14 +455,18 @@ pub struct Read {
 pub fn read_file(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Result<Read, String> {
     check_version(text)?;
     let read = read(text, sessions);
-    if let Some(event) = read
-        .events
-        .iter()
-        .find(|event| event.run.is_some() && !event.result.is_empty() && event.played_order == 0)
-    {
+    if let Some(piece) = read.story.pieces.iter().find(|piece| {
+        let event = &piece.event;
+        event.has_fight_result()
+            && event.played_order == 0
+            && !piece.words.lines().any(|line| {
+                line.trim_start().starts_with("%% splat ")
+                    && machine(line, "order").as_deref() == Some("0")
+            })
+    }) {
         return Err(format!(
             "Give fight “{}” a positive order in its Splat comment.",
-            event.label(0)
+            piece.event.label(0)
         ));
     }
     Ok(read)
@@ -470,7 +477,7 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     if !text.ends_with('\n') {
         text.to_mut().push('\n');
     }
-    let (mut rows, mut flags) = rows(&text);
+    let (mut rows, mut flags, duplicates) = rows(&text);
     if let Some(sessions) = sessions {
         resolve_links(&mut rows, sessions, &mut flags);
     }
@@ -495,6 +502,7 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     flags.sort_by_key(|flag| flag.line);
     let mut starts = rows.iter().map(|row| row.range().start);
     let mut story = Story {
+        duplicates,
         pieces: Vec::new(),
         gaps: vec![text[..starts.next().unwrap_or(text.len())].to_owned()],
         saved: HashMap::new(),
@@ -527,10 +535,42 @@ pub struct Piece {
     pub words: Arc<str>,
 }
 
+impl Piece {
+    /// Splat owns only the single Result line it wrote. A second field can
+    /// hide the first one's words in the parsed event.
+    pub fn automatic_result(&self, past_outcomes: &BTreeSet<String>) -> Option<&str> {
+        let result = self.event.result.as_str();
+        let (rows, ..) = rows(&self.words);
+        let mut fields = rows.first()?.owned(Field::Result);
+        let line = fields.next();
+        if fields.next().is_some() {
+            return None;
+        }
+        if result.is_empty() {
+            return Some(result);
+        }
+        if line?.value.strip_prefix("  - Result: ")? != result {
+            return None;
+        }
+        let (words, round) = result.rsplit_once(' ')?;
+        if round.parse::<u64>().ok()?.to_string() != round {
+            return None;
+        }
+        // Sync or a missed save can leave the Timeline several rounds behind.
+        let automatic = matches!(words, "Round" | "Ended in round")
+            || words
+                .strip_suffix(", round")
+                .is_some_and(|outcome| past_outcomes.contains(outcome));
+        automatic.then_some(result)
+    }
+}
+
 /// The file as pieces and the words between them, which Splat never writes.
 #[derive(Clone, Debug)]
 pub struct Story {
     pub pieces: Vec<Piece>,
+    /// A second event with this id remains in the gaps.
+    duplicates: HashSet<String>,
     gaps: Vec<String>,
     saved: HashMap<String, Arc<str>>,
 }
@@ -550,6 +590,7 @@ impl Default for Story {
     fn default() -> Self {
         Self {
             pieces: Vec::new(),
+            duplicates: HashSet::new(),
             gaps: vec![format!(
                 "---\ntimeline_version: {VERSION}\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n"
             )],
@@ -645,9 +686,25 @@ impl Story {
         self.gaps.insert(at.max(1), "\n".into());
     }
 
-    pub fn place(&mut self, from: usize, to: usize) {
+    pub fn duplicate_id(&self, id: &str) -> Option<&'static str> {
+        self.duplicates
+            .contains(id)
+            .then_some("Two events in Timeline.md have this id. Nothing changed.")
+    }
+
+    pub fn place(&mut self, from: usize, to: usize) -> Result<(), &'static str> {
+        // Copies stay in their gaps. Check every row that moves, so the
+        // reverse move is safe over the same span.
+        if !self.duplicates.is_empty()
+            && let Some(why) = self.pieces[from.min(to)..=from.max(to)]
+                .iter()
+                .find_map(|piece| self.duplicate_id(&piece.event.id))
+        {
+            return Err(why);
+        }
         let piece = self.pieces.remove(from);
         self.pieces.insert(to, piece);
+        Ok(())
     }
 
     /// Take out event `at` and one blank line with it. The words around it join. `added`: this

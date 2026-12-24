@@ -104,7 +104,7 @@ pub(super) fn view(room: &mut Room) -> View {
     View::body(room.rows(source, items, None, |room, at, controls| {
         if let Some(words) = warning.filter(|_| at == 0) {
             let open: RowAct = Rc::new(|root, _, _| trackers::show(root, None));
-            let link = controls.link("Open Trackers", None, open.clone(), room);
+            let link = controls.link("Open Trackers", open.clone(), room);
             let content = kit::v_flex()
                 .w_full()
                 .child(kit::body_text(words))
@@ -153,7 +153,7 @@ fn notice(room: &Room, due: &DueRow, layout: Layout, controls: &RowControls) -> 
     let long = "Open in Trackers";
     let long = kit::measure::width(window, Type::Body, long) <= link_room;
     let words = if long { "Open in Trackers" } else { "Open" };
-    let mut link = controls.link(words, None, open.clone(), room);
+    let mut link = controls.link(words, open.clone(), room);
     let under = link.take_if(|_| below);
     let changes = summary.then(|| if fits(&full) { full.clone() } else { all });
     let words = kit::text::lines(Type::Body, c.text, due.words.clone(), lines);

@@ -188,7 +188,7 @@ impl Kind {
                 ..
             } => {
                 let about = "Search notes and entries in the grid.";
-                spec("Lookup", about, (4, 6), (4, 8))
+                spec("Lookup", about, (4, 4), (4, 8))
             }
             Self::Unknown { .. } => spec("Tile", "A tile this Splat cannot show.", (1, 1), (1, 1)),
         }

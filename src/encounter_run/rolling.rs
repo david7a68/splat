@@ -24,8 +24,19 @@ pub struct Armed {
     /// The damage that it rolled, by kind.
     kinds: Vec<(i64, Option<String>)>,
     pub(super) occurrence: Option<SpellOccurrence>,
+    /// The use that it spends. The save of a spell on a hit or a miss has that of the attack.
+    use_id: u64,
     concentrates: bool,
     pub(super) stage: Stage,
+}
+
+/// A use that a step spent.
+#[derive(Clone)]
+pub(super) struct Used {
+    id: u64,
+    actor: String,
+    occurrence: Option<SpellOccurrence>,
+    attack: bool,
 }
 
 impl Armed {
@@ -315,7 +326,10 @@ fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
                 add(format!("Mark {name} spent"), Move::Recharge);
             }
             Some(Time::Recharge { spent: true, .. }) => {
-                add(format!("Roll the recharge of {name}"), Move::Recharge);
+                // One with a clock rolls by itself at that turn.
+                if condition.clock().is_none() {
+                    add(format!("Roll the recharge of {name}"), Move::Recharge);
+                }
                 add(format!("Mark {name} ready"), Move::Refill);
             }
             _ => {}
@@ -349,13 +363,18 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     save.or_else(|| entry.stat(&ability).map(modifier))
 }
 
+pub(super) const SAVE_NEEDED: &str = "Save needed";
+
+/// The two answers to an open save, and if it is made.
+pub const SAVES: [(&str, bool); 2] = [("Failed", false), ("Saved", true)];
+
 pub(super) fn ask_ruling(name: &str, question: &str) -> String {
     format!("{name} · {question}. Right-click or press Shift+F10.")
 }
 
 pub(super) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
-        Command::Damage(row, amount) => vec![(*row, *amount)],
+        Command::Damage(row, amount) | Command::Hit(row, amount, _) => vec![(*row, *amount)],
         Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
         _ => Vec::new(),
     }
@@ -547,17 +566,87 @@ impl Run {
         self.uncast().filter(hits)
     }
 
+    /// The first roll of the armed action spends its use and starts its spell, in one step.
     pub(super) fn cast_armed_spell(&mut self) {
-        let Some(armed) = self.uncast() else {
+        let Some(armed) = self.armed() else {
             return;
         };
-        let id = armed.id;
-        let command = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
-        if command.is_none_or(|command| self.try_command(command))
+        let (id, use_id) = (armed.id, armed.use_id);
+        let spent = self.uses().any(|used| used.id == use_id);
+        let spends = (!spent).then(|| self.use_of(armed)).flatten();
+        let used = spends.is_some().then(|| Used {
+            id: use_id,
+            actor: self.rows()[armed.actor].key.clone(),
+            occurrence: armed.occurrence,
+            attack: is_attack(&armed.link),
+        });
+        let starts = self.uncast().is_some();
+        let spell = rolls::link_label(&armed.link);
+        let spell = starts.then(|| self.concentration_command(armed.actor, spell));
+        let commands: Vec<_> = spends.into_iter().chain(spell.flatten()).collect();
+        if (commands.is_empty() || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
-            step.spells.push(id);
+            step.spells.extend(starts.then_some(id));
+            step.used = used.or(step.used.take());
         }
+    }
+
+    /// The uses that are spent now, the last one first.
+    fn uses(&self) -> impl Iterator<Item = &Used> {
+        let stands = self.steps.iter().rev().filter(|step| step.applied());
+        stands.filter_map(|step| step.used.as_ref())
+    }
+
+    /// The use of the attack of the same spell, if `link` is its save on a hit or a miss.
+    fn use_of_attack(
+        &self,
+        actor: usize,
+        link: &RollLink,
+        occurrence: Option<SpellOccurrence>,
+    ) -> Option<u64> {
+        let key = &self.rows().get(actor).filter(|_| !is_attack(link))?.key;
+        let same = |used: &&Used| {
+            used.attack
+                && used.actor == *key
+                && occurrence.is_some()
+                && used.occurrence == occurrence
+        };
+        self.uses().find(same).map(|used| used.id)
+    }
+
+    /// Spends the recharge or the daily use that the stat block gives this action. None: it has no
+    /// counter, or the counter has nothing left.
+    fn use_of(&self, armed: &Armed) -> Option<Command> {
+        use super::effect::Time;
+        let label = rolls::link_label(&armed.link);
+        let named = |name: &str| {
+            let rest = label.strip_prefix(name);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+        };
+        let counts = |condition: &Condition| {
+            let Condition::Effect(effect) = condition else {
+                return None;
+            };
+            let from = effect.from.as_deref()?;
+            let own = match armed.occurrence {
+                Some(at) => {
+                    let line = format!("spells {}.{}", at.paragraph, at.line);
+                    let action = format!("action {}", at.paragraph);
+                    from == line || from == format!("{line}.{}", at.item) || from == action
+                }
+                None => from.starts_with("action ") && named(&effect.name),
+            };
+            match effect.time {
+                _ if !own => None,
+                Time::Recharge { spent: false, .. } => Some(Move::Recharge),
+                Time::Uses { left: 1.., .. } => Some(Move::Spend),
+                _ => None,
+            }
+        };
+        let conditions = self.rows().get(armed.actor)?.conditions.iter();
+        let mut conditions = conditions.enumerate();
+        conditions.find_map(|(at, it)| Some(Command::Counter(armed.actor, at, counts(it)?)))
     }
 
     /// The spell of the action, if it needs concentration: its caster's key and its name.
@@ -565,6 +654,12 @@ impl Run {
         let caster = self.rows().get(armed.actor)?.key.clone();
         let spell = || (caster, rolls::link_label(&armed.link).to_owned());
         armed.concentrates.then(spell)
+    }
+
+    /// Who does what: `Cinder Wolf 1, Bite`.
+    pub(super) fn source_of(&self, armed: &Armed) -> String {
+        let actor = self.rows()[armed.actor].shown_name();
+        format!("{actor}, {}", rolls::link_label(&armed.link))
     }
 
     pub fn arm(
@@ -580,6 +675,7 @@ impl Run {
         let target = rolled.filter(|armed| armed.actor == actor);
         let target = target.map(|_| self.page.selected);
         self.leave_amount();
+        self.page.acted = true;
         if self.page.selected != actor {
             self.select(actor);
         }
@@ -593,9 +689,12 @@ impl Run {
             let mut chips = self.chips(actor).into_iter();
             chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
         });
+        let id = self.next_id();
+        let use_id = self.use_of_attack(actor, &link, occurrence);
         self.dock = Dock {
             armed: Some(Armed {
-                id: self.next_id(),
+                id,
+                use_id: use_id.unwrap_or(id),
                 actor,
                 link,
                 mode,
@@ -624,7 +723,7 @@ impl Run {
         inspired: bool,
     ) -> Result<(), String> {
         let mode = if inspired { Mode::Advantage } else { mode };
-        let outcome = self.roll(actor, link, mode, (0, 0), inspired)?;
+        let outcome = self.roll(actor, None, link, mode, (0, 0), inspired)?;
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, first.headline());
@@ -634,18 +733,25 @@ impl Run {
         Ok(())
     }
 
+    fn attacked(&self, row: usize) -> (String, Option<i64>) {
+        let p = &self.rows()[row];
+        (p.shown_name(), p.armor_class)
+    }
+
     fn roll(
         &mut self,
         actor: usize,
+        on: Option<usize>,
         link: &RollLink,
         mode: Mode,
         changes: (i64, i64),
         inspired: bool,
     ) -> Result<Outcome, String> {
         let who = self.rows()[actor].shown_name();
+        let on = on.map(|row| self.attacked(row));
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
-            |outcome: &Outcome| spent_lines(&who, inspired, outcome.lines()),
+            |outcome: &Outcome| spent_lines(&who, inspired, outcome.lines(on.as_ref())),
         )?;
         if inspired {
             self.spend_inspiration(actor);
@@ -720,17 +826,25 @@ impl Run {
         }
         let who = self.rows()[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
+        let on = kept
+            .targets
+            .as_ref()
+            .filter(|_| self.save_caster().is_none());
+        let on = on.map(|rows| self.attacked(rows[0]));
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
             |(outcome, old, new): &(Outcome, i64, i64)| {
                 let mut lines = vec![format!(
                     "{who} expends inspiration to reroll a die: {old} becomes {new}."
                 )];
-                let changed = |new: &Option<Rolled>, old: &Option<Rolled>| {
-                    new.as_ref().filter(|_| new != old).map(Rolled::line)
-                };
-                lines.extend(changed(&outcome.first, &kept.outcome.first));
-                lines.extend(changed(&outcome.damage, &kept.outcome.damage));
+                let mut changed = outcome.clone();
+                changed
+                    .first
+                    .take_if(|new| Some(&*new) == kept.outcome.first.as_ref());
+                changed
+                    .damage
+                    .take_if(|new| Some(&*new) == kept.outcome.damage.as_ref());
+                lines.extend(changed.lines(on.as_ref()));
                 lines
             },
         )?;
@@ -803,6 +917,13 @@ impl Run {
         let actor = self.dock.armed.as_ref().map(|armed| armed.actor);
         let actor = self.existing(actor);
         actor.unwrap_or(self.page.selected)
+    }
+
+    /// The creature of the card and its actions, when the panel's title does not name it: the
+    /// title names its target, or counts them.
+    pub fn card_apart(&self) -> Option<usize> {
+        let row = self.panel_row();
+        (row != self.page.selected || self.several().is_some()).then_some(row)
     }
 
     pub fn player(&self, row: usize) -> bool {
@@ -1130,7 +1251,8 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let outcome = self.roll(actor, link, mode, self.changes(actor), inspired)?;
+        let changes = self.changes(actor);
+        let outcome = self.roll(actor, Some(row), link, mode, changes, inspired)?;
         if let Some(armed) = self.dock.armed.as_mut().filter(|_| inspired) {
             armed.inspired = false;
         }
@@ -1205,19 +1327,29 @@ impl Run {
         bonus: i64,
         ability: &str,
         mode: Mode,
+        against: Option<String>,
     ) -> Result<i64, String> {
         let save = RollLink::d20(D20::Save, bonus, ability);
         let name = self.rows()[row].shown_name();
         let rolled = self.record(
             |random| rolls::roll(&name, &save, mode, 0, random),
-            |rolled: &Rolled| vec![rolled.line()],
+            |rolled: &Rolled| match &against {
+                Some(against) => vec![format!("{} Against {against}.", rolled.line())],
+                None => vec![rolled.line()],
+            },
         );
         Ok(rolled?.total)
     }
 
     fn roll_save(&mut self, row: usize, ability: &str, mode: Mode) {
         if let Some(bonus) = self.save_modifier(row, ability) {
-            match self.save_roll(row, bonus, ability, mode) {
+            let against = self.armed().and_then(|armed| {
+                let RollLink::SaveDc { dc, .. } = armed.link else {
+                    return None;
+                };
+                Some(format!("{}, DC {dc}", self.source_of(armed)))
+            });
+            match self.save_roll(row, bonus, ability, mode, against) {
                 Ok(total) => self.set_save(row, Save::Roll(total)),
                 Err(error) => self.error = Some(error),
             }
@@ -1255,18 +1387,69 @@ impl Run {
         self.dock.saves.contains_key(&row)
     }
 
+    pub fn save_open(&self, row: usize) -> bool {
+        self.save_question(row) == Some(SAVE_NEEDED)
+    }
+
+    /// The targets with an open save, from the keyboard's row on.
+    pub fn open_saves(&self) -> Vec<usize> {
+        let (mut rows, key) = (self.state.listed(), self.key_row());
+        let at = rows.iter().position(|row| *row == key).unwrap_or(0);
+        rows.rotate_left(at);
+        rows.retain(|row| self.save_open(*row));
+        rows
+    }
+
+    /// The open save that F and H record.
+    pub fn next_save(&self) -> Option<usize> {
+        self.open_saves().first().copied()
+    }
+
+    pub(super) fn save_keys(&self) -> Option<String> {
+        let name = self.rows()[self.next_save()?].shown_name();
+        Some(format!("{name}: F failed, H saved."))
+    }
+
+    /// The keyboard goes on to the next open save.
+    pub fn record_next_save(&mut self, made: bool) -> bool {
+        let Some(row) = self.next_save() else {
+            return false;
+        };
+        self.set_key_row(row);
+        self.row_choice(row, RowChoice::Save(made));
+        if let Some(next) = self.next_save() {
+            self.set_key_row(next);
+            self.page.scroll = true;
+        }
+        true
+    }
+
+    pub fn fail_open_saves(&mut self) {
+        for row in self.open_saves() {
+            self.row_choice(row, RowChoice::Save(false));
+        }
+    }
+
     fn save_question(&self, row: usize) -> Option<&'static str> {
         if self.save_caster().is_none() || !self.is_target(row) {
             return None;
         }
         match self.dock.saves.get(&row) {
             _ if self.dock.shares.contains_key(&row) => None,
-            None | Some(Save::Pending) => Some("Save needed"),
+            None | Some(Save::Pending) => Some(SAVE_NEEDED),
             Some(_) => self.has_save_amount().then_some("Saved · choose damage"),
         }
     }
 
     pub(super) fn pending_save(&self) -> Option<String> {
+        let open = self.open_saves();
+        if !open.is_empty() {
+            let names = open.iter().map(|row| self.rows()[*row].shown_name());
+            let names: Vec<_> = names.collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            let names = splat_combat::encounter_run::some_names(&names);
+            return Some(format!("{SAVE_NEEDED}: {names}."));
+        }
         let mut targets = self.targets().into_iter();
         targets.find_map(|row| {
             let question = self.save_question(row)?;
@@ -1295,7 +1478,7 @@ impl Run {
             self.error = Some("No concentration save is due for this participant.".into());
             return;
         };
-        match self.save_roll(row, bonus, "Constitution", Mode::Normal) {
+        match self.save_roll(row, bonus, "Constitution", Mode::Normal, None) {
             Ok(total) => self.run_command(Command::ConcSave(row, total >= i64::from(dc))),
             Err(error) => self.error = Some(error),
         }
@@ -1327,7 +1510,10 @@ impl Run {
                     "Click each target.".to_owned()
                 } else {
                     let count = crate::design::count(targets.len(), "target", "targets");
-                    let hint = if self.has_save_amount() {
+                    let keys = self.save_keys().filter(|_| self.has_save_amount());
+                    let hint = if let Some(keys) = keys {
+                        keys
+                    } else if self.has_save_amount() {
                         let each = "Enter applies the damage shown for each target.";
                         self.pending_save().unwrap_or_else(|| each.to_owned())
                     } else if damage.is_empty() {
@@ -1424,7 +1610,7 @@ impl Run {
             parts: parts.to_vec(),
         };
         let changes = self.changes(armed.actor);
-        let outcome = self.roll(armed.actor, &link, Mode::Normal, changes, false)?;
+        let outcome = self.roll(armed.actor, None, &link, Mode::Normal, changes, false)?;
         self.cast_armed_spell();
         self.show_save_damage(&outcome);
         self.keep_for_reroll(armed.actor, outcome, Some(self.sorted_targets()));
@@ -2220,7 +2406,10 @@ mod tests {
         run.use_link(save("Odd Light", "2d6", OnSave::Unknown));
         run.edit_amount("9".into());
         run.use_amount(None);
-        assert_eq!(run.amount_refusal(), Some("Choose a target first."));
+        assert_eq!(
+            run.amount_refusal().as_deref(),
+            Some("Choose a target first.")
+        );
         let before = run.hps();
         for (row, total) in [(1, 20), (2, 18)] {
             run.add_save_target(row);
@@ -2467,6 +2656,12 @@ mod tests {
                 if way == "the row goes" {
                     continue;
                 }
+                if (begin, way) == ("rolled", "Pause and read again") {
+                    run.settle_unapplied(None, true);
+                    let from = format!(" ({}, ", run.row(0).shown_name());
+                    assert!(run.last_log().contains(&from), "{}", run.last_log());
+                    continue;
+                }
                 run.leave_amount();
                 run.settle_unapplied(None, false);
                 let dealt = run.rows().iter().map(life).collect();
@@ -2569,6 +2764,7 @@ mod tests {
             run.use_link(spear());
             run.faces([face, 1, 1, 1, 1]);
             let (lines, steps) = (run.log_len(), run.step_count());
+            let (actor, on) = (run.row(ACTOR).name.clone(), run.row(1).name.clone());
             assert_eq!(run.enter_does(), target, "the actor is no target");
             target = Some(Enter::Target(1));
             assert_eq!(run.row_chance(1).is_some(), armor.is_some());
@@ -2578,6 +2774,11 @@ mod tests {
             assert_eq!((run.page.selected, run.panel_row()), (1, ACTOR));
             assert!(run.row_chance(1).is_none() && !run.aims(2), "{verdict}");
             assert_eq!(run.log_len(), lines + 2);
+            // The Log says who did it, to whom and against which armor class.
+            let line = &run.state().log[lines];
+            let start = format!("{actor}, Spear \u{2192} {on}: ");
+            let armor = armor.map_or("to hit".to_owned(), |armor| format!("vs AC {armor}"));
+            assert!(line.starts_with(&start) && line.contains(&armor), "{line}");
             let amount = [String::new(), deals.to_string()][usize::from(deals > 0)].clone();
             assert_eq!(run.amount(), amount, "{verdict}");
             run.enter();
@@ -2585,6 +2786,9 @@ mod tests {
             assert_eq!((dealt, words(&run)), (usize::from(deals > 0), None));
             if deals > 0 {
                 assert_eq!(lost(&run), -deals, "{verdict}");
+                let line = run.last_log();
+                let words = format!("{deals} damage to {on} ({actor}, Spear)");
+                assert!(line.starts_with(&words), "{line}");
             }
             let done = (run.log_len(), run.hps());
             run.enter();
@@ -2782,8 +2986,10 @@ mod tests {
             (&vec![Some(17), Some(17), Some(10)], steps + 1)
         );
         assert!(
-            run.logged("2 damage to Guard 2") == 1
-                && run.logged("10 damage to Guard 3, 3 from temporary HP; 10 HP left.") == 1,
+            run.logged("2 damage to Guard 2 (Guard 1, Fire Breath)") == 1
+                && run.logged(
+                    "10 damage to Guard 3 (Guard 1, Fire Breath), 3 from temporary HP; 10 HP left."
+                ) == 1,
             "{:?}",
             run.state().log
         );
@@ -2887,6 +3093,49 @@ mod tests {
         assert_eq!(run.hps(), [Some(17); 3]);
     }
 
+    /// The first roll spends what the stat block gives the action, one time.
+    #[test]
+    fn the_first_roll_of_an_action_spends_its_use() {
+        let mut run = started();
+        let body = "Fire Breath (Recharge 5–6). Dexterity Saving Throw: DC 14.\n\nSpear (2/Day). Melee Attack Roll: +4.";
+        let counters = super::super::effect::from_stat_block(body);
+        run.fixture_row(ACTOR).conditions = counters;
+        let left = |run: &Run| {
+            let conditions = run.row(ACTOR).conditions.iter();
+            conditions.map(Condition::words).collect::<Vec<_>>()
+        };
+        run.use_link(breath());
+        run.add_save_target(1);
+        assert_eq!(left(&run), ["Fire Breath ready", "Spear 2 of 2"]);
+        run.damage(&[3, 3, 3, 3]);
+        assert_eq!(left(&run), ["Fire Breath spent", "Spear 2 of 2"]);
+        run.set_save(1, Save::Roll(20));
+        let steps = run.step_count();
+        run.enter();
+        run.undo();
+        run.enter();
+        assert_eq!(run.step_count(), steps + 1, "one use is one step");
+        run.undo();
+        run.undo();
+        assert_eq!(left(&run)[0], "Fire Breath ready", "Undo gives it back");
+
+        for (now, faces) in [
+            ("1 of 2", [9, 3, 3]),
+            ("0 of 2", [9, 3, 3]),
+            ("0 of 2", [2, 3, 3]),
+        ] {
+            run.use_link(spear());
+            run.faces(faces);
+            run.target(1, None);
+            assert_eq!(
+                left(&run),
+                ["Fire Breath ready".to_owned(), format!("Spear {now}")]
+            );
+            run.disarm();
+        }
+        assert_eq!(run.error, None, "a spent action still rolls");
+    }
+
     #[test]
     fn a_spell_marks_its_caster_when_it_is_cast_and_undo_gives_the_old_one_back() {
         let mut run = started();
@@ -2895,7 +3144,8 @@ mod tests {
         let entry = |source: &str| Arc::new(Entry::parse(druid, source).unwrap());
         run.fixture_row(ACTOR).definition = entry(source);
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
-        run.content = Some(Arc::new(index));
+        let index = Some(Arc::new(index));
+        run.content.clone_from(&index);
         let number = |run: &Run, label: &str| {
             1 + run
                 .chips(ACTOR)
@@ -2954,6 +3204,47 @@ mod tests {
             None,
             "a later target does not start a broken spell again"
         );
+
+        // One step spends the use and starts the spell. The use can be of the action around it.
+        for (file, spell, ready, spent, starts) in [
+            (
+                "druid",
+                "Entangle",
+                "Entangle 2 of 2",
+                "Entangle 1 of 2",
+                true,
+            ),
+            (
+                "pit_fiend",
+                "Fireball",
+                "Hellfire Spellcasting ready",
+                "Hellfire Spellcasting spent",
+                false,
+            ),
+        ] {
+            let mut run = started();
+            run.content.clone_from(&index);
+            let path = format!("definitions/creatures/{file}.md");
+            let source = splat::content::definitions::source_file(&path).unwrap();
+            let entry = Arc::new(Entry::parse(&path, source).unwrap());
+            let p = run.fixture_row(ACTOR);
+            p.conditions = super::super::effect::from_stat_block(&entry.body);
+            p.definition = entry;
+            let now = |run: &Run, words: &str| {
+                let mut has = run.row(ACTOR).conditions.iter().map(Condition::words);
+                (
+                    has.any(|has| has == words),
+                    run.row(ACTOR).conc_spell().is_some(),
+                )
+            };
+            let chips = run.chips(ACTOR);
+            let at = chips.iter().position(|chip| chip.label.starts_with(spell));
+            run.arm_by_number(at.unwrap() + 1);
+            run.row_choice(1, RowChoice::Save(true));
+            assert_eq!(now(&run, spent), (true, starts), "{spell}");
+            run.undo();
+            assert_eq!(now(&run, ready), (true, false), "one Undo of {spell}");
+        }
 
         // A player's spell attack at the table: only a hit, a miss or applied damage casts it.
         run.fixture_row(ACTOR).definition = entry(&source.replace("Moonbeam", "Vampiric Touch"));

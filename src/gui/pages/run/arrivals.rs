@@ -1,7 +1,8 @@
-//! Add to fight: a creature to find or make up, the party that is not here, and the groups.
+//! Add to fight: one search for creatures and groups, the party that is not here, and the groups.
 use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::design::memo::Revision;
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
+use crate::encounter_run::arrivals::{Arrival, FoundArrivals};
 use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -27,49 +28,78 @@ pub(super) fn open(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
-struct Creatures;
+struct Arrivals;
 
-impl kit::PickerSource<SplatRoot> for Creatures {
-    type Key = usize;
-    type Matches = Vec<usize>;
-    type Revision = Option<Revision>;
+impl kit::PickerSource<SplatRoot> for Arrivals {
+    type Key = Arrival;
+    type Matches = Option<FoundArrivals>;
+    type Revision = Option<(Revision, u64, usize)>;
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
-        Some(root.app.encounters.run()?.creatures.rows().revision())
+        let run = root.app.encounters.run()?;
+        let creatures = run.creatures.rows().revision();
+        Some((creatures, run.arrival_offer.serial, run.rows().len()))
     }
 
-    fn find(&self, root: &SplatRoot, words: &str) -> Vec<usize> {
-        let run = root.app.encounters.run();
-        run.map_or_else(Vec::new, |run| run.creatures.find(words))
+    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
+        Some(root.app.encounters.run()?.find_arrivals(words))
     }
 
-    fn count(&self, found: &Vec<usize>) -> usize {
-        found.len()
+    fn count(&self, found: &Self::Matches) -> usize {
+        found.as_ref().map_or(0, |found| found.rows.len())
+    }
+
+    fn second_part(&self, found: &Self::Matches) -> Option<(usize, &'static str)> {
+        let found = found.as_ref()?;
+        let words = if found.again {
+            "In the fight now"
+        } else {
+            "Creatures"
+        };
+        let creatures = matches!(found.rows.get(found.near), Some(Arrival::Creature(_)));
+        (found.near > 0 && creatures).then_some((found.near, words))
     }
 
     fn rows(
         &self,
         root: &SplatRoot,
-        found: &Vec<usize>,
+        found: &Self::Matches,
         range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<usize>> {
-        let Some(run) = root.app.encounters.run() else {
+    ) -> Vec<kit::PickerRow<Arrival>> {
+        let (Some(run), Some(found)) = (root.app.encounters.run(), found) else {
             return Vec::new();
         };
-        let rows = found.get(range).unwrap_or_default().iter();
+        let offer = &run.arrival_offer;
+        let rows = found.rows.get(range).unwrap_or_default().iter();
         rows.filter_map(|&key| {
-            let creature = run.creatures.rows().get(key)?;
+            let (words, detail) = match key {
+                Arrival::Creature(at) => {
+                    let creature = run.creatures.rows().get(at)?;
+                    let name = &creature.entry.name;
+                    match found.again {
+                        true => (format!("Another {name}"), creature.detail.clone()),
+                        false => (name.clone(), creature.detail.clone()),
+                    }
+                }
+                Arrival::Group(id) => {
+                    let group = offer.get(&id)?;
+                    let near = offer.first().find(|(near, _)| near.id == id);
+                    let from = near.map_or("Group", |(_, from)| from);
+                    let detail = format!("{from} · {}", group.count_label());
+                    (offer.label(group), detail)
+                }
+            };
             Some(kit::PickerRow {
                 key,
-                words: creature.entry.name.clone().into(),
-                detail: Some(kit::picker::Detail::Words(creature.detail.clone().into())),
+                words: words.into(),
+                detail: Some(kit::picker::Detail::Words(detail.into())),
             })
         })
         .collect()
     }
 
-    fn position(&self, _: &SplatRoot, _: &Vec<usize>, _: &usize) -> Option<usize> {
-        None
+    fn position(&self, _: &SplatRoot, found: &Self::Matches, key: &Arrival) -> Option<usize> {
+        found.as_ref()?.rows.iter().position(|row| row == key)
     }
 }
 
@@ -109,37 +139,11 @@ pub(super) fn render(
         let line = kit::wrapping_row().gap(theme::XS).child(words).child(new);
         return vec![column.child(line).into_any_element()];
     }
-    if !offer.sections().is_empty() {
-        column = column.child(kit::help("Drag a group to the roster, or use Add."));
-    }
-    let choices = kit::picker::Indexed::new(|root: &SplatRoot| {
-        let offer = &root.app.encounters.run()?.arrival_offer;
-        Some((offer.serial, offer.choices.as_ref()))
-    });
-    let find = kit::Picker::new(
-        "run-arrival-find-group",
-        "Find a group",
-        choices.place_label("Group"),
-        cx,
-    )
-    .search_name("Search groups")
-    .initial_search(run.page.group_search.clone())
-    .create("New group")
-    .placeholder("Find a group…")
-    .width(block)
-    .on_pick(|root, pick, _, cx| {
-        match (pick, root.app.encounters.run_mut()) {
-            (kit::picker::Pick::Row(id), Some(run)) => {
-                run.page.group_search.clear();
-                run.pick_group(id);
-            }
-            (kit::picker::Pick::Create(name), Some(_)) => root.app.new_run_group(&name),
-            _ => {}
-        }
-        cx.notify();
-        kit::Answer::Took
-    });
-    column = column.child(find);
+    let help = match offer.sections().is_empty() {
+        true => "Find a group in the search above.",
+        false => "Drag a group to the roster, or use Add.",
+    };
+    column = column.child(kit::help(help));
     for (heading, groups) in offer.sections() {
         column = column.child(kit::group_heading(heading, groups.len(), false));
         for group in groups {
@@ -370,14 +374,27 @@ fn creature_form(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let form = &run.ad_hoc;
-    let mut find = kit::Picker::new(CREATURE, "Find or name a creature", Creatures, cx)
+    let mut find = kit::Picker::new(CREATURE, "Find a creature or a group", Arrivals, cx)
+        .search_name("Search creatures and groups")
+        .initial_search(run.page.group_search.clone())
         .create("Make up")
-        .placeholder("Find or name a creature…")
+        .create_alternate(
+            "Make a group with this name",
+            |root: &mut SplatRoot, name, _, cx| {
+                root.app.new_run_group(name);
+                cx.notify();
+            },
+        )
+        .placeholder("Find a creature or a group…")
         .width(room)
         .on_pick(|root, pick, _, cx| {
             if let Some(run) = root.app.encounters.run_mut() {
+                run.page.group_search.clear();
                 match pick {
-                    kit::picker::Pick::Row(at) => run.pick_creature(at),
+                    kit::picker::Pick::Row(Arrival::Creature(at)) => run.pick_creature(at),
+                    kit::picker::Pick::Row(Arrival::Group(id)) => {
+                        run.pick_group(id);
+                    }
                     kit::picker::Pick::Create(name) => run.made_up(&name),
                     kit::picker::Pick::Clear => {}
                 }

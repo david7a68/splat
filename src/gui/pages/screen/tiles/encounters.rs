@@ -376,7 +376,7 @@ fn row(
     let title = link.and_then(|id| {
         let index = kit::markdown::link_index_of(room.cx);
         let to = index.and_then(|index| index.destination_of(id));
-        controls.link(name.clone(), to, open.clone(), room)
+        controls.name_link(name.clone(), to, open.clone(), room)
     });
     let title = title.unwrap_or_else(|| {
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()

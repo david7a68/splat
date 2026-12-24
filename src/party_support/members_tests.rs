@@ -320,8 +320,9 @@ fn a_discard_keeps_its_values_for_undo() {
     party.add();
     party.edit(Field::Name, "Cal");
     party.discard();
-    assert_eq!(typed(&party, Field::Name), "");
-    undo(&mut party, "new");
+    assert_eq!(shown(&party), Some(ana), "Discard closes the new form");
+    assert_eq!(typed(&party, Field::Name), "Ana");
+    assert_eq!(undo(&mut party, "new"), None);
     assert_eq!(typed(&party, Field::Name), "Cal");
 }
 
@@ -445,12 +446,21 @@ fn a_draft_survives_a_restart() {
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("\u{feff}{}", text.replace('\n', "\r\n"))).unwrap();
     party.reload();
+    party.add();
+    party.edit(Field::Name, "Cal");
+    party.edit(Field::Level, "4x");
+    party.cancel();
+    assert_eq!(shown(&party), Some(ana));
     party.edit(Field::Level, "3");
     restart(&mut party, &mut drafts);
     assert_eq!(typed(&party, Field::Level), "3");
     party.save();
     let saved = std::fs::read_to_string(&file).unwrap();
     assert_eq!(saved, text.replace("level: 2", "level: 3"));
+    party.add();
+    assert_eq!(typed(&party, Field::Name), "Cal");
+    assert_eq!(typed(&party, Field::Level), "4x");
+    assert!(!root.path().join("Characters/Cal.md").exists());
 }
 
 #[test]
