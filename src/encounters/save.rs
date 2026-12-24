@@ -163,9 +163,7 @@ impl Snapshot {
         words: &mut NoteWords,
     ) -> Result<(), String> {
         let row = self.template(saved.entry()?, Some(&saved.source));
-        let notes = self.previews.get(&row.path);
-        let notes = notes.map_or("", |preview| &*preview.notes);
-        words.put(&row.path, row.seen, notes);
+        words.put(&row.path, row.seen, self.notes_at(&row.path));
         self.templates.put(row);
         self.revision = Revised::new(()).revision();
         Ok(())

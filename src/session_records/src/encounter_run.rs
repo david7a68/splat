@@ -266,7 +266,7 @@ impl DeletedRun {
                 " It held changes for {who} that D&D Beyond does not have. Undo to keep them."
             ),
         };
-        format!("Deleted the saved run of “{}”.{unsent}", self.encounter)
+        format!("Deleted the saved fight of “{}”.{unsent}", self.encounter)
     }
 
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {

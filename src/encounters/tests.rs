@@ -2942,6 +2942,7 @@ impl Desk {
         }
         let (book, planned) = (crate::timeline::Book::default(), Default::default());
         let body = self.page.list_body(&Story {
+            next: &[],
             events: &book,
             sessions: &Vec::new,
             planned: &planned,
@@ -3033,8 +3034,10 @@ fn the_search_of_the_list_takes_in_only_the_changed_note() {
         desk.write(&format!("Encounters/Post {n}.md"), &own);
     }
     desk.read();
+    desk.ledger();
     indexed();
     desk.read();
+    desk.ledger();
     let read = indexed();
     assert_eq!(
         finds(&mut desk, "scout tower bell 7x"),

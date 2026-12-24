@@ -3,12 +3,13 @@
 
 use super::*;
 use crate::EncounterSection as Section;
+use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::{RowIds as _, WithTooltip as _};
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};
 use gpui::px;
 use splat_content_ui::content_actions::content_issue_count;
 use splat_encounters_ui::encounters::{
-    Body, FoundBy, ItemKey, Ledger, ListAction, ListRow, RowItem, RowKind, Story,
+    Body, FoundBy, ItemKey, Ledger, ListAction, ListRow, RowItem, RowKind, Shown, Story,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,7 +29,29 @@ pub(crate) struct State {
     pub(crate) column: Option<Column>,
     /// The row that each section returns to.
     chosen: [Option<String>; 3],
+    /// A delete took the last row of its section. No row is chosen until the DM moves.
+    emptied: bool,
+    /// The question that a row asked.
+    asked: Option<Asked>,
+    /// The question closed: the keyboard goes back to the list.
+    refocus: bool,
     pub(super) details: details::State,
+}
+
+/// The question over the list.
+enum Asked {
+    Rename {
+        note: Shown,
+        words: String,
+        error: Option<String>,
+        /// The field takes the keyboard on its first frame.
+        focus: bool,
+    },
+    DeleteFight {
+        name: String,
+        detail: String,
+        action: ListAction,
+    },
 }
 
 /// The rows on screen, for one ledger, one search and one section.
@@ -133,7 +156,8 @@ impl Column {
         }
         for set in rows.chunk_by(|a, b| ledger.rows[*a].under == ledger.rows[*b].under) {
             let under = &ledger.rows[set[0]].under;
-            if !under.is_empty() {
+            // The best match comes first in a search, wherever it is planned.
+            if !under.is_empty() && !(searched && section == Section::Ready) {
                 lines.push(heading(under.clone(), set.len()));
             }
             lines.extend(set.iter().map(|at| Line::Row(*at)));
@@ -183,6 +207,21 @@ impl Column {
             Line::Row(at) => self.ledger.rows.get(*at),
             _ => None,
         }
+    }
+
+    /// The row that takes the place of `gone`: the next one of its group, else the one before it.
+    /// Then the same in its section. `None`: the section is empty.
+    fn after(&self, gone: &str, rows: &kit::RowIndex) -> Option<String> {
+        let at = self.index.row_of(gone)?;
+        let own = self.row(at)?;
+        let kind = std::mem::discriminant(&own.kind);
+        let near = || (at + 1..self.lines.len()).chain((0..at).rev());
+        let near = || near().filter_map(|at| self.row(at));
+        let near = || near().filter(|row| rows.row_of(&row.id).is_some());
+        let mut same = near().filter(|row| std::mem::discriminant(&row.kind) == kind);
+        let mut group = near()
+            .filter(|row| std::mem::discriminant(&row.kind) == kind && row.under == own.under);
+        Some(group.next().or_else(|| same.next())?.id.clone())
     }
 
     /// The line that shows why the search found row `at`, when `shown` does not say it.
@@ -264,9 +303,137 @@ pub(super) fn act(
 }
 
 fn run(root: &mut SplatRoot, action: ListAction) {
+    let state = &mut root.pages.encounters.list;
+    match &action {
+        ListAction::Rename(note) => {
+            state.asked = Some(Asked::Rename {
+                words: note.name.clone(),
+                note: note.clone(),
+                error: None,
+                focus: true,
+            });
+            return;
+        }
+        ListAction::Plan(plan) => {
+            let sessions = &mut root.app.sessions;
+            let done = sessions.plan_encounter(
+                plan.session,
+                plan.encounter,
+                &plan.name,
+                plan.link.clone(),
+            );
+            if let Err(why) = done {
+                root.app.encounters.acts.refuse(why);
+            }
+            return;
+        }
+        // The Delete key goes from row to row, and a fight in progress is more than its encounter.
+        ListAction::Delete(target) => {
+            let ledger = state.column.as_ref().map(|column| &column.ledger);
+            let id = splat_encounters_ui::encounters::run_row_id(target);
+            let row = ledger.and_then(|ledger| ledger.rows.get(ledger.row_of(&id)?));
+            if let Some(row) = row.filter(|row| matches!(row.kind, RowKind::Run { .. })) {
+                state.asked = Some(Asked::DeleteFight {
+                    name: row.name.clone(),
+                    detail: row.detail.clone(),
+                    action,
+                });
+                return;
+            }
+        }
+        _ => {}
+    }
+    act_now(root, action);
+}
+
+fn act_now(root: &mut SplatRoot, action: ListAction) {
     if let Some(active) = root.app.campaigns.active_campaign() {
         root.app.encounters.list_act(action, &active);
     }
+}
+
+fn answer(root: &mut SplatRoot) {
+    root.pages.encounters.list.refocus = true;
+    match root.pages.encounters.list.asked.take() {
+        Some(Asked::DeleteFight { action, .. }) => act_now(root, action),
+        Some(Asked::Rename { note, words, .. }) => {
+            let Some(active) = root.app.campaigns.active_campaign() else {
+                return;
+            };
+            if let Err(why) = root.app.encounters.rename_note(&note, &words, &active) {
+                root.pages.encounters.list.asked = Some(Asked::Rename {
+                    note,
+                    words,
+                    error: Some(why),
+                    focus: true,
+                });
+            }
+        }
+        None => {}
+    }
+}
+
+fn question(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let close = |root: &mut SplatRoot| {
+        root.pages.encounters.list.asked = None;
+        root.pages.encounters.list.refocus = true;
+    };
+    let cancel = kit::Button::secondary("encounters-question-close", "Cancel");
+    let cancel = cancel.on_click(kit::clicked(cx, close));
+    let dialog = match root.pages.encounters.list.asked.as_mut()? {
+        Asked::Rename {
+            note,
+            words,
+            error,
+            focus,
+        } => {
+            let field = kit::TextField::new("encounter-rename-name", words.clone())
+                .name("New name")
+                .focus_selected(std::mem::take(focus))
+                .on_change(kit::on_edit(cx, |root: &mut SplatRoot, new: &str| {
+                    if let Some(Asked::Rename { words, error, .. }) =
+                        &mut root.pages.encounters.list.asked
+                    {
+                        new.clone_into(words);
+                        *error = None;
+                    }
+                }))
+                .on_enter(kit::on_act(cx, answer))
+                .on_escape(kit::on_act(cx, close));
+            let wrong = error
+                .clone()
+                .map(|why| kit::Message::new(kit::Tone::Error, why).small());
+            let empty = words.trim().is_empty().then_some("Type a name.");
+            let rename = kit::Button::primary("encounter-rename-save", "Rename").blocked(empty);
+            kit::Dialog::new("encounter-rename", format!("Rename “{}”", note.name))
+                .child(kit::field("New name", None, None, field))
+                .child(kit::secondary_text(
+                    "The file keeps its name, so links still work.",
+                ))
+                .children(wrong)
+                .action(cancel)
+                .action(rename.on_click(kit::clicked(cx, answer)))
+        }
+        Asked::DeleteFight { name, detail, .. } => {
+            let delete = kit::Button::destructive("encounters-delete-fight", "Delete the fight");
+            kit::Dialog::new(
+                "encounters-delete-question",
+                format!("Delete the fight “{name}”?"),
+            )
+            .child(kit::body_text(detail.clone()))
+            .child(kit::secondary_text(
+                "This fight has not ended. Its encounter stays.",
+            ))
+            .action(cancel)
+            .action(delete.on_click(kit::clicked(cx, answer)))
+        }
+    };
+    let dialog = dialog.on_escape(kit::on_act(cx, close));
+    Some(dialog.present(window, cx))
 }
 
 fn new_button(
@@ -308,6 +475,7 @@ pub(super) fn render(
         events: timeline,
         sessions: &links,
         planned,
+        next: &sessions.next_sessions(timeline),
         revision: Some((
             timeline.revision(),
             sessions.notes_revision(),
@@ -375,10 +543,12 @@ pub(super) fn render(
         .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
     let context = reading.then(|| "Reading encounters…".into());
+    let question = question(root, window, cx);
     kit::v_flex()
         .size_full()
         .child(kit::page_header("Encounters", context, actions))
         .child(div().flex_1().min_h_0().child(pane))
+        .children(question)
         .into_any_element()
 }
 
@@ -410,6 +580,15 @@ fn ledger_body(
             }
             key
         }
+        Some(Reveal::Row(id)) => ledger.row_of(&id).map(|at| {
+            root.app.encounter_section = match ledger.rows[at].kind {
+                RowKind::Group { .. } => Section::Groups,
+                RowKind::Past { .. } => Section::History,
+                _ => Section::Ready,
+            };
+            root.app.encounter_search_origin = None;
+            id
+        }),
         None => None,
     };
     if let Some(id) = &wanted {
@@ -446,16 +625,31 @@ fn ledger_body(
         let view = (section, words.trim().to_lowercase());
         kit::PlaceKey::new("encounters-ledger", campaign).view(&view)
     };
+    let mut moved = false;
     if !same {
         let jump = typed && wanted.is_none() && !words.trim().is_empty();
         let found = root.app.encounters.find_rows(&ledger, &words);
         let column = Column::new(ledger, words.clone(), found, section, jump);
         root.app.encounter_section = column.section;
+        // The row that is chosen now went away: its neighbour takes its place, never a row of
+        // another section.
+        let old = state.column.as_ref();
+        let old = old.filter(|old| !typed && old.section == column.section && wanted.is_none());
+        let gone = old.and_then(|old| {
+            let row = old.row(state.keys.active(old.lines.len())?)?;
+            (column.index.row_of(&row.id).is_none()).then(|| old.after(&row.id, &column.index))
+        });
+        if let Some(next) = gone {
+            state.keys.reset();
+            state.emptied = next.is_none();
+            wanted = next;
+            moved = true;
+        }
         state.column = Some(column);
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
-    let focus = wanted.is_some();
+    let focus = wanted.is_some() && !moved;
     let searched = was.is_some() && typed && !words.trim().is_empty();
     if !searched && was.is_none_or(|(old, _, typed)| typed || old != section) {
         let chosen = state.chosen[section as usize].clone();
@@ -501,14 +695,18 @@ fn ledger_body(
         // New words choose their first match, for Enter and for the pane beside the list.
         root.pages.encounters.list.keys.reset();
         keys.suggest(root, first, true);
-    } else if let Some(at) = first.filter(|_| keys.active(root).is_none()) {
+    } else if let Some(at) = first.filter(|_| keys.active(root).is_none())
+        && !root.pages.encounters.list.emptied
+    {
         keys.set_active(root, at);
     }
-    if focus {
+    let state = &mut root.pages.encounters.list;
+    if state.asked.is_none() && std::mem::take(&mut state.refocus) || focus {
         root.pages.encounters.list.keys.focus(window, cx);
     }
     let active = keys.active(root);
     let state = &mut root.pages.encounters.list;
+    state.emptied &= active.is_none();
     let ledger = state
         .column
         .as_ref()
@@ -611,18 +809,22 @@ fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {
         run(root, action.clone());
         cx.notify();
     };
+    let words = SharedString::from(item.words.clone());
     let command = if item.removes {
-        kit::RowCommand::keyed(kit::RowAction::Delete, item.words, act)
+        kit::RowCommand::keyed(kit::RowAction::Delete, words, act)
     } else if item.key == Some(ItemKey::Start) {
-        kit::RowCommand::keyed(kit::RowAction::Alternate, item.words, act)
+        kit::RowCommand::keyed(kit::RowAction::Alternate, words, act)
+    } else if item.key == Some(ItemKey::Rename) {
+        kit::RowCommand::keyed(kit::RowAction::Rename, words, act)
     } else {
-        kit::RowCommand::menu(item.words, act)
+        kit::RowCommand::menu(words, act)
     };
     command.blocked(item.blocked.clone())
 }
 
 pub(super) fn key_words(key: ItemKey) -> String {
     match key {
+        ItemKey::Rename => kit::key_list::keys_of(kit::RowAction::Rename),
         ItemKey::Enter => "Enter".into(),
         ItemKey::Start => kit::key_list::keys_of(kit::RowAction::Alternate),
     }
@@ -687,9 +889,12 @@ pub(super) fn menu(
     shown: &[&str],
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let items = row.items.iter().filter(|item| !shown.contains(&item.words));
+    let items = row
+        .items
+        .iter()
+        .filter(|item| !shown.contains(&&*item.words));
     let items = items.enumerate().map(|(at, item)| {
-        let menu = kit::MenuItem::new(item.words)
+        let menu = kit::MenuItem::new(item.words.clone())
             .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()));
         let menu = match item.key {
@@ -706,7 +911,7 @@ pub(super) fn menu(
     let at = row
         .items
         .iter()
-        .filter(|item| !shown.contains(&item.words))
+        .filter(|item| !shown.contains(&&*item.words))
         .position(|item| item.removes)
         .unwrap_or(items.len());
     let extra = file_commands(root, row)
@@ -719,6 +924,7 @@ pub(super) fn menu(
 fn select(root: &mut SplatRoot, section: Section) {
     root.app.encounter_search_origin = None;
     root.app.encounter_section = section;
+    root.pages.encounters.list.emptied = false;
     root.pages.encounters.list.keys.reset();
 }
 
@@ -833,7 +1039,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
     let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
-    let (mut content, mut below) = (Vec::new(), None);
+    let mut content = Vec::new();
     match &row.kind {
         RowKind::Unread(_) => {}
         RowKind::Draft { id, group } => {
@@ -857,35 +1063,36 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             );
         }
         RowKind::Run {
-            encounter, target, ..
+            encounter,
+            target,
+            blocked,
+            ..
         } => {
             let detail = detail_line(&row.detail, true);
             let detail = detail
                 .id(("run-detail", at))
                 .with_tooltip(row.detail.clone());
-            // In a narrow list the time of the save needs the width under the buttons.
-            let facts = match compact {
-                true => {
-                    below = Some(detail);
-                    facts
+            content.push(facts.child(detail).into_any_element());
+            let file = target.path.display();
+            content.push(details::open_state(row, "resume", cx).unwrap_or_else(|| {
+                let words = format!("{RESUME_FIGHT} for {}", row.name);
+                let resume = ListAction::Resume(target.clone());
+                let id = format!("resume:{file}");
+                icon(id, icons::RUN, words, blocked.clone(), resume, cx).into_any_element()
+            }));
+            // Its place stays when the note is gone, so each act stands under the same one.
+            content.push(match encounter {
+                Some(path) => {
+                    let words = format!("Edit {}", row.name);
+                    let edit = ListAction::Edit(path.clone());
+                    let id = format!("edit:{file}");
+                    icon(id, icons::EDIT, words, None, edit, cx).into_any_element()
                 }
-                false => facts.child(detail),
-            };
-            content.push(facts.into_any_element());
-            content.push(details::resume(row, false, cx));
-            if let Some(path) = encounter {
-                let words = format!("Edit {}", row.name);
-                let edit = ListAction::Edit(path.clone());
-                let id = format!("edit:{}", target.path.display());
-                content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
-            } else {
-                content.push(
-                    div()
-                        .w(kit::IconButton::SIZE)
-                        .flex_none()
-                        .into_any_element(),
-                );
-            }
+                None => {
+                    let place = div().w(kit::IconButton::SIZE).flex_none();
+                    place.into_any_element()
+                }
+            });
         }
         RowKind::Ready {
             context,
@@ -961,24 +1168,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     if !matches!(row.kind, RowKind::Draft { .. }) {
         content.push(menu(root, format!("menu:{path}"), row, &[], cx).into_any_element());
     }
-    if let Some(below) = below {
-        let line = kit::h_flex().gap(S).w_full().children(content);
-        content = vec![
-            kit::v_flex()
-                .w_full()
-                .child(line)
-                .child(below)
-                .into_any_element(),
-        ];
-    }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
         .listed(keys.listed(at))
         .height(Density::Scan.row().max(MIN_TARGET) + M)
         .grows()
         .selected(chosen)
-        .on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
-            keys.set_active(root, at);
-            root.pages.encounters.list.keys.focus(window, cx);
+        .on_click(cx.listener(move |root: &mut SplatRoot, press, window, cx| {
+            keys.choose(root, at, press, window, cx);
             cx.notify();
         }))
         .children(content)

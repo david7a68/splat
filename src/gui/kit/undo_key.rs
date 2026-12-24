@@ -105,7 +105,10 @@ impl Site {
                         .sessions
                         .gv_explicit_play()
                         .is_some_and(|note| owner == format!("scene-task:{note}"));
-                (Sessions.name(), here || link || reward || task)
+                let listed = app.page == Encounters
+                    && !app.encounters.editor_open()
+                    && app.sessions.planned_act().is_some_and(|act| act.id == id);
+                (Sessions.name(), here || link || reward || task || listed)
             }
             On(World) => (
                 World.name(),
