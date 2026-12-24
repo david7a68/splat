@@ -202,6 +202,14 @@ pub(super) fn render(
             .blocked(super::locked(root))
             .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date()))
     });
+    let sessions = &root.app.sessions;
+    let held = sessions
+        .held_new()
+        .filter(|_| !sessions.gv_form_open() && !folder_missing && !locked);
+    let held = held.map(|form| {
+        let show = kit::clicked(cx, super::new_item);
+        kit::pane_step::held_form("session-held", "session", &form.title, show)
+    });
     // About the width of the acts and of a title that says enough.
     let acts = L * (actions.len() * 6 + if compact { 14 } else { 17 }) as f32;
     let one_line = !live && !editing && page >= acts;
@@ -230,8 +238,9 @@ pub(super) fn render(
         .children(date.map(|date| div().flex_none().child(date)))
         .when(editing, |line| line.flex_1().min_w(FORM_WIDTH.min(page)));
     match one_line {
-        true => kit::title::header_line(heading, actions),
-        false => kit::title::header(heading, actions),
+        // Then the words of the link would take the room of the title.
+        true => kit::title::header_line(heading, actions, held, page < acts + L * 9.0),
+        false => kit::title::header(heading, actions, held),
     }
     .into_any_element()
 }

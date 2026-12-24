@@ -98,22 +98,42 @@ struct Shown {
     quiet: usize,
     count: bool,
     sign_words: bool,
+    news_words: bool,
     tab_row: bool,
+    /// The link to an unsaved form, when there is one.
+    held: Option<Held>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Held {
+    Whole,
+    Cut,
+    /// Only its mark, as a state without its words.
+    Mark,
 }
 
 impl Shown {
-    /// The next part to give up: the last quiet button first, the words of a state last.
+    /// The next part to give up: the last quiet button first, the words of a state last. The link
+    /// to an unsaved form comes and goes, so facts and its own words go before a control changes.
     fn less(self) -> Option<Self> {
         let mut less = self;
-        if self.quiet > 0 {
+        if self.held.is_some() && (self.count || self.news_words) {
+            less.count = false;
+            less.news_words = self.count && self.news_words;
+        } else if self.held == Some(Held::Whole) {
+            less.held = Some(Held::Cut);
+        } else if self.held == Some(Held::Cut) {
+            less.held = Some(Held::Mark);
+        } else if self.quiet > 0 {
             less.quiet -= 1;
         } else if self.count {
             less.count = false;
         } else if self.tab_row {
             less.tab_row = false;
-        } else if self.sign_words {
+        } else if self.sign_words || self.news_words {
             // The words of a switch and of the news too.
             less.sign_words = false;
+            less.news_words = false;
         } else {
             return None;
         }
@@ -125,6 +145,10 @@ impl Shown {
 const SCOPE_MAX: Pixels = px(280.0);
 /// The room that the words of the news have at least, else the icon stands alone.
 const NEWS_LEAST: Pixels = px(96.0);
+/// The most that the link to an unsaved form takes.
+const HELD_MOST: Pixels = px(280.0);
+/// The room that it keeps beside a long title and beside buttons.
+const HELD_LEAST: Pixels = px(120.0);
 
 struct Scope {
     menu: AnyElement,
@@ -139,6 +163,7 @@ pub struct Header {
     tabs: Option<Segmented>,
     count: Option<SharedString>,
     status: Vec<Part>,
+    held: Vec<StatusLink>,
     switch: Option<Switch>,
     news: Option<Status>,
     quiet: Vec<Part>,
@@ -155,6 +180,7 @@ impl Header {
             tabs: None,
             count: None,
             status: Vec::new(),
+            held: Vec::new(),
             switch: None,
             news: None,
             quiet: Vec::new(),
@@ -212,6 +238,13 @@ impl Header {
         self
     }
 
+    /// The way back to an unsaved form of this page ([`kit::pane_step::held_form`]). Its words stay
+    /// when the other facts give way.
+    pub fn held(mut self, link: Option<StatusLink>) -> Self {
+        self.held.extend(link);
+        self
+    }
+
     /// A setting of the whole page. The narrowest header shows its mark alone.
     pub fn switch(mut self, switch: Option<Switch>) -> Self {
         self.switch = switch;
@@ -252,7 +285,7 @@ impl Header {
         let shown = self.fit(room, window);
         let news = self.news.map(|news| {
             let words = news.word.clone();
-            let word = match shown.sign_words {
+            let word = match shown.news_words {
                 true => words.clone(),
                 false => Default::default(),
             };
@@ -273,7 +306,7 @@ impl Header {
         let facts = flex_row()
             .relative()
             .top(baseline(beside) - baseline(Type::Small))
-            .map(|facts| match news.is_some() {
+            .map(|facts| match news.is_some() || !self.held.is_empty() {
                 true => facts.flex_1().min_w_0(),
                 false => facts.flex_none(),
             })
@@ -283,6 +316,10 @@ impl Header {
             .children(self.status.into_iter().map(|sign| match shown.sign_words {
                 true => sign.draw(),
                 false => sign.brief().draw(),
+            }))
+            .children(self.held.into_iter().map(|link| match shown.held {
+                Some(Held::Mark) => link.brief().into_any_element(),
+                _ => held(link).into_any_element(),
             }))
             .children(news);
         let switch = self.switch.map(|switch| match shown.sign_words {
@@ -358,6 +395,11 @@ impl Header {
             (width, width - sign.words_width(window))
         });
         let signs: Vec<_> = signs.collect();
+        let held = self.held.iter().map(|link| {
+            let width = link.width(window);
+            (width, width - link.words_width(window))
+        });
+        let held: Vec<_> = held.collect();
         let switch = self.switch.as_ref().map(|switch| {
             let width = switch.width(window);
             (width, width - switch.words_width(window))
@@ -379,10 +421,17 @@ impl Header {
         };
         let needs = |shown: Shown| {
             let tabs = if shown.tab_row { row } else { list };
-            let sign = |&(words, icon)| if shown.sign_words { words } else { icon };
+            let part = |&(words, icon): &(Pixels, Pixels), whole| if whole { words } else { icon };
+            let sign = |widths| part(widths, shown.sign_words);
+            let news = news.iter().map(|widths| part(widths, shown.news_words));
             let count = count.filter(|_| shown.count).into_iter();
-            let signs = signs.iter().chain(&news).map(sign);
-            let facts = line(count.chain(signs).collect());
+            let signs = signs.iter().map(sign).chain(news);
+            let held = held.iter().map(|&(words, mark)| match shown.held {
+                Some(Held::Mark) => mark,
+                Some(Held::Cut) => words.min(HELD_LEAST),
+                _ => words.min(HELD_MOST),
+            });
+            let facts = line(count.chain(signs).chain(held).collect());
             let switch = switch.as_ref().map_or(px(0.0), |switch| M + sign(switch));
             let more = !self.more.is_empty() || shown.quiet < quiet.len();
             let more = more.then_some(kit::IconButton::SIZE);
@@ -394,8 +443,10 @@ impl Header {
         let mut shown = Shown {
             quiet: quiet.len(),
             count: count.is_some(),
-            sign_words: !signs.is_empty() || switch.is_some() || news.is_some(),
+            sign_words: !signs.is_empty() || switch.is_some(),
+            news_words: news.is_some(),
             tab_row: row.is_some(),
+            held: (!held.is_empty()).then_some(Held::Whole),
         };
         while needs(shown) > room
             && let Some(less) = shown.less()
@@ -404,6 +455,16 @@ impl Header {
         }
         shown
     }
+}
+
+/// [`Header::held`]. A long name is cut.
+fn held(link: StatusLink) -> Div {
+    div()
+        .min_w_0()
+        .max_w(HELD_MOST)
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(link)
 }
 
 fn ruled(row: Div) -> Div {
@@ -424,21 +485,36 @@ impl<T: IntoElement> From<T> for Action {
 }
 
 /// The header of a session while it records or while its form is open. It can take more lines.
-pub fn header(heading: Div, actions: Vec<Action>) -> Div {
-    framed(wrapping_row(), heading, actions)
+pub fn header(heading: Div, actions: Vec<Action>, held: Option<StatusLink>) -> Div {
+    framed(wrapping_row(), heading, actions, held.map(beside_acts))
 }
 
-/// A header that stays on one line: the heading gives way before the actions.
-pub fn header_line(heading: Div, actions: Vec<Action>) -> Div {
-    framed(kit::h_flex(), heading, actions)
+/// A header that stays on one line: the heading gives way before the actions. In a `tight` line the
+/// link to an unsaved form is only its mark.
+pub fn header_line(
+    heading: Div,
+    actions: Vec<Action>,
+    held: Option<StatusLink>,
+    tight: bool,
+) -> Div {
+    let held = held.map(|link| match tight {
+        true => div().flex_none().child(link.brief()),
+        false => beside_acts(link),
+    });
+    framed(kit::h_flex(), heading, actions, held)
 }
 
-fn framed(row: Div, heading: Div, actions: Vec<Action>) -> Div {
+fn beside_acts(link: StatusLink) -> Div {
+    held(link).flex_1().min_w(HELD_LEAST)
+}
+
+/// The link to an unsaved form stands last, because it comes and goes and the acts stay.
+fn framed(row: Div, heading: Div, actions: Vec<Action>, held: Option<Div>) -> Div {
     let mut row = row.min_h(Density::Scan.control()).gap_y(XS).child(heading);
     if !actions.is_empty() {
         row = row.gap_x(L).child(action_group(actions));
     }
-    ruled(row)
+    ruled(row.children(held))
 }
 
 pub fn action_group(actions: Vec<Action>) -> Div {
@@ -451,28 +527,45 @@ pub fn action_group(actions: Vec<Action>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::Shown;
+    use super::{Held, Shown};
 
     #[test]
     fn a_header_gives_up_its_quiet_acts_first_and_the_words_of_a_state_last() {
-        let mut shown = Shown {
-            quiet: 2,
-            count: true,
-            sign_words: true,
-            tab_row: true,
+        let steps = |held| {
+            let first = Shown {
+                quiet: 2,
+                count: true,
+                sign_words: true,
+                news_words: true,
+                tab_row: true,
+                held,
+            };
+            let steps = std::iter::successors(first.less(), |shown| shown.less());
+            let words = |shown: &Shown| (shown.news_words, shown.held, shown.sign_words);
+            steps
+                .map(|shown| (shown.quiet, shown.count, shown.tab_row, words(&shown)))
+                .collect::<Vec<_>>()
         };
-        let mut steps = Vec::new();
-        while let Some(less) = shown.less() {
-            steps.push((less.quiet, less.count, less.tab_row, less.sign_words));
-            shown = less;
-        }
         let expected = [
-            (1, true, true, true),
-            (0, true, true, true),
-            (0, false, true, true),
-            (0, false, false, true),
-            (0, false, false, false),
+            (1, true, true, (true, None, true)),
+            (0, true, true, (true, None, true)),
+            (0, false, true, (true, None, true)),
+            (0, false, false, (true, None, true)),
+            (0, false, false, (false, None, false)),
         ];
-        assert_eq!(steps, expected);
+        assert_eq!(steps(None), expected);
+        // The link to an unsaved form comes and goes: it gives its words before a control changes.
+        let [whole, cut, mark] = [Held::Whole, Held::Cut, Held::Mark].map(Some);
+        let expected = [
+            (2, false, true, (true, whole, true)),
+            (2, false, true, (false, whole, true)),
+            (2, false, true, (false, cut, true)),
+            (2, false, true, (false, mark, true)),
+            (1, false, true, (false, mark, true)),
+            (0, false, true, (false, mark, true)),
+            (0, false, false, (false, mark, true)),
+            (0, false, false, (false, mark, false)),
+        ];
+        assert_eq!(steps(whole), expected);
     }
 }

@@ -112,9 +112,9 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     assert!(!shell.read_app(|app| app.sessions.gv_form_open()));
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
-    shell.expect_unclipped("Unsaved session: Crossing the pass");
+    shell.expect_unclipped("Unsaved session Crossing the pass");
     shell.capture("session-new__held__1200x800");
-    shell.click("Show the session");
+    shell.click_starting("Unsaved session");
     shell.expect_unclipped("Session title");
     shell.press("escape");
     shell.click("New session");

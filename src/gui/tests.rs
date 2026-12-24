@@ -1483,7 +1483,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.show_page(Page::Party);
     shell.type_in("New character…", "Mira");
     shell.press("escape");
-    shell.expect_unclipped("Unsaved character: Mira");
+    shell.expect_unclipped("Unsaved character Mira");
     shell.update_and_notify(|root| root.checkpoint());
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
@@ -1491,10 +1491,10 @@ fn each_campaign_keeps_its_own_drafts() {
     let harbor = switch(&mut shell, HARBOR);
     assert_ne!(harbor, emberfall);
     shell.show_page(Page::Party);
-    shell.expect_no_target("Show the character", "Mira belongs to Emberfall");
+    shell.expect_no_target("Unsaved character Mira", "Mira belongs to Emberfall");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     shell.show_page(Page::Party);
-    shell.click("Show the character");
+    shell.click_starting("Unsaved character");
     assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Mira"));
     shell.click("id:party-hand-discard");
     super::pages::encounters::tests::ready(&mut shell);

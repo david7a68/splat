@@ -226,10 +226,6 @@ fn add_section(
     }
     let open = !campaigns.import_open() && campaigns.form_open;
     let form = open.then(|| campaign_form(root, lock, cx));
-    let held = root.app.campaigns.held_form().map(|name| {
-        let show = kit::clicked(cx, |root| root.app.campaigns.focus_add());
-        kit::pane_step::held_form("campaign-held", "campaign", name, show)
-    });
     let section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(lock)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
@@ -240,8 +236,7 @@ fn add_section(
             }
         }))
         .children(form);
-    let column = kit::v_flex().w_full().children(held);
-    column.child(section).into_any_element()
+    section.into_any_element()
 }
 
 /// The name of a campaign in a field, until the DM presses Enter or another place.

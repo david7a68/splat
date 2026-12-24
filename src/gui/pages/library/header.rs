@@ -1,7 +1,7 @@
 //! The title line of the Library: its acts, and the menu of the files to fix.
 use crate::gui::theme::{Density, L, READER_MEASURE, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::{DiskChange, Issues};
+use crate::library::{DiskChange, Form, Issues};
 use crate::lookup::ContentIndex;
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window};
 use std::sync::Arc;
@@ -111,10 +111,20 @@ pub(super) fn render(
     let manage = "Manage packages…";
     let scope = library.loaded.is_some();
     let scope = scope.then(|| super::list::scope_menu(root, cx));
+    let waits = library.loaded.is_some() && library.form == Form::Closed && library.entry_draft();
+    let held = waits.then(|| {
+        kit::pane_step::held_form(
+            "library-held",
+            "entry",
+            &library.new_entry.name,
+            kit::clicked(cx, |root| root.app.library.open_new_entry()),
+        )
+    });
     let header = kit::Header::new("Library")
         .scope(scope, super::SCOPE_WIDTH, window)
         .count((total > 0).then(|| crate::design::count(total, "entry", "entries")))
         .status(issues(root, index, cx))
+        .held(held)
         .main(
             kit::Button::secondary("library-new", "New entry")
                 .opens_form()

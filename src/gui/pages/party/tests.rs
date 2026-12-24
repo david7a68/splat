@@ -1061,6 +1061,8 @@ fn a_new_character_form_stands_still() {
                 shell.expect_bounds(field, "the form")
             })
         };
+        let top = |shell: &mut Shell| shell.text_bounds(|text| text == "No characters yet");
+        let page = top(shell).expect("the page without a character");
         shell.press("ctrl-n");
         let place = form(shell);
         shell.expect_no_target("Compare", "no character to compare");
@@ -1081,10 +1083,10 @@ fn a_new_character_form_stands_still() {
         shell.capture_step("party-new-form__layout");
         shell.press("escape");
         expect_form_closed(shell);
-        shell.expect_unclipped("Unsaved character: Ana Brightwater");
-        shell.expect_unclipped("Show the character");
+        assert_eq!(top(shell), Some(page), "the link moves nothing on the page");
+        shell.expect_unclipped("Unsaved character Ana Brightwater");
         shell.capture_step("party-new-form__held");
-        shell.click("Show the character");
+        shell.click_starting("Unsaved character");
         assert_eq!(form(shell), place, "the same draft returns");
         shell.click("Discard");
         expect_form_closed(shell);
@@ -1123,7 +1125,7 @@ fn a_party_made_by_hand() {
     shell.type_text("Ana Brightwater");
     shell.press("escape");
     expect_form_closed(&mut shell);
-    shell.click("Show the character");
+    shell.click_starting("Unsaved character");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
@@ -1888,10 +1890,10 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.click("Party");
     shell.type_in("New character…", "Ada Hand");
     shell.press("escape");
-    shell.expect_unclipped("Unsaved character: Ada Hand");
+    shell.expect_unclipped("Unsaved character Ada Hand");
     let field = keyboard();
     assert!(field.is_some(), "the form of Bex has the keyboard");
-    shell.click("Show the character");
+    shell.click_starting("Unsaved character");
     shell.press("escape");
     assert_eq!(
         keyboard(),
@@ -1904,11 +1906,11 @@ fn a_member_by_hand_beside_the_linked_ones() {
         !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
     });
     shell.expect_bounds("Delete Bex Hand", "the form is open again");
-    shell.click("Show the character");
+    shell.click_starting("Unsaved character");
     shell.expect_words("Save or discard this character first.");
     assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level == "3"));
     shell.click("Discard");
-    shell.click("Show the character");
+    shell.click_starting("Unsaved character");
     assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ada Hand"));
     shell.click("Discard");
     shell.expect_member(&id, "Discard returns to Bex");

@@ -289,7 +289,10 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             }));
         let words = "Connected · Last read 2 min ago";
         let news = kit::Status::new(icons::REFRESH, words, theme::colors().muted);
-        header = header.scope(Some(scope), px(110.0), window).news(news);
+        let show = press(cx, "Show draft");
+        let held = kit::pane_step::held_form("g-held", "character", "Mira", show);
+        let header_scope = header.scope(Some(scope), px(110.0), window);
+        header = header_scope.held(Some(held)).news(news);
     }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
@@ -539,12 +542,6 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::pane_step::held_form(
-            "g-held",
-            "character",
-            "Mira",
-            press(cx, "Show draft"),
-        ))
         .child(kit::help("Completed actions appear above the page for eight seconds. Recent actions opens them again."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(

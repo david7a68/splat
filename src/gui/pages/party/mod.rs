@@ -486,19 +486,13 @@ pub(crate) fn render(
     if !reviewing && has_members {
         header = header.main(new_character("party-add", false, &add, cx));
     }
-    let held = root
-        .app
-        .party
-        .by_hand
-        .held_name()
-        .filter(|_| !reviewing)
-        .map(|name| {
-            kit::pane_step::held_form("party-held", "character", name, kit::clicked(cx, show_held))
-        });
+    let held = root.app.party.by_hand.held_name().filter(|_| !reviewing);
+    let held = held.map(|name| {
+        kit::pane_step::held_form("party-held", "character", name, kit::clicked(cx, show_held))
+    });
     let page = kit::v_flex()
         .size_full()
-        .child(header.draw(room, window, cx))
-        .children(held);
+        .child(header.held(held).draw(room, window, cx));
     let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
         pending::pane(root, cx)

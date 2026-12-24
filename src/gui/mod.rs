@@ -1023,6 +1023,11 @@ impl SplatRoot {
                 if let Some(add) = pages::settings::campaign_list::add_campaign(self, cx) {
                     header = header.main(add);
                 }
+                let held = self.app.campaigns.held_form().map(|name| {
+                    let show = kit::clicked(cx, |root| root.app.campaigns.focus_add());
+                    kit::pane_step::held_form("campaign-held", "campaign", name, show)
+                });
+                header = header.held(held);
                 pages::settings::render_account(self, window, cx)
             }
         };

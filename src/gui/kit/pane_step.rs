@@ -180,21 +180,20 @@ pub(super) fn in_page_form(window: &Window) -> bool {
     super::field::in_context(PAGE_FORM, window)
 }
 
-/// One return path for a new form the DM left with Escape.
+/// The way back to a new form that the DM left with Escape. It stands in the header of its page.
 pub(crate) fn held_form(
     id: impl Into<ElementId>,
     kind: &str,
     name: &str,
     show: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let name = match name.trim() {
-        "" => "Untitled",
-        words => words,
-    };
-    let show = super::Link::new(id, "Show")
-        .name(format!("Show the {kind}"))
-        .on_click(show);
-    held_row(&format!("Unsaved {kind}"), name, show)
+) -> super::StatusLink {
+    let work = format!("{kind} {name}").trim().to_owned();
+    let words = format!("Unsaved {work}");
+    let color = crate::gui::theme::colors().document.unsaved;
+    let status = super::Status::new(crate::gui::icons::DRAFT, words, color);
+    super::status_link(id, status)
+        .hint(format!("Show the unsaved {work}"))
+        .on_click(show)
 }
 
 pub(crate) fn held_row(what: &str, name: &str, show: super::Link) -> AnyElement {

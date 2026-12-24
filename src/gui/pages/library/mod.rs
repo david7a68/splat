@@ -238,16 +238,6 @@ pub(crate) fn render(
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
-    let library = &root.app.library;
-    let waits = library.loaded.is_some() && library.form == Form::Closed && library.entry_draft();
-    let held = waits.then(|| {
-        kit::pane_step::held_form(
-            "library-held",
-            "entry",
-            &library.new_entry.name,
-            kit::clicked(cx, |root| root.app.library.open_new_entry()),
-        )
-    });
     let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
     div()
         .id("library-page")
@@ -255,7 +245,6 @@ pub(crate) fn render(
         .flex_col()
         .size_full()
         .child(header)
-        .children(held)
         .child(div().flex_1().min_h_0().child(body))
         .children(rename)
         .into_any_element()

@@ -638,10 +638,9 @@ fn library_form_layout() {
                 }
                 if !packages {
                     shell.press("escape");
-                    shell.expect_unclipped("Unsaved entry: Grey hills");
-                    shell.expect_unclipped("Show the entry");
+                    shell.expect_unclipped("Unsaved entry Grey hills");
                     shell.capture_step("library-entry-form__held");
-                    shell.click("Show the entry");
+                    shell.click_starting("Unsaved entry");
                     shell.expect_unclipped("Discard “Grey hills”");
                 }
                 (name.size.width, visible)
@@ -829,12 +828,12 @@ fn library_author() {
     shell.expect_unclipped("Create entry");
     shell.press("escape");
     shell.expect_focus("id:library-new");
-    shell.expect_no_target("Show the entry", "an empty form leaves nothing");
+    shell.expect_no_target("Unsaved entry", "an empty form leaves nothing");
     shell.type_in("id:library-new", "River crossing");
     shell.press("escape");
-    shell.expect_unclipped("Unsaved entry: River crossing");
+    shell.expect_unclipped("Unsaved entry River crossing");
     shell.capture("library-author__held-entry__1200x800");
-    shell.click("Show the entry");
+    shell.click_starting("Unsaved entry");
     shell.click("Discard “River crossing”");
     shell.expect_words("Discarded the draft of “River crossing”.");
     shell.press("ctrl-z");
@@ -1060,9 +1059,9 @@ fn library_author_small() {
     shell.press("escape");
     assert!(shell.lookup_open());
     shell.expect_no_target("Search the Library", "the reader needs the list’s space");
-    shell.expect_unclipped("Unsaved entry: Ember cat");
+    shell.expect_unclipped("Unsaved entry Ember cat");
     shell.capture("library-author__held-beside-lookup__960x640");
-    shell.click("Show the entry");
+    shell.click_starting("Unsaved entry");
     shell.expect_unclipped("Discard “Ember cat”");
     shell.press("escape");
     shell.click("Close Lookup");
