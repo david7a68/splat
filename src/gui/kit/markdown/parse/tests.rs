@@ -709,6 +709,8 @@ fn words_keep_their_marks_and_figures_their_captions() {
     assert_eq!(cell(0), north);
     let marked = |at: usize| cell(at).iter().any(|(_, fill)| *fill == ground);
     assert!(!marked(1), "code keeps its signs");
+    let heading = look(&reader("# Say `==wait==`"), "==wait==");
+    assert_ne!(heading.fill, ground, "also in a heading");
     // A linked image with a local copy shows in place, without its brackets.
     let art = |url: &str| (url == "https://a/map.png").then(|| PathBuf::from("map.png"));
     for (note, expected) in [
