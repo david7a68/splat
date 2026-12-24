@@ -164,7 +164,7 @@ pub use portrait::portrait;
 pub use roll_link::RollNumber;
 pub use scroll::scroll_column;
 pub use section::{QuietSection, Section};
-pub use status::{Status, searching, status, status_link};
+pub use status::{Status, StatusLink, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{

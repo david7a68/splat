@@ -1249,7 +1249,7 @@ fn world_held_npc_row_discard_and_undo() {
         .read_app(|app| app.world_page.held_npc().map(str::to_owned))
         .expect("a held NPC");
     assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
-    let row = format!("{}: {name}", crate::world::UNSAVED_NPC);
+    let row = format!("Unsaved NPC {name}");
     shell.click_starting("Wren · ");
     shell.expect_bounds(&row, "the held NPC keeps its row");
     shell.expect_no_target("Save NPC", "the note took the pane");
@@ -1270,7 +1270,7 @@ fn world_held_npc_row_discard_and_undo() {
         "Undo brings the same NPC back"
     );
     if !shell.has_target("Save NPC") {
-        shell.click("Show");
+        shell.click_starting("Unsaved NPC");
     }
     shell.replace_in("NPC name", "Wren");
     shell.settle();
@@ -1315,9 +1315,9 @@ fn world_held_npc_row_discard_and_undo() {
         "the keyboard's reroll keeps the other parts"
     );
     shell.click_starting("Ilsa · ");
-    shell.click("Show");
+    shell.click_starting("Unsaved NPC");
     shell.click(kit::npc_card::UNDO_REROLL);
-    assert_eq!(held(&mut shell), before, "Show keeps the previous Want");
+    assert_eq!(held(&mut shell), before, "the link keeps the previous Want");
     shell.replace_in("NPC name", "Wren Hallow");
     let saved = held(&mut shell);
     shell.press("ctrl-s");
@@ -5751,7 +5751,7 @@ fn world_continuity() {
         .filter(|words| words.contains("Esen.md already exists"));
     assert_eq!(taken.count(), 1, "one fault, one line");
     shell.press("escape");
-    shell.expect_bounds("Unsaved note: Esen", "Escape keeps the form");
+    shell.expect_bounds("Unsaved note Esen", "Escape keeps the form");
     shell.click_starting("Ira · ");
     assert!(shell.read_app(|app| app.world_page.row_selected(keeper)));
     let mut shell = shell.reopen(NAME);
@@ -5765,7 +5765,7 @@ fn world_continuity() {
             assert_eq!(proposed_place(app), Some("Beacon Hall"), "{why}");
         });
     };
-    shell.click("Show the note");
+    shell.click_starting("Unsaved note");
     kept(&mut shell, "after a restart");
     show(&mut shell, hall);
     shell.click_through(&["New ▾", "Location…"]);

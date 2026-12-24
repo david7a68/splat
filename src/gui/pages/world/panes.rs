@@ -5,7 +5,7 @@ use crate::gui::theme::Density;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, GeneratedCard};
 use crate::persistence::Campaign;
-use crate::world::page::{CardAct, Layout, NewForm, Pane, WorldPage};
+use crate::world::page::{CardAct, Layout, NewForm, Pane};
 use crate::world::{SuggestedPlace, WorldType};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
@@ -34,34 +34,8 @@ pub(super) fn render(
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, cx),
     };
-    let mut column = kit::v_flex().size_full();
-    let held = |id: &'static str, title, name: &str, open: fn(&mut WorldPage)| {
-        kit::pane_step::held_form(
-            id,
-            title,
-            name,
-            kit::clicked(cx, move |root| open(&mut root.app.world_page)),
-        )
-    };
-    let page = &root.app.world_page;
-    let npc = page.held_name();
-    let npc = npc.map(|name| held("world-held-show", "NPC", name, WorldPage::open_held));
-    let form = page.held_form();
-    let form = form.map(|form| {
-        held(
-            "world-held-form",
-            "note",
-            form.title(),
-            WorldPage::open_held_form,
-        )
-    });
-    let rows = [npc, form];
-    if rows.iter().any(Option::is_some) {
-        column = column
-            .children(rows.into_iter().flatten())
-            .child(kit::rule().mb(theme::S));
-    }
-    column
+    kit::v_flex()
+        .size_full()
         .child(kit::pane_step::reader(div().flex_1().min_h_0().child(pane)))
         .into_any_element()
 }

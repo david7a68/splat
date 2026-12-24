@@ -354,7 +354,16 @@ fn header(
             header = header.status(Some(menu));
         }
     }
-    header.draw(width, window, cx)
+    let page = &root.app.world_page;
+    let npc = page.held_name().map(|name| {
+        let show = kit::clicked(cx, |root| root.app.world_page.open_held());
+        kit::pane_step::held_form("world-held-show", "NPC", name, show)
+    });
+    let note = page.held_form().map(|form| {
+        let show = kit::clicked(cx, |root| root.app.world_page.open_held_form());
+        kit::pane_step::held_form("world-held-form", "note", &form.name, show)
+    });
+    header.held(npc).held(note).draw(width, window, cx)
 }
 
 fn new_menu(

@@ -405,10 +405,10 @@ fn add_the_first_campaign() {
     assert!(typed.0 == "salt road" && typed.1.ends_with("/salt road"));
     // The page names the form that the DM left, as for the other new things.
     shell.press("escape");
-    shell.expect_unclipped("Unsaved campaign: salt road");
+    shell.expect_unclipped("Unsaved campaign salt road");
     shell.capture("empty__09-held-form__1200x800");
-    shell.click("Show the campaign");
-    shell.expect_no_target("Unsaved campaign: salt road", "the form is open");
+    shell.click_starting("Unsaved campaign");
+    shell.expect_no_target("Unsaved campaign salt road", "the form is open");
     assert_eq!(words(&mut shell), typed);
     shell.click_through(&["Discard", "Undo clear"]);
     assert_eq!(words(&mut shell), typed);
