@@ -39,6 +39,13 @@ const PLACES: &str = "Places";
 /// What a search finds outside the stories or the reminders that the list groups.
 const OTHERS: &str = "Other notes";
 
+/// The key of a group of the folders. A note of no type has the same one among the types.
+fn folder_of(index: &ContentIndex, at: usize) -> GroupKey {
+    let path = &index.items[at].entry.path;
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    (3, folder.to_owned())
+}
+
 /// The heading of a group that is neither a type nor a stage.
 fn heading(words: &str) -> GroupKey {
     let order = match words {
@@ -67,6 +74,8 @@ pub enum Layout {
     /// Only the notes of one place.
     Within(Scope),
     Types,
+    /// The folders of the campaign, as the DM made them.
+    Folders,
     /// The stories, by their stage.
     Storylines,
     /// The notes that the reminders of the stories name.
@@ -172,6 +181,8 @@ pub struct Left {
     scroll: f32,
     view: View,
     layout: Layout,
+    /// The DM chose the groups, or Splat did on the first visit.
+    grouped: bool,
     /// Each row also says the place, the type and the summary of its note.
     details: bool,
     folded: Arc<BTreeSet<GroupKey>>,
@@ -350,6 +361,8 @@ pub struct WorldPage {
     broken: Vec<(String, String, String)>,
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
+    /// Splat still has to look which groups suit the notes.
+    first_visit: bool,
     reveal: Option<Uuid>,
     /// The place in the open note that the next start opens.
     scroll: Option<(Uuid, f32)>,
@@ -435,6 +448,7 @@ impl WorldPage {
             view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
+        self.first_visit = !view.left.grouped;
         self.at = Place {
             note: view.left.note,
             view: view.left.view,
@@ -1440,7 +1454,10 @@ impl WorldPage {
         self.at.view != View::Canvases
             && index.broken_world.is_empty()
             && index.world_checks.requests().is_empty()
-            && matches!(self.at.layout, Layout::Places | Layout::Types)
+            && matches!(
+                self.at.layout,
+                Layout::Places | Layout::Types | Layout::Folders
+            )
             && self.at.search.trim().is_empty()
             && self.at.filter.is_empty()
             && self.form.is_none()
@@ -1459,6 +1476,7 @@ impl WorldPage {
 
     /// The groups of the list. They stay until the search or a note’s place in them changes.
     pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
+        self.choose_first_layout(index);
         let search = self.at.search.trim().to_lowercase();
         let (layout, filter) = (self.at.layout, &self.at.filter);
         let generation = index.generation();
@@ -1499,6 +1517,28 @@ impl WorldPage {
         groups
     }
 
+    /// A campaign with no place and no type, such as a vault from before Splat, starts with the
+    /// folders that the DM made. Later the DM chooses the groups.
+    fn choose_first_layout(&mut self, index: &ContentIndex) {
+        if !self.first_visit {
+            return;
+        }
+        let notes = || (0..index.items.len()).filter(|&at| index.world_facets_of(at).is_some());
+        if notes().next().is_none() {
+            return;
+        }
+        self.first_visit = false;
+        let sorted = |at| index.items[at].entry.kind == "world" || on_tree(index, at);
+        if self.at.layout == Layout::Places
+            && !notes().any(sorted)
+            && notes().any(|at| !folder_of(index, at).1.is_empty())
+        {
+            // The view stays: an earlier start can have left the questions open.
+            self.at.layout = Layout::Folders;
+            self.list_view().left.grouped = true;
+        }
+    }
+
     /// What the search of these groups found. None without words.
     pub fn answer(&self) -> Option<Rc<Answer>> {
         self.groups.as_ref()?.answer.clone()
@@ -1533,6 +1573,8 @@ impl WorldPage {
 
     /// Groups the list in another way. The search, the filter and the open note stay.
     pub fn show_list(&mut self, layout: Layout) {
+        self.first_visit = false;
+        self.list_view().left.grouped = true;
         self.at.layout = layout;
         self.show_notes();
     }
@@ -1562,7 +1604,7 @@ impl WorldPage {
     /// Shows the open note in the list, without the search that hides it.
     pub fn show_in_list(&mut self) {
         self.at.list_visit += 1;
-        if self.at.layout != Layout::Types {
+        if !matches!(self.at.layout, Layout::Types | Layout::Folders) {
             self.at.layout = Layout::Places;
         }
         self.at.search.clear();
@@ -1587,6 +1629,7 @@ impl WorldPage {
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
             Layout::Within(_) => heading(PLACES),
+            Layout::Folders => folder_of(index, position),
             _ if tree && on_tree(index, position) => heading(PLACES),
             _ if tree => heading("No place"),
             _ => index.world_group_key(position),
@@ -1680,9 +1723,9 @@ impl WorldPage {
         // The tree says the place of a note, and the heading of a type says its type.
         let details = self.details();
         if details {
-            let kind = match self.at.layout.by_place() {
-                true => note_kind(item),
-                false => String::new(),
+            let kind = match self.at.layout {
+                Layout::Places | Layout::Within(_) | Layout::Folders => note_kind(item),
+                _ => String::new(),
             };
             row.detail = joined([row.detail.as_str(), kind.as_str(), item.summary()]);
         }
@@ -1847,6 +1890,15 @@ fn groups_of(
             if !tree.is_empty() {
                 index.sort_positions(&mut tree);
                 groups.insert(heading(PLACES), index.location_tree(&tree));
+            }
+        }
+        Layout::Folders => {
+            for at in found() {
+                let group = groups.entry(folder_of(index, at)).or_default();
+                group.push((at, 0));
+            }
+            for rows in groups.values_mut() {
+                rows.sort_by(|&(a, _), &(b, _)| index.compare_items(a, b));
             }
         }
         Layout::Places | Layout::Types => groups = index.world_groups(notes.iter().copied()),

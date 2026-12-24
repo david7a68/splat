@@ -9,7 +9,10 @@ use crate::gui::kit::{self, probe};
 use crate::gui::theme::{NOTE_MEASURE, Type, TypeFace as _};
 use crate::{
     Page,
-    world::{InlineField, page::View},
+    world::{
+        InlineField,
+        page::{Layout, View},
+    },
 };
 use gpui::{Bounds, Pixels, px, size};
 use std::path::Path;
@@ -802,6 +805,42 @@ fn world_places_change_and_undo() {
     assert_eq!(std::fs::read(&vell_path).unwrap(), vell_changed);
 }
 
+/// The notes of a vault keep the order of its folders on the first visit. The DM's choice stays.
+#[test]
+fn a_vault_starts_with_its_folders() {
+    const NAME: &str = "world-folders";
+    let layout = |shell: &mut Shell| shell.read_app(|app| app.world_page.at.layout);
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    let campaign = shell.campaign().path;
+    for (path, words) in [
+        ("NPCs/Ash.md", "A ferryman.\n"),
+        ("NPCs/Bryn.md", "A smith.\n"),
+        ("Places/Kaun.md", "A port.\n"),
+        ("House rules.md", "No flanking.\n"),
+    ] {
+        let path = campaign.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, words).unwrap();
+    }
+    shell.reload_index(None);
+    shell.show_page(Page::World);
+    shell.settle();
+    assert_eq!(layout(&mut shell), Layout::Folders);
+    for group in ["Campaign folder ", "NPCs/ ", "Places/ "] {
+        shell.target_starting(Query::from(group).role(gpui::Role::Button));
+    }
+    assert!(row_shown(&mut shell, "Ash") && row_shown(&mut shell, "Kaun"));
+    shell.capture("world-folders__01-first-visit__1200x800");
+    shell.type_in("Search the world", "bryn");
+    assert!(row_shown(&mut shell, "Bryn") && !row_shown(&mut shell, "Ash"));
+    shell.click("Clear the search");
+    group_by(&mut shell, "Places");
+    let mut shell = shell.reopen(NAME);
+    shell.show_page(Page::World);
+    shell.settle();
+    assert_eq!(layout(&mut shell), Layout::Places, "the DM chose it");
+}
+
 #[test]
 fn world_long_lists_layout() {
     const KEEPERS: usize = 82;
@@ -824,6 +863,7 @@ fn world_long_lists_layout() {
         let field = shell.expect_unclipped("id:world-search");
         for (group, row) in [
             ("Types", "NPCs "),
+            ("Folders", "NPCs/ "),
             ("Stories", "The bell · "),
             ("Places", "Bell Hill · "),
         ] {

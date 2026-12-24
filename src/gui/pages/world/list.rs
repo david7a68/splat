@@ -554,22 +554,28 @@ fn tools(
     let chosen = match page.at.layout {
         Layout::Places | Layout::Within(_) => 0,
         Layout::Types => 1,
-        Layout::Storylines | Layout::Reminders => 2,
+        Layout::Folders => 2,
+        Layout::Storylines | Layout::Reminders => 3,
     };
-    let choices = kit::Segmented::new("world-group", ["Places", "Types", "Stories"], chosen)
-        .small()
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            let page = &mut root.app.world_page;
-            match *at {
-                0 => page.show_list(Layout::Places),
-                1 => page.show_list(Layout::Types),
-                _ => {
-                    if let Some(index) = root.app.lookup.index() {
-                        page.show_stories(Layout::Storylines, &index);
-                    }
+    let choices = kit::Segmented::new(
+        "world-group",
+        ["Places", "Types", "Folders", "Stories"],
+        chosen,
+    )
+    .small()
+    .on_select(kit::on_edit(cx, |root, at: &usize| {
+        let page = &mut root.app.world_page;
+        match *at {
+            0 => page.show_list(Layout::Places),
+            1 => page.show_list(Layout::Types),
+            2 => page.show_list(Layout::Folders),
+            _ => {
+                if let Some(index) = root.app.lookup.index() {
+                    page.show_stories(Layout::Storylines, &index);
                 }
             }
-        }));
+        }
+    }));
     let shown = page.details();
     let details = kit::IconButton::new("world-details", icons::DETAILS, "Show details")
         .selected(shown)
@@ -587,7 +593,7 @@ fn group_tools(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     match root.app.world_page.at.layout {
-        Layout::Places | Layout::Types => None,
+        Layout::Places | Layout::Types | Layout::Folders => None,
         layout @ (Layout::Storylines | Layout::Reminders) => {
             let chosen = usize::from(layout == Layout::Reminders);
             let choices = kit::Segmented::new("world-stories", ["Journal", "Reminders"], chosen);
