@@ -867,6 +867,8 @@ fn fight_layouts() {
                 state.participants.push(copy);
             }
         });
+        let row = index(shell, "Cinder Wolf 9");
+        play(shell, Command::Note(row, "Carries the brass key".into()));
         for (name, states) in [
             ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"][..]),
             ("Cinder Wolf 5", &["Exhaustion (3)"]),
@@ -995,11 +997,25 @@ fn fight_layouts() {
         }
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
-        // The note keeps its icon beside what waits, and a press opens its field.
-        let note = format!("Read the note on {HERO}");
-        shell.scroll_into_view(&*note);
-        shell.expect_unclipped(&*note);
-        shell.click(&note);
+        // The note keeps its icon beside a long effect and beside what waits, and a press opens
+        // its field.
+        let small = px(theme::RUN_COMPACT.condition);
+        let icon =
+            shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTE));
+        for name in ["Cinder Wolf 9", HERO] {
+            let note = format!("Read the note on {name}");
+            shell.scroll_into_view(&*note);
+            let target = shell.expect_unclipped(&*note);
+            let shown = shell.texts().into_iter().find(|(words, at)| {
+                words.starts_with(icons::NOTE) && target.contains(&at.center())
+            });
+            let (_, at) = shown.expect("the icon of the note");
+            assert!(
+                at.size.width >= icon - px(1.0),
+                "{name} cuts the icon: {at:?}"
+            );
+        }
+        shell.click(&format!("Read the note on {HERO}"));
         shell.type_text("Not yet");
         let key = shell.read_run(|run| run.rows()[index_in(run, HERO)].key.clone());
         let typed = shell.read_run(|run| run.typed(&key, Field::Note).map(str::to_owned));
