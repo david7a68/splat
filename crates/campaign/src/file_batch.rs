@@ -511,15 +511,18 @@ impl FileAct<Option<String>, String> {
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
-    let mut staged = Vec::new();
+    let mut files = Vec::new();
     for change in changes {
         let path = &change.path;
         if !paths.insert(path) {
             return Err(format!("{} occurs twice in this save.", shown(path)));
         }
-        let temp = stage(path, change.before.bytes().into(), change.after.bytes());
-        staged.push(temp.map_err(|refusal| refusal.words(path))?);
+        let before = change.before.bytes();
+        let checked = Seen::from(before).check(path);
+        checked.map_err(|refusal| refusal.words(path))?;
+        files.push((path.as_path(), before.is_none(), change.after.bytes()));
     }
+    let staged = stage_all(&files)?;
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
         let written = commit(&change.path, change.before.bytes().into(), temp, None);
         let Err(refusal) = written else {
@@ -541,7 +544,10 @@ pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(),
         if change.before.bytes().is_some() || change.after.bytes().is_some() {
             completed(&change.path);
         }
-        sync_parent(&change.path);
+    }
+    let folders: BTreeSet<_> = paths.iter().filter_map(|path| path.parent()).collect();
+    for folder in folders {
+        let _ = sync_folder(folder);
     }
     Ok(())
 }
@@ -578,14 +584,45 @@ fn stage<'a>(
     after: Option<&'a [u8]>,
 ) -> Result<Staged<'a>, Refusal> {
     expected.check(path)?;
+    beside(path, matches!(expected, Seen::Absent), after)
+}
+
+fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Staged<'a>, Refusal> {
     let Some(bytes) = after else {
         return Ok(None);
     };
-    if let (Seen::Absent, Some(folder)) = (expected, path.parent()) {
+    if let (true, Some(folder)) = (absent, path.parent()) {
         fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::MakeFolder, error))?;
     }
     let temp = staged(path, bytes).map_err(|error| Refusal::io(Act::Save, error))?;
     Ok(Some((temp.into_temp_path(), bytes)))
+}
+
+/// The new versions of all the files, each beside its file and confirmed by the disk. A disk confirms
+/// many files at the same time about as fast as one, so a large batch has up to 32 writers. Each one
+/// has one file open at a time. No file moves here.
+fn stage_all<'a>(files: &[(&Path, bool, Option<&'a [u8]>)]) -> Result<Vec<Staged<'a>>, String> {
+    const WRITERS: usize = 32;
+    let some = |files: &[(&Path, bool, Option<&'a [u8]>)]| {
+        let staged = files.iter().map(|&(path, absent, after)| {
+            beside(path, absent, after).map_err(|refusal| refusal.words(path))
+        });
+        staged.collect::<Result<Vec<_>, _>>()
+    };
+    let part = files.len().div_ceil(WRITERS).max(4);
+    if files.len() <= part {
+        return some(files);
+    }
+    std::thread::scope(|scope| {
+        let parts = files.chunks(part);
+        let parts: Vec<_> = parts.map(|part| scope.spawn(move || some(part))).collect();
+        let mut staged = Vec::new();
+        for part in parts {
+            let part = part.join();
+            staged.extend(part.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?);
+        }
+        Ok(staged)
+    })
 }
 
 /// Compare, then rename at once. Answers the bytes that were there.
@@ -743,6 +780,54 @@ mod tests {
         assert!(b.swap().unwrap_err().contains("one.md"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
         assert!(!second.exists(), "the other file stays absent");
+    }
+
+    #[test]
+    fn a_large_batch_writes_all_of_its_files_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, locked) = (dir.path().join("many"), dir.path().join("locked"));
+        for folder in [&folder, &locked] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        // Each file has its own words, so a file with the words of another one shows.
+        let words = |state: &str, n: usize| format!("{state} {n}");
+        let mut many: Vec<_> = (0..200)
+            .map(|n| (n, folder.join(format!("{n:03}.md"))))
+            .map(|(n, path)| Change::text(path, Some(&words("old", n)), Some(&words("new", n))))
+            .collect();
+        many[120].path = locked.join("120.md");
+        many.iter()
+            .for_each(|c| fs::write(&c.path, c.before.as_ref().unwrap()).unwrap());
+        let whole = |state: &str| {
+            for (n, file) in many.iter().enumerate() {
+                assert_eq!(fs::read_to_string(&file.path).unwrap(), words(state, n));
+            }
+            assert_eq!((names(&folder).len(), names(&locked).len()), (199, 1));
+        };
+
+        // The new version of one file cannot be written: no file moves.
+        let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        let moved = |_: &Path| panic!("a file moved");
+        let refused = with_hook(moved, || apply(&many));
+        mode(0o755);
+        assert!(refused.unwrap_err().contains("120.md"));
+        whole("old");
+
+        // One file changes outside after the read: the 120 files before it go back.
+        let target = many[120].path.clone();
+        let outside = move |path: &Path| {
+            if path == target {
+                sync_installs(path, "DM's edit");
+            }
+        };
+        let refused = with_hook(outside, || apply(&many));
+        assert!(refused.unwrap_err().contains("120.md changed on disk."));
+        assert_eq!(fs::read_to_string(&many[120].path).unwrap(), "DM's edit");
+        fs::write(&many[120].path, words("old", 120)).unwrap();
+        whole("old");
+        apply(&many).unwrap();
+        whole("new");
     }
 
     #[test]
