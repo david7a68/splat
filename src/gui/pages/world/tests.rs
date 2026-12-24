@@ -1132,8 +1132,14 @@ fn world_missing_link_repair() {
     shell.update_app(|app| app.sessions.flush());
     let file = crate::world::indexed_path(&shell.campaign().path, &session_file(&mut shell));
     shell.show_page(Page::World);
+    // A task with only the id of a deleted note shows the id as its words too.
+    let gone = uuid::Uuid::from_u128(9).to_string();
+    let task = format!("- [ ] [[{gone}]]\n");
+    shell.flat_note("Lore/Lost.md", "splat_type: lore", &task);
     shell.reload_index(None);
     shell.click_starting("Things to check · ");
+    let shown = shell.texts().into_iter().filter(|(text, _)| *text == gone);
+    assert_eq!(shown.count(), 2, "the missing name and its example");
     shell.click(&format!("Repair Places/Old Ford in {file}"));
     shell.expect_unclipped("Choose existing");
     shell.press("escape");
@@ -1656,7 +1662,10 @@ fn world_fields_are_written_in_place() {
             }
             shell.type_text(more);
             shell.press("ctrl-z");
-            timer(shell);
+            // Back at the words before a save, the file follows at once.
+            if back == "Pilots" {
+                timer(shell);
+            }
             let saved = read_note(&file);
             let line = format!("splat_occupation: {back}\n");
             assert!(saved.contains(&line), "{saved}");

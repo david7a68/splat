@@ -11,6 +11,7 @@ use splat_content::recovery::Drafts;
 use splat_content_ui::copy_dialog::{CopyDialog, destinations};
 use splat_content_ui::persistence::Campaign;
 use splat_content_ui::test_support::searches;
+use splat_content_ui::world::texts::DraftUse;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 
@@ -1063,6 +1064,17 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let refusal = bench.library.acts.newest_first().next().unwrap().id;
     bench.library.acts.dismiss(refusal);
 
+    // A draft of a note whose link gets no other words is in the way of neither the act nor its Undo.
+    let post = format!(
+        "See [[{}|the post]].
+",
+        note_id(&ward).unwrap()
+    );
+    bench.write("Ash.md", bench.read("Ash.md") + &post);
+    bench.watch();
+    let ash = bench.read("Ash.md");
+    bench.draft("Ash.md", "Mine.");
+    bench.open("Watch.md");
     bench.write("Road.md", "Outside words.");
     bench.press_offer();
     assert_eq!(bench.read("Pier.md"), pier.replace("[[Watch#", "[[Ward#"));
@@ -1093,6 +1105,9 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     bench.open("Watch.md");
     assert_eq!(bench.undo("Undo link update to Ward"), None);
     assert_eq!(bench.read("Pier.md"), pier);
+    bench.open("Ash.md");
+    bench.library.edit_draft(&ash);
+    bench.open("Watch.md");
 
     bench.frame();
     bench.press_offer();
@@ -1139,6 +1154,61 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let loaded = bench.library.loaded.as_ref().unwrap();
     assert_eq!(loaded.linking(bench.at("Ash.md"), "Smith's Oath").len(), 1);
     assert_eq!(loaded.users_of(bench.at("Ash.md")).links, ["Road"]);
+
+    // A path leads to the file from the folder of the note, or from the top.
+    let file = "Creatures/Großer Röt.md";
+    let coded = "Creatures/Gro%C3%9Fer%20R%C3%B6t.md";
+    bench.write(file, rule("Röt"));
+    bench.write("Lair/Creatures/Großer Röt.md", rule("Another"));
+    let links = [
+        ("Top.md", format!("[Röt]({coded}#Bite) [the red]({coded})")),
+        ("Top angled.md", format!("[Röt](<{file}>)")),
+        (
+            "Den/Sub.md",
+            format!("[Röt]({coded}) and [Röt][r].\n\n[r]: ../{coded}"),
+        ),
+        ("Den/Wiki.md", "[[../creatures/großer röt|Röt]]".to_owned()),
+    ];
+    // From here, the path leads to another file.
+    let lair = rule("Lair") + &format!("See [Röt]({coded}).\n");
+    bench.write("Lair/Lair.md", &lair);
+    // The campaign has no such file.
+    let away = bench.campaign.path.join("Away.md");
+    let far = rule("Away") + "See [[../Creatures/Großer Röt|Röt]].\n";
+    fs::write(&away, &far).unwrap();
+    let links = links.map(|(path, words)| {
+        (
+            path,
+            rule(path)
+                + &words
+                + "
+",
+        )
+    });
+    for (path, text) in &links {
+        bench.write(path, text);
+    }
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    bench.open(file);
+    bench.library.set_source(true);
+    let renamed = bench.library.draft_text().replace("Röt", "Red Wyrm");
+    bench.library.edit_draft(&renamed);
+    bench.library.save();
+    bench.frame();
+    bench.press_offer();
+    for (path, text) in &links {
+        let text = text.replace("[Röt]", "[Red Wyrm]");
+        let text = text.replace("|Röt]", "|Red Wyrm]");
+        assert_eq!(bench.read(path), text);
+    }
+    assert_eq!(bench.read("Lair/Lair.md"), lair);
+    assert_eq!(fs::read_to_string(&away).unwrap(), far);
+    bench.frame();
+    assert_eq!(bench.undo("Undo link update to Red Wyrm"), None);
+    for (path, text) in &links {
+        assert_eq!(bench.read(path), *text);
+    }
 
     // An encounter names a creature by its file or its key, with the name as the words of the link.
     let wolf = note_text("Wolf", "creature", None);
@@ -1478,6 +1548,13 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             bench.open("Bridge.md");
             bench.library.edit_draft(&saved);
             bench.open("Ash.md");
+            // The editor of Encounters has a draft of the same file.
+            let other = DraftUse::in_file("Bridge.md".into(), "Bridge".into());
+            bench.library.texts.set_drafts(vec![other]);
+            let refused = act(bench);
+            assert!(refused.contains("“Bridge”"), "{refused}");
+            assert_eq!(read(&fight), saved);
+            bench.library.texts.set_drafts(Vec::new());
         };
         with_draft(&mut bench, &|bench| {
             bench.press_offer();

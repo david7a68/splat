@@ -2491,7 +2491,7 @@ When the column is at least 610 px wide, put **Add note**, the card picker and z
 Double-click a tab, or press F2 there, to rename the canvas. Escape returns to the tab.
 Right-click a tab or press Shift+F10 there for **Rename…** and **Remove canvas**. The menu acts on that tab.
 After the removal of another canvas, the open one stays.
-A link such as `[[Harbour.canvas]]` opens the canvas. A rename changes each link to the canvas file too, by the
+A link such as `[[Harbour.canvas]]` or `[map](../Canvases/Harbour.canvas)` opens the canvas. A rename changes each link to the canvas file too, by the
 rules of a [note](#files-and-repairs). The result counts the files and names each one that keeps the old name.
 Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
 a missing board, leave the keyboard on the picker. Put a name error just under the name

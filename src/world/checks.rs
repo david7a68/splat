@@ -11,7 +11,7 @@ use std::{
 
 const SENTENCE_WORDS: usize = 8;
 
-pub(super) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
+pub(crate) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
     let read = text.contains(']').then(|| Read::of_body(text));
     read.into_iter().flat_map(|read| {
         let links = read.paths().filter(|path| !path.picture);

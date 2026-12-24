@@ -208,12 +208,13 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
     let open = root.app.library.open_id();
     let file = super::world::file_acts(root, "library-file-result", open, false, cx);
     lines.extend(file);
-    lines.extend(kit::acts(
+    lines.extend(kit::acts::guarded(
         "library-acts",
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
         cx,
         |root| &mut root.app as &mut World,
         |desk| &mut desk.library().0.acts,
+        super::world::guard(),
     ));
     lines
 }

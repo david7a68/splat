@@ -848,7 +848,8 @@ impl Encounters {
     pub fn draft_uses(&self) -> Vec<crate::world::texts::DraftUse> {
         fn words<M: Kind>(doc: &Doc<M>) -> crate::world::texts::DraftUse {
             let rows = doc.rows.iter().filter_map(|row| row.creature.as_ref()?.id);
-            let words = std::iter::once(doc.notes.to_string())
+            let words = [doc.name.clone(), doc.notes.to_string()]
+                .into_iter()
                 .chain(doc.loot.iter().cloned())
                 .chain(rows.map(|id| id.to_string()));
             let words = words.collect::<Vec<_>>().join("\n");

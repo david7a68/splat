@@ -450,6 +450,7 @@ fn duplicates(
     for (at, repair) in repairs.iter().enumerate() {
         let all = Arc::clone(&repairs);
         let press = move |root: &mut SplatRoot| {
+            crate::gui::pages::world::protect(root);
             let app = &mut root.app;
             app.library.separate(&all[at], &app.campaigns);
         };

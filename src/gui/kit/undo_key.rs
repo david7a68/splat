@@ -583,9 +583,8 @@ impl SplatRoot {
                 }
             }
             Board if !(pages::canvas::guard().allow)(self) => return None,
-            On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Property => {
-                pages::world::protect(self)
-            }
+            On(World | Library) | Thread | WorldNote | NoteFile | Lookup | LookupNote
+            | Property => pages::world::protect(self),
             Trackers => {
                 pages::trackers::keep_place(self);
             }

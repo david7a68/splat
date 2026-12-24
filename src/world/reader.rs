@@ -1548,6 +1548,13 @@ impl Reader {
         } else {
             FieldState::Idle
         };
+        // An Undo of the letters came back to the words before a save. The file follows now, so that
+        // the next press takes an older act, and not this save, which the DM sees undone.
+        let saved = |save: &SavedField| save.before.trim() == words.trim();
+        let draft = &self.fields[at];
+        if replayed && draft.saved.iter().any(saved) && self.timer(draft).is_some() {
+            self.save_typed(at);
+        }
     }
 
     /// Discard: a clean field closes, a changed one leaves an Undo.

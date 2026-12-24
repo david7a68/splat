@@ -182,7 +182,7 @@ impl Default for Splat {
             notes_gave_way: false,
             close_state: CloseState::Open,
             file_writes: Default::default(),
-            library: library::Library::default(),
+            library: library::Library::with_world_notes(&world_notes),
             campaign_content: Default::default(),
             copy_dialog: None,
             copy_drafts: Default::default(),
