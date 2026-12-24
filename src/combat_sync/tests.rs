@@ -841,7 +841,7 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
 #[test]
 fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
     let old = remote();
-    for (wordsreply, restart) in [(false, true), (true, true), (true, false)] {
+    for (lost_reply, restart) in [(false, true), (true, true), (true, false)] {
         let mut sync = synced(&old);
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.busy() && !sync.unconfirmed());
@@ -867,7 +867,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         assert!(sync.unconfirmed(), "the DM's change is on its way");
         // Both values were stepped back while the write was on its way. The
         // earlier values reached the sheet before the fresh read.
-        if wordsreply {
+        if lost_reply {
             // The fake transport dropped its sender after dispatch.
             sync.poll_exchange();
             assert_eq!(

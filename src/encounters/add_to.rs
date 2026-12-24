@@ -118,11 +118,7 @@ impl Encounters {
         {
             return Err("Check the number of creatures.".into());
         }
-        let editor = match to {
-            Some(id) if self.open_encounter() == Some(id) => Some(&self.open),
-            Some(id) => self.waiting.get(&id),
-            None => None,
-        };
+        let editor = to.and_then(|id| self.editor(id));
         let copy = editor.and_then(|editor| editor.copying_row().map(str::to_owned));
         let mut fresh = None;
         let draft = match to {

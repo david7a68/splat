@@ -340,6 +340,17 @@ impl Run {
         RunStep::next(self.steps.iter(), redo)
     }
 
+    /// What Undo takes back next, with its label and the short words of it: the newest choice for
+    /// the armed action, else the newest step of the fight.
+    fn newest(&self) -> Option<(ResultOrder, Option<&str>, &[String; 2])> {
+        let choice = self.last_choice();
+        let choice = choice.map(|choice| (choice.id, choice.undo.as_deref(), &choice.short));
+        choice.or_else(|| {
+            let step = self.next_step(false)?;
+            Some((step.id, step.undo.as_deref(), &step.short))
+        })
+    }
+
     pub fn strip_undo(&self) -> Option<ResultOrder> {
         if self.last_choice().is_some() {
             return None;
@@ -369,15 +380,16 @@ impl Run {
     }
 
     pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
-        let choice = self.take_choice_back(id);
-        self.error = (!choice).then(|| self.travel(id).err()).flatten();
+        self.error = if self.take_choice_back(id) {
+            None
+        } else {
+            self.travel(id).err()
+        };
         self.error.clone()
     }
 
     pub fn undo(&mut self) {
-        let choice = self.last_choice().map(|choice| choice.id);
-        let step = || self.next_step(false).map(|step| step.id);
-        if let Some(id) = choice.or_else(step) {
+        if let Some(id) = self.newest().map(|(id, ..)| id) {
             self.take_action(id);
         }
     }
@@ -590,7 +602,7 @@ impl Run {
     }
 
     pub fn has_undo(&self) -> bool {
-        self.last_choice().is_some() || self.last_step().is_some()
+        self.newest().is_some()
     }
 
     pub fn last_step(&self) -> Option<&str> {
@@ -598,19 +610,13 @@ impl Run {
     }
 
     pub fn undo_label(&self) -> String {
-        if let Some((words, _)) = self.choice_words() {
-            return words.to_owned();
-        }
-        self.next_step(false)
-            .and_then(|step| step.undo.clone())
-            .unwrap_or_else(|| "Undo".into())
+        let undo = self.newest().and_then(|(_, undo, _)| undo);
+        undo.unwrap_or("Undo").to_owned()
     }
 
     /// The act and the creature of [`Self::undo_label`], for a place with little room.
     pub fn undo_short(&self) -> [&str; 2] {
-        let choice = self.choice_words().map(|(_, short)| short);
-        let step = || self.next_step(false).map(|step| &step.short);
-        let short = choice.or_else(step);
+        let short = self.newest().map(|(_, _, short)| short);
         short.map_or([""; 2], |short| short.each_ref().map(String::as_str))
     }
 

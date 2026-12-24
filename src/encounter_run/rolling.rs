@@ -163,7 +163,7 @@ pub(super) type Chosen = crate::design::acts::Step<Choice>;
 
 #[derive(Clone, Debug)]
 pub(super) struct Choice {
-    short: [String; 2],
+    pub(super) short: [String; 2],
     /// The targets before the act and after it. None: the act armed the action.
     aims: Option<[Aim; 2]>,
 }
@@ -783,6 +783,7 @@ impl Run {
         });
         let id = self.next_id();
         let use_id = self.use_in_turn(actor, &link, occurrence);
+        let words = format!("choose {}", rolls::link_label(&link));
         self.dock = Dock {
             armed: Some(Armed {
                 id,
@@ -801,8 +802,6 @@ impl Run {
         if let Some(row) = target {
             self.set_key_row(row);
         }
-        let action = self.armed().map(|armed| rolls::link_label(&armed.link));
-        let words = format!("choose {}", action.unwrap_or_default());
         self.keep_choice(words.into(), None);
     }
 
@@ -886,11 +885,6 @@ impl Run {
                 after.same(&now) && rows.all(|row| self.state.has(*row))
             }
         })
-    }
-
-    pub(super) fn choice_words(&self) -> Option<(&str, &[String; 2])> {
-        let choice = self.last_choice()?;
-        Some((choice.undo.as_deref()?, &choice.short))
     }
 
     /// Takes back the newest choice for the armed action. False: this is not its id.

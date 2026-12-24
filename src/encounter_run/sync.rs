@@ -137,14 +137,26 @@ fn death_saves(successes: u8, failures: u8) -> serde_json::Value {
     serde_json::json!({"successCount": successes, "failCount": failures})
 }
 
+/// The groups that the fight changed since the sheet was read last, or since the start of a fight
+/// that has not read it.
+fn changed_since(p: &Participant, last_read: Option<&Groups>) -> Vec<&'static str> {
+    match last_read {
+        Some(values) => groups_that_differ(p, values, p.max_hp),
+        None => differences(&SheetShadow::of(p), &p.started),
+    }
+}
+
+/// The sheet of this player did not get a change of the fight.
+fn unsent(p: &Participant) -> bool {
+    let last_read = (!p.combat_values.is_empty()).then_some(&p.combat_values);
+    remote_identity(p).is_some() && !changed_since(p, last_read).is_empty()
+}
+
 fn hold_local_changes(p: &Participant, sync: &mut CombatSync, matched: Groups) {
     let matched = Some(matched).filter(|matched| !matched.is_empty());
     let confirmed = || (!p.combat_values.is_empty()).then(|| p.combat_values.clone());
     let last_read = matched.or_else(confirmed);
-    let changed = match &last_read {
-        Some(values) => groups_that_differ(p, values, p.max_hp),
-        None => differences(&SheetShadow::of(p), &p.started),
-    };
+    let changed = changed_since(p, last_read.as_ref());
     let (sheet, max) = (sync.values().clone(), sync.max_hp());
     for group in groups_that_differ(p, &sheet, max) {
         // The DM saw the maximum of the fight, so the missing HP counts from it.
@@ -516,7 +528,7 @@ impl Run {
     fn waits_in_file(&self, row: usize) -> bool {
         let sync = self.syncs.get(&row);
         let settled = sync.is_some_and(|sync| sync.ready() || sync.read_only());
-        self.keep_party_synced && !settled && self.unsent_players().any(|(at, _)| at == row)
+        self.keep_party_synced && !settled && self.state.has(row) && unsent(&self.rows()[row])
     }
 
     /// The players whose sheet does not get a change before the next sync.
@@ -528,15 +540,7 @@ impl Run {
     }
 
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
-        self.state.here().filter(|(_, p)| {
-            remote_identity(p).is_some()
-                && !if p.combat_values.is_empty() {
-                    differences(&SheetShadow::of(p), &p.started)
-                } else {
-                    groups_that_differ(p, &p.combat_values, p.max_hp)
-                }
-                .is_empty()
-        })
+        self.state.here().filter(|(_, p)| unsent(p))
     }
 
     pub fn party_sync_plan(&self) -> PartySync {

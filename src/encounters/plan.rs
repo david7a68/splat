@@ -486,13 +486,10 @@ impl Encounters {
             .map(|place| snapshot.templates[place].id)
             .filter(|id| open.is_none_or(|draft| draft.id != *id))
             .chain(own.map(|draft| draft.id));
-        let drafts = if unsaved {
-            self.unsaved_drafts()
-        } else {
-            Vec::new()
-        };
+        let drafts = unsaved.then(|| self.unsaved_drafts());
         let drafts = drafts
             .into_iter()
+            .flatten()
             .filter(|(_, name)| name.to_lowercase().contains(&words));
         ids.filter_map(|id| Some((id, self.encounter_label(id)?)))
             .chain(drafts)
