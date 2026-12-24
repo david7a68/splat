@@ -224,8 +224,8 @@ Dice rolls again, even when Amount still contains a number.
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed, Enter goes on: roll against the keyboard's row, roll a save's damage, apply it, or end a miss |
 | Alt+T | Give the amount as temporary HP. A higher value stays, and a message offers the lower one |
 | A | Focus the amount |
-| 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
-| Ctrl+Z | Undo in the fight. After you type in Amount, it edits the field. In Lookup or Trackers it takes back the latest change of all |
+| 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount, and of one that Undo brought back. |
+| Ctrl+Z | Undo in the fight. The amount comes back, selected. Press Enter to deal it as damage, or Shift+Enter or Alt+T again for healing or temporary HP. After you type in Amount, Ctrl+Z edits the field. In Lookup or Trackers it takes back the latest change of all |
 | Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |

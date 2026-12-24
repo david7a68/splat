@@ -107,7 +107,7 @@ pub struct Number {
     #[serde(skip)]
     pub(super) whole: String,
     #[serde(skip)]
-    pub(super) typed: bool,
+    pub(super) by: By,
     /// The save of its row is open, so the DM still decides what the row takes of it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     open: Option<OpenSave>,
@@ -118,6 +118,35 @@ pub struct Number {
     /// The attack or the save that it comes from, for its line in the Log.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     from: Option<String>,
+}
+
+/// Who gave the number, and what a digit does to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum By {
+    /// A digit takes its place.
+    #[default]
+    Roll,
+    /// The DM is not done with it in Amount: a digit goes on after it.
+    Typing,
+    /// The DM typed it, and it left Amount since: applied, or put on its rows. When it comes back,
+    /// a digit takes its place.
+    Hand,
+}
+
+impl By {
+    /// The number leaves Amount, so the DM is done with its digits.
+    pub(super) fn left(self) -> Self {
+        match self {
+            Self::Typing => Self::Hand,
+            other => other,
+        }
+    }
+}
+
+impl Number {
+    pub(super) fn typed(&self) -> bool {
+        self.by != By::Roll
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,11 +201,23 @@ impl Run {
     }
 
     pub fn amount_typed(&self) -> bool {
-        self.held().is_some_and(|number| number.typed)
+        self.held().is_some_and(Number::typed)
+    }
+
+    /// The DM still types the number in Amount. One that Undo or a button put back is whole.
+    pub fn amount_goes_on(&self) -> bool {
+        self.held().is_some_and(|number| number.by == By::Typing)
+    }
+
+    /// The number in Amount as it leaves.
+    fn leaving(&self) -> Option<Number> {
+        let number = self.held()?.clone();
+        let by = number.by.left();
+        Some(Number { by, ..number })
     }
 
     /// A number begins in Amount. It is the armed action's when the action has none.
-    pub(super) fn begin_number(&mut self, whole: String, typed: bool) {
+    pub(super) fn begin_number(&mut self, whole: String, by: By) {
         let armed = self.armed().filter(|armed| {
             armed.can_target(self.page.selected) && self.number_of(armed.id).is_none()
         });
@@ -185,7 +226,7 @@ impl Run {
         self.hold(Number {
             id,
             whole,
-            typed,
+            by,
             spell,
             from,
             ..Number::default()
@@ -251,7 +292,7 @@ impl Run {
 
     /// What each target takes of the number in Amount.
     pub(super) fn amount_shares(&self, press: Option<Act>) -> Vec<Number> {
-        let Some(number) = self.held() else {
+        let Some(number) = self.leaving() else {
             return Vec::new();
         };
         let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
@@ -276,8 +317,9 @@ impl Run {
 
     /// A typed number with no target waits for one.
     pub(super) fn shares_to_leave(&self) -> Vec<Number> {
-        let free = self.held().filter(|it| it.row.is_none() && it.typed);
-        let mut shares = free.map_or_else(|| self.amount_shares(None), |it| vec![it.clone()]);
+        let free = self.leaving();
+        let free = free.filter(|it| it.row.is_none() && it.typed());
+        let mut shares = free.map_or_else(|| self.amount_shares(None), |it| vec![it]);
         shares.retain(|number| number.words != "0");
         shares
     }
@@ -368,7 +410,7 @@ impl Run {
     pub(super) fn take_untargeted(&mut self) {
         if let Some(number) = self.untargeted().cloned() {
             self.end_number(number.id);
-            self.begin_number(number.whole, number.typed);
+            self.begin_number(number.whole, number.by);
             self.page.focus = Some(FocusTarget::Amount);
         }
     }
@@ -519,26 +561,31 @@ impl Run {
                 id,
                 row: row.cloned(),
                 whole: number.words.clone(),
-                typed: true,
+                by: By::Hand,
                 ..number
             });
         }
     }
 
-    /// A digit goes on after what the DM typed. A sign, or a digit after a roll, starts again.
+    /// A digit goes on after what the DM types. A sign, or a digit after a roll or after a number that
+    /// came back, starts again.
     pub fn type_amount(&mut self, key: &str) {
         let digit = key.chars().all(|c| c.is_ascii_digit());
-        let typed = digit && self.amount_typed();
-        let before = if typed { self.amount() } else { "" };
-        self.edit_amount(format!("{before}{key}"));
+        let goes_on = digit && self.amount_goes_on();
+        let before = if goes_on { self.amount() } else { "" };
+        // Also when these are the words that are there: the DM types them now.
+        self.type_words(format!("{before}{key}"));
         self.page.focus = Some(FocusTarget::TypeAmount);
     }
 
     /// The DM changes how much it is. The number still belongs to its attack or save.
     pub fn edit_amount(&mut self, words: String) {
-        if self.amount() == words {
-            return;
+        if self.amount() != words {
+            self.type_words(words);
         }
+    }
+
+    fn type_words(&mut self, words: String) {
         self.dock.forget_defended();
         self.dock.refused = None;
         let held = self.held().map(|number| number.id);
@@ -550,15 +597,15 @@ impl Run {
                 self.end_number(id);
             }
             (Some(number), false) => {
-                (number.whole, number.words, number.typed) = (words.clone(), words, true);
+                (number.whole, number.words, number.by) = (words.clone(), words, By::Typing);
             }
             (None, true) => {}
-            (None, false) => self.begin_number(words, true),
+            (None, false) => self.begin_number(words, By::Typing),
         }
     }
 
     pub fn use_amount(&mut self, press: Option<Act>) {
-        let Some(number) = self.held().cloned() else {
+        let Some(number) = self.leaving() else {
             return;
         };
         if let Err(reason) = self.spend_amount(&number, press) {
@@ -919,6 +966,11 @@ mod tests {
             run.redo();
         }
         assert_eq!((hps(&run), run.unapplied_note()), (after, None));
+        // Only what the DM types now is a part of the words for the note.
+        run.undo();
+        assert_eq!((run.take_note_prefix(), run.amount()), (String::new(), "2"));
+        run.edit_amount("3".into());
+        assert_eq!((run.take_note_prefix(), run.amount()), ("3".into(), ""));
     }
 
     /// A second hit stays a second hit, with its own save, and one step applies both.
