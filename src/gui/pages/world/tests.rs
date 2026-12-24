@@ -349,6 +349,8 @@ fn world_list_and_new_npc() {
     });
     look_up(&mut shell, "The guild");
     let undo = "Undo create The guild";
+    // The newer storyline had its own result, so this one is with the older ones.
+    shell.click("Recent actions");
     shell.expect_unclipped(undo);
 
     // A group inside an encounter and its separate loot list can both
