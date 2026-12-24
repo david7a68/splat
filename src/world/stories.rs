@@ -28,17 +28,25 @@ pub fn is_story(item: &Item) -> bool {
 }
 
 pub fn group(item: &Item) -> (u8, String) {
-    let status = super::status(&item.entry).trim();
-    let stage = if status.is_empty() { "Lead" } else { status };
+    group_of(&item.entry)
+}
+
+fn group_of(entry: &super::Entry) -> (u8, String) {
+    let status = super::status_words(entry);
+    let stage = if status.is_empty() { "Lead" } else { &*status };
     STAGES
         .iter()
         .enumerate()
         .find(|(_, name)| name.eq_ignore_ascii_case(stage))
+        // A stage of the DM's own stands with the live ones, before Set aside and Resolved.
         .map_or_else(
-            || (15, stage.to_owned()),
-            |(i, name)| (10 + i as u8, (*name).into()),
+            || (LIVE, stage.to_owned()),
+            |(i, name)| (10 + i as u8 + u8::from(i > 2), (*name).into()),
         )
 }
+
+/// The last group of stories that are live.
+pub const LIVE: u8 = 13;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reminder {
@@ -237,6 +245,27 @@ impl Stories {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stage_of_the_dm_stands_before_the_stories_that_ended() {
+        let order = ["resolved", "active", "set aside", "", "Pursuing"].map(|stage| {
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: A\nsplat_type: storyline\nsplat_status: '{stage}'\n---\n",
+                uuid::Uuid::from_u128(1)
+            );
+            let entry = splat::content::Entry::parse("A.md", &text).unwrap();
+            group_of(&entry)
+        });
+        let mut stages = order.to_vec();
+        stages.sort();
+        let names: Vec<_> = stages.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Pursuing", "Lead", "Active", "Set aside", "Resolved"]
+        );
+        let live = stages.iter().filter(|(key, _)| *key <= LIVE).count();
+        assert_eq!(live, 3);
+    }
 
     #[test]
     fn recording_preserves_other_lines_and_does_not_accept_a_moved_reminder() {

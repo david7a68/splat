@@ -18,13 +18,15 @@ Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
 
-In the Library, and in the lists that add a creature or an item to an encounter:
+In the Library, in Lookup, in World, and in the lists that add a creature or an item to an encounter:
 
 - An entry must have every word, each in its name, its facts or its text. `ooze that splits`
   finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read
   the text.
 - `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
   `cr 3-5` finds a range.
+- `type:spells`, or another kind, leaves out the other entries. `type:undead` does the same with a
+  creature type.
 - A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
 - Small words such as `the`, and the words of a question such as `how does`, count only when
   the name or the text has your whole search.
@@ -37,8 +39,8 @@ the Markdown files when you open the app.
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
 to see where the entry comes from. Use **Edit** to change a creature, a
-spell or an item of your own in a form, and **Edit Markdown** to change the
-whole note as text. **Source** shows the Markdown of a built-in entry.
+spell or an item of your own in a form, and **Markdown** to change the
+whole note as text or to read the text of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.
@@ -87,10 +89,12 @@ Splat leaves the note in place until you move it.
 - Select **New entry…** and check the kind and path before saving. Use **Choose
   for this campaign** to make the entry available from encounter search.
 - In **Campaign → Packages**, choose the whole package or individual entries.
-  A whole package includes the entries that you add later. Required entries appear with the
-  entries that need them. Select **Save selections** to update `Campaign.md`.
-  Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
-  to change your choice. If you untick an entry in a whole package, new entries
+  A whole package includes the entries that you add later. Each change goes into
+  `Campaign.md` at once and has an Undo. To change many entries, pick a kind or
+  search, then select **Choose** or **Clear** with the number of entries. An entry
+  with a lock stays, because other entries need it. Select an entry name to read
+  it in Lookup. Use the checkbox or press Space in the list to change your choice.
+  If you untick an entry in a whole package, new entries
   will no longer be included automatically.
 - **Included automatically** lists requirements you have not chosen directly. Open
   a row’s menu to see which notes need it.

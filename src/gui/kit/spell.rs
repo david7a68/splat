@@ -3,7 +3,7 @@ use crate::gui::theme::{S, Type, XS, colors};
 use crate::library::reader::SpellDisplay;
 use gpui::{AnyElement, Div, ElementId, ParentElement, Styled};
 
-pub const PREVIEW_ROLL: &str = "Press to preview this roll.";
+pub const ROLL: &str = "Press to roll this.";
 pub const CHOOSE_TARGET: &str = "Press to choose a target.";
 
 /// What a spell's card says above its rules.
@@ -38,23 +38,25 @@ pub fn facts(spell: &SpellDisplay) -> Div {
     row(spell.facts.iter(), colors().text)
 }
 
-/// A spell's rules under `above`. In a fight, what does not change the casting comes last.
+/// A spell's rules under `above`. In a fight, what does not change the casting comes last, and
+/// `fight` puts its links in the rules.
 pub fn compact(
     id: impl Into<ElementId>,
     spell: &SpellDisplay,
     above: Option<AnyElement>,
-    fight: bool,
+    fight: Option<&dyn Fn(Markdown) -> Markdown>,
 ) -> Div {
     let c = colors();
-    let secondary =
-        |(label, _): &&(String, String)| label == "Classes" || (fight && label == "School");
+    let secondary = |(label, _): &&(String, String)| {
+        label == "Classes" || (fight.is_some() && label == "School")
+    };
     let group = |extra, color| {
         let mut group = spell.facts.iter().filter(|fact| secondary(fact) == extra);
         let first = group.next()?;
         Some(row(std::iter::once(first).chain(group), color))
     };
     let (mut other, mut last) = (group(true, c.muted), None);
-    if fight {
+    if fight.is_some() {
         std::mem::swap(&mut other, &mut last);
     }
     let level = spell.printed_level.map(|level| {
@@ -71,10 +73,14 @@ pub fn compact(
         .children(group(false, c.text))
         .children(other)
         .children(level);
+    let rules = Markdown::new(id, spell.description.clone()).in_card();
     v_flex()
         .w_full()
         .gap(S)
         .child(casting)
-        .child(Markdown::new(id, spell.description.clone()).in_card())
+        .child(match fight {
+            Some(linked) => linked(rules),
+            None => rules,
+        })
         .children(last)
 }

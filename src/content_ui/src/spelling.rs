@@ -55,7 +55,7 @@ pub fn destination(event: &Event<'_>) -> bool {
 }
 
 /// A character that goes on with a word.
-pub(crate) fn in_word(c: char) -> bool {
+pub fn in_word(c: char) -> bool {
     c.is_alphanumeric()
         || matches!(c, '’' | '\'' | '_')
         || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark)

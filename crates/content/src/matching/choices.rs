@@ -191,6 +191,8 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     }
 
     fn row(&self, place: usize) -> ChoiceRow<K> {
+        #[cfg(any(test, feature = "test-support"))]
+        ROWS_GIVEN.with(|count| count.set(count.get() + 1));
         let entry = &self.entries[self.display[place]];
         let shared = self
             .count
@@ -248,13 +250,10 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     }
 
     pub fn rows(&self, found: &Found, range: std::ops::Range<usize>) -> Vec<ChoiceRow<K>> {
-        let rows: Vec<ChoiceRow<K>> = range
+        range
             .filter_map(|row| found.place(row))
             .map(|place| self.row(place))
-            .collect();
-        #[cfg(any(test, feature = "test-support"))]
-        ROWS_GIVEN.with(|count| count.set(count.get() + rows.len()));
-        rows
+            .collect()
     }
 
     pub fn position(&self, found: &Found, key: &K) -> Option<usize> {

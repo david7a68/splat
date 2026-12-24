@@ -7,9 +7,9 @@ use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
-use gpui::{Modifiers, Window};
-use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
+use gpui::{Modifiers, Window, px};
 use splat_campaign::file_batch::outside;
+use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use std::fs;
 use std::path::PathBuf;
 
@@ -307,13 +307,94 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         aim(&mut shell),
     );
     let marked = "Deafened · Prone · Paralyzed · Restrained".to_owned();
-    assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
-    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
+    assert_eq!(
+        after,
+        (marked, Panel::Reference, held.clone()),
+        "conditions by key"
+    );
+    // They go to each target, as the damage does. The one that has it keeps it, and one Undo takes
+    // back what the act gave.
+    let both = |shell: &mut Shell| [&*name, CASTER].map(|name| states(shell, name));
+    let before = both(&mut shell);
+    assert_eq!(before[0], before[1]);
+    give(&mut shell, CASTER, "Frightened");
+    let one = both(&mut shell);
+    shell.press("c");
+    whole(
+        &mut shell,
+        &["Selected: 2 targets", "Conditions for 2 targets"],
+    );
+    shell.expect_words("1 of 2 targets");
+    shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
+    shell.press("f enter e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for states in both(&mut shell) {
+        assert!(
+            states.contains("Frightened") && states.contains("Bless 10"),
+            "{states}"
+        );
+    }
+    on_run(&mut shell, |run| {
+        run.undo();
+        run.undo();
+    });
+    assert_eq!((both(&mut shell), aim(&mut shell)), (one, held));
+    // With a time it is the same: the target that has it keeps its own time.
+    let clocks = |shell: &mut Shell| {
+        [&*name, CASTER].map(|name| {
+            let mut all = row(shell, name).conditions;
+            all.retain(|condition| condition.named("Frightened"));
+            all
+        })
+    };
+    for turn in ["", ", end of Ember Cultist's turn"] {
+        give(&mut shell, CASTER, "Frightened 2 rounds, start of turn");
+        let before = clocks(&mut shell);
+        assert_eq!((before[0].len(), before[1].len()), (0, 1));
+        shell.press("e");
+        shell.type_text(&format!("Frightened 10 rounds{turn}"));
+        shell.press("enter");
+        let after = clocks(&mut shell);
+        assert!(after[0][0].words().contains("10"), "{after:?}");
+        assert_eq!(after[0][0].clock().is_some(), !turn.is_empty());
+        assert_eq!(after[1], before[1], "its own time stays");
+        shell.type_text(&format!("Frightened 3 rounds{turn}"));
+        shell.press("enter");
+        shell.expect_words("Each target has Frightened. Choose one creature to change it.");
+        assert_eq!(clocks(&mut shell), after);
+        shell.press("ctrl-a backspace enter");
+        on_run(&mut shell, Run::undo);
+        assert_eq!(clocks(&mut shell), before);
+        on_run(&mut shell, Run::undo);
+    }
+    // Concentration is for one creature: by key as with the button.
+    shell.press("alt-c");
+    let refused = shell.read_run(|run| run.error.clone());
+    assert_eq!(refused.as_deref(), Some("Choose one creature first."));
+    let marks = ["alt-a", "alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
         shell.press(keys);
         let p = row(&mut shell, &name);
         (p.concentrates(), p.present, p.temporary_hp == 4)
     });
-    assert_eq!(marks, [(true, false, false), (false, true, true)]);
+    assert_eq!(marks, [(false, false, false), (false, true, true)]);
+
+    // Edit stays on its creature, by name, and a second target is one for the whole panel.
+    shell.click(CASTER);
+    shell.press("alt-c");
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.click("Edit");
+    ctrl_click(&mut shell, WOLF);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.expect_words("Edit Ember Cultist");
+    shell.press("e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for name in [CASTER, WOLF] {
+        assert!(states(&mut shell, name).contains("Bless 10"), "{name}");
+    }
+    shell.click("id:run-edit");
+    assert_eq!(panel(&mut shell), Panel::Reference);
 }
 
 /// The DM looks at the table: a number that is not applied waits on its creature, says so, and
@@ -598,7 +679,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
     // The folder went: nothing is written, and the fight stays open with the reason.
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     let lost = format!("loses everything since the last save: 1 damage to {HERO}.");
     shell.expect_contains(&lost);
     let directory = path.parent().unwrap();
@@ -617,7 +698,12 @@ fn a_changed_run_file_is_kept_at_every_close() {
     let copy = run_path(&mut shell);
     assert!(copy != path && copy.exists());
     let second = change(&mut shell, &copy);
-    shell.click_through(&["Pause fight", "id:run-close-save-new", "Pause now"]);
+    shell.click_through(&[
+        "Fight menu",
+        "Pause fight",
+        "id:run-close-save-new",
+        "Pause now",
+    ]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(fs::read_to_string(&path).unwrap(), first);
     assert_eq!(fs::read_to_string(&copy).unwrap(), second);
@@ -662,9 +748,17 @@ fn unsent_words_stay_with_their_row() {
     shell.click(HERO);
     assert_eq!(typed(&mut shell, HERO, Field::Effect), None);
     shell.type_in("Amount", "7");
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    open_saved(&mut shell, RUN);
+    // The rail keeps one line for the paused fight. It leads to the fight, also with another
+    // encounter open for editing.
+    let fight = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Ashfall Crossing");
+    shell.show_page(Page::Timeline);
+    shell.click("2 drafts");
+    shell.click_starting(&format!("{RUN} · Paused fight"));
+    shell.click(&format!("id:resume:{}", fight.display()));
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
     assert_eq!(turn(&mut shell), now, "the saved turn comes back");
@@ -688,22 +782,29 @@ fn unsent_words_stay_with_their_row() {
     on_run(&mut shell, |run| {
         run.type_in(&key, Field::Note, "Hold here")
     });
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.expect_contains("could not save this fight’s draft");
-    shell.expect_contains(&format!("DM note for {HERO}"));
+    shell.expect_contains(&format!("note for {HERO}"));
     shell.expect_unclipped("Pause and lose changes");
     shell.capture("run-pause-draft__01-draft-not-saved__1200x800");
     shell.click("Back to fight");
     shell.show_page(Page::Timeline);
     shell.press("ctrl-q");
-    shell.expect_unclipped("Close and lose changes");
-    shell.click("Keep editing in Run");
+    shell.expect_unclipped("Close without saving");
+    shell.click(&*format!("Go back to note for {HERO} in Run"));
     shell.press("end");
     shell.type_text(" please");
     shell.press("enter");
     assert!(row(&mut shell, HERO).notes.ends_with("Hold here please"));
     assert_eq!(typed(&mut shell, HERO, Field::Note), None);
-    shell.click("Pause fight");
+    // The note shows on the row and in the head of the card, and a press opens its field.
+    shell.click_through(&["Close Edit", CASTER, HERO]);
+    let note = shell.target_starting(&*format!("Note on {HERO}: "));
+    shell.expect_unclipped(&*note);
+    shell.capture("run-pause-draft__02-note-on-the-row__1200x800");
+    shell.click(&format!("Read the note on {HERO}"));
+    assert_eq!(panel(&mut shell), Panel::Record);
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
 
@@ -736,11 +837,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(hp(&mut shell, CASTER), 15);
     shell.press("ctrl-z");
     assert_eq!(hp(&mut shell, CASTER), 9, "the words and the press are one");
-    shell.replace_in("Tag for Ember Cultist", "Green");
+    shell.replace_in("Short note for Ember Cultist", "Green");
     shell.press("escape");
-    let empty = "Hint for Tag for Ember Cultist: Red base";
+    let empty = "Hint for Short note for Ember Cultist: Red base";
     shell.expect_target(empty, "Escape clears it");
-    enter(&mut shell, "Tag for Ember Cultist", "Blue");
+    enter(&mut shell, "Short note for Ember Cultist", "Blue");
     whole(
         &mut shell,
         &[
@@ -753,8 +854,21 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert!(last_log(&mut shell).contains("Ember Cultist · Blue"));
     shell.capture("encounter-run__09c-tag-on-the-row__1200x800");
 
+    // Escape puts a typed number back, and then it closes Edit.
+    let was = hp(&mut shell, CASTER);
+    shell.replace_in("Current HP", "3");
+    shell.press("escape");
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Record, was)
+    );
+    shell.press("escape");
+    assert_eq!(
+        (panel(&mut shell), hp(&mut shell, CASTER)),
+        (Panel::Reference, was)
+    );
+
     // Death saves act on their row on any turn.
-    shell.click("Close Edit");
     enter(&mut shell, PLAYER, "=0");
     let saves = |shell: &mut Shell| {
         let p = row(shell, PLAYER);
@@ -777,6 +891,19 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (3, 1));
     shell.click("id:run-undo");
     assert_eq!(saves(&mut shell), (1, 1));
+
+    // With a second target the counts say whose they are.
+    enter(&mut shell, SABLE, "=0");
+    shell.click(PLAYER);
+    shell.expect_unclipped("Roll a death save");
+    ctrl_click(&mut shell, SABLE);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.scroll_into_view("Increase Successes");
+    let owner = shell.expect_text(Query::from("Death saves: Iselle Marrowind"));
+    let counts = shell.expect_unclipped("Increase Successes");
+    assert!(owner.bottom() <= counts.top());
+    shell.click("Increase Successes");
+    assert_eq!(saves(&mut shell), (2, 1));
 }
 
 #[test]
@@ -816,6 +943,35 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     };
     assert!(begin_focused(&mut shell), "Enter goes on to Start round 1");
 
+    // A tie keeps both arrows, and after a move the next Enter starts the fight.
+    let order = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let order = run.state().order.iter();
+            Vec::from_iter(order.map(|row| run.rows()[*row].name.clone()))
+        })
+    };
+    let steps = shell.read_run(Run::step_count);
+    enter(&mut shell, &format!("Initiative for {SABLE}"), "11");
+    let was = order(&mut shell);
+    let at = |names: &[String], name: &str| names.iter().position(|one| one == name).unwrap();
+    let (first, last) = match at(&was, SABLE) < at(&was, "Oren Thistlewick") {
+        true => (SABLE, "Oren Thistlewick"),
+        false => ("Oren Thistlewick", SABLE),
+    };
+    shell.expect_unclipped(&format!("Move {first} before the tie"));
+    shell.expect_unclipped(&format!("Move {last} after the tie"));
+    shell.click(&format!("Move {last} before {first}"));
+    let now = order(&mut shell);
+    assert!(at(&now, last) < at(&now, first), "{now:?}");
+    shell.expect_unclipped(&format!("Move {last} before the tie"));
+    assert!(begin_focused(&mut shell), "a move goes on to Start round 1");
+    shell.capture("encounter-run__13c-tie-moved__1200x800");
+    on_run(&mut shell, |run| {
+        while run.step_count() > steps {
+            run.undo();
+        }
+    });
+
     // One row's menu: heal, tag, score, rolled HP. Each is a step with its own words.
     let max = row(&mut shell, PLAYER).max_hp.unwrap();
     let at = index(&mut shell, PLAYER);
@@ -831,11 +987,11 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     enter(&mut shell, &heal, "20");
     assert_eq!(hp(&mut shell, PLAYER), max);
     shell.click(&menu);
-    enter(&mut shell, "Tag", "Red base");
-    shell.expect_words("Tag: Red base");
-    let undo = format!("Undo: tag on {PLAYER}");
+    enter(&mut shell, "Short note", "Red base");
+    shell.expect_words("Note: Red base");
+    let undo = format!("Undo: short note on {PLAYER}");
     shell.click(&undo);
-    shell.expect_unclipped(&format!("Redo: tag on {PLAYER}"));
+    shell.expect_unclipped(&format!("Redo: short note on {PLAYER}"));
     shell.capture("encounter-run__13b-setup-undo-redo__1200x800");
     let (npc, score, dice) = shell.read_run(|run| {
         let p = run.rows().iter().find(|p| p.npc).unwrap();
@@ -908,9 +1064,18 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.click("id:run-strip-back");
     play(&mut shell, Command::Note(0, "Redo after Begin".into()));
     let fought = state(&mut shell);
+    let [one, two, other] = [PLAYER, &*npc, SABLE].map(|name| index(&mut shell, name));
+    on_run(&mut shell, |run| {
+        run.select(one);
+        run.toggle_target(two);
+    });
+    assert_eq!(shell.read_run(Run::subjects).len(), 2);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-z ctrl-z");
     assert_eq!(phase(&mut shell), Phase::Setup);
+    shell.click(&format!("Detail of {SABLE}"));
+    let subjects = shell.read_run(Run::subjects);
+    assert_eq!(subjects, [other], "Setup has no second target");
     shell.press("ctrl-shift-z ctrl-shift-z");
     assert_eq!(state(&mut shell), fought);
     let events = fights(&mut shell);
@@ -947,13 +1112,13 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     sessions::new_session_on_page(&mut shell, "Riverside");
     open_saved(&mut shell, RUN);
-    shell.click("End fight…");
+    shell.click_through(&["Fight menu", "End fight…"]);
     shell.type_text("Fled");
     let back = shell.expect_unclipped("Back to fight");
     assert!(back.right() <= shell.expect_unclipped("id:run-end-confirm").left());
     shell.press("escape");
     assert!(shell.read_run(|run| !run.ending() && run.outcome == "Fled" && !run.ended()));
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.expect_words("Outcome: Fled");
     whole(&mut shell, &["Add rewards", "View encounters", "Copy log"]);
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
@@ -962,13 +1127,18 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     assert_eq!(shell.clipboard_text(), Some(xp));
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
-    shell.click_through(&["End fight…", "id:run-end-confirm", "View encounters"]);
+    shell.click_through(&[
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "View encounters",
+    ]);
     shell.click_starting("History ");
     let row = unique_name(|name| name.starts_with("id:history-open:"));
     shell.click(&row.expect("the ended fight"));
     shell.click("Continue fight");
     assert_eq!(phase(&mut shell), Phase::Running);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_ne!(shell.page(), Page::Run);
 }
@@ -1023,6 +1193,12 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
     shell.press("ctrl-shift-z");
+    shell.expect_contains("Timeline · Added “Day 1”. Press again to redo.");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    assert_eq!(turn(&mut shell).unwrap(), current);
+    shell.press("ctrl-shift-z");
     shell.expect_contains("next turn");
     assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-shift-z");
@@ -1038,14 +1214,39 @@ fn the_strip_runs_the_fight_from_other_pages() {
     );
     assert_eq!(selected(&mut shell), SABLE);
     // A fight goes back to the page it was opened from, also after a crash.
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Sessions);
     shell.click("Encounters");
     shell.click_starting("id:resume:");
     shell.show_page(Page::Timeline);
     let mut shell = shell.restart("run-long-names", Exit::Crash);
-    shell.click_through(&["View encounters", "id:run-strip-back"]);
+    shell.click_through(&["Fight menu", "View encounters", "id:run-strip-back"]);
     assert_eq!(turn(&mut shell).unwrap(), current);
+}
+
+/// The resumed fight has the id, the count of steps and the count of lines of the one before.
+#[test]
+fn the_log_of_a_resumed_fight_has_its_own_lines() {
+    let mut shell = Shell::new("run-log-resumed", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let shows = |shell: &mut Shell, name: &str| {
+        let line = format!("Add {name} on {HERO}.");
+        assert_eq!(last_log(shell), line);
+        shell.click("Log");
+        shell.expect_unclipped("Copy log");
+        shell.expect_words(&line);
+    };
+    give(&mut shell, HERO, "Deafened");
+    shows(&mut shell, "Deafened");
+    shell.click("Close Log");
+    shell.click("id:run-undo");
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    open_saved(&mut shell, RUN);
+    give(&mut shell, HERO, "Blinded");
+    shows(&mut shell, "Blinded");
+    let old = format!("Add Deafened on {HERO}.");
+    assert!(!shell.visible_words().any(|words| words == old));
 }
 
 #[test]
@@ -1059,7 +1260,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     on_run(&mut shell, |run| {
         run.setup_details.push_str("\n- Roll missing\n")
     });
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
     shell.expect_words("2 lines ready, 3 rolls · 1 line needs a table");
     shell.click("Roll all");
@@ -1129,7 +1330,7 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     let second = shell.selected_session();
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     enter(&mut shell, "Vault Guard", "+1");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     shell.update_app(|app| {
         let id = app.encounters.run().unwrap().id();
         let event = app.timeline.of_run(id).next().unwrap().1.id.clone();
@@ -1179,7 +1380,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
-    whole(&mut shell, &["Close now", "Stay here"]);
+    whole(&mut shell, &["Close now", "id:close-stay"]);
     // Each line of the question opens the participant that it names.
     shell.update_app(|app| app.encounters.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
@@ -1206,7 +1407,7 @@ fn a_sync_conflict_waits_for_the_dm() {
 
     // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Start combat sync");
+    shell.click_through(&["Fight menu", "Start combat sync"]);
     let before = hp(&mut shell, HERO);
     let place = shell.bounds(HERO);
     shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
@@ -1244,11 +1445,16 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(!shell.close_window());
     shell.expect_words(&loss);
     shell.expect_no_target("Close now", "the slot is not saved");
-    shell.click_through(&["id:close-editor-0", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&[
+        "id:close-editor-0",
+        "Fight menu",
+        "Stop sync",
+        "id:confirm-stop-sync",
+    ]);
     assert_eq!(sync_of(&mut shell, HERO), Some(SyncState::NotSent));
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.expect_words(&loss);
-    shell.click_through(&["Back to fight", "Start combat sync"]);
+    shell.click_through(&["Back to fight", "Fight menu", "Start combat sync"]);
     slots(&mut shell, false);
     let choice = conflict_choice(&mut shell, HERO, "slots", true);
     shell.click_through(&[&format!("Review conflict for {HERO}"), &choice]);
@@ -1264,7 +1470,7 @@ fn a_linked_player_plays_from_the_sheet() {
         !root.app.party.reader.sheets.is_empty()
     });
     shell.update_app(|app| app.encounters.simulate_connection());
-    shell.click("Start combat sync");
+    shell.click_through(&["Fight menu", "Start combat sync"]);
     shell.update_app(|app| {
         app.encounters
             .simulate_sync_state(PLAYER, SyncState::Matching)
@@ -1292,7 +1498,7 @@ fn a_linked_player_plays_from_the_sheet() {
     });
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
 
-    // The death saves are the fight's. At 0 HP they show once, above the sheet.
+    // The death saves are the fight's. At 0 HP they show once, in the head, and move no tab.
     shell.click("Close Edit");
     on_run(&mut shell, |run| {
         let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
@@ -1308,12 +1514,15 @@ fn a_linked_player_plays_from_the_sheet() {
     };
     assert_eq!(saves(&mut shell), [""; 0], "the fight has none marked");
     play(&mut shell, Command::DeathSaves(row, 1, 2));
+    let tab = shell.expect_unclipped("id:run-sheet-pages-Actions");
     let marked = "Death saves: Successes 1 · Failures 2";
     assert_eq!(saves(&mut shell), [marked]);
     let max = Some(row_max(&mut shell));
     play(&mut shell, Command::Health(row, Some(0), max));
-    assert_eq!(saves(&mut shell), ["Death saves"]);
+    assert_eq!(saves(&mut shell), [""; 0]);
     shell.expect_unclipped("Increase Successes");
+    shell.expect_unclipped("Roll a death save");
+    assert_eq!(shell.expect_unclipped("id:run-sheet-pages-Actions"), tab);
     play(&mut shell, Command::Health(row, Some(before - 1), max));
     assert_eq!(saves(&mut shell), [""; 0], "HP above 0 ends them");
 
@@ -1342,7 +1551,14 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
-    shell.expect_unclipped("Undo: HP set to… on Iselle Marrowind");
+    shell.expect_unclipped("id:run-undo");
+    let shown = shell.target_starting("label:Undo: ");
+    let act = shown.strip_suffix("… on Iselle Marrowind");
+    assert!(
+        act.is_some_and(|act| !act.ends_with(char::is_numeric)),
+        "{shown}"
+    );
+    shell.expect_unclipped(&*shown);
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
@@ -1370,7 +1586,12 @@ fn a_linked_player_plays_from_the_sheet() {
     .unwrap();
     assert!(!shell.close_window());
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["Stay here", "Stop sync", "id:confirm-stop-sync"]);
+    shell.click_through(&[
+        "id:close-stay",
+        "Fight menu",
+        "Stop sync",
+        "id:confirm-stop-sync",
+    ]);
     let dropped = "Sync stopped. The long rest did not go to D&D Beyond.";
     shell.expect_words(dropped);
     shell.click(HERO);
@@ -1391,7 +1612,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.press("escape");
     let (first, second) = ("Goblin Wave", "Rival Team");
     for name in [first, second] {
-        shell.type_in("Find a group", name);
+        shell.type_in("Find a creature or a group", name);
         shell.press("enter");
     }
     assert!(names().iter().any(|name| name.contains("Fight after: ")));
@@ -1456,7 +1677,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.click("Add to fight");
     shell.press("escape");
     for _ in 0..2 {
-        shell.type_in("Find a group", "goblin wave");
+        shell.type_in("Find a creature or a group", "goblin wave");
         shell.press("down enter");
         shell.type_text("7");
     }
@@ -1471,7 +1692,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
         words, 2,
         "a group found again takes the keyboard in its one row"
     );
-    shell.type_in("Find a group", "goblin wave");
+    shell.type_in("Find a creature or a group", "goblin wave");
     shell.press("enter");
     for folder in ["Encounter Groups", "Encounter Groups/North"] {
         shell.expect_unclipped(&format!("Initiative total for {first} · {folder}"));
@@ -1479,7 +1700,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.capture("run-arrivals__03-find-a-group__1200x800");
 
     // A group that cannot join leads to its repairs, and a new name to its editor.
-    shell.type_in("Find a group", "Lost Patrol");
+    shell.type_in("Find a creature or a group", "Lost Patrol");
     shell.press("enter");
     shell.click("id:run-arrival-fault-0-0");
     assert_eq!(shell.page(), Page::Campaign);
@@ -1487,8 +1708,9 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.click("id:run-arrival-fault-0-1");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Lost Patrol"));
     shell.show_page(Page::Run);
-    shell.type_in("Find a group", "Ash Pack");
-    shell.press("enter");
+    shell.click("Find a creature or a group");
+    shell.type_text("Ash Pack");
+    shell.click("Make a group with this name");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
 }
 
@@ -1511,10 +1733,13 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
 
 #[test]
 fn a_creature_is_found_or_made_up_and_joins() {
-    const FIELD: &str = "Find or name a creature";
+    const FIELD: &str = "Find a creature or a group";
     let mut shell = Shell::new("run-add-creature", Seed::Groups);
     open_saved(&mut shell, RUN);
+    // Before the DM types, the search shows this encounter's groups and who fights now.
     shell.press("ctrl-g");
+    assert!(shell.has_text(|words| words.contains("Another Cinder Wolf")));
+    shell.capture("run-add-creature__01-before-a-word__1200x800");
     shell.type_text("Ghost of the Mill");
     shell.click("Make up “Ghost of the Mill”");
     shell.expect_contains("Type its HP");
@@ -1532,12 +1757,14 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert_eq!(count(&mut shell), before);
     shell.press("backspace");
     shell.click("Add Ghost of the Mill");
-    shell.expect_contains("Ghost of the Mill joins. ");
+    shell.expect_contains("Ghost of the Mill joins at 9.");
     let ghost = row(&mut shell, "Ghost of the Mill");
     assert_eq!(
         (ghost.hp(), ghost.armor_class, ghost.initiative),
         (Some(22), Some(14), Some(9))
     );
+    // The new row has a still mark.
+    shell.expect_unclipped("New in the fight: Ghost of the Mill");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.
@@ -1653,6 +1880,11 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click("id:run-dock-conditions");
     shell.click("Frightened");
     shell.capture("encounter-run__07-condition-added__1200x800");
+    let said = shell.read_run(|run| run.state().log.last().unwrap().clone());
+    assert!(
+        said.starts_with("Add Frightened on ") && !said.contains(':'),
+        "{said}"
+    );
     give(
         &mut shell,
         HERO,
@@ -1673,12 +1905,53 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click(HERO);
     shell.expect_contains(&format!("goes down at the end of {CASTER}’s turn"));
 
-    // A rule opens beside the fight and gives the hit back; Cast marks the caster.
+    // A rule is a card at the row: the hit stays in Amount, and the next key goes on.
     give(&mut shell, WOLF, "Blinded");
     shell.type_in(HERO, "9");
     let held = aim(&mut shell);
+    let still = ["Amount", HERO].map(|name| shell.expect_unclipped(name));
     shell.click("Rule: Blinded");
+    let card = shell.expect_unclipped("Link card");
+    let rule = "Attacks Affected. Attack rolls against you have Advantage, and your attack rolls have Disadvantage.";
+    let rule = shell.text_bounds(|words| words == rule).unwrap();
+    assert!(rule.size.height >= px(30.0) && card.contains(&rule.bottom_right()));
+    let data = |words: String| {
+        ["Original layout", "mechanic"]
+            .iter()
+            .any(|it| words.contains(it))
+    };
+    assert!(
+        !shell.visible_words().any(data),
+        "only the words of the rule"
+    );
+    shell.capture("run-effects__05-rule-card__1200x800");
+    assert_eq!(
+        still,
+        ["Amount", HERO].map(|name| shell.expect_unclipped(name))
+    );
+    shell.press("escape");
+    shell.expect_no_target("Link card", "Escape ends the card");
+    assert!(!shell.lookup_open() && aim(&mut shell) == held);
+    shell.click("Rule: Blinded");
+    shell.press("a");
+    shell.expect_no_target("Link card", "any key ends the card");
+    // Lookup itself has the head of the card above it, with Amount in its place.
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Read Blinded"));
     assert!(shell.lookup_open());
+    let beside = shell.expect_unclipped("Amount");
+    let (x, y) = (
+        beside.left() - still[0].left(),
+        beside.top() - still[0].top(),
+    );
+    assert!(
+        x.abs() <= gpui::px(12.0) && y.abs() <= gpui::px(4.0),
+        "{x:?} {y:?}"
+    );
+    assert_eq!(
+        shell.expect_unclipped(HERO).size.height,
+        still[1].size.height
+    );
     shell.press("escape");
     assert!(!shell.lookup_open() && aim(&mut shell) == held);
     shell.press("ctrl-a backspace");
@@ -1709,6 +1982,44 @@ fn effects_and_counters_act_on_their_own_row() {
     assert!(shell.clipboard_text().unwrap().ends_with(&log) && shell.has_target("Copied"));
     on_run(&mut shell, |run| run.roll_dice("1d1+3").unwrap());
     assert!(!shell.has_target("Copied"));
+
+    // With an attack armed, a press on a rule's card reaches no row under it.
+    give(&mut shell, PLAYER, "Unconscious");
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
+    shell.click(CASTER);
+    shell.press("ctrl-1");
+    let now = |shell: &mut Shell| {
+        let armed = shell.read_run(|run| (run.armed().is_some(), run.log_len(), run.page.selected));
+        (armed, aim(shell))
+    };
+    let held = now(&mut shell);
+    assert!(held.0.0);
+    shell.click("Rule: Blinded");
+    let card = shell.expect_unclipped("Link card");
+    let under = shell.expect_unclipped(OTHER);
+    let at = gpui::point(card.center().x, under.center().y);
+    assert!(card.contains(&at) && under.contains(&at));
+    shell.click_at(at);
+    assert_eq!(now(&mut shell), held);
+    shell.expect_unclipped("Link card");
+    shell.press("escape");
+    assert_eq!(now(&mut shell), held);
+    // A control outside it works at the first press.
+    shell.click_through(&["Rule: Blinded", "Stop"]);
+    shell.expect_no_target("Link card", "a press outside ends the card");
+    assert!(!now(&mut shell).0.0);
+    // A long rule scrolls to its end in the smallest window.
+    shell.resize(960.0, 640.0);
+    shell.click("Rule: Unconscious");
+    let end = |shell: &mut Shell| {
+        let card = shell.expect_unclipped("Link card");
+        let last = shell.text_bounds(|words| words.starts_with("The menu of the row opens it"));
+        last.is_some_and(|last| card.contains(&last.bottom_left()))
+    };
+    assert!(!end(&mut shell), "the rule is longer than its card");
+    shell.press("pagedown pagedown pagedown");
+    assert!(end(&mut shell));
+    shell.capture("run-effects__06-long-rule__960x640");
 }
 
 /// A total that does not read stays in its field. A press elsewhere drops the field.
@@ -1742,6 +2053,12 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     assert_eq!(turn(&mut shell), current);
 }
 
+/// The states, in small letters, and the HP of the creature that the panel names.
+fn row_now(shell: &mut Shell) -> (String, Option<i64>) {
+    let name = shell.read_run(|run| run.rows()[run.page.selected].name.clone());
+    (states(shell, &name).to_lowercase(), row(shell, &name).hp())
+}
+
 #[test]
 fn keys_go_to_the_pane_that_has_them() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
@@ -1759,6 +2076,25 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.click_at(blank);
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter moves the turn beside Lookup");
+    assert!(shell.lookup_open());
+    // E opens Effect in the head beside Lookup, and the keyboard goes there from Amount.
+    shell.click("Amount");
+    shell.type_text("9");
+    let held = aim(&mut shell);
+    let (from, before) = (shell.read_window(Window::focused), row_now(&mut shell));
+    shell.press("e");
+    assert_ne!(shell.read_window(Window::focused), from, "Effect has it");
+    shell.type_text("slow");
+    shell.press("enter");
+    let after = row_now(&mut shell);
+    assert_eq!(after.1, before.1, "Enter deals nothing");
+    assert!(!before.0.contains("slow") && after.0.contains("slow"));
+    assert_eq!(aim(&mut shell), held);
+    shell.press("escape");
+    shell.click("Amount");
+    shell.press("ctrl-a backspace");
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
     assert!(shell.lookup_open());
     shell.press("escape");
     assert!(!shell.lookup_open());

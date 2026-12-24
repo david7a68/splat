@@ -157,7 +157,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         );
     }
     let groups = index
-        .world_groups_filtered("", &Default::default())
+        .world_groups(index.world_pages().iter().copied())
         .into_iter();
     let groups = groups.map(|(key, rows)| {
         let rows = rows.into_iter().map(|(at, depth)| (path(at), depth));
@@ -188,7 +188,6 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
     all.insert("faults".into(), format!("{faults:?}"));
     for words in words {
         let mut found = paths(index, index.search(words));
-        found.push(format!("{:?}", index.search_best(words, 3).1));
         found.push(format!("names {}", index.names_exactly(words)));
         found.extend(index.place_suggestions(words).map(str::to_owned));
         let spelled = index.spelling.contains(words);
@@ -423,7 +422,9 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         names(&index, found.filter(|&at| index.items[at].is_private()))
     };
     for (words, expected) in [
-        ("smugglers", &["Harbor", "Smuggler Den", "Market"][..]),
+        ("smugglers", &["Smuggler Den", "Harbor"][..]),
+        // A fault in the text counts when nothing fits as typed.
+        ("smugglrs", &["Smuggler Den", "Harbor", "Market"]),
         ("hide smugglers", &["Harbor"]),
         ("vesperbell", &[]),
         ("iron door", &["Keep"]),
@@ -465,26 +466,203 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
     // One letter finds names, and not every text that has it.
     let found = names(&index, index.search("z"));
     assert!(!found.is_empty() && found.iter().all(|name| name.to_lowercase().contains('z')));
-    let (best, all) = index.search_best("fire", 4);
-    let every = index.search_best("fire", usize::MAX).0;
-    assert_eq!((&best[..], all), (&every[..4], every.len()));
-    let line = |words: &str, term: &str| {
-        let at = index.search(words)[0];
-        Some(index.match_excerpt(at, &[term.into()])?.0)
+    let every = index.search_best("fire", usize::MAX);
+    assert_eq!(index.search_best("fire", 4), every[..4]);
+    let line = |words: &str| {
+        let mut lookup = lookup_in(index.clone(), &campaign);
+        lookup.set_query(words);
+        lookup.result_row(0).unwrap().line.unwrap()
     };
-    assert!(
-        line("powdered rhubarb leaf", "rhubarb")
-            .unwrap()
-            .contains("powdered rhubarb leaf")
-    );
-    assert_eq!(
-        line("fireball", "fireball"),
-        None,
-        "a match in the title needs no line"
-    );
+    let leaf = line("powdered rhubarb leaf");
+    assert!(leaf.contains("powdered rhubarb leaf"), "{leaf}");
+    // A match in the title needs no line, so the row says what the spell is. A fact shows itself.
+    let title = line("fireball");
+    assert!(title.starts_with("A bright streak flashes"), "{title}");
+    assert_eq!(line("fireball evocation"), "Level 7 Evocation");
 }
 
-/// The word index never changes what is found. Each query is read against every item too.
+/// Lookup finds by the same table as the Library. The person comes before the sessions that name
+/// them, and the canvas finds the notes in the same order.
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    use crate::test_support::searches;
+    let dir = tempfile::tempdir().unwrap();
+    searches::write_campaign(dir.path());
+    let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+    let mut lookup = lookup_in(load(&campaign), &campaign);
+    let titles = |lookup: &mut Lookup, words: &str| -> Vec<_> {
+        lookup.set_query(words);
+        lookup.here.seen.show_all = true;
+        let rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+        rows.map(|row| row.title).collect()
+    };
+    searches::check('K', |words| titles(&mut lookup, words));
+    let index = lookup.index().unwrap().clone();
+    searches::check('W', |words| names(&index, index.world_files(words)));
+
+    let said = "The abbess said that a piercing cold keeps the drowned in the crypt.";
+    let night = |at: u128| written(at, &format!("Session {at}"), said);
+    lookup.set_written((1..=3).rev().map(night).collect());
+    let who = "Sister Maelis Thorne";
+    let nights = ["Session 3", "Session 2", "Session 1"];
+    let first = [who, nights[0], nights[1], nights[2]];
+    for words in ["abbess", "what did the abbess say"] {
+        assert_eq!(titles(&mut lookup, words), first, "{words}");
+    }
+    // The words of the DM come before the text of a book, and before a fact that only starts so.
+    for words in ["pierc", "abbess crypt"] {
+        assert_eq!(titles(&mut lookup, words)[..3], nights, "{words}");
+    }
+
+    // A word and a number stand apart, but the name of a number and the number do not. The row shows
+    // the line that has all the words, with the number whole.
+    let coins = "Silver coins lay on a CR 1/4 crab.\n\nFog.\n\nThe silver key opened the gate.\n\n\
+        The ogre is CR 1.\n\nThe needle trap has DC 15.";
+    lookup.set_written(vec![
+        written(15, "Trap 15 (DC 16)", "Reeds, 1 DC 150 trap."),
+        written(9, "Session 9: Island", "Reeds."),
+        written(3, "Session 3: The Lantern", coins),
+    ]);
+    let traps = titles(&mut lookup, "dc 15");
+    // Both have `DC 15` in the text.
+    assert_eq!(traps[..2], ["The Long Causeway", "Session 3: The Lantern"]);
+    assert!(!traps.contains(&"Trap 15 (DC 16)".to_owned()));
+    assert_eq!(
+        titles(&mut lookup, "lantern 3")[0],
+        "Session 3: The Lantern"
+    );
+    for (words, line) in [
+        ("silver key", "The silver key opened the gate."),
+        ("cr 1", "The ogre is CR 1."),
+        ("dc 15", "The needle trap has DC 15."),
+    ] {
+        let titles = titles(&mut lookup, words);
+        let row = titles
+            .iter()
+            .position(|title| title.starts_with("Session 3"));
+        let row = lookup.result_row(row.unwrap()).unwrap();
+        assert_eq!(row.line.as_deref(), Some(line), "{words}");
+    }
+
+    // Each kind of the results has the count that its press then shows.
+    let fair = Written {
+        place: WrittenIn::Event("fair".into()),
+        ..written(9, "Winter fair", "A cold night in the port.")
+    };
+    lookup.set_written((1..=3).map(night).chain([fair]).collect());
+    lookup.set_query("cold");
+    let kinds = lookup.kinds().to_vec();
+    let has = |kind| kinds.iter().any(|(of, _)| *of == kind);
+    assert!(has(filters::Kind::Session) && has(filters::Kind::Event) && kinds.len() > 5);
+    for (kind, count) in kinds {
+        lookup.set_query("cold");
+        lookup.show_kind(kind);
+        assert_eq!(lookup.match_count(), count, "{kind:?}");
+        assert!(lookup.kinds().is_empty(), "{kind:?} is chosen");
+    }
+}
+
+/// The text of one entry, with the words that all the entries have.
+struct Alone<'a>(&'a matching::SearchIndex, &'a matching::fts::Vocabulary);
+
+impl matching::shelf::Texts for Alone<'_> {
+    fn holding(
+        &self,
+        forms: &[matching::shelf::Form],
+        of: Option<&matching::shelf::RoaringBitmap>,
+    ) -> matching::shelf::RoaringBitmap {
+        self.0.holding(forms, of)
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&matching::fts::Vocabulary)) {
+        read(self.1);
+    }
+}
+
+/// The line and the text of each entry that a search reads.
+fn read_alone(index: &ContentIndex) -> Vec<(usize, [String; 2])> {
+    let items = index.items.iter().enumerate();
+    let items = items.filter(|(_, item)| item.searched());
+    let read = items.map(|(at, item)| {
+        let own = item.is_note() || item.in_world();
+        let prose = || crate::body_search::prose(&item.entry).to_lowercase();
+        let text = if own {
+            item.lower_body.clone()
+        } else {
+            prose()
+        };
+        let mut line = Vec::new();
+        shelf_words(item, index.facets[at].as_ref(), &mut |words| {
+            line.push(words.to_owned());
+        });
+        (at, [line.join("\n"), text])
+    });
+    read.collect()
+}
+
+/// The same search with each entry in an index of its own, so no other entry can change its answer.
+fn found_alone(index: &ContentIndex, texts: &[(usize, [String; 2])], query: &str) -> Vec<usize> {
+    use matching::asked::{Part, stem};
+    let asked = Asked::read(query);
+    let known: BTreeSet<&str> = texts
+        .iter()
+        .flat_map(|(_, texts)| texts.iter().flat_map(|text| matching::words(text)))
+        .collect();
+    // How many letters only one of the words has. One change makes two of them at most.
+    let apart = |a: &str, b: &str| {
+        let mut rest: Vec<_> = b.chars().collect();
+        let new = a.chars().filter(|c| {
+            let same = rest.iter().position(|other| other == c);
+            same.map(|at| rest.swap_remove(at)).is_none()
+        });
+        new.count() + rest.len()
+    };
+    let parts = asked.parts.iter().map(|part| match part {
+        Part::Word(words) | Part::Together(words) | Part::Number(.., words) => {
+            let changes = match words.chars().count() {
+                0..=3 => 0,
+                4..=7 => 2,
+                _ => 4,
+            };
+            let near = |known: &&&str| changes > 0 && apart(known, words) <= changes;
+            let near = known.iter().filter(near).map(|near| stem(near));
+            let stems: HashSet<_> = near.chain([stem(words)]).collect();
+            let forms = known.iter().filter(|known| stems.contains(stem(known)));
+            forms.copied().chain([&**words]).collect::<Vec<_>>()
+        }
+    });
+    let parts: Vec<_> = parts.collect();
+    let mut words = matching::fts::Vocabulary::default();
+    words.add(parts.iter().flatten().copied());
+    let one = |text: &str| matching::SearchIndex::new(1, |_, add| add(text));
+    let read = texts.iter().filter(|(_, texts)| {
+        let has = |word: &&str| texts.iter().any(|text| text.contains(word));
+        parts.iter().all(|part| part.iter().any(has))
+    });
+    let read = read.map(|(at, [line, text])| {
+        let shelf = Shelf {
+            lines: one(line),
+            ..Default::default()
+        };
+        let text = one(text);
+        let answer = shelf.look(asked.clone(), &Alone(&text, &words), None);
+        (*at, shelf, text, answer)
+    });
+    let read: Vec<_> = read.collect();
+    let none = read.iter().all(|(.., answer)| answer.typed.is_empty());
+    let found = read
+        .into_iter()
+        .filter_map(|(at, shelf, text, mut answer)| {
+            shelf.look_close(&mut answer, &Alone(&text, &words), None, none);
+            let item = &index.items[at];
+            let rank = |_| shelf.rank(&answer, 0, item.entry.kind == "creature");
+            Some((answer.found().next().map(rank)?, item.origin, at))
+        });
+    index.first(found.collect(), usize::MAX)
+}
+
+/// The word index never changes what is found, or its order. Each query is read against every entry
+/// alone too, and against the words of the notes without an index.
 #[test]
 fn the_indexed_search_finds_what_reading_every_item_finds() {
     let all: Vec<_> =
@@ -516,40 +694,79 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         .collect();
     let (_dir, campaign) = campaign_with(&notes);
     let index = load(&campaign);
-    let prose: Vec<String> = index
-        .items
-        .iter()
-        .map(|item| match item.is_note() || item.in_world() {
-            true => item.lower_body.clone(),
-            false => crate::body_search::prose(&item.entry).to_lowercase(),
-        })
-        .collect();
-    let queries = "wolf|olf|wolf harbor|smuglers|wintr wolf|potoin of healng|the|(old|river-|x-ray|æther|cafe|spells|zzzz|12|harbor 12|fi";
+    let own = |query: &str| {
+        let mut found = index.search(query);
+        found.retain(|&at| index.items[at].is_private());
+        found
+    };
+    let texts = read_alone(&index);
+    let faults = "smuglers|wintr wolf|potoin of healng|cafe|spells";
+    for query in faults.split('|') {
+        let (found, every) = (index.search(query), found_alone(&index, &texts, query));
+        assert_eq!(
+            names(&index, found.clone()),
+            names(&index, every.clone()),
+            "{query}"
+        );
+        assert_eq!(found, every, "{query}");
+        assert!(!every.is_empty(), "{query}");
+    }
+    let queries = "wolf|olf|wolf harbor|the|(old|river-|x-ray|æther|zzzz|12|harbor 12|fi";
     let mut queries: Vec<_> = queries.split('|').map(str::to_owned).collect();
     queries.extend((0..12).map(|_| pick(2).to_lowercase()));
+    let mut found_some = 0;
     for query in queries {
-        let typed = Typed::new(&query);
-        let mut every = Vec::new();
-        for (at, item) in index
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.searched())
-        {
-            let name = item.name_rank(&typed);
-            let section = item.section.label().to_lowercase() == query;
-            let name = matching::with_other(name, name.is_none_or(|rank| rank.typo) && section);
-            every.extend(
-                typed
-                    .with_text(name, &prose[at], 7)
-                    .map(|rank| (rank, item.origin, at)),
-            );
+        let mut words: Vec<_> = query.split(' ').collect();
+        if words.iter().any(|word| *word != "of") {
+            words.retain(|word| *word != "of");
         }
-        let every = index.first(every, usize::MAX);
+        // Any place in the name or the path, and the start of a word in the text. All that the DM
+        // typed can be anywhere.
+        let in_text = |text: &str, word: &str| {
+            let mut places = text.match_indices(word);
+            places.any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+        };
+        let fits = |&at: &usize| {
+            let item = &index.items[at];
+            let line = format!("{}\n{}", item.lower, item.entry.path.to_lowercase());
+            let has = |word: &&str| line.contains(*word) || in_text(&item.lower_body, word);
+            item.is_private() && (words.iter().all(has) || item.lower_body.contains(&query))
+        };
+        let named = |&at: &usize| {
+            let name = &index.items[at].lower;
+            words.iter().all(|word| name.contains(word))
+        };
+        let mut found = own(&query);
+        assert!(
+            found.is_sorted_by_key(|at| !named(at)),
+            "{query}: names first"
+        );
+        found.sort_unstable();
+        let every: Vec<_> = (0..index.items.len()).filter(fits).collect();
         assert_eq!(
-            names(&index, index.search(&query)),
-            names(&index, every),
+            names(&index, found),
+            names(&index, every.clone()),
             "{query}"
+        );
+        found_some += usize::from(!every.is_empty());
+        let (found, every) = (index.search(&query), found_alone(&index, &texts, &query));
+        assert_eq!(
+            names(&index, found.clone()),
+            names(&index, every.clone()),
+            "{query}"
+        );
+        assert_eq!(found, every, "{query}");
+    }
+    assert!(found_some > 15, "{found_some} searches find a note");
+    for (fault, right) in [
+        ("smuglers", "smugglers"),
+        ("hrabor", "harbor"),
+        ("cafe", "café"),
+    ] {
+        assert_eq!(
+            names(&index, own(fault)),
+            names(&index, own(right)),
+            "{fault}"
         );
     }
 }
@@ -592,6 +809,10 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "Bell.md",
             "# Bell\n\n## Rope\n\n## Watch\n\n## Watch\n\n### Night\n\nD.\n",
         ),
+        (
+            "Fens.md",
+            "# Fens\n\n## CR 1/4 beasts\n\nRats.\n\n## Ogres (CR 1)\n\nTwo.\n",
+        ),
     ]);
     let index = load(&campaign);
     for (words, path, heading, line) in [
@@ -605,6 +826,8 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ("flodgate", "Keep.md", "Floodgate", "Rust."),
         ("room #3", "Gate.md", "Room #3", "A."),
         ("low water", "Rules/Tide.md", "Low water", "Walk."),
+        // The number is whole in the heading.
+        ("cr 1", "Fens.md", "Ogres (CR 1)", "Two."),
         // A heading with a line under it in place of a number sign, with and without an empty line.
         ("harbour", "Toll.md", "Harbour", "South gate."),
         ("jetty", "Toll.md", "Jetty", ""),
@@ -1023,11 +1246,11 @@ fn places_groups_and_events_connect_from_both_ends() {
     let zarel = new_world(
         "Zarel",
         zarel,
-        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n",
+        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n\nMember of [[Guild]].\n\nA member of the [[Guild]].\n\nOwes [[Guild]] money.\n",
     );
     let massacre = "  type: event\n  when: about 120 years ago\n  participants: ['[[Rook]]', '[[Rook|The guard]]']";
     let revolt = "  type: war\n  when: 90 years ago";
-    let rook = "  type: NPC\n  occupation: Lamplighter\n  relationships: ['Mentor of [[Zarel]]']";
+    let rook = "  type: NPC\n  occupation: Lamplighter\n  relationships: ['Mentor of [[Zarel]]', 'Guards [[Guild]]']";
     let ixdoash = "  type: location\n  aliases: [Old Port, Dock]";
     let arena = "  type: location\n  in: '[[Ixdoash]]'\n  aliases: [Dock]";
     let loops = ["Ring", "Rung"].map(|name| {
@@ -1041,7 +1264,7 @@ fn places_groups_and_events_connect_from_both_ends() {
         ("NPCs/Zarel.md", &zarel),
         (
             "NPCs/Rook.md",
-            &new_world("Rook", rook, "Keeps the gate.\n"),
+            &new_world("Rook", rook, "Keeps the gate.\n\nMember of [[Guild]].\n"),
         ),
         (
             "Lore/Rings.md",
@@ -1061,7 +1284,11 @@ fn places_groups_and_events_connect_from_both_ends() {
         ),
         (
             "Places/The Arena.md",
-            &new_world("The Arena", arena, "- A list first.\n"),
+            &new_world(
+                "The Arena",
+                arena,
+                "- A list first.\n\nPart of the [[Ixdoash]].\n\nLocated in [[Ixdoash]].\n\nIt feeds [[Ixdoash]].\n",
+            ),
         ),
         ("Places/Ring.md", &loops[0]),
         ("Places/Rung.md", &loops[1]),
@@ -1125,6 +1352,17 @@ fn places_groups_and_events_connect_from_both_ends() {
         ("Nobody".to_owned(), None),
     ];
     assert_eq!(groups, expected);
+    // The Members list says that Zarel is in the Guild. Rook has another tie to it, which does not.
+    let facts = world::related::related_facts(&index.items[at("Guild")], &index);
+    let from = facts.from.iter().flat_map(|group| &group.pages);
+    let said: Vec<_> = from
+        .flat_map(|(source, _, lines)| {
+            let name = &*index.items[*source].entry.name;
+            lines.iter().map(move |line| (name, &*line.0))
+        })
+        .collect();
+    let expected = [("Rook", "Member of Guild."), ("Zarel", "Owes Guild money.")];
+    assert_eq!(said, expected);
     let relations = |name: &str| {
         let facts = world::related::related_facts(&index.items[at(name)], &index);
         let facts = facts.relationships.into_iter();
@@ -1132,13 +1370,25 @@ fn places_groups_and_events_connect_from_both_ends() {
             .map(|page| format!("{}: {}", page.name, page.detail))
             .collect::<Vec<_>>()
     };
+    let facts = world::related::related_facts(&index.items[at("Ixdoash")], &index);
+    let said = facts.from.iter().flat_map(|group| &group.pages);
+    let said = said.flat_map(|(_, _, lines)| lines.iter().map(|(words, _)| words.as_str()));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        ["It feeds Ixdoash."],
+        "the place stands under Here, and a line that says only so does not come again"
+    );
     assert_eq!(
         relations("Zarel"),
         ["Guild: Leads", "Rook: Rook · Mentor of Zarel"]
     );
     assert_eq!(
         relations("Rook"),
-        ["Massacre: Participated in", "Zarel: Rook · Mentor of Zarel"]
+        [
+            "Guild: Rook · Guards Guild",
+            "Massacre: Participated in",
+            "Zarel: Rook · Mentor of Zarel"
+        ]
     );
     assert_eq!(
         names(&index, index.history_of(id("The Arena"))),
@@ -1146,7 +1396,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     );
     let warning = "Ring is in Rung, and Rung is in Ring. Change one of them.";
     assert_eq!(index.place_loop_words(id("Ring")).as_deref(), Some(warning));
-    let groups = index.world_groups_filtered("", &Default::default());
+    let groups = index.world_groups(index.world_pages().iter().copied());
     let listed = |order: u8, name: &str| {
         let rows = &groups[&(order, name.to_owned())];
         rows.iter()

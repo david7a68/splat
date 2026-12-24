@@ -57,8 +57,7 @@ impl Site {
                 } else {
                     Encounters.name()
                 },
-                (app.page == Encounters || plan && group)
-                    && app.encounters.row_results().any(|act| act.id == id),
+                (app.page == Encounters || plan && group) && app.encounters.owns_row_act(owner),
             ),
             On(Encounters)
                 if plan
@@ -105,7 +104,10 @@ impl Site {
                         .sessions
                         .gv_explicit_play()
                         .is_some_and(|note| owner == format!("scene-task:{note}"));
-                (Sessions.name(), here || link || reward || task)
+                let listed = app.page == Encounters
+                    && !app.encounters.editor_open()
+                    && app.sessions.planned_act().is_some_and(|act| act.id == id);
+                (Sessions.name(), here || link || reward || task || listed)
             }
             On(World) => (
                 World.name(),
@@ -124,6 +126,10 @@ impl Site {
                 app.page == Settings && app.settings_tab == SettingsTab::Recording,
             ),
             Inventory => (Party.name(), app.page == Party),
+            On(Encounters) => (
+                Encounters.name(),
+                app.page == Encounters || pages::encounters::add_to::shows(root, id),
+            ),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
             WorldNote => (
@@ -169,12 +175,10 @@ impl Site {
             CampaignList => (Settings.name(), account),
             CampaignForm => {
                 let c = &app.campaigns;
-                let editing = c.editing().is_some_and(|id| owner == id.to_string());
-                let local = c.form_open && !c.import_open() && owner == "local";
+                let open = c.active_id().is_some_and(|id| owner == id.to_string());
                 (
                     Settings.name(),
-                    account && (editing || local)
-                        || campaign(CampaignTab::Link) && editing && c.editing_active(),
+                    account || campaign(CampaignTab::Link) && open,
                 )
             }
             InCampaign(CampaignTab::RunSettings) => {
@@ -352,9 +356,7 @@ impl SplatRoot {
                 self.app.open_campaign(CampaignTab::Packages)
             }
             CampaignList => {
-                let lock = pages::settings::campaign_list::list_lock(self);
-                if lock.is_some() || !self.can_leave_campaign() {
-                    let reason = lock.or_else(|| self.app.blocked_switch())?;
+                if let Err(reason) = self.leave_for_list() {
                     self.app.campaigns.acts.blocked(id, reason);
                     return (!here).then(|| reason.into());
                 }

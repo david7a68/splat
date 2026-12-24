@@ -248,10 +248,11 @@ Show the active campaign, connection problems and work that needs attention.
 
 | State | Across navigation | Across restart |
 |---|---|---|
-| Active campaign, page, view and chosen column widths | Keep | Restore |
+| Active campaign, page, view, open item, text size and chosen column widths | Keep | Restore; each campaign has its own page and item |
 | Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn; Undo starts again |
 | Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
-| Library | Keep scope, section, search, entry and scroll | Restore scope and section |
+| World | Keep the open note, its scroll and the list | Restore the open note, the view and the folds of each campaign |
+| Library | Keep scope, section, search, entry and scroll | Restore the page, its view and the open entry |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
 | Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |
 | Party | Keep the member, page and filter | Restore the member |
@@ -274,7 +275,7 @@ These describe need, not layout. Screens can merge or split.
 | **Library: browse/read** | What does this say? | Search, read | Title, type, summary, body; related links | Source, technical details | Reading | Loading; load error; no results; empty section; invalid note; read-only; unavailable link; validation messages |
 | **Library: author** | Is my entry correct and saved? | `Save` | Editor text; parse and validation errors; save state | `Copy to…`, `Discard changes`, `New entry`, packages | Reading | Clean; dirty; saved; invalid note; duplicate identity; external change; name clash; built-in read-only |
 | **Lookup** | What does this say, right now? | Type, read | Result name, type; entry text; for a party member the HP and conditions now | Open in Library, Open in Party | Glanceable to reading | No results; loading first time; draft elsewhere does not block |
-| **Campaign: packages** | What can this campaign use? | Tick, `Save selections` | Package state (all, some, none); required dependencies and reasons; unavailable packages | Entry list and search | Scanning, 2,000+ rows | No manifest; dirty; saved; partial; required locked; unavailable package; content issues; repair blocks save; missing folder |
+| **Campaign: packages** | What can this campaign use? | Tick (it saves at once) | Package state (all, some, none); required dependencies and reasons; unavailable packages | Entry list, kinds and search | Scanning, 2,000+ rows | No manifest; partial; required locked; unavailable package; content issues; repair blocks save; missing folder |
 | **Campaign entries** | What does this campaign own? | Open, edit | Name, kind, text | `Copy to…` | Reading | Empty; no selection; dirty; invalid note repair; save error |
 | **Party** | What is this character's state, and how fresh? | Choose member, read | Name, HP, AC, status with age; page content | `Rest`, `Refresh party`, Combat sync | Scanning, then reading | Not linked; no session; offline cached; refreshing; live; polling; no members; no local copy; fetch error; storage warning |
 | **Session** | What did we do, and what is next? | Write notes; `New session` | Session list; notes; save state; recording state | Markdown source, events, recordings, templates, folder | Reading | No session; new form; unsaved; changed on disk; save failed; no recorder; recording in another session |
@@ -282,10 +283,10 @@ These describe need, not layout. Screens can merge or split.
 | **Timeline** | What happened, in what order? | Add an event, read | Days; events in story order; kind; duration, place, result; session | Filters, search, reference, mentions, move, remove | Scanning | Empty; no match; changed on disk; unreadable file; save failed; removed with undo |
 | **Sync panel** | Do Splat and D&D Beyond agree? | Resolve conflict | Conflict: Splat value, D&D Beyond value; pending; last match | Slots, limited uses, conditions | Glanceable when in conflict | Off; first read; matching; pending; conflict; read-only; wrong campaign; duplicate character; error; disconnected |
 | **Settings: account** | Am I connected? | `Connect`, `Disconnect` | State; error or keyring warning; steps | Trust text | Scanning | Busy; connected; not connected; refresh failed; keyring unavailable; removal failed |
-| **Campaign list** | Which campaigns exist, where? | `Open campaign` | Active campaign, folder state, link state | Details, remove | Scanning | None; invalid settings (read-only, blocked); folder unavailable; offline cached name; link conflict; blocked by draft or run |
+| **Campaign list** | Which campaigns exist, where? | `Open campaign` | Active campaign, folder state, link state | Rename, remove | Scanning | None; invalid settings (read-only, blocked); folder unavailable; offline cached name; link conflict; blocked by draft or run |
 | **Copy review** | What exactly will this create? | `Create copy` | Destination, name, path; dependencies | Markdown preview | Scanning | Loading; no destination; plan stale; private dependency block; save error; complete with `Close` and `Copy another` |
-| **Unsaved on close** | What will I lose? | Return to the first item or press Escape to stay here | What is unsaved and where Keep editing will take me | Close and lose changes | Glanceable | Library draft; content draft; encounter draft; run failed to save; pending sync |
-| **First launch / no campaign** | What do I do first? | Add campaign | One next step; the Library still works | Connect D&D Beyond | Glanceable | No campaigns; none active; settings invalid |
+| **Unsaved on close** | What will I lose? | Go back to the first item, or press Escape to stay here | What is unsaved and where Go back will take me | Save and close; close without saving | Glanceable | Library draft; content draft; encounter draft; run failed to save; pending sync |
+| **First launch / no campaign** | What is this, and what do I do first? | Create campaign | One next step; the Library still works | Connect D&D Beyond | Glanceable | No campaigns; none active; settings invalid |
 
 ## 5. Design principles
 
@@ -392,7 +393,7 @@ a change with the [GUI tests](development.md#gui-tests).
 | T5.4 | Creature results stay smooth at about 340 rows |
 | T5.5 | `Edit run folder` works with an encounter draft open |
 | T5.6 | With sync on, the roster shows what the party has now. With it off, the roster says nothing reaches D&D Beyond |
-| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low (up to 2,800)`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
+| T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
 | T6.1 | Prose line length ≤ 75 characters at 1200x800 and 1920x1080; reader usable at 960x640 |
 | T6.2 | Back after a link returns to the prior entry and scroll in 1 |
 | T6.3 | A list of 100,000 notes scrolls as fast as a short one |

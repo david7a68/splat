@@ -171,17 +171,24 @@ pub fn property_links(value: &Value, each: &mut dyn FnMut(&str)) {
     }
 }
 
+/// Each link that starts with `opening`. A `[[` that no `]]` follows before the next `[[` is text.
 pub fn link_spans<'a>(
     text: &'a str,
     opening: &'static str,
 ) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str)> {
     let mut from = 0;
     std::iter::from_fn(move || {
-        let start = from + text[from..].find(opening)?;
-        let inner = start + opening.len();
-        let end = inner + text[inner..].find("]]")?;
-        from = end + 2;
-        Some((start..from, &text[inner..end]))
+        loop {
+            let start = from + text[from..].find(opening)?;
+            let inner = start + opening.len();
+            let end = inner + text[inner..].find("]]")?;
+            if let Some(next) = text[inner..end].rfind("[[") {
+                from = inner + next;
+                continue;
+            }
+            from = end + 2;
+            return Some((start..from, &text[inner..end]));
+        }
     })
 }
 

@@ -1,5 +1,6 @@
 //! The results of acts on notes, with their Undo, for the World page and Lookup.
 use super::{SplatRoot, reader::Host, world};
+use crate::gui::pages::encounters::add_to;
 use crate::gui::{kit, kit::acts::Guard};
 use crate::world::texts::DraftUse;
 use gpui::{AnyElement, Context, IntoElement};
@@ -62,21 +63,22 @@ pub(crate) fn note_acts(
     if let Some(words) = root.app.world_page.files.copy.take() {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
     }
-    let (id, files_id) = match host {
-        Host::World => ("world-result", "world-file-result"),
-        Host::Lookup => ("lookup-result", "lookup-file-result"),
+    let (id, files_id, from) = match host {
+        Host::World => ("world-result", "world-file-result", add_to::From::World),
+        Host::Lookup => ("lookup-result", "lookup-file-result", add_to::From::Lookup),
     };
     let files = &root.app.world_page.files;
     let gone = host == Host::World;
     let acts = (files.acts).shown(|owner| files.shows_act(owner, open, gone));
-    let mut lines = kit::acts::guarded(
+    let mut lines = add_to::results(root, from, cx);
+    lines.extend(kit::acts::guarded(
         files_id,
         acts,
         cx,
         |root| &mut root.app.world_page.files,
         |files| &mut files.acts,
         guard(),
-    );
+    ));
     let (reader, store): (_, fn(&mut SplatRoot) -> &mut crate::world::Reader) = match host {
         Host::World => (&root.app.world_page.reader, |root| {
             &mut root.app.world_page.reader

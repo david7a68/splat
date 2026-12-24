@@ -229,12 +229,9 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
             party.sheet(a).unwrap().definition.splat_id,
             party.sheet(b).unwrap().definition.splat_id,
         );
-        let mut tonight = crate::party::Tonight::new(0, false);
-        tonight.after_fight(
-            fight,
-            "Bridge",
-            BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]),
-        );
+        let mut tonight = crate::party::Tonight::new(0, None);
+        let after = BTreeMap::from([(mira, (4, 0)), (ash, (8, 1))]);
+        tonight.after_fight(fight, 1, "Bridge", None, &after);
         party.set_tonight(Some(tonight.clone()));
         let owner = party.selected_owner().unwrap();
         let confirmed = first == a;
@@ -718,13 +715,13 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
     }
     // An unsent change stays, but the DM cannot add to what Splat cannot write.
     let mut sync = synced(&remote());
-    sync.set_condition(12, true);
+    sync.set(&editor::Field::Condition(12, ""), 1);
     let mut sheet = full_sheet(true);
     sheet["conditions"] = json!([{"id": 99}]);
     sync.simulate_sheet(123, 30, &sheet);
     let kept = sync.values().clone();
     assert!(kept["conditions"].get("12").is_some());
-    sync.set_condition(11, true);
+    sync.set(&editor::Field::Condition(11, ""), 1);
     assert_eq!(sync.edit_blocker("conditions"), Some(UNREAD));
     assert_eq!(sync.values(), &kept);
 }

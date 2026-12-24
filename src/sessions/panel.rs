@@ -135,6 +135,11 @@ impl Sessions {
             && (!self.gv_form_open() || self.gv_editing_details())
     }
 
+    /// The note is open to write in, on its page or in the panel.
+    pub fn note_visible(&self) -> bool {
+        self.notes_open || self.notebook_visible() && !self.gv_form_open()
+    }
+
     pub fn panel_available(&self) -> bool {
         self.view == View::Notes
             && !self.gv_form_open()
@@ -195,7 +200,7 @@ impl Sessions {
 
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
-            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+            return "Press Escape to leave the form, then press Ctrl+J for Notes.".into();
         }
         let Some(id) = self.notes_session() else {
             let words = match self.resume_offer() {

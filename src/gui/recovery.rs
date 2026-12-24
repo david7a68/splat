@@ -58,10 +58,21 @@ enum Checkpoint {
 }
 
 impl SplatRoot {
-    /// Save the open forms to the campaign's draft file. False when that copy is not safe.
-    pub(crate) fn can_leave_campaign(&mut self) -> bool {
+    /// Each act that can change the open campaign asks here first. Splat saves the text that it
+    /// writes by itself and copies the open forms to the campaign's draft file. The error says
+    /// why the campaign must stay.
+    pub(crate) fn leave_campaign(&mut self) -> Result<(), &'static str> {
+        self.app.save_texts();
         self.collect_drafts(Checkpoint::Switch);
-        !self.app.recovery.would_lose_campaign()
+        self.app.blocked_switch().map_or(Ok(()), Err)?;
+        let safe = !self.app.recovery.would_lose_campaign() && self.app.work_is_safe();
+        safe.then_some(()).ok_or(crate::unsaved::NOT_COPIED)
+    }
+
+    /// `leave_campaign`, for an act that also writes the list of campaigns.
+    pub(crate) fn leave_for_list(&mut self) -> Result<(), &'static str> {
+        let blocked = self.leave_campaign().err();
+        self.app.campaigns.lock(blocked).map_or(Ok(()), Err)
     }
 
     pub(super) fn poll_drafts(&mut self) {
@@ -116,10 +127,12 @@ impl SplatRoot {
         }
         app.recovery.next = frame_clock::now() + 1.;
         app.collect_drafts(pages, ctx);
+        // A switch leaves the campaign's file, or with no campaign the one that has the Library's.
+        let left = app.recovery.campaign.is_some();
         for file in app.recovery.files_mut() {
             file.save((when == Checkpoint::Poll).then_some(ctx));
-            let campaign = file.drafts.campaign().is_some();
-            if when == Checkpoint::Close || when == Checkpoint::Switch && campaign {
+            let leaves = file.drafts.campaign().is_some() == left;
+            if when == Checkpoint::Close || when == Checkpoint::Switch && leaves {
                 file.confirm_copy();
             }
         }

@@ -112,6 +112,15 @@ impl Event {
         }
     }
 
+    /// Undoing the start keeps the link if the DM wrote on the event.
+    pub fn played_run(&self) -> Option<Uuid> {
+        self.run.filter(|_| self.played_order > 0)
+    }
+
+    fn has_fight_result(&self) -> bool {
+        self.run.is_some() && !self.result.is_empty()
+    }
+
     pub fn starting_hp_order(&self) -> u64 {
         if self.kind == Kind::LongRest && self.run.is_none() && self.played_order == 0 {
             self.hp_order
@@ -190,22 +199,27 @@ impl Event {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartyState {
     pub rest_order: u64,
-    pub rested: bool,
-    pub fights: Vec<(Uuid, String)>,
+    /// The event of the last long rest that counts for HP.
+    pub rest: Option<String>,
+    /// The fights since then, in play order: the run, its name and `starting_hp_order`.
+    pub fights: Vec<(Uuid, String, u64)>,
 }
 
-/// `played`: the events of one session, each with its day.
+/// `played`: the events of one session or of the campaign, each with its day.
 pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyState {
     let mut state = PartyState::default();
+    let rests = |event: &Event| event.kind == Kind::LongRest && event.restores;
+    let played = played.filter(|(event, _)| event.played_run().is_some() || rests(event));
     let mut played: Vec<_> = played.collect();
     played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
-        if let Some(run) = event.run {
-            state.fights.push((run, event.label(day)));
-        } else if event.kind == Kind::LongRest && event.restores {
+        if let Some(run) = event.played_run() {
+            let order = event.starting_hp_order();
+            state.fights.push((run, event.label(day), order));
+        } else {
             state = PartyState {
                 rest_order: event.starting_hp_order(),
-                rested: true,
+                rest: Some(event.id.clone()),
                 fights: Vec::new(),
             };
         }
@@ -221,9 +235,21 @@ pub struct RunFact {
     pub round: u64,
     pub state: RunState,
     pub steps: usize,
+    pub past_outcomes: std::sync::Arc<BTreeSet<String>>,
 }
 
 impl RunFact {
+    pub fn result(&self) -> String {
+        match &self.state {
+            RunState::Setup => String::new(),
+            RunState::Running => format!("Round {}", self.round),
+            RunState::Ended(outcome) if outcome.trim().is_empty() => {
+                format!("Ended in round {}", self.round)
+            }
+            RunState::Ended(outcome) => format!("{outcome}, round {}", self.round),
+        }
+    }
+
     pub fn played_since(&self, old: &RunFact) -> bool {
         self.id == old.id && self.steps > old.steps
     }
@@ -661,7 +687,7 @@ pub fn last_play(events: &[Event]) -> Option<Uuid> {
         .iter()
         .enumerate()
         .filter(|(_, event)| {
-            event.run.is_some() || (event.kind == Kind::LongRest && event.played_order > 0)
+            event.played_run().is_some() || (event.kind == Kind::LongRest && event.played_order > 0)
         })
         .max_by_key(|(at, event)| (event.played_order, *at))
         .and_then(|(_, event)| event.run)

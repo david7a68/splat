@@ -82,11 +82,10 @@ impl Library {
 
     pub fn modes(&self) -> &'static [(Mode, &'static str)] {
         const READ: (Mode, &str) = (Mode::Read, "Read");
-        const MARKDOWN: (Mode, &str) = (Mode::Markdown, "Edit Markdown");
-        match self.editable() {
-            false => &[READ, (Mode::Markdown, "Source")],
-            true if self.has_form() => &[READ, (Mode::Form, "Edit"), MARKDOWN],
-            true => &[READ, MARKDOWN],
+        const MARKDOWN: (Mode, &str) = (Mode::Markdown, "Markdown");
+        match self.has_form() {
+            true => &[READ, (Mode::Form, "Edit"), MARKDOWN],
+            false => &[READ, MARKDOWN],
         }
     }
 

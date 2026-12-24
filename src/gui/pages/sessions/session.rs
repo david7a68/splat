@@ -242,7 +242,7 @@ fn left_editor(
         let label = source_word(&left, cx);
         kit::button::line([kit::Button::quiet("session-left-source", label)
             .name(format!("{label} in left editor"))
-            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .hint("Switch between Markdown and Formatted (Ctrl+E)")
             .density(Density::Read)
             .on_click(move |_, window, cx| {
                 left.focus(window, cx);
@@ -257,7 +257,7 @@ fn left_editor(
 fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     match editor.is_source(cx) {
         true => "Formatted",
-        false => "Source",
+        false => "Markdown",
     }
 }
 
@@ -335,7 +335,7 @@ pub(super) fn note_tools(
         let width = button("Formatted").width(window);
         let button = button(source_word(&editor, cx))
             .full_width()
-            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .hint("Switch between Markdown and Formatted (Ctrl+E)")
             .on_click(cx.listener(move |root, _, window, cx| {
                 super::note::toggle_note_source(root, view, window, cx);
                 cx.notify();
@@ -393,7 +393,7 @@ pub(super) fn record_control(
         kit::menu::open_popup(RECORD_POPUP, window, cx);
     }
     let open = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
-    let question = open.then(|| record_question(root, window, cx));
+    let question = open.then(|| record_question(root, cx));
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
         let link = kit::Link::new("record-settings", "Recording settings");
@@ -446,11 +446,8 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     )
 }
 
-fn record_question(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::Div> {
+/// The first control has the keyboard, and it records nothing: Enter twice on Record is safe.
+fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let settings = &root.app.processing;
     let sessions = &mut root.app.sessions;
     let request = sessions.record_request(settings)?;
@@ -506,15 +503,10 @@ fn record_question(
             Some(_) => "Switch and record",
             None => "Start recording",
         };
-        let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
-        if request.switch_from.is_none() {
-            kit::menu::starts_at(&focus, window, cx);
-        }
         let session = request.session;
         message = message.action(
             kit::Button::primary("record-start", label)
                 .density(Density::Read)
-                .focus_handle(&focus)
                 .on_click(answer(request, session, cx)),
         );
     }
@@ -547,10 +539,12 @@ pub(crate) fn navigate(
     let Some(action) = kit::key_table::find(super::KEYS, &key.key, key.modifiers, ctrl) else {
         return;
     };
-    if root.modal_open(window, cx) || !root.app.sessions.panel_available() {
+    let new = matches!(super::content(&root.app.sessions), super::Content::New);
+    if root.modal_open(window, cx) || !(new || root.app.sessions.panel_available()) {
         return;
     }
     match action {
+        SessionKey::Draft | SessionKey::Events if new => return,
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
@@ -568,7 +562,9 @@ pub(crate) fn navigate(
         SessionKey::Compare | SessionKey::Older | SessionKey::Newer
             if comparison::available(root) =>
         {
-            root.app.sessions.gv_choose_panel(Panel::Compare);
+            if !new {
+                root.app.sessions.gv_choose_panel(Panel::Compare);
+            }
             if action == SessionKey::Compare {
                 kit::picker::open("comparison-session", window, cx);
             } else {
@@ -597,7 +593,7 @@ fn last_time(
             .blocked(locked)
             .into_any_element()
     } else {
-        kit::Link::new("last-time-link", label.clone())
+        kit::Link::object("last-time-link", label.clone(), None)
             .cut()
             .hint(last.full)
             .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id)))

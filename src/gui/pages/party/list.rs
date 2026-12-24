@@ -2,6 +2,7 @@
 use super::Stamp;
 use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
+use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
@@ -9,7 +10,7 @@ use crate::gui::{SplatRoot, icons};
 use crate::matching::choices::ChoiceList;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*, px, size,
 };
 use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::{Glance, known};
@@ -18,6 +19,11 @@ use uuid::Uuid;
 
 const CARD_MIN: Pixels = px(154.);
 const INVENTORY: &str = "Party inventory";
+const COMPARE: &str = "Compare";
+/// The width of the buttons after the cards. Compare alone gives its words to the cards of a
+/// narrow page.
+const VIEWS: Pixels = px(96.);
+const VIEW_ICON: Pixels = px(28.);
 
 #[derive(Default)]
 pub(crate) struct Ribbon {
@@ -49,7 +55,8 @@ impl Ribbon {
 
 /// The room for the cards, and how many show whole.
 pub(super) struct Fit {
-    bag: Pixels,
+    shared: bool,
+    views: Pixels,
     room: Pixels,
     page: usize,
 }
@@ -58,10 +65,19 @@ impl Fit {
     pub(super) fn of(root: &SplatRoot, width: Pixels) -> Self {
         let shared = root.app.settings.campaign_session().1.is_some()
             && root.app.party.reader.local_scope().is_some();
-        let bag = if shared { px(96.) } else { Pixels::ZERO };
-        let room = (width - bag).max(px(1.));
+        let views = if shared || width >= px(960.) {
+            VIEWS
+        } else {
+            VIEW_ICON
+        };
+        let room = (width - views).max(px(1.));
         let page = ((room / CARD_MIN).floor() as usize).max(1);
-        Self { bag, room, page }
+        Self {
+            shared,
+            views,
+            room,
+            page,
+        }
     }
 
     pub(super) fn hides(&self, count: usize) -> bool {
@@ -76,7 +92,7 @@ pub(super) fn list(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let fit = Fit::of(root, width);
-    let (bag, room) = (fit.bag, fit.room);
+    let room = fit.room;
     let current = root.app.party.current().map(|member| member.to_string());
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
@@ -135,10 +151,13 @@ pub(super) fn list(
             range.map(one).collect::<Vec<_>>()
         };
         let rows = keys.fill(NAME.0, NAME.1, root, cx.processor(draw), cx);
-        let button = kit::Button::quiet("party-shared", INVENTORY).icon(icons::LOOT);
-        let button = button.on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()));
-        let button = (bag > Pixels::ZERO).then(|| kit::button::flush_line([button]).pb(S));
-        let page = kit::v_flex().size_full().children(button);
+        let buttons = views(root, fit.shared).into_iter();
+        let buttons = buttons.map(|(words, icon, _, press)| {
+            let button = kit::Button::quiet(view_id(words), words).icon(icon);
+            button.on_click(kit::clicked(cx, press))
+        });
+        let buttons = kit::button::flush_line(buttons).pb(S);
+        let page = kit::v_flex().size_full().child(buttons);
         return page
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
@@ -154,53 +173,97 @@ pub(super) fn list(
         }
         _ => keys.strip(NAME, root, (room, step), card, window, cx),
     };
-    let inventory = (bag > Pixels::ZERO).then(|| inventory(root, bag, body, window, cx));
+    let views = views(root, fit.shared);
+    let place = size(fit.views, body / views.len() as f32);
+    let views = views
+        .into_iter()
+        .map(|view| view_button(view, place, window, cx));
+    let views = kit::v_flex()
+        .w(fit.views)
+        .flex_none()
+        .border_l(HAIRLINE_WIDTH)
+        .border_color(colors().hairline)
+        .children(views.collect::<Vec<_>>());
     kit::h_flex()
         .w_full()
         .flex_none()
         .h(body)
         .child(div().w(room).h_full().flex_none().child(line))
-        .children(inventory)
+        .child(views)
         .into_any_element()
 }
 
-fn inventory(
-    root: &SplatRoot,
-    width: Pixels,
-    height: Pixels,
+type Press = fn(&mut SplatRoot);
+
+/// What opens in the place of the sheet: the comparison and the shared inventory.
+fn views(root: &SplatRoot, shared: bool) -> Vec<(&'static str, &'static str, bool, Press)> {
+    let party = &root.pages.party;
+    let compare = (
+        COMPARE,
+        icons::COMPARE,
+        party.comparing,
+        super::compare::toggle as Press,
+    );
+    let inventory: Press = |root| {
+        if root.app.inventory_selected() {
+            root.app.party.reader.inventory.close();
+        } else {
+            root.pages.party.comparing = false;
+            root.app.open_party_inventory();
+        }
+    };
+    let open = root.app.inventory_selected() && !party.comparing;
+    let inventory = shared.then_some((INVENTORY, icons::LOOT, open, inventory));
+    std::iter::once(compare).chain(inventory).collect()
+}
+
+fn view_id(words: &str) -> &'static str {
+    match words {
+        COMPARE => "party-compare",
+        _ => "party-shared",
+    }
+}
+
+fn view_button(
+    (words, icon, open, press): (&'static str, &'static str, bool, Press),
+    place: gpui::Size<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let open = root.app.inventory_selected();
-    let focus = kit::focus::own_stop(&"party-shared".into(), window, cx);
-    let button = kit::v_flex()
-        .id("party-shared")
-        .w(width)
-        .h(height)
+    let id = view_id(words);
+    let room = place.width == VIEWS;
+    let focus = kit::focus::own_stop(&id.into(), window, cx);
+    let button = kit::h_flex()
+        .id(id)
+        .w_full()
+        .h(place.height)
+        .px(XS)
+        .gap(XS)
         .flex_none()
-        .items_center()
-        .justify_center()
-        .border_l(HAIRLINE_WIDTH)
-        .border_color(c.hairline)
         .cursor_pointer()
         .hover(|s| s.bg(c.hover))
         .relative()
         .when(open, kit::selected_look)
         .aria_toggled(open.into())
-        .child(kit::icon(icons::LOOT, Type::Heading, c.muted))
-        .child(kit::text(Type::Strong, c.text, INVENTORY).text_center())
-        .on_click(kit::clicked(cx, |root| {
-            if root.app.inventory_selected() {
-                root.app.party.reader.inventory.close();
+        .child(kit::icon(icon, Type::Body, c.muted))
+        .map(|button| {
+            if room {
+                button.child(kit::text(Type::Strong, c.text, words).flex_1().min_w_0())
             } else {
-                root.app.open_party_inventory();
+                button.justify_center().with_tooltip(words)
             }
-        }));
+        })
+        .on_click(kit::clicked(cx, press));
     let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Border, window, cx);
-    let button = kit::named_target(button, gpui::Role::Button, INVENTORY);
-    kit::target(button, "id:party-shared").into_any_element()
+    let button = kit::named_target(button, gpui::Role::Button, words);
+    kit::target(button, format!("id:{id}")).into_any_element()
 }
+
+const DELETE: &str = "Delete character";
+/// D&D Beyond says who is in a linked party.
+const LEAVES_THERE: &str =
+    "Remove this character from the D&D Beyond campaign, then refresh the party.";
 
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Ok(id) = id.parse::<Uuid>() else {
@@ -209,8 +272,12 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             copy_details(root, &member, window, cx);
         };
         let copy = kit::RowCommand::menu("Copy sheet details", copy);
-        let read = root.app.party.sheet(id).is_some();
-        return Vec::from_iter(read.then_some(copy));
+        let sheet = root.app.party.sheet(id);
+        let pin = sheet.and_then(|it| placement::pin_command(root, it.definition.splat_id));
+        let copy = sheet.is_some().then_some(copy);
+        let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
+        let delete = delete.blocked(Some(LEAVES_THERE));
+        return pin.into_iter().chain(copy).chain([delete]).collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -220,10 +287,33 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         root.app.party.by_hand.delete(id);
         cx.notify();
     };
-    let member = by_hand.member(id).map(|_| {
-        kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved)
+    let pin = placement::pin_command(root, id);
+    let Some(member) = by_hand.member(id) else {
+        return pin.into_iter().collect();
+    };
+    let rename = kit::RowCommand::rename(move |root: &mut SplatRoot, _, cx| {
+        if root.app.party.by_hand.member(id).is_some()
+            && super::open_member(root, id.to_string(), cx)
+        {
+            root.pages.party.focus_name = true;
+        }
     });
-    member.into_iter().collect()
+    let mut commands: Vec<_> = pin.into_iter().chain([rename]).collect();
+    if let Some(campaign) = root.app.campaigns.active_campaign() {
+        let path = campaign.path.join(&member.path);
+        if let Some(index) = root.app.lookup.index()
+            && let Some(at) = index.campaign_file(campaign.id, &member.path)
+        {
+            commands.push(kit::RowCommand::copy(
+                id.to_string().into(),
+                index.link_to(at),
+                |root: &mut SplatRoot| &mut root.pages.party.members.keys,
+            ));
+        }
+        commands.extend(kit::OpenFile::commands(path));
+    }
+    commands.push(kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, delete).blocked(unsaved));
+    commands
 }
 
 /// What the import made of a sheet, for a report. The DM can change none of it here.
@@ -308,7 +398,9 @@ impl<'a> Member<'a> {
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },
-            selected: party.current().is_some_and(|member| member.is(&glance.id)),
+            // The comparison has all of them in the place of one sheet.
+            selected: !root.pages.party.comparing
+                && party.current().is_some_and(|member| member.is(&glance.id)),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }

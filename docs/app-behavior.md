@@ -10,16 +10,16 @@ This reference describes how Splat behaves across pages. The
   shows the party, your notes and the open fight as tiles on a grid. The bar over the grid names
   the session that the tiles show. Before play the tiles read its note. Choose **Play session** to
   write in it, or **Resume session** if Splat closed during play. The `⋯` menu has
-  **New session…**. A paused fight has **Resume fight** in the bar, and **Paused fights** opens the
-  list of several. A fight that you start there starts play first.
+  **New session…**. A paused fight has **Resume fight** in the bar, and **Paused fights** is a
+  menu of several. During play the bar has only the fights of that session. A fight that you start there starts play first.
 - **Encounters** includes the builder, initiative setup, live fight and results. Open another page
   to leave a fight open: the strip at the top shows the turn, **Next turn**, **Undo turn** and the
   way back. To put a fight aside, choose **Pause fight** on the run page. Resume it from
   **In progress** in Encounters.
-- Each page keeps its state when you leave it. Splat reopens on the last page or the open run,
+- Each page keeps its state when you leave it. Splat reopens on the last page and its open item, or the open run,
   with the window at the size and place you left it, if that screen is still there. On a first
-  launch it opens on Encounters. With no campaign, each page that needs one offers a campaign form
-  or your campaigns, and **Open the Library**.
+  launch it opens on Encounters. With no campaign, each page that needs one has a form for your
+  first campaign, or lists your campaigns when none is open. The Library works without one.
 - **Keys** (F1) lists the shortcuts of the place you are in first, then the common ones. It also
   has **Report a problem**, which opens the issue page in your browser, and **Copy system
   details**. Splat sends nothing itself. `splat --version` prints the version, and Settings shows
@@ -27,28 +27,33 @@ This reference describes how Splat behaves across pages. The
 - Ctrl+Alt+1 through Ctrl+Alt+8 open the pages in sidebar order. F6 and Shift+F6 move the keyboard
   to the next and the previous pane (a column, a side panel, a tile, the run strip, the sidebar)
   and back to the control it had there. They wait while a menu, a list of results or a dialog is
-  open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+, opens Settings,
+  open. Ctrl+Tab and Ctrl+Shift+Tab choose the next and the previous tab. Ctrl+P and Ctrl+O also
+  search in Lookup, Ctrl+W closes the open side panel, F5 reads the files again, and F2 renames the open World note or session. Ctrl+, opens Settings,
   F11 switches full screen, and Ctrl+Q keeps drafts and quits. Splat asks first if you could lose
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
+  Press Ctrl+Shift+K to look the selected words up instead.
   Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
   search. Escape or the **Close** button closes the panel. Escape in a history opened from
   Trackers returns to the tracker first. From Trackers, Ctrl+K returns to Lookup.
   If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows
-  the words around them in its text. One Latin letter finds only names that start with it. Your
-  words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
-  words, Lookup lists the entries you opened last in this window. If a name or a link matches
+  the words around them in its text. A person or a place comes before the sessions that only
+  name them, and the newest session comes first. One Latin letter finds only names with a word
+  that starts with it. Under the results, press a kind (**Creatures 12**) to see only that kind. Your words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
+  words, Lookup lists the entries you opened last in this campaign, also after a restart. If a name or a link matches
   several notes, choose one by its type and path.
+- When a search finds nothing, press **Clear search** under the line, or Escape. Escape again goes to
+  the list.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,
   sessions, encounters, Library entries, Timeline events and character sheets you opened. In
   Lookup they go through what you read there, with the search and the reading position. Unsaved
   work stays. Right-click a history arrow or press Shift+F10 on it to choose a visit.
 - Ctrl+S saves the form or document that has the keyboard. If Save is blocked, correct that form
-  first. **Drafts saved locally** in the sidebar means that the computer has a copy of words that
-  are not in their file yet. Its menu opens them.
+  first. **1 draft** in the sidebar counts work that waits for you, such as an unfinished form.
+  Its menu opens each one. Splat saves the text of notes by itself.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
   A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.
@@ -63,12 +68,12 @@ This reference describes how Splat behaves across pages. The
 ## Notes, readers and search
 
 - Edit formatted words directly in a note. Splat keeps the Markdown, including line breaks and
-  link destinations. Ctrl+E, or `Source` and `Formatted`, shows Markdown in the focused editor
+  link destinations. Ctrl+E, or `Markdown` and `Formatted`, shows Markdown in the focused editor
   only. The [design system](design-system.md#notes-and-templates) lists the keys of the editor.
 - Drop an image or a link at the insertion caret. A drop keeps all selected
   words, including words out of view. Paste replaces the selection.
 - A session note shows every heading and the whole plan, before and during play. Only the title
-  and date lines of its template hide, and `Source` shows them.
+  and date lines of its template hide, and `Markdown` shows them.
 - Ctrl+F finds where the keyboard is: in the note, the entry or the Lookup reader that you use or
   pressed last. Elsewhere it goes to the page's search field and selects its words. In a dialog or
   a menu it finds only there. It ignores case by default and shows the position, such as
@@ -86,7 +91,8 @@ This reference describes how Splat behaves across pages. The
   Opening the line adds nothing to the file.
 - In the reader, a bold phrase opens Lookup when it resolves to an entry.
   Tab reaches each link. Enter or Space opens it. Inside the block you are
-  editing, Ctrl+click or Ctrl+Enter follows a Markdown or wiki link.
+  editing, Ctrl+Enter follows a Markdown or wiki link. Ctrl+click opens a note beside, in Lookup, from any
+  block and any value.
   Use `Edit label` on the link's menu to change its words.
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
@@ -96,7 +102,9 @@ This reference describes how Splat behaves across pages. The
 - A World note or an encounter of the open campaign has **Open in World** or **Open in
   Encounters**. Each entry has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or
-  **Add to fight** for a creature your campaign can use.
+  **Add to fight** for a creature your campaign can use. Type the number of creatures beside
+  **Start fight**. **Add to encounter…** puts the creature in an encounter or in a new one. Open
+  that encounter to save it.
 - In World and Lookup, press a value under the title to change it there, or press the button after
   a link. A choice saves that field, and a text field saves when you leave it. During play, a new
   Status adds one Log line. Undo reverses the change, its Log line and any note you created for the link.
@@ -129,7 +137,8 @@ This reference describes how Splat behaves across pages. The
 
 - The sidebar has one slot for recording or processing. Select it to open the
   recording. A live microphone takes priority over processing. The Session header
-  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. The recording's row
+  keeps **Stop recording** available, and Ctrl+Shift+R stops it from any page. With no recording, the
+  key says what a recording needs. The recording's row
   keeps a failure or a stop.
 - **Continue processing** goes on from the parts that are done. **Process again…** needs a
   complete transcript and asks before it replaces the result. Neither sends audio again when the

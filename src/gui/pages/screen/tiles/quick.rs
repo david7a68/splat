@@ -5,9 +5,11 @@ use crate::gui::pages::trackers::{self, measure};
 use crate::gui::theme::{DIALOG_INSET, Density, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, QUICK_FULL, QUICK_MOST, TabKey};
-use crate::trackers::view::{Asked, QuickAction};
+use crate::trackers::view::{Asked, Asking, QuickAction};
 use crate::trackers::{ActionRef, Trackers};
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
+};
 
 const NONE_CHOSEN: &str = "No quick actions chosen";
 
@@ -28,6 +30,10 @@ pub(in crate::gui::pages::screen) fn lost_amount(
     asking.is_some_and(|ask| match (&ask.asked, kind) {
         (Asked::Amount(of), Some(Kind::QuickActions(chosen))) => {
             !chosen.iter().take(QUICK_MOST).any(|chosen| chosen == of)
+        }
+        (Asked::Amount(of), Some(Kind::Trackers)) => {
+            let mut actions = trackers.quick_actions.iter();
+            !actions.any(|action| action.reference == *of)
         }
         _ => true,
     })
@@ -54,7 +60,8 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         .focus
         .clone()
         .contains_focused(room.window, room.cx);
-    let (root, window) = (&*room.root, &*room.window);
+    let room = &*room;
+    let root = &*room.root;
     let slots = shown.iter().map(|chosen| (chosen, resolve(root, chosen)));
     let words = |chosen: &ActionRef, action: Option<&QuickAction>| {
         let words = chosen.button_words(action.is_some_and(|action| action.asks));
@@ -78,34 +85,10 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
     let mut buttons: Vec<AnyElement> = Vec::new();
     for (n, (chosen, action)) in slots.enumerate() {
         let words = words(chosen, action);
-        let id = room.id(&id_part(chosen));
         let asked = asking.as_ref();
         let asked = asked.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
         if let Some(ask) = asked {
-            let end = |keep: bool| {
-                let from = from.clone();
-                tile::on_act(&room.key, room.cx, move |root, _, _| {
-                    root.app.trackers.end_asking(&from, keep)
-                })
-            };
-            let (typed, blurred) = (from.clone(), from.clone());
-            let field = kit::TextField::new(id, ask.typed.to_owned())
-                .focus(focus)
-                .on_change(room.on(move |root, words: &str, _, _| {
-                    root.app.trackers.set_typed(&typed, words);
-                }))
-                .on_enter(end(true))
-                .on_escape(end(false))
-                .on_blur(tile::on_act(&room.key, room.cx, move |root, window, _| {
-                    if window.is_window_active() {
-                        root.app.trackers.blur_asking(&blurred);
-                    }
-                }));
-            let width = measure::amount_slot(window, &words).min(room.content_width());
-            let label = words.strip_suffix('…').unwrap_or(&words);
-            let field =
-                trackers::amount_in_place(window, label, field, width, ask.warning(), focus);
-            buttons.push(field);
+            buttons.push(amount(room, chosen, ask, &words, focus));
             continue;
         }
         let Some(action) = action else {
@@ -116,20 +99,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             buttons.push(line.into_any_element());
             continue;
         };
-        let reserved = action.asks.then(|| measure::amount_slot(window, &words));
-        let hint = format!("{words} ({}) · {}", n + 1, action.effects);
-        let button = kit::Button::secondary(id, words)
-            .suffix(action.suffix.clone())
-            .key_when((n + 1).to_string(), holds && !paused)
-            .density(Density::Read);
-        let button = match room.content_width() < button.width(window) {
-            true => button.compact(),
-            false => button,
-        };
-        let (pressed, by) = (chosen.clone(), from.clone());
-        let press = room.on(move |root, _, _, _| root.app.trackers.press_quick(&pressed, &by));
-        let button = button.hint(hint).on_click(press);
-        buttons.push(trackers::quick_button(button, reserved));
+        buttons.push(press(room, action, words, Some((n + 1, holds && !paused))));
     }
     let more = more_line(chosen.len() - shown.len()).map(|words| {
         let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));
@@ -154,6 +124,94 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         warning,
         ..View::body(Body::Content(column.into_any_element()))
     }
+}
+
+/// The field of an action that asks, in its button's place. The tile takes the keyboard back when
+/// it closes, so the next digit presses the next button.
+pub(super) fn amount(
+    room: &Room,
+    chosen: &ActionRef,
+    ask: &Asking,
+    words: &str,
+    focus: bool,
+) -> AnyElement {
+    let window = &*room.window;
+    let from = super::asked_in(&room.key);
+    let end = |keep: bool| {
+        let (from, tile) = (from.clone(), room.key.tile.clone());
+        tile::on_act(&room.key, room.cx, move |root, window, cx| {
+            root.app.trackers.end_asking(&from, keep);
+            if root.app.trackers.asking(&from).is_none() {
+                super::super::tabs::focus(root, &tile, window, cx);
+            }
+        })
+    };
+    let (typed, blurred) = (from.clone(), from.clone());
+    let field = kit::TextField::new(room.id(&id_part(chosen)), ask.typed.to_owned())
+        .focus(focus)
+        .on_change(room.on(move |root, words: &str, _, _| {
+            root.app.trackers.set_typed(&typed, words);
+        }))
+        .on_enter(end(true))
+        .on_escape(end(false))
+        .on_blur(tile::on_act(&room.key, room.cx, move |root, window, _| {
+            if window.is_window_active() {
+                root.app.trackers.blur_asking(&blurred);
+            }
+        }));
+    let width = measure::amount_slot(window, words).min(room.content_width());
+    let label = words.strip_suffix('…').unwrap_or(words);
+    trackers::amount_in_place(window, label, field, width, ask.warning(), focus)
+}
+
+pub(super) fn words(action: &QuickAction) -> String {
+    let label = &action.reference.label;
+    label.clone() + if action.asks { "…" } else { "" }
+}
+
+fn plain(room: &Room, action: &QuickAction, words: String) -> kit::Button {
+    kit::Button::secondary(room.id(&id_part(&action.reference)), words)
+        .suffix(action.suffix.clone())
+        .density(Density::Read)
+}
+
+/// The room that an action takes in a line.
+pub(super) fn width(room: &Room, action: &QuickAction) -> Pixels {
+    let words = words(action);
+    match action.asks {
+        true => measure::amount_slot(room.window, &words),
+        false => plain(room, action, words).width(room.window),
+    }
+}
+
+/// The button of an action, with its digit and whether the digit shows.
+pub(super) fn press(
+    room: &Room,
+    action: &QuickAction,
+    words: String,
+    digit: Option<(usize, bool)>,
+) -> AnyElement {
+    let window = &*room.window;
+    let reserved = action.asks.then(|| measure::amount_slot(window, &words));
+    let (hint, name) = match digit {
+        Some((n, _)) => (format!("{words} ({n}) · {}", action.effects), None),
+        None => {
+            let name = action.reference.button_words(action.asks);
+            (format!("{words} · {}", action.effects), Some(name))
+        }
+    };
+    let button = plain(room, action, words);
+    let button = name.into_iter().fold(button, kit::Button::name);
+    let button = digit.into_iter().fold(button, |button, (n, shown)| {
+        button.key_when(n.to_string(), shown)
+    });
+    let button = match room.content_width() < button.width(window) {
+        true => button.compact(),
+        false => button,
+    };
+    let (pressed, by) = (action.reference.clone(), super::asked_in(&room.key));
+    let press = room.on(move |root, _, _, _| root.app.trackers.press_quick(&pressed, &by));
+    trackers::quick_button(button.hint(hint).on_click(press), reserved)
 }
 
 pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key: &str) -> bool {
