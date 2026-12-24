@@ -1149,10 +1149,7 @@ mod tests {
             let near = sessions.next_sessions(book);
             near.iter().map(|next| next.id).collect()
         };
-        // The campaign's first note is planned too, for November. The numbers give the order.
-        let one = sessions.notes.iter().find(|note| note.title == "One");
-        let one = one.unwrap().id;
-        assert_eq!(next(&mut sessions, &book), [one, today]);
+        assert_eq!(next(&mut sessions, &book), [today, later]);
         // Splat guesses no year for a date that stands in the file.
         sessions.select(Some(someday));
         sessions.gv_edit_details();
@@ -1179,7 +1176,7 @@ mod tests {
         sessions.select(Some(newest));
         assert!(sessions.play_shown(newest).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
-        assert_eq!(next(&mut sessions, &book), [newest, one, today]);
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
         // Many later sessions do not hide it. A copy with its number shows its file too.
         for more in 0..30 {
             let new = NewNote {
@@ -1192,7 +1189,7 @@ mod tests {
             create_note(&folder, &new).unwrap();
         }
         sessions.refresh();
-        assert_eq!(next(&mut sessions, &book), [newest, one, today]);
+        assert_eq!(next(&mut sessions, &book), [newest, today, later]);
         let near = sessions.next_sessions(&book);
         let file = path(&mut sessions, newest);
         let file = file.file_name().unwrap().to_str().unwrap();

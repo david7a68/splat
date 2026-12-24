@@ -193,7 +193,7 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
 
     // The view from before shows a strip of the new tile. It moves to show the title. A tile of
     // three rows is too small to take Lookup as a tab.
-    shell.update_app(|app| app.screen_kept.row_height = Some(164));
+    shell.update_app(|app| app.screen_kept.row_height = Some(168));
     let low = super::play::THREE.replace("\"rows\": 4", "\"rows\": 3");
     for ends in ["Done", "escape"] {
         write_screen(&mut shell, &low);
@@ -348,7 +348,8 @@ fn the_keys_move_resize_and_remove_a_tile() {
     shell.click("Remove tile “Fight”");
     shell.press("alt-2 up");
     shell.expect_no_target("Undo remove tile “Fight”", "only the newest shows");
-    shell.click("1 older result");
+    let older = shell.target_starting("1 older");
+    shell.click(&older);
     shell.click("Undo remove tile “Fight”");
     let row = place_of(&mut shell, "party").unwrap().row;
     assert_eq!(row, 8, "the move stays");
@@ -464,7 +465,7 @@ fn a_tile_splits_and_loses_one_tab() {
     file.expect_bytes(TABS.as_bytes(), "Undo of a tab");
     shell.press("alt-1 delete");
     assert_eq!(tabs(&mut shell), None, "on the tile, the whole tile goes");
-    shell.expect_painted("Removed “Party” with 3 tabs.", "the count");
+    shell.expect_painted("Removed tile “Party” with 3 tabs", "the count");
     shell.press("ctrl-z");
     file.expect_bytes(TABS.as_bytes(), "Undo of a tile");
 }
@@ -737,8 +738,7 @@ fn a_section_looks_the_same_in_arrange() {
     let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
     load_session(&mut shell, &note);
     let name = "The north wall";
-    // The file has other sections now, so the tile asks for one.
-    shell.choose_menu("Choose section", name);
+    super::current::take(&mut shell, "fight", name);
     let scroll = shell.update(|root, _, cx| {
         let key = super::super::shown(root)
             .unwrap()

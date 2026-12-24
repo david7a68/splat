@@ -5,7 +5,7 @@ use super::{NoteHandle, NoteRead};
 use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
-use splat_content_ui::note_editor::{FreshLine, NoteModel, PartRule, Toward};
+use splat_note_editor::{FreshLine, NoteModel, PartRule, Toward};
 use std::ops::Range;
 
 impl NoteHandle {

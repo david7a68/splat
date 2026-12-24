@@ -234,24 +234,35 @@ fn reference(value: &str) -> Result<Reference, String> {
     }
 }
 
+/// The property that each kind has. The usual kind of a property comes first.
+const KIND_FIELDS: [(&str, &str); 16] = [
+    ("package", "splat_namespace"),
+    ("campaign", "splat_namespace"),
+    ("creature", "splat_creature"),
+    ("item", "splat_item"),
+    ("container", "splat_item"),
+    ("spell", "splat_spell"),
+    ("effect", "splat_effect"),
+    ("encounter", "splat_encounter"),
+    ("encounter_group", "splat_encounter_group"),
+    ("world", "splat_world"),
+    ("sequence", "splat_sequence"),
+    ("rule", "splat_rule"),
+    ("rule_group", "splat_rule_group"),
+    ("strategy", "splat_strategy"),
+    ("seed", "splat_seed"),
+    ("reference", "splat_reference"),
+];
+
 fn required_field(kind: &str) -> Option<&'static str> {
-    match kind {
-        "package" | "campaign" => Some("splat_namespace"),
-        "creature" => Some("splat_creature"),
-        "item" | "container" => Some("splat_item"),
-        "spell" => Some("splat_spell"),
-        "effect" => Some("splat_effect"),
-        "encounter" => Some("splat_encounter"),
-        "encounter_group" => Some("splat_encounter_group"),
-        "world" => Some("splat_world"),
-        "sequence" => Some("splat_sequence"),
-        "rule" => Some("splat_rule"),
-        "rule_group" => Some("splat_rule_group"),
-        "strategy" => Some("splat_strategy"),
-        "seed" => Some("splat_seed"),
-        "reference" => Some("splat_reference"),
-        _ => None,
-    }
+    let mut fields = KIND_FIELDS.iter();
+    fields.find(|(of, _)| *of == kind).map(|(_, field)| *field)
+}
+
+/// The kind of a note that has this property.
+pub fn kind_of_field(field: &str) -> Option<&'static str> {
+    let mut fields = KIND_FIELDS.iter();
+    fields.find(|(_, own)| *own == field).map(|(kind, _)| *kind)
 }
 
 struct Identity {
@@ -672,13 +683,12 @@ impl Requirements {
     }
 }
 
-fn unread_requires(entry: &Entry) -> Option<&layout::Flag> {
-    let unread = layout::FlagKind::Unread(layout::Field::Requires);
-    entry.flags.iter().find(|flag| flag.kind == unread)
-}
-
 pub fn required_references(entry: &Entry) -> Requirements {
-    if let Some(flag) = unread_requires(entry) {
+    if let Some(flag) = entry
+        .flags
+        .iter()
+        .find(|flag| flag.kind == layout::FlagKind::Unread(layout::Field::Requires))
+    {
         return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
     }
     match field_references(&entry.fields) {
@@ -1189,13 +1199,11 @@ impl Folder {
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
-    /// A note that Splat cannot read, so it can need any entry. A roster that names a creature by a
-    /// link with no id is read: the DM has nothing to repair in it.
     pub fn may_require_anything(&self) -> Option<&str> {
-        let unread = self.unknown().map(|error| error.path.as_str());
-        let notes = self.entries.iter().chain(self.broken.values());
-        let needs = notes.filter(|entry| unread_requires(entry).is_some());
-        unread.chain(needs.map(|entry| entry.path.as_str())).next()
+        self.unknown()
+            .map(|error| error.path.as_str())
+            .chain(self.users(&uses::UseTarget::Anything))
+            .next()
     }
 
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {

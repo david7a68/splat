@@ -94,6 +94,8 @@ pub struct Parsed {
     pub gaps: Vec<&'static str>,
     /// The values of the form, if the entry has one.
     pub fields: Vec<content::form::Field>,
+    /// The entry reads again with the property lines that it lost.
+    lost_lines: bool,
 }
 
 pub(super) const ARMOR_CLASS: &str = "Armor Class";
@@ -139,6 +141,7 @@ impl Parsed {
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
             gaps: creature.map(gaps).unwrap_or_default(),
             fields: content::form::fields(text),
+            lost_lines: entry.is_err() && lost_lines(path, text),
             entry,
         }
     }
@@ -943,25 +946,69 @@ impl Library {
         }
     }
 
-    /// Correct the draft while the DM edits it, and else the file.
     fn correct_line(&mut self, seen: &Correction) -> Result<(), String> {
-        let (note, parsed) = self.open_note().zip(self.parsed()).ok_or(NOTE_CHANGED)?;
+        let parsed = self.parsed().ok_or(NOTE_CHANGED)?;
         let entry = parsed.entry.as_ref().map_err(Clone::clone)?;
-        let root = note.owner.root().ok_or(NOTE_CHANGED)?.to_owned();
-        let path = note_path(&root, &note.path)?;
-        let before = self.draft.as_str().to_owned();
-        let (after, words, label) = match seen.2 {
+        let before = self.draft.as_str();
+        match seen.2 {
             Some((name, key, value)) => {
                 let words = format!("The stat block now says {name} {value}.");
-                let after = creature::use_vital(&before, entry, key, value)?;
-                (after, words, "Undo stat change")
+                let after = creature::use_vital(before, entry, key, value)?;
+                self.rewrite(after, words, "Undo stat change")
             }
             None => {
                 let words = format!("The first heading now says {}.", entry.name);
-                let after = presentation::name_heading(&before, entry).ok_or(NOTE_CHANGED)?;
-                (after, words, "Undo heading change")
+                let after = presentation::name_heading(before, entry).ok_or(NOTE_CHANGED)?;
+                self.rewrite(after, words, "Undo heading change")
             }
+        }
+    }
+
+    /// The file lost lines of its properties, and Splat can write them again.
+    pub fn lost_lines(&self) -> bool {
+        let broken = self.open_note().is_some_and(|note| note.entry.is_none());
+        let open = broken && self.editable() && self.disk.is_none();
+        open && self.parsed().is_some_and(|parsed| parsed.lost_lines)
+    }
+
+    pub fn add_lost_lines(&mut self) {
+        if self.lost_lines()
+            && let Err(why) = self.write_lost_lines()
+        {
+            self.acts.refuse(why);
+        }
+    }
+
+    fn write_lost_lines(&mut self) -> Result<(), String> {
+        let (open, loaded) = self.open.zip(self.loaded.as_ref()).ok_or(NOTE_CHANGED)?;
+        let path = &loaded.notes[open].path;
+        let (after, new) = with_lost_lines(path, &self.draft).ok_or(NOTE_CHANGED)?;
+        let entry = Entry::parse(path, &after)?;
+        let mut others = loaded.files_with_id(entry.id).into_iter();
+        if let Some(other) = others.find(|at| *at != open) {
+            let other = loaded.file_label(&loaded.notes[other]);
+            return Err(format!(
+                "{other} has the same splat_id. Nothing was written."
+            ));
+        }
+        if let Some(why) = loaded.draft_refusal(open, &Ok(entry)) {
+            return Err(why);
+        }
+        let words = match new {
+            true => {
+                "Added the missing lines. The id is new: choose this entry again where you used it."
+            }
+            false => "Added the missing lines.",
         };
+        self.rewrite(after, words.to_owned(), "Undo added lines")
+    }
+
+    /// Write the new text to the draft while the DM edits it, and else to the file that Splat read.
+    fn rewrite(&mut self, after: String, words: String, label: &str) -> Result<(), String> {
+        let note = self.open_note().ok_or(NOTE_CHANGED)?;
+        let root = note.owner.root().ok_or(NOTE_CHANGED)?.to_owned();
+        let path = note_path(&root, &note.path)?;
+        let before = self.draft.as_str().to_owned();
         let shown_with = links_object(&path);
         if self.editing() {
             self.draft.replace(after.clone());

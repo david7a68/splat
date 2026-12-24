@@ -283,7 +283,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn plain_evening_states() {
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
     use crate::gui::theme::Type;
-    let bodies = splat_campaign::encounter_run::body_reads;
+    let bodies = splat_combat::encounter_run::body_reads;
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
@@ -431,12 +431,12 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     assert!(note_words(&mut shell).starts_with("Wind at noon.\n\nFog at dawn.\n"));
     assert_eq!(section(&mut shell, "What happened"), fight);
     assert_eq!(section(&mut shell, "People and places"), "- [[Venn Grey]]");
-    shell.click_through(&["Recent actions", "Undo add 1 event and 1 new note"]);
+    shell.click("Undo add 1 event and 1 new note");
     let words = format!("Wind at noon.\n\nFog at dawn.\n\n{empty}");
     shell.expect_note(&words, "the same act again");
 
     // Play goes on, with the new notes of its first part. A link by any words is in the note.
-    shell.click_through(&["Recent actions", "Resume play"]);
+    shell.click("Resume play");
     let hobb = shell.world_entry("NPCs/Hobb.md", "npc", "");
     shell.reload_index(Some(hobb));
     let fight = shell.read_app(|app| {
@@ -556,7 +556,7 @@ fn dropped_link(
     file: &crate::lookup::EntryFile,
 ) {
     use crate::lookup::card::Destination;
-    use splat_content_ui::note_editor::LinkContext;
+    use splat_note_editor::LinkContext;
     let note = shell.read(|root| {
         super::note::handle(root, super::NoteView::Panel)
             .filter(|_| root.app.sessions.notes_open)
@@ -4269,7 +4269,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
     shell.expect_no_target("Resume fight", "an old fight is not of this play");
-    shell.click_through(&["Encounters", "Resume fight for Bridge Ambush"]);
+    shell.click_through(&["Encounters", "Resume fight"]);
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");

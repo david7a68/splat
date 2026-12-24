@@ -386,13 +386,10 @@ impl Note {
 
     /// World and Encounters show this note, so the Library lists it only for a search.
     pub fn has_own_page(&self) -> bool {
-        matches!(self.owner, Owner::Campaign(_)) && self.entry.as_ref().is_some_and(has_own_page)
+        let kinds = ["world", "encounter", "encounter_group"];
+        let own = |entry: &Entry| kinds.contains(&&*entry.kind);
+        matches!(self.owner, Owner::Campaign(_)) && self.entry.as_ref().is_some_and(own)
     }
-}
-
-/// World and Encounters show an entry of this kind when it is the campaign's own.
-pub fn has_own_page(entry: &Entry) -> bool {
-    ["world", "encounter", "encounter_group"].contains(&&*entry.kind)
 }
 
 /// How a note is found: by what it is, and by what it leads to.

@@ -17,8 +17,8 @@ use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
 };
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{
+use splat_note_editor::table::Cell;
+use splat_note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
     Toward, ViewSelection,
 };

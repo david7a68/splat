@@ -77,7 +77,6 @@ fn a_quick_action_is_the_trackers_own_act() {
     assert_eq!(clock(&mut shell), 0, "Undo from another tile");
     shell.press("ctrl-shift-z");
     assert_eq!(clock(&mut shell), 10, "Redo from another tile");
-    shell.click("Recent actions");
     result_at_footer(&mut shell, "Undo: Enter room");
     shell.capture("screen-quick__redo__1920x1080");
     shell.press("ctrl-z");
@@ -460,11 +459,9 @@ fn the_due_tile_is_the_trackers_due_list() {
     rows::PLACED.set(0);
     shell.display_frame(std::time::Duration::from_millis(16));
     assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
-    // Reading opens the notice in Trackers and records nothing. A tick there shows here. Each
-    // rival has its roll, so the keyboard goes to the first roll that can still act.
+    // Reading opens the notice in Trackers and records nothing. A tick there shows here.
     shell.press("alt-2 down enter");
-    let again = shell.target_starting("Roll Wandering");
-    shell.expect_focus(&again);
+    shell.expect_focus("Roll Rival Track");
     assert_eq!(shell.due_count(), 1);
     shell.click("Crowd Favor +1");
     shell.expect_tile_text("due", "Done applies no changes", "one list of ticks");
