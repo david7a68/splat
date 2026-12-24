@@ -2112,6 +2112,8 @@ box includes the whole package, the name shows its entries. Only a whole package
 `Whole package · 2,065`. When the DM ticks every entry one by one, the box stays mixed and the row says
 `6 of 6 chosen`: a whole package also takes the entries that the DM adds later, a list of entries does not. Count
 required entries separately (`5 of 6 chosen · 1 required`). The package's heading also says what the campaign uses.
+`Clear <N>` on a list stops when other entries need all of it: `339 entries stay, because other entries need them.`
+The package stays whole, so entries that the DM adds later stay included.
 
 Each act writes `Campaign.md` at once, says what it did (`Using “Ash Wraith”.`) and has one Undo and Redo. It
 changes the task of its own package and no other word: every label, link and line that the DM wrote stays. When

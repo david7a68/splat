@@ -59,6 +59,16 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
     })
 }
 
+/// The notes of a folder that do not parse, each with what to repair.
+pub fn folder_faults(folder: &content::Folder) -> impl Iterator<Item = (String, String)> + '_ {
+    folder.errors.iter().map(|error| {
+        let text = folder.text(&error.path);
+        let why = text.and_then(|text| repair_problem(&error.path, text).0);
+        let why = why.unwrap_or_else(|| error.message.clone());
+        (error.path.clone(), why)
+    })
+}
+
 /// The first bracket of the properties that never closes, and its line in the note.
 fn open_bracket(yaml: &str) -> Option<(char, usize)> {
     let mut open = Vec::new();
@@ -1844,9 +1854,7 @@ fn campaign_manifest_in(
 ) -> Result<Option<Entry>, String> {
     let (entries, errors) = (&folder.entries, &folder.errors);
     if !errors.is_empty() && !entries.iter().any(|e| e.kind == "campaign") {
-        let errors = errors
-            .iter()
-            .map(|error| format!("{}: {}", error.path, error.message));
+        let errors = folder_faults(folder).map(|(path, why)| format!("{path}: {why}"));
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     if entries

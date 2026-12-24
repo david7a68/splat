@@ -1,5 +1,6 @@
 use super::super::settings::campaign_list::{self, id};
 use crate::campaign_content::{APPLY_HINT, CampaignContent, Found, PackageRow};
+use crate::design::grouped_number;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
     self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone, WithTooltip as _,
@@ -42,6 +43,9 @@ pub(crate) fn render(
     let Some(active) = packages.prepare(&root.ctx, &app.campaigns, drafts) else {
         return kit::body_text("Select a campaign first.").into_any_element();
     };
+    // The refusal of what was open before ends.
+    let open = packages.module.unwrap_or_default();
+    packages.acts.open(open);
     let (ready, loading) = (packages.ready(), packages.first_loading());
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
@@ -79,7 +83,8 @@ pub(crate) fn render(
                 })));
             }
         }
-        faults = faults.child(message);
+        // The buttons on the line of the words are taller than it. The scroll area cuts at its top.
+        faults = faults.child(div().pt(S).child(message));
     }
     let check = root.app.campaign_content.review.failure.clone();
     faults = faults.children(check.map(|words| Message::new(Tone::Error, words)));
@@ -622,8 +627,9 @@ fn package_head(row: &PackageRow, found: Option<&Found>, cx: &mut Context<SplatR
         .hint("The chosen entries on this list")
         .on_click(act(false));
     head.child(kit::secondary_text(format!(
-        "{total} of {} match",
-        row.total
+        "{} of {} match",
+        grouped_number(total),
+        grouped_number(row.total)
     )))
     .children((chosen < total).then_some(choose))
     .children((chosen > 0).then_some(clear))

@@ -3,7 +3,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{
         CampaignDocument, Catalogue, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex,
-        PackageSelection, Selection, builtin_manifest, choice_changed, repair_problem,
+        PackageSelection, Selection, builtin_manifest, choice_changed, folder_faults,
     },
     design::{self, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -307,6 +307,15 @@ pub struct Missing {
     pub parent: Option<PathBuf>,
 }
 
+fn stay_words(stays: usize) -> String {
+    let need = match stays {
+        1 => "need it",
+        _ => "need them",
+    };
+    let stay = count(stays, "entry stays", "entries stay");
+    format!("{stay}, because other entries {need}.")
+}
+
 pub fn load_snapshot(
     campaign: &Campaign,
     modules: &[Module],
@@ -345,16 +354,7 @@ impl Snapshot {
         });
         let affected = affected.map(|item| (item.entry.id, item.entry.name.clone()));
         let folder = catalogue.campaign_files.iter();
-        let unreadable = folder.flat_map(|folder| &folder.errors).map(|error| {
-            let text = fs::read_to_string(file.campaign.path.join(&error.path));
-            let why = text
-                .ok()
-                .and_then(|text| repair_problem(&error.path, &text).0);
-            (
-                error.path.clone(),
-                why.unwrap_or_else(|| error.message.clone()),
-            )
-        });
+        let unreadable = folder.flat_map(|folder| folder_faults(folder));
         let mut snapshot = Self {
             used: 0,
             closure: Closure::default(),
@@ -450,21 +450,23 @@ impl Snapshot {
         chosen.collect()
     }
 
+    /// What the campaign needs when it does not choose these entries.
+    fn without<T>(&mut self, mut ids: Vec<Uuid>, look: impl FnOnce(&Closure) -> T) -> T {
+        ids.retain(|id| self.closure.direct.contains(id));
+        let mut tick = |closure: &mut Closure, checked| {
+            for id in &ids {
+                (self.dependencies).tick(&self.catalogue, closure, *id, checked);
+            }
+        };
+        tick(&mut self.closure, false);
+        let seen = look(&self.closure);
+        tick(&mut self.closure, true);
+        seen
+    }
+
     /// Who needs this entry when it is not chosen: `13 entries need`, or `Ash needs`.
     fn needed_without(&mut self, id: Uuid) -> Option<String> {
-        let direct = self.closure.direct.contains(&id);
-        let tick = |page: &mut Self, checked| {
-            let (catalogue, closure) = (&page.catalogue, &mut page.closure);
-            page.dependencies.tick(catalogue, closure, id, checked);
-        };
-        if direct {
-            tick(self, false);
-        }
-        let users = self.closure.required.get(&id).cloned();
-        if direct {
-            tick(self, true);
-        }
-        let users = users?;
+        let users = self.without(vec![id], |closure| closure.required.get(&id).cloned())?;
         Some(match users.len() {
             1 => format!("{} needs", users.first()?),
             many => format!("{many} entries need"),
@@ -1121,10 +1123,21 @@ impl CampaignContent {
     /// Choose or clear the entries on the list.
     pub fn choose_found(&mut self, package: Uuid, on: bool) {
         let found = self.found();
-        let Some(snapshot) = &self.snapshot else {
+        let Some(snapshot) = &mut self.snapshot else {
             return;
         };
         let ids: BTreeSet<_> = found.ids.iter().copied().collect();
+        if !on {
+            // Without this, a clear that takes nothing away ends the choice of the whole package.
+            let chosen = ids.intersection(&snapshot.closure.direct);
+            let chosen: Vec<_> = chosen.copied().collect();
+            let stay = snapshot.without(chosen.clone(), |closure| {
+                (chosen.iter()).all(|id| closure.required.contains_key(id))
+            });
+            if stay && !chosen.is_empty() {
+                return self.acts.refuse(stay_words(chosen.len()));
+            }
+        }
         let entries = snapshot.chosen_with(package, |id| ids.contains(&id).then_some(on));
         let (changed, verb) = match on {
             true => (ids.len() - found.chosen, "Chose"),
@@ -1176,11 +1189,7 @@ impl CampaignContent {
             );
         }
         if stays > 0 {
-            let (entries, need) = match stays {
-                1 => ("entry stays", "needs it"),
-                _ => ("entries stay", "need them"),
-            };
-            words += &format!(" {stays} {entries}, because other entries {need}.");
+            words += &format!(" {}", stay_words(stays));
         }
         self.did(write, (Some(package), name), words, undo);
     }
