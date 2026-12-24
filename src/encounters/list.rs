@@ -594,7 +594,7 @@ impl Encounters {
         snapshot.put_saved(&made)?;
         self.asks.push(Ask::CampaignWritten);
         let link = splat_session_records::encounters::file_link(&made.path, &made.name);
-        let (id, name, path) = (made.id, name.to_owned(), made.path);
+        let (id, name, path) = (made.id, name.to_owned(), made.path.clone());
         self.acts.swap(
             format!("note:{id}"),
             format!("Made the encounter “{name}”."),
