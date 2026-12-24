@@ -939,7 +939,8 @@ const EMBERFALL: &str = "The Emberfall Marches";
 const HARBOR: &str = "Quiet Harbor";
 
 fn switch(shell: &mut Shell, name: &str) -> uuid::Uuid {
-    shell.click_through(&["id:active-campaign", name]);
+    shell.click("id:active-campaign");
+    shell.click(Query::menu(name));
     shell.campaign().id
 }
 
@@ -971,8 +972,8 @@ fn the_switcher_lists_and_changes_the_campaign() {
     // Campaigns with one name are told apart by their folders.
     add_campaigns(&mut shell, [("winter/spare".into(), "Campaign 08".into())]);
     shell.click("id:active-campaign");
-    shell.expect_unclipped("spare · Campaign 08");
-    shell.click("more-8 · Campaign 08");
+    shell.expect_unclipped("Campaign 08 · spare");
+    shell.click("Campaign 08 · more-8");
     assert!(shell.campaign().path.ends_with("more-8"));
     let harbor = switch(&mut shell, HARBOR);
 

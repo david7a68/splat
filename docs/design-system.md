@@ -4224,7 +4224,8 @@ apply](#how-settings-apply) for saving.
   when the DM leaves the field or presses Enter, and says `Splat will make this folder.` or `This folder has a
   campaign: X.` Then the button says `Open campaign` (`AddAction`). One press reads the folder and makes the
   campaign. It never opens a campaign when the DM asked to make one. A name in use gives a warning and no lock.
-  A folder that copies a known campaign offers `Add as a new campaign`. `Cancel` has Undo.
+  A folder that copies a known campaign offers `Add as a new campaign`. `Cancel` closes the form, and its Undo
+  stays in the footer.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page: `Welcome to Splat`,
   what Splat is for, one line about the page, and the form without `Cancel`. `Open an existing folder` opens a
   campaign after one choice. When there are campaigns and none is open, the page lists them, and a press opens

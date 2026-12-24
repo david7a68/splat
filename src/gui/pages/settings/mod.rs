@@ -82,10 +82,11 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
     let c = &root.app.campaigns;
     let mut lines = vec![];
     let open = c.active_id().map(|id| id.to_string());
-    let renames = |owner: &str| owner != "local" && (list || open.as_deref() == Some(owner));
+    // A new name of a campaign, and the form that Cancel closed.
     lines.extend(kit::acts(
-        "renames",
-        c.forms.shown(renames),
+        "campaign-forms",
+        c.forms
+            .shown(|owner| list || open.as_deref() == Some(owner)),
         cx,
         |r| &mut r.app.campaigns,
         |c| &mut c.forms,
