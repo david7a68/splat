@@ -867,7 +867,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
     std::fs::write(&session, with("[[Old Mill]]")).unwrap();
     reload(&mut shell);
-    shell.click_starting("Select Old Mill");
+    shell.click("Select Old Mill · Encounters/Mill Raid.md");
     shell.press("f2");
     shell.type_text("New Mill");
     shell.press("enter");
