@@ -361,9 +361,11 @@ pub(super) fn draw(
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();
+                let fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
                 let line = source.and_then(|(_, block)| block.rows.get(row).copied());
                 root.child(shown)
                     .child(kit::on_prepaint(move |bounds, window, _| {
+                        select::ground(&layout, &fills, window);
                         let Some(line) = line else { return };
                         recorder.editable(Editable {
                             line,
