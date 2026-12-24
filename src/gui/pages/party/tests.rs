@@ -2539,9 +2539,13 @@ fn find_knows_every_word_of_a_member() {
             shell.click(**fold);
         }
         let texts = reader_texts(&mut shell);
-        for words in some.iter().chain(&[name]) {
+        for words in some {
             assert!(texts.contains(*words), "{words} among {texts:?}");
         }
+        // The name stands over the text that scrolls. Find marks it there.
+        assert!(!texts.contains(name), "{name} among {texts:?}");
+        assert!(finds(&mut shell, name));
+        assert_eq!(shell.marks_miss(name), None);
         assert_eq!(not_found(&mut shell, &texts), Vec::<String>::new(), "open");
         // A mark over the first word of a line or of the title is not a mark over all of it.
         for words in some

@@ -517,6 +517,7 @@ fn each_row_opens_its_own_work() {
 
     shell.show_page(Page::Timeline);
     shell.update_and_notify(|root| root.app.open_in_lookup(ira));
+    shell.edit_fields();
     shell.choose_menu("id:lookup-world-add-field", "Relationships");
     shell.type_text("Waits for");
     shell.click_through(&["Lookup", "Generate NPC"]);

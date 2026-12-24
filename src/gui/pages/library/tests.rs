@@ -5013,9 +5013,21 @@ fn reader_more_follows_the_open_file() {
             open_row(&mut shell, "Cinder Wolf · ");
             let art = shell.expect_unclipped("Ember Cultist");
             let title = shell.text_bounds(|text| text == "Ember Cultist").unwrap();
-            assert!(art.right() - title.left() <= crate::gui::theme::READER_MEASURE);
             shell.expect_unclipped("id:library-scope");
             shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
+            let stat = |text: &str, at: gpui::Bounds<_>| {
+                text == "Challenge" && at.left() > title.left() - crate::gui::theme::L
+            };
+            let stat = shell.unique_text(stat).expect("a stat in Lookup").1;
+            assert_eq!(
+                title.left(),
+                stat.left(),
+                "the name and the text have one edge"
+            );
+            assert!(
+                art.right() - title.left() <= crate::gui::theme::READER_MEASURE,
+                "the art stays beside its text: {art:?} {title:?}"
+            );
             assert!(sections.is_some() && shell.has_target("column library_sections"));
             editor_beside_lookup(&mut shell, &mut previous_editor);
             continue;

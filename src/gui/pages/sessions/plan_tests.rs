@@ -432,9 +432,13 @@ fn the_note_shows_its_plan() {
         "Lookup starts at the heading"
     );
     shell.click("Close Lookup");
-    // A scene that links a creature starts its fight from the link.
+    // A scene that links a person starts a fight from the link. With no stat block, the act is in the
+    // menu of the note.
     shell.click(VARRA);
-    shell.expect_unclipped("Start fight");
+    shell.click("id:lookup-world-file-more");
+    let start = Query::menu("Start fight").starting();
+    assert!(start.is_some(), "the menu starts a fight");
+    shell.press("escape");
     shell.click("Close Lookup");
     shell.click("Play session");
     shell.show_page(Page::Sessions);
