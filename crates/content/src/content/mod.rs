@@ -47,6 +47,7 @@ pub use reading::Reading;
 mod fields;
 use fields::Yaml;
 pub use fields::{ConversionHeading, Fields};
+pub mod form;
 pub mod formats;
 pub mod generated;
 pub mod layout;

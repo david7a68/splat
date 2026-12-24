@@ -181,7 +181,7 @@ struct State {
     /// `back` is a note, so closing the bar selects the match there.
     from_note: bool,
     reader: Option<FocusHandle>,
-    source: Option<(Revision, Found)>,
+    source: Option<((ElementId, Revision), Found)>,
     shown: Vec<Part>,
     drawing: Vec<Part>,
     /// The matches in `drawing`.
@@ -647,11 +647,12 @@ impl FindHandle {
     ) {
         let Some(query) = self.query() else { return };
         let kept = self.state().source.clone();
-        let found = kept.filter(|(seen, _)| *seen == revision);
+        let key = (id.clone(), revision);
+        let found = kept.filter(|(seen, _)| *seen == key);
         let found = found
             .map(|(_, found)| found)
             .unwrap_or_else(|| found_in(query.matches(text, 0..text.len()), true));
-        self.state().source = Some((revision, found.clone()));
+        self.state().source = Some((key, found.clone()));
         let marks = self.report(id, found, None, window, cx);
         let current = marks.current.filter(|_| marks.reveal);
         if let Some(range) = current.and_then(|at| marks.found[at].source()) {

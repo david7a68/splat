@@ -91,6 +91,8 @@ pub struct Parsed {
     pub reading: Option<content::Reading>,
     /// What a creature does not have yet.
     pub gaps: Vec<&'static str>,
+    /// The values of the form, if the entry has one.
+    pub fields: Vec<content::form::Field>,
 }
 
 pub(super) const ARMOR_CLASS: &str = "Armor Class";
@@ -135,6 +137,7 @@ impl Parsed {
             corrections: read.map(corrections).unwrap_or_default(),
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
             gaps: creature.map(gaps).unwrap_or_default(),
+            fields: content::form::fields(text),
             entry,
         }
     }
@@ -303,7 +306,10 @@ impl Library {
         self.acts.changed("scope");
         match source {
             true => self.show_source(),
-            false => (self.source, self.focus) = (false, None),
+            false => {
+                (self.source, self.focus) = (false, None);
+                self.fields.leave_line();
+            }
         }
     }
 
@@ -319,11 +325,12 @@ impl Library {
         }
     }
 
-    /// Show the entry as Markdown. The editor has the keyboard, at the line to repair if there is one.
+    /// Show the entry in an editor. The editor has the keyboard, at the line to repair if there is one.
     pub(super) fn show_source(&mut self) {
         let broken = self.open_note().is_some_and(|note| note.error.is_some());
         let line = self.problem_line().filter(|_| broken);
         self.source = true;
+        self.keep_markdown();
         self.focus = Some(line.map_or(Focus::Kept, Focus::Line));
     }
 
@@ -339,7 +346,7 @@ impl Library {
     pub fn edit_line(&mut self, line: usize) {
         if self.disk.is_none() && self.editable() {
             self.set_source(true);
-            self.focus = Some(Focus::Line(line));
+            self.focus_line(line);
         }
     }
 

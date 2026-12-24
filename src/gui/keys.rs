@@ -53,7 +53,11 @@ kit::key_table::actions! {
 }
 
 const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
-const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
+const SOURCE: KeyRow<()> = KeyRow::new(
+    (),
+    &[Chord::Ctrl("e")],
+    "Switch between reading and editing",
+);
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
 pub(crate) const PAGE_KEYS: &[KeyRow<Page>] = &[

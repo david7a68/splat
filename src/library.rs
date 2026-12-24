@@ -2,6 +2,8 @@
 //! acts.
 #[path = "library/entry.rs"]
 mod entry;
+#[path = "library/fields.rs"]
+mod fields;
 #[path = "library/forms.rs"]
 mod forms;
 #[path = "library/list.rs"]
@@ -22,6 +24,7 @@ use crate::{
 };
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
+pub use fields::{FormFocus, Mode};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
@@ -147,8 +150,9 @@ pub struct Library {
     opened_by: OpenedBy,
     /// The DM asked for other rows: the best match opens when the search has its answer.
     best_opens: bool,
-    /// The entry shows as Markdown.
+    /// The entry shows in an editor.
     pub source: bool,
+    fields: fields::Fields,
     pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
@@ -448,6 +452,7 @@ impl Library {
         let open = self.open_note().map(Note::file);
         let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
+        let edit_as = self.fields.edit_as;
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
         let Some(at) = open.and_then(|(owner, path)| self.file_at(owner, &path)) else {
@@ -464,6 +469,7 @@ impl Library {
             self.acts.changed(entry::draft_object(&file));
         }
         self.source = source && self.note(at).is_some_and(|note| note.fault.is_none());
+        self.fields.edit_as = edit_as;
         if repaired && self.note(at).is_some_and(|note| note.entry.is_some()) {
             self.follow_section(at);
         }
@@ -590,6 +596,7 @@ impl Library {
         self.opened_by = by;
         self.best_opens = false;
         self.source = false;
+        self.fields.leave_line();
         self.disk = None;
         self.parsed.take();
         self.just_saved = false;
@@ -800,7 +807,7 @@ impl Library {
                     self.open_entry(at);
                     self.set_source(true);
                     if let Some(line) = self.problem_line() {
-                        self.focus = Some(Focus::Line(line));
+                        self.focus_line(line);
                     }
                 }
             }
