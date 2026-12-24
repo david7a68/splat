@@ -220,7 +220,7 @@ pub fn split(source: &str, managed: Option<Managed>) -> Split {
     let (mut skip_to, mut depth, mut items_to) = (0, 0_usize, 0);
     let mut item: Option<(usize, usize)> = None;
     let events = parse(source);
-    let references = events.reference_definitions().iter().next().is_some();
+    let references = events.defines();
     for (event, range) in events {
         if range.start < skip_to {
             continue;

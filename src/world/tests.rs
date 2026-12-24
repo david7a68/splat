@@ -8,6 +8,7 @@ use super::*;
 use crate::lookup::{NoteFile, RelativeLink};
 use crate::world::files::{Files, Note, Rename, Went};
 use crate::world::texts::{DraftUse, Place, WorldNotes};
+use splat::content::uses;
 use splat_content::recovery::{Drafts, Kind};
 
 const HOB: &str = "NPCs/Hob.md";
@@ -1406,9 +1407,10 @@ fn links_to_hob() -> Vec<(&'static str, String, Option<String>)> {
         );
         typed(2, "Ash", &fields, "Alone.\n")
     };
-    let book = |place: &str, guide: &str, notes: &str| {
+    let book = |place: &str, guide: &str, him: &str| {
+        let notes = him.replace("[him][h]", "[[Hob|him]]");
         format!(
-            "---\ntimeline_version: 3\n---\nBy {guide}.\n\n- Travel: {guide} ^road\n  - Place: {place}\n  - Check at 24h: \"16 · {guide}\"\n  - Notes: Ask {notes}.\n"
+            "---\ntimeline_version: 3\n---\nBy {guide}.\n\n[h]: NPCs/Hob.md\n\n- Travel: {guide} ^road\n  - Place: {place}\n  - Check at 24h: \"16 · {guide}\"\n  - Check at 36h: \"9 · See {him}\"\n  - Notes: Ask {notes}.\n"
         )
     };
     let card = |kind: &str| {
@@ -1437,8 +1439,8 @@ fn links_to_hob() -> Vec<(&'static str, String, Option<String>)> {
         ("Name.md", "---\nguide: Hob\n---\nRain.\n".into(), None),
         row(
             "Sessions/Timeline.md",
-            &book("Hob", "[[Hob]]", "[[Hob|the smith]]"),
-            &book("Hob", "Hob", "the smith"),
+            &book("Hob", "[[Hob]]", "[him][h]"),
+            &book("Hob", "Hob", "him"),
         ),
         row("Sessions/12.md", "Met [[Hob]].\n", "Met Hob.\n"),
         row(
@@ -2071,7 +2073,7 @@ fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
 
 /// Text after `[key]:`, the same text after the note has the name Old Hob, and whether Delete asks.
 /// To the parser each of these lines is the definition of a link.
-const DEFINITIONS: [(&str, &str, bool); 16] = [
+const DEFINITIONS: [(&str, &str, bool); 19] = [
     // A link in the text is a link, also when `[^1]` or `[Owner]` stands in the note.
     ("[Owner]: [[Hob]]", "[Owner]: [[Old Hob]]", true),
     (
@@ -2100,6 +2102,16 @@ const DEFINITIONS: [(&str, &str, bool); 16] = [
         true,
     ),
     ("[^1]: `[[Hob]]`", "[^1]: `[[Hob]]`", false),
+    (
+        "[^1]: Rook \"by [him](NPCs/Hob.md)\"",
+        "[^1]: Rook \"by [him](NPCs/Old%20Hob.md)\"",
+        true,
+    ),
+    (
+        "[^1]: Rook\n[^1]: [him](NPCs/Hob.md)",
+        "[^1]: Rook\n[^1]: [him](NPCs/Old%20Hob.md)",
+        true,
+    ),
     // A name alone is text.
     ("[Owner]: Hob", "[Owner]: Hob", false),
     (
@@ -2112,6 +2124,11 @@ const DEFINITIONS: [(&str, &str, bool); 16] = [
     (
         "Ask [him][h].\n\n[h]: Hob",
         "Ask [him][h].\n\n[h]: Old%20Hob",
+        true,
+    ),
+    (
+        "Ask [him][Owner] or [Owner].\n\n[Owner]: Hob",
+        "Ask [him][Owner] or [Owner].\n\n[Owner]: Old%20Hob",
         true,
     ),
     (
@@ -2141,6 +2158,8 @@ const DEFINITIONS: [(&str, &str, bool); 16] = [
 fn a_definition_is_a_destination_or_text_with_links() {
     let found = DEFINITIONS.map(|(words, ..)| {
         let mut desk = Desk::hob(&[("Text.md", words)]);
+        let missing = checks::run(&desk.index, None);
+        assert!(missing.requests().is_empty(), "Hob is there: {words}");
         desk.rename(HOB, "Old Hob", false).unwrap();
         let after = desk.read("Text.md");
         desk.undo_file().unwrap();
@@ -2151,10 +2170,32 @@ fn a_definition_is_a_destination_or_text_with_links() {
         if asks {
             assert_eq!(desk.file_error(), "Text.md links to Hob.");
         }
+        // The Undo of a new note asks the same. With the names as text, nothing is left to ask.
+        let used = |words: &str| {
+            let used = uses::of_file(words, "", None);
+            let named = ["hob", "npcs/hob"].map(|name| uses::UseTarget::Name(name.into()));
+            used.iter().any(|used| named.contains(used))
+        };
+        assert_eq!(used(words), asks, "{words}");
+        if asks {
+            desk.keep_names();
+        }
+        assert!(!used(&desk.read("Text.md")), "{words}");
         (words, after, asks)
     });
     let wanted = DEFINITIONS.map(|(words, after, asks)| (words, after.to_owned(), asks));
     assert_eq!(found, wanted);
+    // `[him]` alone needs more than a name, so it gets the signs `<>` and follows the next name too.
+    let [old, text] = ["NPCs/Old Hob.md", "Ask [him].\n\n[him]: Old%20Hob"];
+    let mut desk = Desk::new(&[(old, &typed(1, "Old Hob", "", "")), ("Text.md", text)]);
+    for (from, to) in [(old, "Hob"), (HOB, "Zoë"), ("NPCs/Zoë.md", "Old Hob")] {
+        desk.rename(from, to, false).unwrap();
+        assert_eq!(
+            desk.read("Text.md"),
+            text.replace("Old%20Hob", &format!("<{to}>"))
+        );
+        desk.load();
+    }
     // The name of the file of a canvas is a destination too.
     let map = "See [map] and [Owner].\n\n[map]: Map.canvas\n[Owner]: Map\n";
     let mut desk = Desk::hob(&[("Text.md", map), ("Canvases/Map.canvas", "{}")]);

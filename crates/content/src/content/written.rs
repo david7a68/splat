@@ -1,13 +1,8 @@
 //! The one reader of the links in a note. The parser says what is code, what is a comment and what
 //! is the destination of a link, so that a rename, a check before a delete, a count and the reader
 //! do not disagree about one `[[link]]`.
-use super::{
-    comments,
-    links::{Inside, percent_decoded},
-    note_events,
-    uses::link_spans,
-};
-use crate::markdown_events::borrowed_range;
+use super::{comments, links::Inside, note_events, uses::link_spans};
+use crate::markdown_events::{borrowed_range, names_file};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
@@ -90,9 +85,6 @@ impl<'w> Written<'w> {
             markdown: Vec::new(),
         };
         parts.for_each(|part| written.read(part, true));
-        // The links in the text of a definition come before the others of their part.
-        written.paths.sort_by_key(|path| path.at);
-        written.markdown.sort_by_key(|link| link.at.start);
         // A comment of Obsidian can lie around one of HTML.
         written.comments.sort_by_key(|at| at.start);
         written.comments.dedup_by(|next, before| {
@@ -178,17 +170,9 @@ impl<'w> Written<'w> {
         let (mut wiki_end, mut html_end) = (0, part.start);
         let part_words = &words[part.clone()];
         let mut events = note_events(part_words);
-        for (_, definition) in events.reference_definitions().iter() {
-            let Some(to) = defined(part_words, &definition.dest, &definition.span) else {
-                continue;
-            };
-            if names_file(&definition.dest) {
+        for (dest, at) in events.definitions().filter(|(dest, _)| names_file(dest)) {
+            if let Some(to) = defined(part_words, dest, at) {
                 self.destination(within(to));
-            } else if holds_link(&definition.dest) {
-                // The parser gives nothing of this text, and a reader draws no link there.
-                let drawn = self.drawn.len();
-                self.read(within(to), shown);
-                self.drawn.truncate(drawn);
             }
         }
         while let Some((event, own)) = events.next() {
@@ -250,13 +234,9 @@ impl<'w> Written<'w> {
                         let to = match link_type {
                             LinkType::Inline => borrowed_range(&dest_url, part_words)
                                 .or_else(|| escaped(part_words, own, &dest_url)),
-                            _ => (events.reference_definitions().get(&id)).and_then(|definition| {
-                                let dest = &definition.dest;
-                                let to = defined(part_words, dest, &definition.span)?;
-                                let alone = link_type == LinkType::Shortcut
-                                    && !part_words[..to.start].ends_with('<');
-                                is_destination(alone, &id, dest).then_some(to)
-                            }),
+                            _ => events
+                                .definition(&id)
+                                .and_then(|(dest, at)| defined(part_words, dest, at)),
                         };
                         if let Some(to) = to {
                             self.read_markdown(link_type, within(to), at.clone());
@@ -306,6 +286,22 @@ impl<'w> Written<'w> {
     }
 }
 
+/// The definitions of a file, as lines that go after a value of it that is read apart. They have no
+/// titles.
+pub fn definitions(text: &str) -> String {
+    if !text.contains("]:") {
+        return String::new();
+    }
+    let body = crate::split_note(text).map_or(text, |(_, body)| body);
+    let events = note_events(body);
+    let lines = events.definitions().filter_map(|(dest, at)| {
+        let to = defined(body, dest, at.clone())?;
+        let end = to.end + usize::from(body[to.end..].starts_with('>'));
+        Some(format!("\n\n{}", &body[at.start..end]))
+    });
+    lines.collect()
+}
+
 /// Where the destination of an inline link stands when a `\` in it hides it from the parser's range.
 fn escaped(words: &str, at: Range<usize>, destination: &str) -> Option<Range<usize>> {
     let link = &words[at.clone()];
@@ -314,32 +310,11 @@ fn escaped(words: &str, at: Range<usize>, destination: &str) -> Option<Range<usi
 }
 
 /// The same for the destination of a definition, which the parser found.
-fn defined(words: &str, dest: &CowStr<'_>, span: &Range<usize>) -> Option<Range<usize>> {
+fn defined(words: &str, dest: &CowStr<'_>, span: Range<usize>) -> Option<Range<usize>> {
     borrowed_range(dest, words).or_else(|| {
         let (_, rest) = words[span.clone()].split_once("]:")?;
         written_as(rest.trim_start(), span.end, dest)
     })
-}
-
-/// Whether the words of a definition that a link uses are its destination. To the parser a footnote
-/// (`[^1]: Hob`) is a definition too, but its words are text, and so is a link in them. A plain name is
-/// text when only `[Owner]` uses it (`alone`): the DM can write `[Owner] is out.` and `[Owner]: Hob`.
-/// Nobody writes `<Hob>` as text.
-fn is_destination(alone: bool, key: &str, words: &str) -> bool {
-    let text = alone && !words.contains(['/', '%', '#', '.']);
-    names_file(words) || !(text || key.starts_with('^') || holds_link(words))
-}
-
-/// Whether these words of a definition are the path of a note, also when no link uses it. The DM can
-/// write `[Owner]: Hob` or `[Owner]: [[Hob]]` as text.
-fn names_file(words: &str) -> bool {
-    let path = percent_decoded(words).unwrap_or_default();
-    let file = path.split('#').next().unwrap_or_default();
-    file.to_ascii_lowercase().ends_with(".md") && !holds_link(file)
-}
-
-fn holds_link(words: &str) -> bool {
-    words.contains("[[") || words.contains("](")
 }
 
 /// Where `destination` stands with its `\` at the start of `rest`, which ends at `end`.
