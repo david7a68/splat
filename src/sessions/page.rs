@@ -295,6 +295,8 @@ pub struct Sessions {
     no_groups: PlannedGroups,
 
     wants_move_run: Option<(Uuid, Uuid)>,
+    /// The fight of the open question, and the session that it stays in.
+    stays: Option<(Uuid, Uuid)>,
     pub asks: Vec<Ask>,
     pub wants_index_refresh: bool,
 }
@@ -332,6 +334,7 @@ impl Sessions {
         book.open(self.folder.as_deref());
         self.follow_fight(book);
         self.move_run_here(book);
+        self.follow_run_that_stays(book);
         self.follow_left();
         self.poll_recordings(ctx);
         for draft in self.drafts_mut() {
@@ -437,6 +440,7 @@ impl Sessions {
         self.before_play = None;
         self.event_act = None;
         self.wants_move_run = None;
+        self.stays = None;
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
@@ -2074,8 +2078,29 @@ mod tests {
         sessions.refresh();
         sessions.select(Some(new));
         book.open_fight = Some(bridge_fight(run));
-        sessions.wants_move_run = Some((run, new));
+        sessions.say_where_the_run_stays(new, &book);
+        let question = |sessions: &Sessions| {
+            let mut asked = sessions.acts_here().filter(|act| !act.offers.is_empty());
+            let move_it = asked.next().map(|act| {
+                assert!(matches!(act.attention, Some(design::Tone::Info)));
+                act.offers[0].1.clone()
+            });
+            assert!(asked.next().is_none(), "one question");
+            move_it
+        };
+        assert!(question(&sessions).is_some(), "the question of the fight");
+        sessions.acts.say(new, "Carried over the recap.");
+        sessions.follow_run_that_stays(&book);
+        assert!(question(&sessions).is_some(), "another act leaves it");
+        let fight = book.open_fight.take();
+        sessions.follow_run_that_stays(&book);
+        assert!(question(&sessions).is_none(), "a closed fight cannot move");
+        book.open_fight = fight;
+        sessions.say_where_the_run_stays(new, &book);
+        question(&sessions).unwrap()(&mut sessions);
         sessions.move_run_here(&mut book);
+        sessions.follow_run_that_stays(&book);
+        assert!(question(&sessions).is_none(), "the answer ends it");
         assert_eq!(book.events()[0].session, Some(new));
         let id = sessions.event_act.expect("its Undo");
         design::acts::undo(&mut book, |book| &mut book.acts, id);
