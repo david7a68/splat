@@ -1064,7 +1064,7 @@ impl Sessions {
     }
 
     /// A rest of the party ticks its reminder in the plan. The error says why it did not.
-    pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<(), String> {
+    pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<Option<NoteUndo>, String> {
         self.words_revision(session);
         let words = self.words_of(session).unwrap_or_default();
         let mut lines = crate::sessions::plan_lines(words).into_iter();
@@ -1072,7 +1072,7 @@ impl Sessions {
             PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
             _ => None,
         });
-        let Some(task) = task else { return Ok(()) };
+        let Some(task) = task else { return Ok(None) };
         let line = ticked(&task.line, true);
         let done = self.with_note(session, |draft| {
             draft.insert(session, |text| {
@@ -1080,10 +1080,21 @@ impl Sessions {
             })
         });
         let name = self.gv_name_of(session);
-        done.map(drop).map_err(|fault| {
+        done.map(Some).map_err(|fault| {
             let why = fault.words_of(name.as_deref());
             format!("“{rest}” is not ticked in the plan. {why}")
         })
+    }
+
+    /// The Undo of a rest takes its tick back, and Redo ticks it again.
+    pub fn swap_rest_tick(&mut self, tick: &mut NoteUndo, rest: &str) -> Result<(), String> {
+        let name = self.gv_name_of(tick.note);
+        let swapped = self.with_note(tick.note, |draft| tick.undo(draft));
+        *tick = swapped.map_err(|fault| {
+            let why = fault.words_of(name.as_deref());
+            format!("The plan keeps “{rest}” as it is. {why}")
+        })?;
+        Ok(())
     }
 
     pub fn remove_row(&mut self, row: &Row) {

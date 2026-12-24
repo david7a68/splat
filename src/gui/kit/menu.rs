@@ -727,6 +727,7 @@ impl MenuItem {
                 let opener = state(window, cx).opener.clone();
                 let place = super::layer::trigger_of(&menu, window, cx);
                 close_open_popup(window, cx);
+                super::results::menu_pressed(window, cx);
                 click(event, window, cx);
                 let popup = state(window, cx);
                 if popup.open.is_some() {

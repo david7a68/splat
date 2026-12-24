@@ -2080,6 +2080,47 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     assert_eq!(row(&mut shell, CASTER).initiative, Some(30));
     assert_eq!(shell.read_run(|run| run.state().order[0]), at);
     assert_eq!(turn(&mut shell), current);
+
+    // Enter gave the number to the fight, so Ctrl+Z from the field takes back that act. A refused
+    // number is still the field's own.
+    let field = format!("Initiative for {CASTER}");
+    let told = |shell: &mut Shell| (row(shell, CASTER).initiative, total(shell));
+    let before = (was.parse().ok(), was);
+    shell.expect_focus(&field);
+    shell.press("ctrl-z");
+    assert_eq!(told(&mut shell), before, "Undo from the field after Enter");
+    shell.expect_focus(&field);
+    shell.press("ctrl-shift-z");
+    assert_eq!(told(&mut shell), (Some(30), "30".into()));
+    enter(&mut shell, &field, "3x");
+    shell.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(told(&mut shell), (Some(30), "30".into()), "refused");
+
+    // Leaving a number sets it too.
+    let extra = "Temporary HP";
+    let was = row(&mut shell, CASTER).temporary_hp;
+    shell.replace_in(extra, "23");
+    shell.press("tab");
+    assert_eq!(row(&mut shell, CASTER).temporary_hp, 23);
+    shell.click(extra);
+    shell.press("ctrl-z");
+    assert_eq!(
+        row(&mut shell, CASTER).temporary_hp,
+        was,
+        "Undo after the leave"
+    );
+
+    // A roll has no Undo, so the field keeps its edits, and the key takes back no older act.
+    shell.replace_in(extra, "23");
+    shell.press("tab");
+    let lines = shell.read_run(Run::log_len);
+    shell.replace_in("Dice", "2d6");
+    shell.press("enter");
+    assert!(shell.read_run(Run::log_len) > lines);
+    shell.press("ctrl-z");
+    assert_eq!(row(&mut shell, CASTER).temporary_hp, 23, "the older act");
+    let dice = shell.read_run(|run| run.dice.clone());
+    assert_ne!(dice, "2d6", "the field steps back");
 }
 
 /// The states, in small letters, and the HP of the creature that the panel names.

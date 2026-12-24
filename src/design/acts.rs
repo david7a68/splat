@@ -57,6 +57,9 @@ impl<T> std::ops::DerefMut for Step<T> {
 
 impl<T> Step<T> {
     pub fn new(id: ResultOrder, words: String, undo: Option<String>, change: T) -> Self {
+        if undo.is_some() {
+            id.has_undo();
+        }
         Self {
             id,
             words,
@@ -474,6 +477,11 @@ impl<W: ?Sized> Acts<W> {
             .iter()
             .rev()
             .filter(|a| a.applied() && a.waiting.is_none() && (a.refused.is_some() || !a.replaced))
+    }
+
+    /// False after an Undo of this act, until Redo. None when the history no longer has it.
+    pub fn applied(&self, id: ResultOrder) -> Option<bool> {
+        self.here.iter().find(|a| a.id == id).map(Step::applied)
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {

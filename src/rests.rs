@@ -1,6 +1,7 @@
 //! Rests taken in play, from Party, the DM screen's party tile and the plan of the session in play.
 //! The party's rest goes on the Timeline and to each linked sheet; one player's goes to their sheet.
 use crate::design::{ResultOrder, acts::Act};
+use crate::sessions::NoteUndo;
 use crate::state_context::StateContext;
 use crate::timeline::{Book, Kind};
 use splat_campaign::and_list;
@@ -161,8 +162,9 @@ struct Rested {
     /// The Timeline results of the party's rests of this kind in a row. The last that stands speaks
     /// for them.
     events: Vec<ResultOrder>,
-    /// The rest that the plan does not show as taken, and why.
-    not_ticked: Option<(ResultOrder, String)>,
+    /// Why the plan does not show the rest as taken, while that act stands, or why it kept the
+    /// tick of a rest that the DM took back.
+    not_ticked: Option<(Option<ResultOrder>, String)>,
     sheets: Vec<(Target, Answer)>,
 }
 
@@ -175,8 +177,17 @@ pub(crate) struct Said {
     pub(crate) fault: Option<String>,
 }
 
+/// The tick of a rest in the plan goes back and forth with the act on the Timeline.
+struct Tick {
+    act: ResultOrder,
+    rest: Rest,
+    applied: bool,
+    undo: NoteUndo,
+}
+
 #[derive(Default)]
 pub(crate) struct Rests {
+    ticks: Vec<Tick>,
     ask: Option<Ask>,
     done: Option<Rested>,
     sending: Vec<(String, Sending)>,
@@ -276,7 +287,8 @@ impl crate::Splat {
             ))
         });
         let not_ticked = done.not_ticked.iter();
-        let not_ticked = not_ticked.filter(|(id, _)| stand.iter().any(|act| act.id == *id));
+        let not_ticked =
+            not_ticked.filter(|(id, _)| id.is_none_or(|id| stand.iter().any(|act| act.id == id)));
         let faults = not_ticked.map(|(_, why)| why.clone()).chain(faults);
         let fault = faults.collect::<Vec<_>>().join(" ");
         Said {
@@ -469,7 +481,7 @@ impl crate::Splat {
             let Some((event, ticked)) = self.add_rest_event(ask.rest) else {
                 return;
             };
-            not_ticked = ticked.err().map(|why| (event, why));
+            not_ticked = ticked.err().map(|why| (Some(event), why));
             let same = |done: &Rested| {
                 let of = (done.campaign, done.session, done.rest);
                 of == (ask.campaign, ask.session, ask.rest) && done.who == ask.who
@@ -522,10 +534,46 @@ impl crate::Splat {
         book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
         let act = book.record_party_rest(&id, to.as_deref(), &self.encounters.saved_runs())?;
-        Some((act, self.sessions.complete_rest(played, rest.title())))
+        let ticked = self.sessions.complete_rest(played, rest.title());
+        let ticked = ticked.map(|undo| {
+            self.rests.ticks.extend(undo.map(|undo| Tick {
+                act,
+                rest,
+                applied: true,
+                undo,
+            }));
+        });
+        Some((act, ticked))
+    }
+
+    /// Each way to Undo and Redo moves the act, so its tick follows here. A plan that cannot follow
+    /// says why, and keeps its words from then on.
+    fn follow_ticks(&mut self) {
+        let Self {
+            rests,
+            sessions,
+            timeline,
+            ..
+        } = self;
+        rests.ticks.retain_mut(|tick| {
+            let Some(applied) = timeline.acts.applied(tick.act) else {
+                return false;
+            };
+            if applied == tick.applied {
+                return true;
+            }
+            tick.applied = applied;
+            let swapped = sessions.swap_rest_tick(&mut tick.undo, tick.rest.title());
+            let stays = swapped.is_ok();
+            if let (Err(why), Some(done)) = (swapped, &mut rests.done) {
+                done.not_ticked = Some((None, why));
+            }
+            stays
+        });
     }
 
     pub(crate) fn follow_rests(&mut self) {
+        self.follow_ticks();
         if let Some(ask) = self.rests.ask.clone() {
             let holds = self.settings.login().is_some()
                 && self.campaign_id() == Some(ask.campaign)

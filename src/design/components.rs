@@ -189,6 +189,7 @@ pub struct ResultOrder(u64);
 
 thread_local! {
     static LATEST: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
+    static WITH_UNDO: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
 }
 
 impl ResultOrder {
@@ -207,6 +208,17 @@ impl ResultOrder {
 
     pub fn latest() -> Self {
         LATEST.get()
+    }
+
+    /// This act has an Undo. `Step::new` says so, and an act whose answer comes later says so at once.
+    pub fn has_undo(self) -> Self {
+        WITH_UNDO.set(WITH_UNDO.get().max(self));
+        self
+    }
+
+    /// The newest act with an Undo. A roll moves `latest` and not this.
+    pub fn latest_with_undo() -> Self {
+        WITH_UNDO.get()
     }
 }
 
