@@ -63,7 +63,7 @@ pub(super) struct Visit {
     /// Typing or a paste on the board began this visit.
     typed: bool,
     /// This visit makes the card.
-    pub new: bool,
+    new: bool,
 }
 
 pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
@@ -365,6 +365,29 @@ impl State {
         (!matches!(v.save, Save::Clean)).then_some(v.card)
     }
 
+    /// The card that this visit makes.
+    pub(super) fn new_text(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Text(v) if v.new => Some(v.card.id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Ends the visit. After a new card the board has the keyboard, so the next letter starts the
+    /// next card.
+    pub(super) fn leave(&mut self, made: Option<String>) {
+        let Some(id) = made else {
+            return self.resume();
+        };
+        self.select(None);
+        self.viewport().return_to(&id);
+        self.viewport().focus_board();
+        // A card that the DM emptied is not on the board. The row goes on from the one before it.
+        if let Some(tab) = self.tab_mut().filter(|tab| tab.board.card(&id).is_some()) {
+            tab.made = Some(id);
+        }
+    }
+
     fn use_text(&mut self, window: &Window) {
         let Some(tab) = self.tab() else { return };
         let board = &tab.board;
@@ -377,18 +400,21 @@ impl State {
         fresh.words.clone_from(&v.card.words);
         let mut visit = Visit::new(fresh, Save::Dirty(SaveDeadline::edited_now(None)));
         visit.measure(board.card(&visit.card.id), window);
+        let made = self.new_text();
+        visit.new = made.is_some();
         self.take_text();
         self.mode = Mode::Text(Box::new(visit));
         self.save_text();
         if self.unsaved_text().is_none() {
-            self.resume();
+            self.leave(made);
         }
     }
 
     fn discard_text(&mut self) {
+        let made = self.new_text();
         let mut card = self.take_text();
         let Some(draft) = &card else { return };
-        self.resume();
+        self.leave(made);
         let (board, id) = (draft.board.clone(), draft.id.clone());
         let words = Print::of(draft.words.as_bytes());
         self.active.acts.swap(

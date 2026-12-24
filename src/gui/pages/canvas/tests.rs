@@ -1877,8 +1877,17 @@ fn a_double_click_places_a_card() {
         board(&mut shell).cards().last().unwrap().caption(),
         "Sixth idea"
     );
+    // The first press of a double click ends the open visit, and the board stays under the pointer.
+    shell.click_at_count(area.top_right() + point(px(-20.), px(20.)), 2);
+    shell.type_text("Far idea");
+    let place =
+        |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
+    let before = place(&mut shell);
+    let empty = area.origin + point(px(200.), px(605.));
+    shell.click_at(empty);
+    assert_eq!(place(&mut shell), before, "the board stays in place");
     // A card that a double click made goes on in the same way.
-    shell.click_at_count(area.origin + point(px(200.), px(605.)), 2);
+    shell.click_at_count(empty, 2);
     shell.type_text("Seventh idea");
     shell.press("escape");
     shell.type_text("Eighth idea");
@@ -2121,6 +2130,21 @@ fn pasted_text_survives_sync_and_restart() {
     let card = board(&mut shell);
     let saved = card.cards().last().unwrap();
     assert_eq!(selected(&mut shell).as_ref(), Some(&saved.id));
+    // A new card is still new after its review, so the next words make the next card.
+    shell.press("escape");
+    shell.type_text("Low road");
+    let kept = read(&mut shell, BOARD);
+    write(&mut shell, BOARD, &format!("{kept}\n"));
+    shell.focus_window_again();
+    shell.click(crate::design::OVERWRITE_DRAFT);
+    shell.type_text("High road");
+    shell.press("escape");
+    let roads = board(&mut shell);
+    let [low, high] = roads.cards().last_chunk().unwrap();
+    assert_eq!([low.caption(), high.caption()], ["Low road", "High road"]);
+    write(&mut shell, BOARD, &kept);
+    shell.focus_window_again();
+    shell.click("Canvas item From the river");
     shell.press("enter ctrl-a");
     shell.insert_text("The other bank");
     let original = read(&mut shell, BOARD);
