@@ -5,10 +5,8 @@ use super::doc::counts_up;
 use super::*;
 
 /// The place of a row is an object of its own beside the row: a move changes no word of the row.
-const PLACE: &str = "place of ";
-
 fn place_of(row: &str) -> String {
-    format!("{PLACE}{row}")
+    format!("place of {row}")
 }
 
 /// The roster of the open encounter, or the members of a group.
@@ -378,7 +376,7 @@ impl Encounters {
     fn row_act(
         &mut self,
         table: Table,
-        object: &str,
+        changed: &str,
         (words, label): (String, String),
         from: &Sides,
         edit: impl FnOnce(&mut Vec<Row>),
@@ -388,8 +386,6 @@ impl Encounters {
         };
         let before = rows.clone();
         edit(rows);
-        let moved = object.strip_prefix(PLACE).map(str::to_owned);
-        let changed = moved.as_deref().unwrap_or(object).to_owned();
         let kept = |row: &Row| row.key != changed && before.contains(row) && rows.contains(row);
         let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
         let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
@@ -405,23 +401,15 @@ impl Encounters {
             .collect();
         let brought = self.include_sides(from);
         self.close_lost_row();
-        if moved.is_none() {
-            self.row_changed(Owner::Rows(table), &place_of(object));
-        }
-        self.row_done(Owner::Rows(table), object, words, label, move |world| {
+        self.row_changed(Owner::Rows(table), &place_of(changed));
+        self.row_done(Owner::Rows(table), changed, words, label, move |world| {
             let (rows, typed) = world.rows_mut(table)?;
-            if let (Some(key), [(place, _)]) = (&moved, was.as_slice()) {
-                // A move changed the place alone. The row keeps what it has now.
-                let row = rows.remove(index(rows, key)?);
-                place.restore(rows, row);
-                return Some(());
-            }
             let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
             let as_made =
                 |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
             made.iter().all(as_made).then_some(())?;
-            // A count or a replacement changes a row in place. Only a removed or
-            // moved row needs its neighbours to find its old place.
+            // A count or a replacement changes a row in place. Only a removed row
+            // needs its neighbours to find its old place.
             rows.retain(|row| {
                 !made.contains(row) || was.iter().any(|(_, old)| old.key == row.key && old != row)
             });
@@ -567,11 +555,22 @@ impl Encounters {
         };
         self.row_focus = Some(key.to_owned());
         let name = self.row_title(key);
-        let said = (format!("Moved “{name}”."), format!("Undo move {name}"));
-        // The row stays as it is, so the result of its last change keeps its Undo.
-        self.row_act(table, &place_of(key), said, &Sides::default(), |rows| {
-            let row = rows.remove(from);
-            rows.insert(to, row);
+        let (words, label) = (format!("Moved “{name}”."), format!("Undo move {name}"));
+        let Some((rows, _)) = self.rows_mut(table) else {
+            return;
+        };
+        let place = Place::of(rows, from);
+        let row = rows.remove(from);
+        rows.insert(to, row);
+        self.include_sides(&Sides::default());
+        // The row stays as it is, so the result of its last change keeps its Undo, and the Undo of
+        // the move keeps what the row has then.
+        let (object, moved) = (place_of(key), key.to_owned());
+        self.row_done(Owner::Rows(table), &object, words, label, move |world| {
+            let (rows, _) = world.rows_mut(table)?;
+            let row = rows.remove(index(rows, &moved)?);
+            place.restore(rows, row);
+            Some(())
         });
     }
 
