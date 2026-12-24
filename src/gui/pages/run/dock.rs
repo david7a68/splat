@@ -25,7 +25,7 @@ pub(super) fn render(
     let count = several.map(|count| crate::design::count(count, "target", "targets"));
     let title = count.clone().unwrap_or_else(|| p.shown_name());
     let names = several.map(|_| {
-        let names = run.targets().into_iter();
+        let names = run.named_targets().into_iter();
         let names: Vec<_> = names.map(|row| run.rows()[row].shown_name()).collect();
         names.join(", ")
     });
@@ -251,7 +251,7 @@ pub(super) fn many_open_saves(run: &Run) -> bool {
 }
 
 pub(super) fn refusal(run: &Run) -> Option<AnyElement> {
-    let reason = run.amount_refusal()?.to_owned();
+    let reason = run.amount_refusal()?;
     let status = kit::Status::new(icons::WARN, reason.clone(), colors().result.warning);
     Some(kit::target(kit::status(&status), reason).into_any_element())
 }

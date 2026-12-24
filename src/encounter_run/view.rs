@@ -445,6 +445,15 @@ impl Run {
         rows.filter(|index| self.is_target(*index)).collect()
     }
 
+    /// The targets as the panel names them. The row that F and H act on is always the first.
+    pub fn named_targets(&self) -> Vec<usize> {
+        let (mut rows, next) = (self.targets(), self.next_save());
+        if let Some(at) = rows.iter().position(|row| Some(*row) == next) {
+            rows[..=at].rotate_right(1);
+        }
+        rows
+    }
+
     /// The rows that Conditions and Effect change: each target, else the row that the panel names.
     pub fn subjects(&self) -> Vec<usize> {
         match self.several() {

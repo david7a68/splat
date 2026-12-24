@@ -227,13 +227,12 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click("Stop");
 
     // Four players answer by key, on the row, and with one button for the rest.
-    let players = [HERO, PLAYER, "Sable Harrowgate", "Oren Thistlewick"];
+    let players = ["Sable Harrowgate", HERO, PLAYER, "Oren Thistlewick"];
     let life = |shell: &mut Shell| {
-        let life = players.map(|name| {
+        players.map(|name| {
             let p = row(shell, name);
             p.hp().unwrap() + p.temporary_hp
-        });
-        life.iter().sum::<i64>()
+        })
     };
     let before = life(&mut shell);
     shell.click(CASTER);
@@ -246,26 +245,40 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click("Roll damage");
     shell.expect_unclipped("All failed");
     shell.press("enter");
-    let asks = shell.texts().into_iter();
-    let asks: Vec<_> = asks
-        .filter(|(words, _)| words.contains("Save needed"))
-        .collect();
-    assert_eq!(asks.len(), 1, "one refusal names them: {asks:?}");
-    assert!(asks[0].0.ends_with(" and 1 more."), "{asks:?}");
-    shell.expect_unclipped(&*asks[0].0);
+    // The first name is the player that F and H act on, also below the others in the list.
+    let asks = |shell: &mut Shell, who: &str| {
+        let asks = shell.texts().into_iter();
+        let mut asks: Vec<_> = asks.map(|(words, _)| words).collect();
+        asks.retain(|words| words.contains("Save needed"));
+        let ask = format!("Save needed: {who} and 1 more.");
+        assert_eq!(asks, [ask.clone()], "one refusal names them");
+        shell.expect_unclipped(&*ask);
+    };
+    asks(
+        &mut shell,
+        "Sable Harrowgate, Brannoch Vale, Iselle Marrowind",
+    );
     assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
     shell.capture("run-rolls__07e-four-saves__1200x800");
-    shell.press("f h");
-    let open = shell.read_run(|run| run.open_saves());
-    let who = shell.read_run(|run| run.rows()[open[0]].name.clone());
-    whole(&mut shell, &[&*format!("Failed: the save of {who}")]);
-    shell.click(&format!("Saved: the save of {who}"));
+    shell.press("ctrl-down");
+    asks(
+        &mut shell,
+        "Brannoch Vale, Iselle Marrowind, Oren Thistlewick",
+    );
+    shell.press("ctrl-up f");
+    shell.expect_contains("Brannoch Vale: F failed, H saved.");
+    shell.press("h");
+    shell.expect_contains("Iselle Marrowind: F failed, H saved.");
+    whole(&mut shell, &["Failed: the save of Iselle Marrowind"]);
+    shell.click("Saved: the save of Iselle Marrowind");
+    shell.expect_contains("Oren Thistlewick: F failed, H saved.");
     assert_eq!(shell.expect_unclipped(&*actor), card, "the card stays");
     shell.click("Others failed");
     assert!(shell.read_run(|run| run.open_saves().is_empty()));
     shell.capture("run-rolls__07f-saves-recorded__1200x800");
     shell.press("enter");
-    assert_eq!(life(&mut shell), before - 10 - 5 - 5 - 10);
+    let after = [(0, 10), (1, 5), (2, 5), (3, 10)].map(|(at, hit)| before[at] - hit);
+    assert_eq!(life(&mut shell), after);
     shell.click("id:run-undo");
     shell.click("Stop");
 
@@ -410,7 +423,12 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let add = |run: &mut Run, file: &str| {
         let path = format!("definitions/creatures/{file}.md");
         let source = splat::content::definitions::source_file(&path).unwrap();
-        let entry = splat::content::Entry::parse(&path, source).unwrap();
+        // The dragon casts Ice Knife two times a day here.
+        let knife = "Ice Knife (level 2 version)";
+        let will = "At Will: Detect Magic, Hold Monster, ";
+        let daily = format!("2/Day Each: {knife}\n\n{will}");
+        let source = source.replace(&format!("{will}{knife}, "), &daily);
+        let entry = splat::content::Entry::parse(&path, &source).unwrap();
         run.add_entry_to_fight(Arc::new(entry), None).unwrap();
         run.rows().len() - 1
     };
@@ -490,7 +508,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.click("Spend Legendary actions · 3 of 3 left");
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
     shell.capture("run-spells__09-legendary__1200x800");
-    // An attack and a save of one spell are one cast.
+    // An attack and a save of one spell are one cast, and spend one use.
     let silver = on_run(&mut shell, |run| add(run, "ancient_silver_dragon"));
     on_run(&mut shell, |run| run.select(silver));
     shell.click("Spells");
@@ -506,6 +524,8 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
         shell.read_run(|run| run.armed_view().unwrap().occurrence.unwrap())
     });
     assert_eq!(casts[0], casts[1]);
+    shell.click("Roll damage");
+    assert_eq!(left(&mut shell, silver, "Ice Knife"), 1);
     shell.press("escape");
     // The first roll of an action that recharges spends it, on the row and in the card.
     shell.click("Actions");

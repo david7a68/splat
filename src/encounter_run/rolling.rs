@@ -24,8 +24,19 @@ pub struct Armed {
     /// The damage that it rolled, by kind.
     kinds: Vec<(i64, Option<String>)>,
     pub(super) occurrence: Option<SpellOccurrence>,
+    /// The use that it spends. The save of a spell on a hit or a miss has that of the attack.
+    use_id: u64,
     concentrates: bool,
     pub(super) stage: Stage,
+}
+
+/// A use that a step spent.
+#[derive(Clone)]
+pub(super) struct Used {
+    id: u64,
+    actor: String,
+    occurrence: Option<SpellOccurrence>,
+    attack: bool,
 }
 
 impl Armed {
@@ -352,7 +363,7 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     save.or_else(|| entry.stat(&ability).map(modifier))
 }
 
-const SAVE_NEEDED: &str = "Save needed";
+pub(super) const SAVE_NEEDED: &str = "Save needed";
 
 /// The two answers to an open save, and if it is made.
 pub const SAVES: [(&str, bool); 2] = [("Failed", false), ("Saved", true)];
@@ -478,11 +489,8 @@ impl Run {
         };
         let old = std::mem::replace(&mut armed.id, id);
         for step in &mut self.steps {
-            let step = &mut **step;
-            for once in [&mut step.spells, &mut step.uses] {
-                if once.contains(&old) {
-                    once.push(id);
-                }
+            if step.spells.contains(&old) {
+                step.spells.push(id);
             }
         }
     }
@@ -558,34 +566,53 @@ impl Run {
         self.uncast().filter(hits)
     }
 
-    /// The first roll of the armed action spends its use and starts its spell. Each is one step.
+    /// The first roll of the armed action spends its use and starts its spell, in one step.
     pub(super) fn cast_armed_spell(&mut self) {
-        self.spend_use();
-        let Some(armed) = self.uncast() else {
+        let Some(armed) = self.armed() else {
             return;
         };
-        let id = armed.id;
-        let command = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
-        if command.is_none_or(|command| self.try_command(command))
+        let (id, use_id) = (armed.id, armed.use_id);
+        let spent = self.uses().any(|used| used.id == use_id);
+        let spends = (!spent).then(|| self.use_of(armed)).flatten();
+        let used = spends.is_some().then(|| Used {
+            id: use_id,
+            actor: self.rows()[armed.actor].key.clone(),
+            occurrence: armed.occurrence,
+            attack: is_attack(&armed.link),
+        });
+        let starts = self.uncast().is_some();
+        let spell = rolls::link_label(&armed.link);
+        let spell = starts.then(|| self.concentration_command(armed.actor, spell));
+        let commands: Vec<_> = spends.into_iter().chain(spell.flatten()).collect();
+        if (commands.is_empty() || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
-            step.spells.push(id);
+            step.spells.extend(starts.then_some(id));
+            step.used = used.or(step.used.take());
         }
     }
 
-    fn spend_use(&mut self) {
-        let mut stands = self.steps.iter().filter(|step| step.applied());
-        let first = |armed: &&Armed| !stands.any(|step| step.uses.contains(&armed.id));
-        let Some(armed) = self.armed().filter(first) else {
-            return;
+    /// The uses that are spent now, the last one first.
+    fn uses(&self) -> impl Iterator<Item = &Used> {
+        let stands = self.steps.iter().rev().filter(|step| step.applied());
+        stands.filter_map(|step| step.used.as_ref())
+    }
+
+    /// The use of the attack of the same spell, if `link` is its save on a hit or a miss.
+    fn use_of_attack(
+        &self,
+        actor: usize,
+        link: &RollLink,
+        occurrence: Option<SpellOccurrence>,
+    ) -> Option<u64> {
+        let key = &self.rows().get(actor).filter(|_| !is_attack(link))?.key;
+        let same = |used: &&Used| {
+            used.attack
+                && used.actor == *key
+                && occurrence.is_some()
+                && used.occurrence == occurrence
         };
-        let id = armed.id;
-        if let Some(command) = self.use_of(armed)
-            && self.try_command(command)
-            && let Some(step) = self.steps.last_mut()
-        {
-            step.uses.push(id);
-        }
+        self.uses().find(same).map(|used| used.id)
     }
 
     /// Spends the recharge or the daily use that the stat block gives this action. None: it has no
@@ -605,7 +632,8 @@ impl Run {
             let own = match armed.occurrence {
                 Some(at) => {
                     let line = format!("spells {}.{}", at.paragraph, at.line);
-                    from == line || from == format!("{line}.{}", at.item)
+                    let action = format!("action {}", at.paragraph);
+                    from == line || from == format!("{line}.{}", at.item) || from == action
                 }
                 None => from.starts_with("action ") && named(&effect.name),
             };
@@ -655,9 +683,12 @@ impl Run {
             let mut chips = self.chips(actor).into_iter();
             chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
         });
+        let id = self.next_id();
+        let use_id = self.use_of_attack(actor, &link, occurrence);
         self.dock = Dock {
             armed: Some(Armed {
-                id: self.next_id(),
+                id,
+                use_id: use_id.unwrap_or(id),
                 actor,
                 link,
                 mode,
@@ -1328,19 +1359,18 @@ impl Run {
         self.save_question(row) == Some(SAVE_NEEDED)
     }
 
+    /// The targets with an open save, from the keyboard's row on.
     pub fn open_saves(&self) -> Vec<usize> {
-        let mut rows = self.targets();
+        let (mut rows, key) = (self.state.listed(), self.key_row());
+        let at = rows.iter().position(|row| *row == key).unwrap_or(0);
+        rows.rotate_left(at);
         rows.retain(|row| self.save_open(*row));
         rows
     }
 
-    /// The open save that F and H record: of the keyboard's row, else of the next row.
+    /// The open save that F and H record.
     pub fn next_save(&self) -> Option<usize> {
-        let (rows, key) = (self.state.listed(), self.key_row());
-        let at = rows.iter().position(|row| *row == key).unwrap_or(0);
-        let (before, after) = rows.split_at(at);
-        let mut rows = after.iter().chain(before);
-        rows.find(|row| self.save_open(**row)).copied()
+        self.open_saves().first().copied()
     }
 
     pub(super) fn save_keys(&self) -> Option<String> {
@@ -2344,7 +2374,10 @@ mod tests {
         run.use_link(save("Odd Light", "2d6", OnSave::Unknown));
         run.edit_amount("9".into());
         run.use_amount(None);
-        assert_eq!(run.amount_refusal(), Some("Choose a target first."));
+        assert_eq!(
+            run.amount_refusal().as_deref(),
+            Some("Choose a target first.")
+        );
         let before = run.hps();
         for (row, total) in [(1, 20), (2, 18)] {
             run.add_save_target(row);
@@ -3062,7 +3095,8 @@ mod tests {
         let entry = |source: &str| Arc::new(Entry::parse(druid, source).unwrap());
         run.fixture_row(ACTOR).definition = entry(source);
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
-        run.content = Some(Arc::new(index));
+        let index = Some(Arc::new(index));
+        run.content.clone_from(&index);
         let number = |run: &Run, label: &str| {
             1 + run
                 .chips(ACTOR)
@@ -3121,6 +3155,47 @@ mod tests {
             None,
             "a later target does not start a broken spell again"
         );
+
+        // One step spends the use and starts the spell. The use can be of the action around it.
+        for (file, spell, ready, spent, starts) in [
+            (
+                "druid",
+                "Entangle",
+                "Entangle 2 of 2",
+                "Entangle 1 of 2",
+                true,
+            ),
+            (
+                "pit_fiend",
+                "Fireball",
+                "Hellfire Spellcasting ready",
+                "Hellfire Spellcasting spent",
+                false,
+            ),
+        ] {
+            let mut run = started();
+            run.content.clone_from(&index);
+            let path = format!("definitions/creatures/{file}.md");
+            let source = splat::content::definitions::source_file(&path).unwrap();
+            let entry = Arc::new(Entry::parse(&path, source).unwrap());
+            let p = run.fixture_row(ACTOR);
+            p.conditions = super::super::effect::from_stat_block(&entry.body);
+            p.definition = entry;
+            let now = |run: &Run, words: &str| {
+                let mut has = run.row(ACTOR).conditions.iter().map(Condition::words);
+                (
+                    has.any(|has| has == words),
+                    run.row(ACTOR).conc_spell().is_some(),
+                )
+            };
+            let chips = run.chips(ACTOR);
+            let at = chips.iter().position(|chip| chip.label.starts_with(spell));
+            run.arm_by_number(at.unwrap() + 1);
+            run.row_choice(1, RowChoice::Save(true));
+            assert_eq!(now(&run, spent), (true, starts), "{spell}");
+            run.undo();
+            assert_eq!(now(&run, ready), (true, false), "one Undo of {spell}");
+        }
 
         // A player's spell attack at the table: only a hit, a miss or applied damage casts it.
         run.fixture_row(ACTOR).definition = entry(&source.replace("Moonbeam", "Vampiric Touch"));
