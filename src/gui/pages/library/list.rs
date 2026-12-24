@@ -647,6 +647,11 @@ impl kit::RowIds for EntryIds {
     fn row_of(&self, id: &str) -> Option<usize> {
         self.0.as_ref()?.row_of(id)
     }
+
+    fn gone(&self, id: &str) -> bool {
+        let rows = self.0.as_ref();
+        rows.is_some_and(|rows| rows.note_of(id).is_none())
+    }
 }
 
 /// After a press from the search field, Ctrl+F there finds in the entry that opened.

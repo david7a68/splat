@@ -594,6 +594,10 @@ pub fn visit(_rows: usize) {
 pub trait RowIds {
     fn id(&self, row: usize) -> Option<SharedString>;
     fn row_of(&self, id: &str) -> Option<usize>;
+    /// The object does not exist now. A page says it when it then opens another object by itself.
+    fn gone(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Default)]
@@ -1052,6 +1056,11 @@ impl<V: 'static> Keys<V> {
     fn follow(&self, view: &mut V) {
         let index = (self.index)(view);
         let list = (self.owner)(view);
+        let gone = |open: &SharedString| list.active_id.as_ref() != Some(open) && index.gone(open);
+        if list.open.as_ref().is_some_and(gone) {
+            // The page opened another object in its place, and the DM chose this row.
+            list.open.clone_from(&self.start);
+        }
         if let Some(id) = &list.active_id {
             // Two copies of a file can have one id: the second row keeps the place.
             let stays = |row: &usize| index.id(*row).as_ref() == Some(id);

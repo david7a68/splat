@@ -883,7 +883,7 @@ impl Encounters {
             let draft = world.open.draft.as_mut()?;
             let gone = draft.deleted.iter().position(|group| group.id == id)?;
             let group = draft.deleted.remove(gone);
-            draft.groups.push(group);
+            draft.groups.insert(at.min(draft.groups.len()), group);
             Some(())
         });
     }
