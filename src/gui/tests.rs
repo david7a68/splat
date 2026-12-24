@@ -1673,6 +1673,8 @@ fn the_kit_parts_work() {
     shell.type_text("?");
     let typed = name(&mut shell);
     assert!(typed.contains('?') && typed.starts_with("Reset"), "{typed}");
+    shell.press("backspace");
+    assert_eq!(name(&mut shell), "Reset!");
     for (opener, item, keys, acted) in [
         ("Row actions", "Skip the bite", "enter", "roll"),
         ("Row actions", "Skip the bite", "down enter", "skip"),
