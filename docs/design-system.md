@@ -3028,8 +3028,9 @@ roster and the typed words.
   keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
-  is absent. A member joins with the HP that the session carries. A blank total rolls for a new member and puts
-  an absent one last.
+  is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new
+  member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
+  members who have no row, with `Add`, and the encounter list says `5 of 6 party`.
 - **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found with
   `Find a group`. That search covers every group on offer, makes a new one, and shows a folder when two groups
   share a name. Each group has a handle to drag to the roster, its side and count, `Fight after: XP 450 · Low`,
@@ -4169,7 +4170,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   linked and connected. It opens beside the sheet when both fit, in place of the checks at a middle width, and in
   place of the list below 720 px. Escape and the button close it; the inventory keeps its filter, scroll and fold.
 - The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
-  container that takes it. The search and `Add item…` follow on one line, at every size.
+  container that takes it. `Coins, moves ↗` at the end of that line goes to D&D Beyond for what Splat cannot do.
+  The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and
   Right fold and unfold. A filter also searches closed groups and shows each stack's place instead of the
   headings. From 760 px a group of 12 stacks or more reads down two columns (`KeyList::two_columns`).

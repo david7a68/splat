@@ -22,7 +22,7 @@ const COMPARE: &str = "Compare";
 /// The width of the buttons after the cards. Compare alone gives its words to the cards of a
 /// narrow page.
 const VIEWS: Pixels = px(96.);
-const VIEW_ICON: Pixels = px(32.);
+const VIEW_ICON: Pixels = px(28.);
 
 #[derive(Default)]
 pub(crate) struct Ribbon {
