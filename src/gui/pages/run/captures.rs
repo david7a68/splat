@@ -757,6 +757,12 @@ fn fight_layouts() {
                 "View encounters",
             ],
         );
+        // A name never runs under the controls of its row.
+        for name in [1, 2].map(|n| format!("Ember Cultist {n}")) {
+            let words = shell.expect_unclipped(&format!("Name of {name}"));
+            let next = shell.expect_unclipped(&format!("Add one more {name}"));
+            assert!(words.right() <= next.left(), "{words:?} runs into {next:?}");
+        }
         shell.click(&format!("Initiative for {PLAYER}"));
         shell.type_text("x");
         let field = shell.expect_unclipped(&format!("Initiative for {PLAYER}"));
