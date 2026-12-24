@@ -201,9 +201,10 @@ impl EncounterSection {
     }
 }
 
+/// The row to show, and the tab that has it.
 pub enum Reveal {
     Note(Uuid, EncounterSection),
-    Run(PathBuf),
+    Run(PathBuf, EncounterSection),
 }
 
 #[derive(Clone)]
@@ -379,8 +380,8 @@ impl Encounters {
 
     /// The saved fight at `path`, when it still is the ended one that the row showed.
     pub fn read_fight(&self, target: &RunTarget, active: &Campaign) -> Result<ReadRun, String> {
-        let saved = splat_campaign::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_campaign::encounter_run::saved_summary(&saved);
+        let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
+        let summary = splat_combat::encounter_run::saved_summary(&saved);
         if !summary.ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Reload from disk.".into());
         }
@@ -434,7 +435,7 @@ impl Encounters {
                 self.go_on(&target, active, Self::continue_saved_run)
             }
             ListAction::ReadHistory(path) => {
-                self.reveal = Some(Reveal::Run(path));
+                self.reveal = Some(Reveal::Run(path, EncounterSection::History));
                 Ok(())
             }
             ListAction::Delete(target) => self.delete_run(&target, active),
@@ -540,21 +541,61 @@ impl Encounters {
         self.focus_name = true;
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
-                let open = world.open.id() == Some(id);
-                if world.has_draft(id) {
-                    return Err(creature::unsaved(&name));
-                }
-                if world.saved_runs().any_of(id) {
-                    return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
-                }
-                act.undo()?;
-                if open {
-                    world.leave();
-                }
-                world.read_after_write();
-                Ok(())
+                world.unmake(id, &name, || act.undo())
             });
         Ok(())
+    }
+
+    /// Takes back the file of an act that made it, or puts it there again. The file stays while it
+    /// has other work.
+    fn unmake(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        step: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let open = self.open.id() == Some(id);
+        if self.has_draft(id) {
+            return Err(creature::unsaved(name));
+        }
+        if self.saved_runs().any_of(id) {
+            return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
+        }
+        step()?;
+        if open {
+            self.leave();
+        }
+        self.read_after_write();
+        Ok(())
+    }
+
+    /// Makes an encounter with only the party and a name, and gives the link to it. The open
+    /// editor keeps its work.
+    pub fn make_named(&mut self, name: &str) -> Result<String, String> {
+        let (campaign, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_mut().ok_or(STILL_READING)?;
+        let taken = |known: &NameIndex| known.taken(name, Uuid::nil());
+        if taken(&snapshot.encounter_names) || taken(&snapshot.group_names) {
+            return Err(format!(
+                "An encounter or a group is named {name}. Choose it, or type another name."
+            ));
+        }
+        let mut made = Encounter::for_party(snapshot);
+        name.clone_into(&mut made.name);
+        if let Some(fault) = made.fault(snapshot) {
+            return Err(fault.words);
+        }
+        let mut act = made.save(&campaign, snapshot)?;
+        snapshot.put_saved(&made)?;
+        self.asks.push(Ask::CampaignWritten);
+        let (id, name) = (made.id, name.to_owned());
+        self.acts.swap(
+            format!("note:{id}"),
+            format!("Made the encounter “{name}”."),
+            format!("Undo create {name}"),
+            move |world| world.unmake(id, &name, || act.swap()),
+        );
+        splat_session_records::encounters::file_link(&made.path, &made.name)
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {
@@ -665,7 +706,17 @@ impl Snapshot {
             sessions: &sessions,
             by_id: by_id.collect(),
         };
-        let open = runs.open();
+        // The open fight replaces its file. Its state is already on the button.
+        let mut live = runs.open().cloned();
+        if let Some(run) = &mut live {
+            if run.standing == Standing::Unfinished {
+                run.label.clear();
+            }
+            if let Some(file) = run.id.and_then(|id| runs.duplicate_prefix(id, &run.path)) {
+                run.label.insert_str(0, &file);
+            }
+        }
+        let open = live.as_ref();
         let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.covers(run));
         let on_disk = runs
             .rows()
@@ -783,7 +834,7 @@ impl Snapshot {
             .clone()
             .map(|path| another_fight(page, run.source, path));
         let target = run.target();
-        let blocked = page.resume_blocked(&target);
+        let blocked = page.resume_blocked(&target, true);
         let delete = (!open).then(|| {
             item(
                 DELETE_FIGHT,
@@ -1018,11 +1069,7 @@ fn run_detail(
     told: &Told<'_>,
     now: u64,
 ) -> (String, Option<u64>) {
-    let label = if open {
-        ""
-    } else {
-        run.label.trim_end_matches('.')
-    };
+    let label = run.label.trim_end_matches('.');
     let mut parts: Vec<_> = label
         .split(" · ")
         .filter(|part| !part.is_empty())

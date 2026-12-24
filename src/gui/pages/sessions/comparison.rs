@@ -1,5 +1,6 @@
 //! The notebook's two title pickers and its read-only left page. Navigating
 //! the reference does not change the session. Open switches to that note for editing.
+//! The form of a new session has the same page beside it, from the newest session on.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::sessions::Note;
@@ -17,6 +18,9 @@ use std::{
 use uuid::Uuid;
 
 type Owner = (Option<Uuid>, Uuid);
+
+/// The form of a new session has no note yet.
+const NEW: Uuid = Uuid::nil();
 
 /// The session picker names the months from this count of sessions on.
 const MONTHS_FROM: usize = 12;
@@ -134,7 +138,17 @@ impl kit::PickerSource<SplatRoot> for Choices {
 }
 
 pub(super) fn available(root: &SplatRoot) -> bool {
-    root.app.sessions.gv_notes().len() > 1 && root.app.sessions.gv_selected().is_some()
+    let sessions = &root.app.sessions;
+    match super::content(sessions) {
+        super::Content::New => !sessions.gv_notes().is_empty(),
+        _ => sessions.gv_notes().len() > 1 && sessions.gv_selected().is_some(),
+    }
+}
+
+/// The next form starts at the newest session again.
+pub(super) fn form_closed(root: &mut SplatRoot) {
+    let owner = (root.app.campaigns.active_id(), NEW);
+    root.pages.sessions.comparison.chosen.remove(&owner);
 }
 
 struct Page {
@@ -145,10 +159,17 @@ struct Page {
 }
 
 fn page(root: &mut SplatRoot) -> Option<Page> {
-    let sessions = &mut root.app.sessions;
-    let owner = (root.app.campaigns.active_id(), sessions.gv_selected()?);
-    let draft = sessions.place_of(owner.1)?;
+    let sessions = &root.app.sessions;
+    let (of, draft) = match super::content(sessions) {
+        super::Content::New => (NEW, None),
+        _ => {
+            let id = sessions.gv_selected()?;
+            (id, Some(sessions.place_of(id)?))
+        }
+    };
+    let owner = (root.app.campaigns.active_id(), of);
     let notes = sessions.gv_notes();
+    let next = draft.map_or(0, |draft| draft + 1);
     let place = root
         .pages
         .sessions
@@ -156,11 +177,11 @@ fn page(root: &mut SplatRoot) -> Option<Page> {
         .chosen
         .get(&owner)
         .and_then(|id| sessions.place_of(*id))
-        .filter(|at| *at != draft)
-        .or_else(|| (draft + 1 < notes.len()).then_some(draft + 1))
-        .or_else(|| draft.checked_sub(1))?;
-    let older = place + 1 + usize::from(place + 1 == draft);
-    let newer = place.checked_sub(1 + usize::from(place == draft + 1));
+        .filter(|at| Some(*at) != draft)
+        .or_else(|| (next < notes.len()).then_some(next))
+        .or_else(|| draft?.checked_sub(1))?;
+    let older = place + 1 + usize::from(Some(place + 1) == draft);
+    let newer = place.checked_sub(1 + usize::from(draft.is_some() && place == next));
     Some(Page {
         owner,
         place,
@@ -191,7 +212,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     else {
         return div().into_any_element();
     };
-    let source = choices(root, Some(owner.1));
+    let source = choices(root, Some(owner.1).filter(|id| *id != NEW));
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)

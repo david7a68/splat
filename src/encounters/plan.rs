@@ -218,7 +218,8 @@ use super::open::Destination;
 
 impl Encounters {
     pub fn plan_fights_revision(&mut self) -> Revision {
-        self.plan_read.set(self.plan_revision());
+        let unread = self.plan_group_blocked().map(str::to_owned);
+        self.plan_read.set((self.plan_revision(), unread));
         self.plan_read.revision()
     }
 
@@ -302,8 +303,8 @@ impl Encounters {
         snapshot.map_or_else(Vec::new, |snapshot| snapshot.plan_groups.clone())
     }
 
-    pub fn plan_group_blocked(&self) -> Option<&'static str> {
-        self.snapshot.is_none().then_some(STILL_READING)
+    pub fn plan_group_blocked(&self) -> Option<&str> {
+        self.snapshot.is_none().then(|| self.reading.why_not())
     }
 
     pub fn plan_blocked(&self) -> Option<&'static str> {

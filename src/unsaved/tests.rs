@@ -97,7 +97,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             });
             Case {
                 key: key::SESSION_FORM,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["The new session “Winter” is not made yet."],
                 menu: &["New session"],
             }
@@ -199,14 +199,14 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_text("Ashfall Crossing");
             Case {
                 key: key::ENCOUNTERS,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["Encounter “Ashfall Crossing” has unsaved changes."],
                 menu: &["Encounter draft · Ashfall Crossing"],
             }
         }
         Run => {
             open_saved(shell, RUN);
-            shell.click_through(&["Ember Cultist", "Correct"]);
+            shell.click_through(&["Ember Cultist", "Edit"]);
             shell.type_in("DM note", "Watch the door");
             shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
             Case {
@@ -221,7 +221,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_in("Name", "Taryn");
             Case {
                 key: key::PARTY_CHARACTER,
-                lock: Some(CHANGES),
+                lock: None,
                 close: &["A character on the Party page has unsaved changes."],
                 menu: &["Character draft"],
             }
@@ -347,6 +347,11 @@ fn unfinished_work_follows_its_editor() {
         assert_eq!(shown(app, |work| work.line), close);
         let menu = all.each_ref().map(|case| case.menu).concat();
         assert_eq!(shown(app, |work| work.name), menu);
+        // The locked switcher leaves out the forms that wait for their campaign.
+        let mut works = app.editors();
+        works.retain(|work| app.keeps_campaign(work));
+        let names: Vec<_> = works.iter().map(|work| &*work.name).collect();
+        assert_eq!(names, ["Library draft", "Timeline"]);
     });
     // The fight and the unfinished draft can both open.
     edit(Encounters, &mut shell);
@@ -355,4 +360,247 @@ fn unfinished_work_follows_its_editor() {
     assert_eq!(shell.page(), Page::Encounters);
     shell.click("Back to encounters");
     shell.expect_unclipped("Resume Ashfall Crossing");
+}
+
+/// The start of a row's name, the field that shows its work, and the DM's words in it.
+type Row<'a> = (&'a str, &'a str, &'a str);
+
+/// Press each row, forwards and then backwards, so that each row comes after two different ones.
+/// The first time the work before it is still open. The second time Escape closed it.
+#[track_caller]
+pub(crate) fn rows_open_their_work(shell: &mut Shell, rows: &[Row]) {
+    shell.update_and_notify(|root| root.checkpoint());
+    let names = shell.update(|root, _, _| {
+        let mut works = root.unsaved_work();
+        works.retain(Work::waits);
+        works.into_iter().map(|work| work.name).collect::<Vec<_>>()
+    });
+    let named = |start: &str| {
+        let mut found = names.iter().filter(|name| name.starts_with(start));
+        let name = found.next();
+        let name = name.unwrap_or_else(|| panic!("no row {start:?} in {names:?}"));
+        assert_eq!(found.next(), None, "{start:?} names one row");
+        name.as_str()
+    };
+    assert_eq!(names.len(), rows.len(), "a row has no case: {names:#?}");
+    let forwards = rows.iter().map(|row| (row, false));
+    let backwards = rows.iter().rev().map(|row| (row, true));
+    for (&(start, field, words), close) in forwards.chain(backwards) {
+        shell.update_app(|app| app.lookup.close());
+        shell.open_draft(named(start));
+        shell.expect_unclipped(field);
+        if !words.is_empty() {
+            shell.click(field);
+            shell.press("ctrl-a ctrl-c");
+            let shown = shell.clipboard_text().unwrap_or_default();
+            assert!(shown.contains(words), "{start}: {shown:?} is not {words:?}");
+        }
+        // A dialog or a picker over the page takes the next press. Escape drops the words of a
+        // tile's form, and keeps all others.
+        let over = ["Copy name", "Location name", "id:tracker-field-Name"].contains(&field);
+        if field == "id:screen-section-heading" {
+            shell.show_page(Page::Timeline);
+        } else if close || over {
+            shell.press("escape");
+        }
+    }
+}
+
+/// All kinds of work wait at once, with two of a kind where a page can hold two.
+#[test]
+fn each_row_opens_its_own_work() {
+    use crate::gui::pages::library::tests as library;
+    use crate::sessions::page::FormField;
+    const SCENE: &str = "Plan a scene: words, a person or a place";
+    let mut shell = Shell::new("own-work", Seed::Campaign);
+    let shell = &mut shell;
+    let campaign = shell.campaign();
+    let ira = shell.world_entry("NPCs/Ira.md", "npc", "");
+    let ferry = shell.world_entry("Places/Reed Ferry.md", "faction", "");
+    let camp = shell.world_entry("Places/Mill Camp.md", "faction", "");
+    shell.flat_note("Ford.md", "splat_type: npc", "- [ ] When?\n");
+    shell.reload_index(None);
+
+    // Work that locks the campaign also locks these two forms. The name does not: it comes first.
+    shell.click("id:nav-settings");
+    let other = shell.read_app(|app| {
+        let mut campaigns = app.campaigns.all().iter();
+        campaigns.find(|other| other.id != campaign.id).unwrap().id
+    });
+    shell.click(&format!("id:campaign-edit-{other}"));
+    let details = format!("id:campaign_name-{other}");
+    shell.replace_in(&*details, "Harbor at war");
+    shell.update_and_notify(|root| {
+        root.app.open_campaign(crate::CampaignTab::Link);
+    });
+    shell.type_in("id:session_folder", " more");
+    open_saved(shell, RUN);
+    shell.click_through(&["Ember Cultist", "Edit"]);
+    shell.type_in("DM note", "Watch the door");
+    shell.click("Pause fight");
+    shell.show_page(Page::Encounters);
+    for (button, name) in [
+        ("New encounter", "Ashfall Crossing"),
+        ("New encounter", "Winter Gate"),
+        ("New group", "Ash Pack"),
+    ] {
+        shell.type_in(button, name);
+        shell.click("Back to encounters");
+    }
+    // The list keeps a search that hides the fight.
+    shell.type_in("id:encounters-list-search", "Winter");
+
+    shell.click("Library");
+    library::loaded(shell);
+    library::manage_packages(shell);
+    shell.type_in("Package folder", "Sources/Weather");
+    shell.press("escape");
+    shell.type_in("id:library-new", "Ember cat");
+    shell.press("escape");
+    edit(Editor::Library, shell);
+    edit(Editor::Copy, shell);
+    shell.press("escape");
+
+    let scene = |shell: &mut Shell, words: &str| {
+        if !shell.has_target("Add a scene") {
+            shell.click("Events");
+        }
+        shell.type_in("Add a scene", words);
+    };
+    new_session_on_page(shell, "Alpha");
+    scene(shell, "The toll bridge");
+    new_session_on_page(shell, "Beta");
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("/loc");
+    shell.press("enter");
+    shell.type_text("The Three Crows");
+    shell.press("escape");
+    shell.type_text(" Birch /gen");
+    shell.press("enter");
+    shell.replace_in("NPC name", "Birch");
+    shell.press("escape");
+    scene(shell, "The cold ford");
+    shell.update_app(|app| {
+        app.sessions.flush();
+        let beta = app.sessions.gv_selected().unwrap();
+        assert!(app.sessions.play_shown(beta).is_ok());
+        app.sessions.gv_edit_details();
+        app.sessions.gv_form_set(FormField::Title, "Beta at night");
+        app.sessions.leave_form();
+        app.sessions.gv_open_form();
+        app.sessions.gv_form_set(FormField::Title, "Gamma");
+    });
+
+    shell.show_page(Page::World);
+    shell.click_through(&["New ▾", "Note…"]);
+    shell.type_text("The guild");
+    shell.reload_index(Some(ira));
+    shell.update_and_notify(|root| root.app.world_page.press_note(ira));
+    shell.click("Add thread…");
+    shell.replace_in("Thread", "Ira owes a chart.");
+    for (note, words) in [(ferry, "Docks by"), (camp, "Trades with")] {
+        shell.update_and_notify(|root| root.app.world_page.press_note(note));
+        shell.choose_menu("Add field", "Relationships");
+        shell.type_text(words);
+    }
+    shell.update_app(|app| {
+        app.world_page.press_repair(&campaign, "Ford.md");
+        app.world_page.edit_repair("Work in progress");
+    });
+    shell.click_starting("Questions ·");
+    shell.click("Answer When?");
+    shell.insert_text("At dawn");
+    shell.press("escape");
+    shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.replace_in("NPC name", "Osric");
+
+    shell.show_page(Page::Timeline);
+    shell.update_and_notify(|root| root.app.open_in_lookup(ira));
+    shell.edit_fields();
+    shell.choose_menu("id:lookup-world-add-field", "Relationships");
+    shell.type_text("Waits for");
+    shell.click_through(&["Lookup", "Generate NPC"]);
+    shell.replace_in("NPC name", "Maren");
+    for name in ["Suspicion", "Weather"] {
+        shell.press("ctrl-t");
+        shell.click("New tracker");
+        shell.type_text(name);
+        shell.press("escape");
+        shell.update_app(|app| app.lookup.close());
+    }
+    shell.click_through(&["Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+
+    shell.click_through(&["Campaign", "Packages"]);
+    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
+    shell.click(&format!("id:content-use-{first}"));
+    shell.update_app(|app| {
+        app.processing.set_input(Some("table.mic".into()));
+        app.encounters.set_weigh_for(Some((4, 2)));
+    });
+    edit(Editor::Screen, shell);
+    shell.replace_in("id:screen-section-heading", "Night watch");
+
+    let paused = shell.update_app(|app| {
+        let runs = app.encounters.saved_runs();
+        let run = runs.iter().find(|run| run.encounter == RUN);
+        run.unwrap().path.clone()
+    });
+    let resume = format!("id:resume:{}", paused.display());
+    shell.show_page(Page::Timeline);
+    rows_open_their_work(
+        shell,
+        &[
+            ("Library draft", "Markdown editor", "More ash."),
+            ("Package draft", "Package folder", "Sources/Weather"),
+            ("Entry draft", "Entry name", "Ember cat"),
+            ("Copy · ", "Copy name", "Long winter"),
+            ("Encounter draft · Winter", "Encounter name", "Winter Gate"),
+            ("Fight · ", &resume, ""),
+            (
+                "Encounter draft · Ash",
+                "Encounter name",
+                "Ashfall Crossing",
+            ),
+            ("Group draft · ", "Group name", "Ash Pack"),
+            ("Scene draft · Session 1: ", SCENE, "The toll bridge"),
+            ("Scene draft · Session 2: ", SCENE, "The cold ford"),
+            ("New session", "Session title", "Gamma"),
+            ("NPC", "Resume NPC", ""),
+            ("Session 2: Beta", "Session title", "Beta at night"),
+            ("Location name", "Location name", "The Three Crows"),
+            ("Mill Camp · World", "Relationships", "Trades with"),
+            ("New note · ", "Name", "The guild"),
+            ("Reed Ferry · World", "Relationships", "Docks by"),
+            ("Repair · Ford.md", "Repair text", "Work in progress"),
+            ("Osric · World", "NPC name", "Osric"),
+            ("Unfinished", "Your answer to When?", "At dawn"),
+            ("Thread · Ira", "Thread", "Ira owes a chart."),
+            ("Character draft", "Name", "Taryn"),
+            ("Ira · Lookup", "Relationships", "Waits for"),
+            ("Maren · Lookup", "NPC name", "Maren"),
+            ("Tracker draft · S", "id:tracker-field-Name", "Suspicion"),
+            ("Tracker draft · W", "id:tracker-field-Name", "Weather"),
+            ("Package selections draft", "id:content-save", ""),
+            ("Session folder draft", "id:session_folder", ""),
+            ("Run settings draft", "id:run-settings-save", ""),
+            ("Campaign details draft", &details, "Harbor at war"),
+            ("Recording settings draft", "id:recording-settings-save", ""),
+            ("DM screen · ", "id:screen-section-heading", "Night watch"),
+        ],
+    );
+    // The fight goes on with the DM's words.
+    let fight = shell.update(|root, _, _| {
+        let mut works = root.unsaved_work().into_iter();
+        works
+            .find(|work| work.name.starts_with("Fight · "))
+            .unwrap()
+    });
+    shell.open_draft(&fight.name);
+    shell.click(&*resume);
+    shell.click_through(&["Ember Cultist", "Edit"]);
+    shell.click("DM note");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Watch the door", "the words of the fight");
 }

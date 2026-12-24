@@ -352,13 +352,14 @@ impl SessionFolder {
         if (self.files.values()).any(|file| !file.found.text || file.found.broken) {
             return None;
         }
-        let fight = |event: &str| {
-            book.position(event)
-                .is_some_and(|at| book.events()[at].run.is_some())
-        };
         let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();
         let mut awards = earlier.map(|note| &self.files[&note.path].found.awards);
-        awards.find_map(|awards| Some(awards.iter().rfind(|(event, _)| fight(event))?.1))
+        awards.find_map(|awards| {
+            let (_, xp) = awards
+                .iter()
+                .rfind(|(event, _)| book.is_played_fight(event))?;
+            Some(*xp)
+        })
     }
 
     pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {

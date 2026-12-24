@@ -13,9 +13,9 @@ use gpui::{
 };
 use gpui_component::input as library;
 use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::table::{Cell, Insert, Move};
-use splat_content_ui::note_editor::{
+use splat_note_editor::markdown_keys::MarkdownKey;
+use splat_note_editor::table::{Cell, Insert, Move};
+use splat_note_editor::{
     BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Taken,
     Toward, slice,
 };
@@ -74,7 +74,7 @@ impl Ed<'_, '_> {
         self.last_click = None;
         self.hint = None;
         let escaped = std::mem::take(&mut self.escape_armed);
-        let goal = self.goal.take();
+        let (goal, turned) = (self.goal.take(), self.turned.take());
         let key = match key {
             Key::Markdown(MarkdownKey::Enter) if self.composing() => Key::Native,
             Key::Markdown(_) if self.composing() => return true,
@@ -158,12 +158,24 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Page(toward) => {
-                let line = Type::Prose.line_px();
-                let step = (self.scroll.bounds().size.height - line).max(line);
+                let (line, column) = (Type::Prose.line_px(), self.scroll.bounds());
+                let step = (column.size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
                 let step = if toward == Toward::Start { step } else { -step };
                 let y = (at.y + step).clamp(lowest, px(0.));
                 self.scroll.set_offset(point(at.x, y));
+                let caret = self.visible_caret(self.cx).map(|caret| caret.center());
+                let from = turned.and_then(|at| self.model.read(&at).copied());
+                let from = from.or(caret).unwrap_or(column.center());
+                let now = self.model.stamp(self.model.selection());
+                let goal = goal.filter(|goal| goal.at == now);
+                // At an end of the note the caret goes the part of the way that the page cannot.
+                let to = from.y + (y - at.y) - step;
+                let to = to
+                    .min(column.bottom() - line / 2.)
+                    .max(column.top() + line / 2.);
+                let to = point(goal.map_or(from.x, |goal| goal.x), to);
+                self.turned = Some(self.model.stamp(to));
                 self.cx.notify();
                 true
             }
@@ -357,13 +369,18 @@ impl Ed<'_, '_> {
         }
     }
 
-    pub(super) fn edit_match(&mut self, drawn: &Stamped<()>, at: usize) -> bool {
+    pub(super) fn edit_match(&mut self, drawn: &Stamped<()>, found: Range<usize>) -> bool {
         let moved = self.dm(|model| {
-            let found = model.read(drawn).is_some() && model.window().holds(at);
-            if found {
-                model.jump_to(at);
+            let holds = model.read(drawn).is_some() && model.window().holds(found.start);
+            if holds {
+                model.jump_to(found.start);
+                let cell = model.active_cell();
+                model.set_selection(model.select(found, false));
+                if cell.is_some() {
+                    model.resume_cell();
+                }
             }
-            found
+            holds
         });
         if moved {
             self.keyboard_to_note();

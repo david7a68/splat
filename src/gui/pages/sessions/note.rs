@@ -4,7 +4,7 @@ use super::NoteView;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};
 use crate::requests::{Ask, SceneLog};
-use crate::sessions::page::{EmbedFrom, PreviewContent, scene_logs};
+use crate::sessions::page::{EmbedFrom, Panel, PreviewContent, scene_logs};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
@@ -13,15 +13,28 @@ use splat_content_ui::note_editor::history::Snapshot;
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
+/// How the left editor stands to the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LeftKeys {
+    /// Another editor had it last.
+    #[default]
+    No,
+    /// It was the last editor with the keyboard.
+    Last,
+    /// It takes the keyboard in the next frame.
+    Next,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
     checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
     pub(super) page_visible: bool,
+    left_keys: LeftKeys,
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
-    compared: [Option<u64>; 2],
+    pub(super) compared: [Option<u64>; 2],
     page_text: Option<PageText>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
@@ -109,6 +122,20 @@ pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle
         .editors
         .get(&(root.app.campaigns.active_id(), session, view))
         .cloned()
+}
+
+/// The DM goes on writing at the caret, in the editor that had the keyboard last.
+pub(super) fn go_on_writing(root: &mut SplatRoot) {
+    let sessions = &mut root.app.sessions;
+    let keys = &mut root.pages.sessions.note.left_keys;
+    if *keys == LeftKeys::Last
+        && sessions.notebook_visible()
+        && sessions.gv_left_panel() == (Panel::Editor, true)
+    {
+        *keys = LeftKeys::Next;
+    } else if sessions.note_visible() {
+        sessions.gv_focus_words();
+    }
 }
 
 pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
@@ -261,9 +288,7 @@ pub(super) fn render(
         .or_insert_with(|| match view {
             NoteView::Panel => kit::NoteHandle::part(
                 "",
-                splat_content_ui::note_editor::PartRule::ToTheEnd(
-                    crate::sessions::notes_part_start,
-                ),
+                splat_note_editor::PartRule::ToTheEnd(crate::sessions::notes_part_start),
                 window,
                 cx,
             ),
@@ -288,10 +313,20 @@ pub(super) fn render(
             handle.follow(&now, window, cx);
         }
     }
+    let left = view == NoteView::Left;
+    if left && root.pages.sessions.note.left_keys == LeftKeys::Next {
+        handle.focus(window, cx);
+    }
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(&view) {
         handle.jump_to(caret, window, cx);
     }
     let focused = handle.focused(window, cx);
+    if focused {
+        root.pages.sessions.note.left_keys = match left {
+            true => LeftKeys::Last,
+            false => LeftKeys::No,
+        };
+    }
     if focused || in_panel {
         root.app.sessions.note_had_focus = focused;
     }
@@ -366,10 +401,7 @@ pub(super) fn render(
     let editor = if !in_panel && let Some(items) = previews(root) {
         let targets = Arc::clone(&items.targets);
         editor
-            .previews(
-                kit::markdown::Previews::new(revision, items.rows.clone())
-                    .after_header(items.body_start),
-            )
+            .previews(kit::markdown::Previews::new(revision, items.rows.clone()))
             .on_destination(kit::on_edit(
                 cx,
                 |root, to: &crate::lookup::card::Destination| {
@@ -418,7 +450,7 @@ pub(super) fn render(
         .into_any_element();
     let drawn = match view {
         NoteView::Left => drawn,
-        _ => with_comparison(root, drawn, false, cx),
+        _ => with_comparison(root, drawn, false),
     };
     root.pages.sessions.note.page_visible |= view == NoteView::Page;
     (drawn, Some(handle))
@@ -505,7 +537,6 @@ pub(super) fn toggle_note_source(
 }
 
 struct PreviewRows {
-    body_start: usize,
     rows: Revised<Arc<[kit::markdown::Preview]>>,
     targets: Arc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
 }
@@ -517,37 +548,29 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
         let mut targets = HashMap::new();
-        let mut body_start = 0;
         let rows = items
             .iter()
-            .filter_map(|item| {
-                Some(kit::markdown::Preview {
-                    range: item.range.clone(),
-                    content: match &item.content {
-                        PreviewContent::Header => {
-                            body_start = item.range.end;
-                            return None;
+            .map(|item| kit::markdown::Preview {
+                range: item.range.clone(),
+                content: match &item.content {
+                    PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
+                    PreviewContent::Embed {
+                        file,
+                        label,
+                        words,
+                        from,
+                    } => {
+                        targets.insert(file.clone(), from.clone());
+                        Show::Embed {
+                            file: file.clone(),
+                            label: label.clone().into(),
+                            words: words.clone().into(),
                         }
-                        PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
-                        PreviewContent::Embed {
-                            file,
-                            label,
-                            words,
-                            from,
-                        } => {
-                            targets.insert(file.clone(), from.clone());
-                            Show::Embed {
-                                file: file.clone(),
-                                label: label.clone().into(),
-                                words: words.clone().into(),
-                            }
-                        }
-                    },
-                })
+                    }
+                },
             })
             .collect();
         PreviewRows {
-            body_start,
             rows: Revised::new(rows),
             targets: Arc::new(targets),
         }
@@ -558,7 +581,6 @@ pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     template: bool,
-    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let at = usize::from(template);
     let compared = &mut root.pages.sessions.note.compared[at];
@@ -566,35 +588,23 @@ pub(super) fn with_comparison(
         *compared = None;
         return editor;
     };
-    let shown = *compared == Some(seen_at);
-    let versions = shown.then(|| {
-        let lines = draft.lines().count().max(disk.lines().count()) + 4;
-        let id = format!("session-conflict-{template}-{seen_at}");
-        let view = kit::DraftComparison::new(ElementId::Name(id.into()), draft, disk);
-        let room = theme::Type::Prose.line_px() * lines as f32;
-        let frame = div().flex_1().min_h_0().max_h(room).child(view);
-        let name = match template {
-            true => "Template comparison",
-            false => "Session note comparison",
-        };
-        kit::target(frame, name)
-    });
-    let words = match shown {
-        true => "Hide comparison",
-        false => "Compare changes",
+    if *compared != Some(seen_at) {
+        return editor;
+    }
+    let lines = draft.lines().count().max(disk.lines().count()) + 4;
+    let id = format!("session-conflict-{template}-{seen_at}");
+    let view = kit::DraftComparison::new(ElementId::Name(id.into()), draft, disk);
+    let room = theme::Type::Prose.line_px() * lines as f32;
+    let frame = div().flex_1().min_h_0().max_h(room).child(view);
+    let name = match template {
+        true => "Template comparison",
+        false => "Session note comparison",
     };
-    let toggle = kit::Button::quiet("session-draft-compare", words)
-        .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.sessions.note.compared[at] = (!shown).then_some(seen_at);
-        }));
-    let tools = kit::button::toolbar(toggle).flex_none();
     kit::v_flex()
         .size_full()
         .gap(theme::XS)
-        .children(versions)
-        .children(shown.then(kit::rule))
+        .child(kit::target(frame, name))
+        .child(kit::rule())
         .child(div().flex_1().min_h_0().child(editor))
-        .child(tools.child(kit::label("Local draft", 0)))
         .into_any_element()
 }

@@ -338,7 +338,7 @@ impl Run {
         let free = free.map(|words| format!("{words} with no target"));
         let rows: Vec<_> = free.into_iter().chain(rows).collect();
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let words = splat_campaign::encounter_run::some_names(&rows);
+        let words = splat_combat::encounter_run::some_names(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
     }
 
@@ -638,7 +638,13 @@ impl Run {
                 Some(Enter::RollDamage) => "rolls the damage",
                 _ => "deals damage",
             };
-            many.then(|| format!("{count} targets. Enter {does}. H halves one share."))
+            let row = self.key_row();
+            let share = self.can_toggle_half(row).then(|| {
+                let share = if self.takes_half(row) { "full" } else { "half" };
+                format!(" H: {share} for {}.", self.rows()[row].shown_name())
+            });
+            let share = share.unwrap_or_default();
+            many.then(|| format!("{count} targets. Enter {does}.{share}"))
         }
     }
 

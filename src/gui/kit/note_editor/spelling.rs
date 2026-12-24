@@ -2,7 +2,7 @@
 use super::field;
 use super::links::{self, LINK_SELECTION};
 use super::state::{Ed, NoteState, Target, edit, target};
-use crate::gui::kit::markdown::{LinkTarget, table};
+use crate::gui::kit::markdown::{LinkTarget, missing_mark, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::menu::{self, LayerMenu, MenuItem};
 use crate::gui::kit::spelling::{self, Mark};
@@ -10,9 +10,9 @@ use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
-use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{BlockKind, NO_STYLE};
+use splat_note_editor::markdown_keys::{Declared, MarkdownKey};
+use splat_note_editor::table::Cell;
+use splat_note_editor::{BlockKind, NO_STYLE};
 use std::ops::Range;
 
 /// An open menu. Its items act only while the note still holds `target`.
@@ -43,7 +43,7 @@ struct Format {
     link: bool,
 }
 
-fn menu_id(state: &Entity<NoteState>) -> ElementId {
+pub(super) fn menu_id(state: &Entity<NoteState>) -> ElementId {
     ("note-menu", state.entity_id()).into()
 }
 
@@ -74,6 +74,14 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
+        for range in &self.missing {
+            let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
+            if !shown.is_empty() {
+                lines.each(input, &shown, |part| missing_mark(part, window));
+            }
+        }
+        // The word at the caret is not finished while the DM types it.
+        let caret = model.typing().then(|| view.selection.head.get());
         let skip = |word: &Range<usize>| spelling::skipped(&self.skip_spelling, word);
         let bad = spelling::check(view.text, lines.shown.clone(), skip, window, cx);
         for range in bad {
@@ -86,9 +94,11 @@ impl NoteState {
             if model.source().get(source.clone()) != view.text.get(range.clone()) {
                 continue;
             }
+            let typing = caret.is_some_and(|at| range.start <= at && at <= range.end);
+            let marks = self.marks.hidden(typing);
             lines.each(self.input.read(cx), &range, |part| {
                 let cell = model.active_cell();
-                self.marks.draw(part, Some(source.clone()), cell, window);
+                marks.draw(part, Some(source.clone()), cell, window);
             });
         }
     }

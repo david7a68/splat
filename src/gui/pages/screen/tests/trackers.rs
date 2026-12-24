@@ -169,10 +169,10 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     let first = shell.selected_session().unwrap();
     let before = fs::read(&ledger).ok();
     ask(&mut shell, "6");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(newer)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
     shell.press("enter");
     assert_eq!(fs::read(&ledger).ok(), before, "neither session gets it");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(first)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(first).is_ok()));
     // The rule changes while the field is open.
     ask(&mut shell, "4");
     let minus = words.replace(
@@ -371,7 +371,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     let mut shell = shell.reopen(name);
     shell.expect_index();
     shell.click_through(&[
-        "Drafts saved locally",
+        "id:rail-saved-drafts-trigger",
         "DM screen · Table · New quick actions tile",
     ]);
     let file = shell.screen_file();

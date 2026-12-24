@@ -238,8 +238,8 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
-            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
+            let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
             }
@@ -310,7 +310,7 @@ impl SplatRoot {
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
-            self.app.flush_for_close();
+            self.app.save_texts();
             self.checkpoint_for_close();
             if self.unsaved_items().is_empty() {
                 return true;
@@ -581,9 +581,17 @@ impl SplatRoot {
             }
             return;
         }
+        let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
+        if on_screen
+            && !(was || self.app.notes_gave_way)
+            && pages::screen::notes_key(self, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         self.app.toggle_notes();
-        if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+        if on_screen && was != self.app.sessions.notes_open {
             if was {
                 self.return_from_notes(window, cx);
             } else {
@@ -594,6 +602,7 @@ impl SplatRoot {
     }
 
     fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        pages::screen::end_refusal(self);
         if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
             window.focus(&origin, cx);
         }
@@ -1055,7 +1064,7 @@ impl Render for SplatRoot {
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
-        places::observe(self);
+        places::observe(self, window, cx);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
@@ -1195,7 +1204,7 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 /// it, so a timed result that the press starts is not born old.
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
-        root.places.pressed();
+        root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });

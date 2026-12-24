@@ -14,7 +14,6 @@ pub struct NotePreview {
 
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
-    Header,
     Warning(String),
     Embed {
         from: EmbedFrom,
@@ -172,7 +171,11 @@ impl Sessions {
     }
 
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
-        Some(self.draft.as_ref()?.body.snapshot())
+        let mut now = self.draft.as_ref()?.body.snapshot();
+        now.header = self.gv_selected_note().map_or(0, |note| {
+            crate::sessions::editor_body_start(&now.words, note, self.campaign_name())
+        });
+        Some(now)
     }
 
     pub fn scene_task(&self, session: Uuid) -> Option<&design::acts::Act<Self>> {
@@ -214,15 +217,14 @@ impl Sessions {
         );
     }
 
-    /// The words of the session on the DM screen. Reading them opens no note.
+    /// The words of the session on the DM screen: its open draft, also while that waits for the
+    /// DM's choice, else its file. Reading them opens no note.
     pub fn gv_shown_snapshot(&mut self, shown: Uuid) -> Option<Snapshot> {
-        if self.on_screen().session() != Some(shown) {
-            return None;
-        }
         if self.session_draft(shown).is_some() {
-            return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
+            return self.gv_note_snapshot();
         }
-        self.read_snapshot(shown)
+        let shows = self.on_screen().session() == Some(shown);
+        shows.then(|| self.read_snapshot(shown)).flatten()
     }
 
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {

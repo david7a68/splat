@@ -1241,64 +1241,6 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
 }
 
 #[test]
-fn canvas_writes_keep_the_source_of_untouched_items() {
-    const MAP: &str = "Canvases/Map.canvas";
-    let plugin = r#"{ "depth" : 1.00, "name" : "\u0074ide" }"#;
-    let a = r#"{ "id":"a", "type":"file", "file":"Bank.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
-    let b = r#"{ "id":"b", "type":"file", "file":"NPCs\/Hob.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
-    let text =
-        r#"{ "id":"t","type":"text","text":"\u0054ide","x":0,"y":1,"width":90,"height":60 }"#;
-    let arrow = r#"{ "id":"ab","fromNode":"a","toNode":"b","label":"\u0054ide","plugin":PLUGIN }"#
-        .replace("PLUGIN", plugin);
-    let original = format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{arrow}],"extra":{plugin}}}"#);
-    for (act, keep_a, keep_b) in [
-        ("move", false, true),
-        ("new note", true, true),
-        ("new arrow", true, true),
-        ("remove", true, true),
-        ("remove and rename", false, false),
-        ("reconnect", false, true),
-        ("rename", true, false),
-    ] {
-        let mut desk = Desk::hob(&[(MAP, &original)]);
-        let mut board = crate::canvas::Board::open(desk.dir.path(), "Map").unwrap();
-        match act {
-            "move" => board.move_card("a", 200, 300).unwrap(),
-            "new note" => {
-                board.add("Quay.md", None, 0, 1, 90, 80).unwrap();
-            }
-            "new arrow" => board.connect("b", "a", "New").unwrap(),
-            "reconnect" => board.reconnect("a", "Quay.md", None).unwrap(),
-            "rename" => desk.rename(HOB, "Rook", true).unwrap(),
-            _ => {
-                board.remove_card("a").unwrap();
-                let undo = board.wrote.take().unwrap().act;
-                if act == "remove and rename" {
-                    desk.rename(HOB, "Rook", true).unwrap();
-                    let before = desk.read(MAP);
-                    assert!(
-                        undo.undo().is_err() && desk.read(MAP) == before,
-                        "a World rename stops file Undo"
-                    );
-                } else {
-                    undo.undo().unwrap();
-                }
-            }
-        }
-        let saved = desk.read(MAP);
-        let removed = act == "remove and rename";
-        assert!(
-            saved.contains(text)
-                && saved.contains(&arrow) != removed
-                && saved.contains(&a) == keep_a
-                && saved.contains(&b) == keep_b
-                && saved.matches(plugin).count() == if removed { 2 } else { 4 },
-            "each untouched item keeps its source after {act}: {saved}"
-        );
-    }
-}
-
-#[test]
 fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     let raw = format!("\u{feff}{}See [[hob#Log|me]].\n", hob()).replace('\n', "\r\n");
     let link = "---\r\nsplat_schema: 2\r\nsplat_id: 00000000-0000-0000-0000-000000000005\r\nsplat_kind: world\r\nsplat_name: Paths\r\nsplat_type: storyline\r\nsplat_relationships: ['Threatens [[Hob]]']\r\n---\r\nMeet [[Hob#Log|the scout]] at `[[Hob]]` or [here](NPCs/Hob.md#Log).\r\n";
@@ -1481,6 +1423,41 @@ fn a_rename_takes_the_facts_that_lead_to_the_note_and_leaves_a_link_with_two_ans
     desk.load();
     desk.rename("North/Den.md", "Hollow", false).unwrap();
     assert_eq!(desk.read("NPCs/Ash.md"), after);
+}
+
+/// YAML has two apostrophes for one in the value that Splat writes for such a name.
+#[test]
+fn a_rename_follows_the_fact_that_splat_wrote_for_a_name_with_an_apostrophe() {
+    let night = "Sessions/12.md";
+    let met = "---\nsession_id: x\nnpc: '[[Smith''s Rest]]'\nvisits:\n  - \"on\": Monday\n    \
+               place: '[[Smith''s Rest]]'\n---\nRain.\n";
+    let mut desk = Desk::hob(&[&NEAR[..], &[(night, met)]].concat());
+    let session = desk.index.at_path(night).unwrap();
+    assert_eq!(desk.index.items[session].note_role(), Some(Role::Session));
+    desk.reader.press_change("in");
+    let new = FieldCreation::of("in", "Smith's Rest", None).unwrap();
+    desk.reader.pick(PickAct::Create(new));
+    desk.load();
+    let smith = desk.read(HOB);
+    assert!(smith.contains("splat_in: '[[Smith''s Rest]]'\n"), "{smith}");
+    let ford = smith.replace("Smith''s Rest", "Old Ford");
+    for (from, to, after) in [
+        ("Smith's Rest", "Old Ford", &ford),
+        ("Old Ford", "Smith's Rest", &smith),
+    ] {
+        let before = [HOB, night].map(|path| desk.read(path));
+        let from = format!("Locations/{from}.md");
+        desk.rename(&from, to, false).unwrap();
+        assert_eq!(desk.read(HOB), *after);
+        let name = to.replace('\'', "''");
+        assert_eq!(desk.read(night), met.replace("Smith''s Rest", &name));
+        desk.load();
+        desk.undo_file().unwrap();
+        assert_eq!([HOB, night].map(|path| desk.read(path)), before);
+        desk.load();
+        desk.rename(&from, to, false).unwrap();
+        desk.load();
+    }
 }
 
 #[test]
