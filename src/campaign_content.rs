@@ -426,7 +426,8 @@ impl Snapshot {
         });
         let own = entries.values().filter(|item| {
             let entry = &item.entry;
-            item.private && entry.kind != "campaign" && !campaign_package::is_manifest(entry)
+            let page = entry.kind == "campaign" || crate::library::has_own_page(entry);
+            item.private && !page && !campaign_package::is_manifest(entry)
         });
         self.used = own.count() + self.unreadable.len() + used.count();
     }
