@@ -109,13 +109,10 @@ pub(super) fn list(
     };
     let step = (room / page as f32).min(px(320.));
     let lines = Type::Name.line_px() + Type::Numeral.line_px() + Type::Small.line_px() * 2.;
-    let height = lines + S * 2. + XS;
-    let body = height
-        + if fit.hides(count) {
-            SCROLL_BAR_WIDTH
-        } else {
-            Pixels::ZERO
-        };
+    let height = lines + XS * 3.;
+    // With room for the bar from the start, a new member moves nothing below. The cards give it from
+    // their edges, so the sheet has the same height as without a bar.
+    let body = height + SCROLL_BAR_WIDTH;
     let changed = state.drawn != current;
     state.drawn.clone_from(&current);
     let (opened, ids) = (index.clone(), index.clone());
@@ -147,9 +144,10 @@ pub(super) fn list(
         let row_keys = keys.clone();
         let draw = move |root: &mut SplatRoot,
                          range: Range<usize>,
-                         _: &mut Window,
+                         window: &mut Window,
                          cx: &mut Context<_>| {
-            let one = |at| Member::of(root, &glances[at]).row((width, row), (&row_keys, at), cx);
+            let member = |at| Member::of(root, &glances[at]);
+            let one = |at| member(at).row((width, row), (&row_keys, at), window, cx);
             range.map(one).collect::<Vec<_>>()
         };
         let rows = keys.fill(NAME.0, NAME.1, root, cx.processor(draw), cx);
@@ -165,8 +163,8 @@ pub(super) fn list(
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element();
     }
-    let card = |root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>| {
-        Member::of(root, &glances[at]).card((step, height), (&keys, at), cx)
+    let card = |root: &mut SplatRoot, at: usize, window: &Window, cx: &mut Context<SplatRoot>| {
+        Member::of(root, &glances[at]).card((step, height), (&keys, at), window, cx)
     };
     let line = match count {
         // The form of the first character stands below, where it stays after its first save.
@@ -423,6 +421,7 @@ impl<'a> Member<'a> {
         words.push(self.summary.clone());
         words.extend(self.conditions.iter().cloned());
         words.extend(self.glance.facts().into_iter().take(3));
+        words.extend(self.source.clone());
         words
     }
 
@@ -438,35 +437,50 @@ impl<'a> Member<'a> {
         format!("{} {part}", self.glance.name)
     }
 
-    /// A condition comes before the words of the sync state: without room for both, its icon stays.
-    fn subtitle(&self, room: Pixels) -> gpui::Div {
+    /// A condition comes first, and the icon of a sync state always shows. The rest shows only when
+    /// it fits whole: the hint has all of it.
+    fn subtitle(&self, room: Pixels, window: &Window) -> gpui::Div {
         let c = colors();
-        let line = kit::h_flex()
+        let status = self.attention.as_ref();
+        let icon = status.map(|it| kit::measure::icon_width(window, Type::Small, &it.icon) + S);
+        let mut left = room - icon.unwrap_or_default();
+        let mut shows = |words: &str, always: bool| {
+            let width = kit::measure::width(window, Type::Small, words);
+            let shows = always || width <= left;
+            left -= if shows { width + S } else { Pixels::ZERO };
+            shows
+        };
+        let small = |color, words: &str| kit::text::one_line(Type::Small, color, words.to_owned());
+        let quiet = |words: &str| small(c.muted, words).min_w_0();
+        let forms = self.glance.condition_forms();
+        let conditions = forms
+            .iter()
+            .enumerate()
+            .find(|(at, words)| shows(words, at + 1 == forms.len()));
+        let conditions = conditions.map(|(_, words)| {
+            let words = small(c.participant.condition, words).min_w_0();
+            kit::target(words, self.part("conditions"))
+        });
+        let class = shows(&self.class, conditions.is_none()).then(|| quiet(&self.class));
+        let attention = status.map(|status| {
+            if shows(&status.word, false) {
+                return small(status.color, &status.word).flex_none();
+            }
+            let color = status.icon_color.unwrap_or(status.color);
+            let icon = div().icon_font(Type::Small).text_color(color);
+            icon.flex_none().child(status.icon.clone())
+        });
+        let kind = self.kind.filter(|kind| shows(kind, false));
+        let source = self.source.as_ref().filter(|words| shows(words, false));
+        kit::h_flex()
             .h(Type::Small.line_px())
             .gap(S)
-            .whitespace_nowrap();
-        let small =
-            |color, words: &SharedString| kit::text::one_line(Type::Small, color, words.clone());
-        let attention = self.attention.as_ref().map(|status| {
-            if self.glance.conditions.is_empty() || room >= px(240.) {
-                small(status.color, &status.word)
-            } else {
-                let color = status.icon_color.unwrap_or(status.color);
-                let icon = div().icon_font(Type::Small).text_color(color);
-                icon.child(status.icon.clone())
-            }
-        });
-        let conditions = (!self.glance.conditions.is_empty()).then(|| {
-            let words = self.glance.condition_words().into();
-            let words = small(c.participant.condition, &words);
-            kit::target(words.min_w_0(), self.part("conditions"))
-        });
-        let quiet = |words: &String| small(c.muted, &words.clone().into()).min_w_0();
-        line.child(quiet(&self.class).flex_none().max_w(gpui::relative(0.6)))
-            .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()))
-            .children(attention.map(|state| state.flex_none()))
+            .whitespace_nowrap()
             .children(conditions)
-            .children(self.source.as_ref().map(quiet))
+            .children(class)
+            .children(kind.map(quiet))
+            .children(attention)
+            .children(source.map(|words| quiet(words)))
     }
 
     fn health(&self, room: Pixels) -> gpui::Div {
@@ -493,7 +507,7 @@ impl<'a> Member<'a> {
             .child(kit::target(ac, self.part("AC")))
     }
 
-    fn who(&self, room: Pixels) -> gpui::Div {
+    fn who(&self, room: Pixels, window: &Window) -> gpui::Div {
         let g = self.glance;
         let title = kit::list::title(g.name.clone(), self.selected, &[]).min_w_0();
         let name = kit::h_flex()
@@ -502,7 +516,7 @@ impl<'a> Member<'a> {
             .child(kit::target(title, self.part("name")))
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
         let who = kit::v_flex().min_w_0().whitespace_nowrap();
-        who.child(name).child(self.subtitle(room))
+        who.child(name).child(self.subtitle(room, window))
     }
 
     fn numbers(&self, room: Pixels) -> gpui::Div {
@@ -545,14 +559,25 @@ impl<'a> Member<'a> {
         &self,
         (width, height): (Pixels, Pixels),
         at: (&kit::Keys<SplatRoot>, usize),
+        window: &Window,
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
         let room = (width * 0.5).clamp(CARD_MIN, px(320.));
+        let who = self.room(width - room - S);
         let button = self
             .button(height, at, cx)
-            .child(self.who(width - room).flex_1());
+            .child(self.who(who, window).flex_1());
         let button = button.child(self.numbers(room).w(room).flex_none());
         self.hinted(div()).child(button).into_any_element()
+    }
+
+    /// The words' part of a row or a card.
+    fn room(&self, width: Pixels) -> Pixels {
+        let menu = match self.glance.by_hand {
+            true => kit::IconButton::SIZE,
+            false => Pixels::ZERO,
+        };
+        (width - S * 2. - menu).max(Pixels::ZERO)
     }
 
     fn hinted(&self, frame: gpui::Div) -> gpui::Stateful<gpui::Div> {
@@ -564,15 +589,11 @@ impl<'a> Member<'a> {
         &self,
         (width, height): (Pixels, Pixels),
         at: (&kit::Keys<SplatRoot>, usize),
+        window: &Window,
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
-        let menu = if self.glance.by_hand {
-            kit::IconButton::SIZE
-        } else {
-            Pixels::ZERO
-        };
-        let room = (width - S * 2. - menu).max(Pixels::ZERO);
-        let column = kit::v_flex().w_full().child(self.who(room));
+        let room = self.room(width);
+        let column = kit::v_flex().w_full().child(self.who(room, window));
         let column = column.child(self.numbers(room));
         // A card without the menu button needs no room for it.
         let button = self.button(height, at, cx).only_words(!self.glance.by_hand);

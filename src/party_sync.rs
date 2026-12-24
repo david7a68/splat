@@ -363,6 +363,8 @@ pub struct Reader {
     pub warnings: BTreeMap<Stored, String>,
     pub conflicts: BTreeMap<String, Conflict>,
     pub archived: BTreeMap<String, PathBuf>,
+    /// The notes of the sheets that the campaign has a copy of, until the index was asked for them.
+    pub copied: BTreeSet<Uuid>,
     /// The sheets that came from combat sync or a rest since the pending read of the party
     /// started. What that read says about them is older.
     newer: BTreeSet<String>,
@@ -774,6 +776,8 @@ impl Reader {
                 let failed = match result {
                     Ok(archived) => {
                         self.conflicts.remove(&id);
+                        let sheet = self.sheets.get(&id);
+                        self.copied.extend(sheet.map(|it| it.definition.splat_id));
                         let archived = archived.into_iter().map(|path| (id.clone(), path));
                         self.archived.extend(archived);
                         Ok(())

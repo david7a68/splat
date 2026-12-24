@@ -416,7 +416,9 @@ pub(super) fn view(room: &mut Room) -> View {
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
     let rests = rests.then(|| buttons.iter().sum::<f32>());
     let size = (room.content_width(), room.body_height);
-    let foot = foot(room);
+    // One answer for the foot and each player.
+    let blocked = room.root.app.rest_blocker(&Who::Party);
+    let foot = foot(room, blocked.as_deref());
     let (layout, below) = Layout::over_rests(&widths, size, (rests, foot.is_some()), room.window);
     let foot = foot.filter(|_| below);
     let rest = foot.is_none() && !room.arranging;
@@ -446,7 +448,15 @@ pub(super) fn view(room: &mut Room) -> View {
     };
     let rows = room.rows(None, items, foot, |room, at, _| {
         let hover_width = hover_width.filter(|_| !glances[at].by_hand);
-        item(room, &glances[at], &layout, &live[at], (at, hover_width))
+        let at = (at, hover_width);
+        item(
+            room,
+            &glances[at.0],
+            &layout,
+            &live[at.0],
+            at,
+            blocked.as_deref(),
+        )
     });
     View {
         actions,
@@ -485,8 +495,7 @@ pub(crate) fn rest_menu(
 }
 
 /// Under the last player. A tile too narrow for the words has the rests in its title line.
-fn foot(room: &mut Room) -> Option<AnyElement> {
-    let blocked = room.root.app.rest_blocker(&Who::Party);
+fn foot(room: &mut Room, blocked: Option<&str>) -> Option<AnyElement> {
     let on_sheets = room.root.app.rest_on_sheets(&Who::Party);
     let buttons = Rest::BOTH.map(|rest| {
         let act = ask(rest, Who::Party, &room.key);
@@ -507,7 +516,7 @@ fn foot(room: &mut Room) -> Option<AnyElement> {
             .hint(hint)
             .density(Density::Read)
             .flush()
-            .blocked(blocked.clone())
+            .blocked(blocked.map(str::to_owned))
             .on_click(kit::once(room.on(
                 move |root, _: &gpui::ClickEvent, window, cx| act(root, window, cx),
             )))
@@ -585,7 +594,12 @@ fn read(
 
 /// The sheet and its pin, then the rests. A rest that no sheet can take is left out, and what
 /// stops every rest is said once.
-fn menu(root: &mut SplatRoot, key: &TabKey, glance: &Glance) -> Vec<Control> {
+fn menu(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    glance: &Glance,
+    (blocked, party_blocked): (Option<&str>, Option<&str>),
+) -> Vec<Control> {
     let member = glance.id.clone();
     let open: RowAct = Rc::new(move |root, _, cx| {
         party::open_member(root, member.clone(), cx);
@@ -603,16 +617,16 @@ fn menu(root: &mut SplatRoot, key: &TabKey, glance: &Glance) -> Vec<Control> {
     }));
     let from = menu.len();
     let one = Who::One(glance.id.clone());
-    if root.app.rest_blocker(&one).is_none() {
+    if blocked.is_none() {
         menu.extend(Rest::BOTH.map(|rest| {
             let words = format!("{} for {}…", rest.title(), glance.name);
             Control::new(words, "", ask(rest, one.clone(), key))
         }));
     }
     let party = menu.len();
-    match root.app.rest_blocker(&Who::Party) {
+    match party_blocked {
         Some(why) => menu.push(Control {
-            blocked: Some(why),
+            blocked: Some(why.to_owned()),
             ..Control::new("Rest party", "", ask(Rest::Short, Who::Party, key))
         }),
         None => menu.extend(Rest::BOTH.map(|rest| Control {
@@ -632,6 +646,7 @@ fn item(
     layout: &Layout,
     live: &Live,
     (at, hover_width): (usize, Option<Pixels>),
+    party_blocked: Option<&str>,
 ) -> RowContent {
     let (root, key) = (&mut *room.root, &room.key);
     let step = Step {
@@ -691,9 +706,9 @@ fn item(
             (conditions, live.beside_hp),
         ),
     };
+    let one = Who::One(glance.id.clone());
+    let blocked = root.app.rest_blocker(&one);
     let asides = hover_width.map(|_| {
-        let one = Who::One(glance.id.clone());
-        let blocked = root.app.rest_blocker(&one);
         Rest::BOTH.map(|rest| {
             let titled = format!("{} for {}", rest.title(), glance.name);
             Control {
@@ -711,7 +726,7 @@ fn item(
     RowContent {
         hover: Some(hover),
         asides: asides.map(Vec::from).unwrap_or_default(),
-        menu: menu(root, key, glance),
+        menu: menu(root, key, glance, (blocked.as_deref(), party_blocked)),
         hover_width,
         ..RowContent::new(name, content, open)
     }
