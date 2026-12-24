@@ -41,7 +41,7 @@ fn keep_a_conflict_until_next_time() {
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::write(&local, "another copy").unwrap();
     assert!(!shell.close_window(), "the local copy is gone");
-    shell.expect_unclipped("Keep editing");
+    shell.expect_unclipped("id:close-stay");
     assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
 }
 
@@ -56,11 +56,11 @@ fn close_rechecks_a_hidden_package_draft() {
     let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::write(&local, "another copy").unwrap();
     assert!(!shell.close_window(), "the hidden package needs a decision");
-    shell.click_through(&["Keep editing", "Package folder"]);
+    shell.click_through(&["id:close-stay", "Package folder"]);
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Sources/Weather"));
     shell.press("ctrl-q");
-    assert!(shell.click_to_close("Close and lose changes"));
+    assert!(shell.click_to_close("Close without saving"));
     assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
 }
 
@@ -76,7 +76,7 @@ fn a_saved_conflict_does_not_cover_a_lost_settings_draft() {
     let global = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
     std::fs::write(&global, "outside").unwrap();
     assert!(!shell.close_window(), "closing would lose settings");
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     assert_eq!(shell.page(), crate::Page::Settings);
     assert_eq!(std::fs::read_to_string(global).unwrap(), "outside");
 }
@@ -176,7 +176,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
     shell.click("id:rail-saved-drafts-trigger");
-    shell.click("Thread · Ira");
+    shell.click("Thread · Ira · World");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -194,7 +194,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
     shell.click("id:rail-saved-drafts-trigger");
-    shell.expect_bounds("Thread · Esen", "Esen’s session is named");
+    shell.expect_bounds("Thread · Esen · World", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
@@ -213,7 +213,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.refresh_sessions();
     let review = |shell: &mut Shell| {
         shell.click("id:rail-saved-drafts-trigger");
-        shell.click_starting("Review Scene draft · ");
+        shell.click_starting("Review The toll bridge · Session");
     };
     review(&mut shell);
     shell.capture("unfinished-session__scene-review__1200x800");
@@ -226,7 +226,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.refresh_sessions();
     shell.show_page(crate::Page::Timeline);
     shell.click("id:rail-saved-drafts-trigger");
-    shell.click_starting("Scene draft · Session 1");
+    shell.click_starting("The toll bridge · Session");
     shell.click("Plan a scene: words, a person or a place");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("The toll bridge", "Undo put the words back");

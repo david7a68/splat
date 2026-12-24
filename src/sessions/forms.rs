@@ -566,7 +566,12 @@ impl Sessions {
     pub fn unsaved_work(&self) -> Vec<(CloseWork, String, String, String)> {
         let forms = self.named_forms().map(|(form, label)| {
             let line = form.close_line(&label);
-            (CloseWork::Form(form.owner()), label, line, String::new())
+            let name = match (&form.editing, form.title.trim()) {
+                (Some(_), _) => format!("{label} · Details"),
+                (None, "") => label,
+                (None, title) => title.to_owned(),
+            };
+            (CloseWork::Form(form.owner()), name, line, String::new())
         });
         let mut items: Vec<_> = forms.collect();
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
@@ -574,10 +579,10 @@ impl Sessions {
             let (label, line) = if item == CloseWork::Note {
                 let title = self.note_name().unwrap_or_else(|| name.clone());
                 let line = format!("Notes in “{title}” are not saved.");
-                (format!("Notes · {name}"), line)
+                (name, line)
             } else {
                 let line = format!("Template “{name}” is not saved.");
-                (format!("Template · {name}"), line)
+                (name, line)
             };
             let advice = match &draft.state {
                 DraftState::Failed(_) => {
@@ -594,12 +599,12 @@ impl Sessions {
             };
             items.push((item, label, line, advice));
         }
-        items.extend(self.scene_drafts.sessions().map(|id| {
-            let name = self.gv_name_of(id);
-            let name = name.unwrap_or_else(|| format!("Missing session {id}"));
-            let line = format!("The new scene for “{name}” is not added to the plan yet.");
-            let label = format!("Scene draft · {name}");
-            (CloseWork::Scene(id), label, line, String::new())
+        items.extend(self.scene_drafts.texts().map(|(id, words)| {
+            let session = self.gv_name_of(id);
+            let session = session.unwrap_or_else(|| format!("Missing session {id}"));
+            let line = format!("The new scene for “{session}” is not added to the plan yet.");
+            let scene = crate::design::short_name(words, "New scene");
+            (CloseWork::Scene(id), scene, line, String::new())
         }));
         items
     }

@@ -524,6 +524,8 @@ pub enum OnDisk<'a> {
     Unreadable(&'a str),
 }
 
+pub(crate) const NEW_CHARACTER: &str = "New character";
+
 #[derive(Default)]
 pub struct ByHand {
     draft_editor: recovery::Editor,
@@ -611,6 +613,14 @@ impl ByHand {
 
     pub fn dirty(&self) -> bool {
         self.form.as_ref().is_some_and(Draft::dirty)
+    }
+
+    /// The name in the open form, as typed.
+    pub fn shown_name(&self) -> &str {
+        let typed = self.form.as_ref().map(|draft| draft.form.name.trim());
+        typed
+            .filter(|name| !name.is_empty())
+            .unwrap_or(NEW_CHARACTER)
     }
 
     pub fn dirty_for(&self, id: Uuid) -> bool {

@@ -64,7 +64,7 @@ fn link_and_folder() {
     );
     shell.type_in("id:session_folder", " more");
     shell.click("Packages");
-    shell.open_draft("Session folder draft");
+    shell.open_draft("Session folder · Campaign");
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)));

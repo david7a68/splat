@@ -1220,7 +1220,7 @@ fn close_retries_the_note_and_the_template() {
     shell.click("Save and close");
     assert!(read(&template).ends_with("A future journey."));
     assert!(!read(&note).contains("The party arrived."));
-    shell.click("Keep editing");
+    shell.click("id:close-stay");
     shell.expect_unclipped("Note text");
     shell.press("ctrl-q");
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
@@ -1330,7 +1330,7 @@ fn a_form_creates_and_edits_a_session() {
     shell.click("Save and close");
     assert_eq!(read(), outside);
     assert_eq!(shell.session_form().date, "4 march", "the words stay");
-    shell.expect_unclipped("Keep editing");
+    shell.expect_unclipped("id:close-stay");
     std::fs::write(&path, before).unwrap();
     assert!(shell.click_to_close("Save and close"));
     assert!(read().contains("2026-03-04"));
@@ -1365,9 +1365,9 @@ fn resume_the_chosen_session_form() {
     let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::remove_dir(path).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
-    shell.open_draft("Session 1: Mill");
+    shell.open_draft("Session 1: Mill · Details · Session");
     assert_eq!(form(&mut shell), ("Mill".into(), "2026-05-01".into()));
-    shell.open_draft("New session");
+    shell.open_draft("Towers · Session");
     assert_eq!(form(&mut shell).0, "Towers");
 }
 
@@ -2771,7 +2771,7 @@ fn record_asks_first_and_stop_is_always_in_reach() {
     shell.press("ctrl-k");
     shell.type_text("Ash");
     shell.press("ctrl-q");
-    shell.expect_unclipped("Stay here");
+    shell.expect_unclipped("id:close-stay");
     shell.press("ctrl-shift-r");
     shell.settle();
     shell.type_text("es");

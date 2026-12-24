@@ -647,9 +647,9 @@ impl SceneDrafts {
         self.select(Some(id));
     }
 
-    /// The sessions with words that are not a scene yet.
-    pub(super) fn sessions(&self) -> impl Iterator<Item = Uuid> {
-        self.words.keys().copied()
+    /// The words that are not a scene yet, by session.
+    pub(super) fn texts(&self) -> impl Iterator<Item = (Uuid, &str)> {
+        self.words.iter().map(|(id, words)| (*id, &**words))
     }
 
     pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
