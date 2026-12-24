@@ -448,8 +448,10 @@ impl Encounters {
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
         let session = self.open.from_session.filter(|_| !self.open.in_plan);
+        let file = self.open.id();
         self.leave_for_list();
-        self.asks.extend(session.map(Ask::BackToSession));
+        self.asks
+            .extend(session.map(|session| Ask::BackToSession(session, file)));
     }
 
     pub fn draft_path(&self) -> Option<&str> {

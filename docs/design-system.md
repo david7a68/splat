@@ -3974,8 +3974,9 @@ whose file is gone has no **Add to Log**. A task to do keeps the room for it, so
 creature or NPC opens in Lookup, which has **Start fight** as a button or in `⋯`.
 
 **Events** holds what the note cannot show in a line: first the session's Timeline events in story order, then
-the fights and groups of the plan section in the order of the note. One heading with a count opens and closes
-it (Ctrl+Shift+E). It has its own column, a reader's measure wide, when that much is free beside the draft. Else
+the fights, groups and rests of the plan section in the order of the note. One heading with a count opens and closes
+it (Ctrl+Shift+E). Closed, it keeps the Add strip above the draft, at the same place. An add that only writes a line
+of the note leaves it closed; a scene, a new group, an event and a rest of the party in play need a field, a row or a result, and open it. Open, it has its own column, a reader's measure wide, when that much is free beside the draft. Else
 the Add strip stays above the draft, and the rows and the note are one page with one scroll.
 
 **The page moves only when the DM moves it.** When something above the text gets taller or smaller, such as a row
@@ -3990,7 +3991,7 @@ and gives the facts of the draft, as its row in the plan does. Two files with on
 first. In **Fight** a new name has **Create encounter**: it makes an encounter with only the party and adds its row,
 and the DM stays in the plan. Its first Undo takes out the row, and the next one the file. Redo puts them back in
 turn, and refuses with the name of the file when another one has the encounter's ID by then. **Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
-Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan,
+Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
 Timeline.
@@ -4008,6 +4009,8 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
   it was, and links to the whole run and the Timeline.
 - **Group.** **Add to fight…** and **Edit**. The group editor opens in place.
+- **Planned rest.** An open task `Short rest` or `Long rest` of the plan. It has an order, and no action of its own:
+  the rest of the party ticks it.
 - **Other events.** The title and the notes. A journey also has its [encounter checks](#timeline).
 
 **World changes** folds the Log lines that this session gave to World entries, each with a link to its owner.
@@ -4015,7 +4018,7 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 A fight or a group is a link to its file in a list line of the note. The row shows the file's current name. A
 link that names several files lists them and the DM opens the right one.
 
-**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. A row alone in its part starts no drag. An event moves in the Timeline.
+**Order.** Alt+Up and Alt+Down, the menu, or a drag moves a row within its part. Back from the editor of a fight, the keyboard is on its row while **Events** is open. A row alone in its part starts no drag. An event moves in the Timeline.
 A fight or group moves with all its nested lines, and no other byte changes. **Remove from plan** takes out
 the link, and keeps the words around it and below it. **Delete event** deletes the event from the Timeline.
 

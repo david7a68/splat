@@ -237,7 +237,7 @@ fn the_plan_and_the_note_are_one_page() {
         // The key shows Events from its top and gives the keyboard back to the note.
         shell.press("ctrl-shift-e");
         assert_eq!(shell.event_count(), 47);
-        shell.expect_no_target("Add a fight", "Events is closed");
+        shell.expect_no_target("More actions for Day 1", "Events is closed");
         shell.caret_top();
         shell.type_text("bank");
         assert!(note_words(shell).contains("bank"), "{size}");
@@ -513,6 +513,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
+    shell.expect_focus(Query::from("Shrine of Cinders").role(gpui::Role::Button));
     shell.expect_words("Draft · XP 800 · Low · 4 × Ember Cultist");
     // The menu says the same as the plan and Start.
     shell.click("Add a fight");
@@ -585,6 +586,79 @@ fn plan_add_reveals_its_row() {
     assert_eq!(fs::read_to_string(first).unwrap(), original);
 }
 
+/// The Add strip works while Events is closed: a line of the note leaves it closed, and an act
+/// that needs a row or a field opens it. A planned rest is a row with an order.
+#[test]
+fn the_closed_strip_adds_and_a_planned_rest_is_a_row() {
+    let mut shell = Shell::sized("session-plan-strip", Seed::Groups, SMALL.0, SMALL.1);
+    let shell = &mut shell;
+    new_session_on_page(shell, TITLE);
+    let open = |shell: &mut Shell| shell.read_app(|app| app.sessions.agenda_open());
+    assert!(!open(shell));
+    expect_fights(shell);
+    let shrine = "- [[Encounters/Shrine of Cinders|Shrine of Cinders]]";
+    shell.click("Add a fight");
+    shell.click_starting("Shrine of Cinders · ");
+    shell.click_through(&["Rest", "Plan long rest"]);
+    shell.expect_words("Planned a long rest.");
+    let note = note_words(shell);
+    assert!(
+        note.contains(&format!("{shrine}\n- [ ] Long rest\n")),
+        "{note}"
+    );
+    assert!(!open(shell), "a line of the note needs no row");
+    shell.capture("session-plan-strip__01-closed__960x640");
+    shell.click("Events");
+    shell.expect_words("Planned rest · tick its task when it is taken");
+    shell.capture("session-plan-strip__02-rest-row__960x640");
+    shell.click_through(&["More actions for Long rest", "Move up"]);
+    let moved = format!("- [ ] Long rest\n{shrine}\n");
+    assert!(note_words(shell).contains(&moved));
+    let rest = format!("- [ ] Long rest\n  - in the chapel\n{shrine}\n");
+    shell.replace_in_note(&moved, &rest);
+    shell.click_through(&["Rest", "Plan short rest"]);
+    shell.expect_focus("More actions for Short rest");
+    shell.click_through(&["More actions for Long rest", "Remove from plan"]);
+    let note = note_words(shell);
+    assert!(
+        !note.contains("Long rest") && note.contains("  - in the chapel\n"),
+        "{note}"
+    );
+    shell.click("Undo remove Long rest");
+    assert!(note_words(shell).contains(&rest));
+    shell.replace_in_note("- [ ] Long rest", "- [x] Long rest");
+    shell.expect_no_target(
+        "More actions for Long rest",
+        "a rest that is taken is no plan",
+    );
+    // A rest of the party in play is taken at once, and Events has its result.
+    shell.click("Events");
+    shell.update_and_notify(|root| {
+        let id = root.app.sessions.gv_selected().unwrap();
+        root.app.sessions.play_shown(id).unwrap();
+    });
+    assert!(!open(shell));
+    let before = shell.event_count();
+    shell.click_through(&["Rest", "Rest party (long, full HP)"]);
+    assert_eq!(shell.event_count(), before + 1);
+    assert!(open(shell));
+    shell.click("Undo add Long rest");
+    assert_eq!(shell.event_count(), before);
+    // Each of these needs a field or a row.
+    let acts: [&[&str]; 3] = [
+        &["Add a scene"],
+        &["id:plan-add-more-button", "Travel"],
+        &["Add a group", "New group"],
+    ];
+    for act in acts {
+        shell.click("Events");
+        assert!(!open(shell));
+        shell.click_through(act);
+        assert!(open(shell), "{act:?} opens Events");
+    }
+    shell.expect_focus("Group name");
+}
+
 /// `Delete the saved fight` deletes the file that the row showed, with Undo, and refuses when a
 /// sync brought a second file of that run.
 #[test]
@@ -599,7 +673,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.close_if_asked();
     shell.click("Session");
-    if !shell.has_target("Add a fight") {
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
         shell.click("Events");
     }
     let target = shell.read_app(|app| app.encounters.saved_files().at(&path).unwrap().target());
@@ -735,7 +809,7 @@ fn plan_rows_change_their_order() {
     new_session(shell, "The Ford");
     let second = shell.selected_session().unwrap();
     set_plan_text(shell, "- [[Goblin Wave]]\n- [[Rival Team]]\n");
-    if !shell.has_target("Add a fight") {
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
         shell.click("Events");
     }
     shell.click_through(&["More actions for Rival Team", "Move up"]);
@@ -1100,7 +1174,10 @@ fn plan_scene_field() {
     shell.capture("session-plan-scene__00-created-narrow__960x640");
     // The disclosure keeps the keyboard through both moves.
     shell.press("space");
-    shell.expect_no_target("Add a fight", "Space closes Events");
+    let empty = "No fights or events yet.";
+    assert!(!shell.shows_text(empty), "Space closes Events");
+    let strip = shell.expect_unclipped("Add a fight").center().y;
+    assert_eq!(strip, line, "the strip keeps its place");
     shell.press("space tab");
     shell.expect_focus("Add a fight");
     shell.press("enter");
@@ -1121,9 +1198,6 @@ fn plan_scene_field() {
     let first = shell.selected_session().unwrap();
     shell.type_in("Add a scene", "The bridge");
     new_session(shell, "The Ford");
-    if !shell.has_target("Add a scene") {
-        shell.click("Events");
-    }
     shell.type_in("Add a scene", "The bridge");
     shell.update_and_notify(move |root| root.app.sessions.select(Some(first)));
     shell.click(SCENE_FIELD);

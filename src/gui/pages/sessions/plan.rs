@@ -132,13 +132,8 @@ pub(super) fn render(
         };
     };
     let details = event_details(root, &rows, window, cx);
-    let strip = add_strip(root, width >= ICONS_FROM, window, cx);
+    let head = head(root, width, window, cx);
     let lines = plan_rows(root, &rows, details, window, cx);
-    let played = root.app.plan_in_play();
-    let rests = played.map(|id| {
-        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
-    });
-    let rests: Vec<_> = rests.into_iter().flatten().map(|(_, line)| line).collect();
 
     let sessions = &mut root.app.sessions;
     let scene = scene_field(sessions, cx);
@@ -172,7 +167,6 @@ pub(super) fn render(
         };
         [first, PLAN_HEADINGS].map(kit::secondary_text)
     });
-    let head = kit::v_flex().flex_none().child(strip).children(rests);
     let rows = kit::v_flex()
         .relative()
         .w_full()
@@ -187,6 +181,23 @@ pub(super) fn render(
         head,
         rows: Some(rows),
     }
+}
+
+/// The Add strip and the rests of the play. It stays while **Events** is closed.
+pub(super) fn head(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let strip = add_strip(root, width >= ICONS_FROM, window, cx);
+    let played = root.app.plan_in_play();
+    let rests = played.map(|id| {
+        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
+    });
+    let rests = rests.into_iter().flatten().map(|(_, line)| line);
+    let rests: Vec<_> = rests.collect();
+    kit::v_flex().flex_none().child(strip).children(rests)
 }
 
 /// What the open plan says at the foot of the page. The editor of a group has its own messages.
@@ -250,12 +261,19 @@ fn add_strip(
     let group = add_menu(root, true, group, cx);
     let scene = button("plan-add-scene", "Scene", icons::CHECK_SQUARE)
         .name("Add a scene")
-        .on_click(on(cx, |sessions, _, _| sessions.open_scene_field()));
+        .on_click(cx.listener(|root, _, window, cx| {
+            super::session::open_events(root, window, cx);
+            root.app.sessions.open_scene_field();
+            cx.notify();
+        }));
 
     let unreadable = root.app.timeline.unreadable();
     let blocked = unreadable.map(|_| "The timeline file must be repaired first.");
     let add = |kind| {
-        cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
+        cx.listener(move |root, _, window, cx| {
+            super::session::open_events(root, window, cx);
+            timeline::add_kind(root, kind, None, window, cx);
+        })
     };
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
@@ -291,16 +309,19 @@ fn add_strip(
             };
             rests = rests.item(match part {
                 0 => item.on_click(on(cx, move |sessions, _, _| {
-                    sessions.add_scene(rest.title(), "reminder");
+                    sessions.plan_rest(rest.kind());
                 })),
                 1 => item.blocked(blocked).on_click(add(rest.kind())),
-                _ => item
-                    .blocked(rest_blocked.clone())
-                    .on_click(kit::clicked(cx, move |root| {
+                // The result of the rest and its Undo are in Events.
+                _ => item.blocked(rest_blocked.clone()).on_click(cx.listener(
+                    move |root, _, window, cx| {
                         if let Some(session) = session {
+                            super::session::open_events(root, window, cx);
                             root.app.ask_rest(rest, Who::Party, AskedIn::Plan(session));
+                            cx.notify();
                         }
-                    })),
+                    },
+                )),
             });
         }
     }
@@ -456,6 +477,9 @@ impl gpui::RenderOnce for AddMenu {
             .blocked(self.blocked.clone())
             .on_click(move |_, window, cx| {
                 root.update(cx, |root, cx| {
+                    if group {
+                        super::session::open_events(root, window, cx);
+                    }
                     root.app.plan_act(act.clone());
                     cx.notify();
                 });
@@ -589,7 +613,13 @@ impl Line {
         let menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
         let menu = self.items.into_iter().fold(menu, kit::MenuButton::item);
         self.actions.push(menu.into_any_element());
-        let title = self.title.unwrap_or_else(|| {
+        // The words stand on the line of the lead and the buttons.
+        let words = self.title.map(|title| {
+            let title = div().min_w_0().child(title);
+            let line = kit::h_flex().min_h(Density::Scan.control());
+            line.child(title).into_any_element()
+        });
+        let title = words.unwrap_or_else(|| {
             // The arrow and the title of a row that opens are one key stop.
             let toggle = key.clone();
             let words = kit::body_text(self.name.clone()).min_w_0();
@@ -858,6 +888,17 @@ impl Draw<'_> {
                 self.fight(line, *at, shown, remove, cx)
             }
             What::Group(at) => self.group(line, *at, remove, cx),
+            What::Rest(rest) => {
+                let icon = crate::timeline::kind_icon(*rest);
+                let lead = kit::icon(icon, Type::Body, colors().muted);
+                Line {
+                    lead: Some(lead.into_any_element()),
+                    title: Some(kit::body_text(line.name.clone()).into_any_element()),
+                    second: vec![small("Planned rest · tick its task when it is taken")],
+                    items: vec![remove],
+                    ..line
+                }
+            }
             What::Many(paths, group) => {
                 let words = format!("{} files match:", paths.len());
                 let second = kit::v_flex()
@@ -1021,7 +1062,19 @@ fn plan_rows(
         let shape = book.shape();
         let events = shape.of_session(session);
 
-        let reveal = view.reveal.take();
+        let row_of = |file: Uuid| {
+            let mut list = rows.list.iter();
+            let row = list.find(|row| match row.what {
+                What::Fight(at, _) => plan.fights[at].id == file,
+                What::Group(at) => plan.groups[at].id == file,
+                _ => false,
+            });
+            row.map(|row| Reveal::Focus(row.id.key(row.number)))
+        };
+        let reveal = match view.reveal.take() {
+            Some(Reveal::File(file)) => row_of(file),
+            reveal => reveal,
+        };
         let count = events.len() + rows.list.len();
         if matches!(reveal, Some(Reveal::AfterRemoval(_))) && count == 0 {
             kit::pane_step::request(id("plan-add-fight-button"), window, cx);
@@ -1047,6 +1100,7 @@ fn plan_rows(
             let asked = match &reveal {
                 Some(Reveal::Row(key) | Reveal::Focus(key)) => *key == line.key,
                 Some(Reveal::Added) => slot + 1 == count,
+                Some(Reveal::File(_)) => false,
                 Some(Reveal::AfterRemoval(at)) => {
                     kit::pane_step::neighbor(*at, count) == Some(slot)
                 }

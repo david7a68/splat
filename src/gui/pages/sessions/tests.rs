@@ -897,14 +897,15 @@ fn notebook_layout() {
             shell.press("ctrl-s");
             shell.settle();
             shell.expect_no_target("Search the sessions", "the list opens on demand");
-            shell.expect_no_target("id:plan-add-fight-button", "start in the draft");
+            let events = shell.read_app(|app| app.sessions.agenda_open());
+            assert!(!events, "start in the draft");
             capture(shell, "pair");
             let edge = shell.size().width;
             expect_draft_edge(shell, edge);
             let first = first_line(shell, "The flooded chapel");
             assert!(
-                first < px(130.),
-                "the header leaves the note its place: {first:?}"
+                first < px(145.),
+                "the header and the Add strip leave the note its place: {first:?}"
             );
             let line = shell.expect_unclipped("Play session").center().y;
             for rare in ["New session", "Templates", "Rename session", "Show party"] {

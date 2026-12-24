@@ -48,6 +48,16 @@ impl Item {
         Self { at, text }
     }
 
+    /// `body` without the line of the item. Lines nested under it stay. `None` when it changed.
+    pub(super) fn taken_out(&self, body: &str) -> Option<String> {
+        let mut lines: Vec<&str> = body.split('\n').collect();
+        let there = self.at < lines.len() && Self::read(&lines, self.at) == *self;
+        there.then(|| {
+            lines.remove(self.at);
+            lines.join("\n")
+        })
+    }
+
     /// Its words. A tick does not change them.
     fn words(&self) -> String {
         let mut words = self.text.clone();

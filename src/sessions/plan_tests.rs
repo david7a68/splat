@@ -163,12 +163,17 @@ fn each_link_of_the_plan_is_read_one_way() {
             "group Île",
         ),
         ("- [ ] Meet the [[Ash Pack]]\n", "group Ash Pack"),
+        (
+            "- [ ] Long rest\n- [x] Short rest\n- [ ] Long rest at the ford\n",
+            "rest Long rest",
+        ),
     ] {
         let rows = read(&format!("## Plan for tonight\n\n{plan}"), &targets);
         let shown = rows.list.iter().map(|row| match row.what {
             What::Group(_) => format!("group {}", row.name),
             What::Fight(..) => row.name.clone(),
             What::Many(..) => format!("many {}", row.name),
+            What::Rest(_) => format!("rest {}", row.name),
         });
         assert_eq!(shown.collect::<Vec<_>>().join(", "), expected);
     }
@@ -561,7 +566,7 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
 fn a_check_plans_into_its_session_and_the_open_one_stays() {
     let mut road = Road::new("");
     let (mine, open) = (road.page.notes[0].id, road.page.notes[1].id);
-    road.page.it.add_scene("Pay the toll", "scene");
+    road.page.it.add_scene("Pay the toll");
     road.page.it.scene_drafts.open(open);
     road.page.it.type_scene(open, "Unsent scene".into());
     road.page.type_words("Typed, not saved.\n");

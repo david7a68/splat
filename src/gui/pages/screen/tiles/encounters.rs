@@ -167,7 +167,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         };
         Some((rank, row))
     });
-    let planned = rows.list.iter().map(|row| {
+    let planned = rows.list.iter().filter_map(|row| {
         let mut name = row.name.clone();
         let (kind, what) = match &row.what {
             What::Fight(at, day) => {
@@ -191,13 +191,14 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             }
             What::Many(paths, true) => ("group", ComingWhat::Many(paths.clone())),
             What::Many(paths, false) => ("fight", ComingWhat::Many(paths.clone())),
+            What::Rest(_) => return None,
         };
         let row = Coming {
             key: format!("{kind}-{}", row.name.to_lowercase()),
             name,
             what,
         };
-        (3, row)
+        Some((3, row))
     });
     // The open fight, the paused ones, the last one, what is still to come, then the others that ended.
     let mut all: Vec<_> = started.chain(planned).collect();
