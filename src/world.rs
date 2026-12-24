@@ -55,7 +55,7 @@ use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::{
-    Entry, Reference, art::FORMATS, overrides::Overrides, written::Written as Read,
+    Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
 };
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
@@ -689,6 +689,18 @@ pub fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
     world_field(entry, key).filter(|value| !empty_optional(value))
 }
 
+/// Whether the field is text that names no note, as `Delete and keep the names as text` leaves it. A
+/// link, an id or a key is no text, and neither is the name, the path or an alias of a note.
+fn only_text(entry: &Entry, key: &str, index: &ContentIndex) -> bool {
+    let text = reader_field(entry, key).and_then(Value::as_str);
+    text.map(str::trim).is_some_and(|text| {
+        let exact = Uuid::try_parse(text).is_ok() || resource_key(text);
+        let name = splat::content::links::fold(text.trim_end_matches(".md"));
+        let note = |at: usize| index.items[at].is_private() || index.items[at].in_world();
+        !exact && !text.contains('[') && !index.named_items(&name).any(note)
+    })
+}
+
 fn empty_optional(value: &Value) -> bool {
     value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
 }
@@ -1238,6 +1250,7 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
     if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
         match index.place_choices(entry.id).len() {
+            0 if only_text(entry, "in", index) => {}
             0 => add("Place not found".into()),
             count => add(format!("Place has {count} matches")),
         }

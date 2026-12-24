@@ -58,7 +58,7 @@ pub struct Written {
 impl Written {
     /// The line of its facts says these words already, as the place of an event.
     fn says(&self, words: &str) -> bool {
-        self.detail.split(" · ").any(|fact| fact == words)
+        words.is_empty() || self.detail.split(" · ").any(|fact| fact == words)
     }
 
     pub fn visible_words(&self) -> String {
@@ -1063,9 +1063,13 @@ impl RelativeLink {
     pub fn target(self, index: &ContentIndex) -> Result<String, String> {
         match self {
             Self::Note(at, section) => {
-                let path = index.items[at].entry.path.as_str();
-                let path = path.strip_suffix(".md").unwrap_or(path);
-                Ok(format!("{path}{section}"))
+                let entry = &index.items[at].entry;
+                let path = entry.path.strip_suffix(".md").unwrap_or(&entry.path);
+                // At the top of the campaign a path is a name, which other notes can have too.
+                match path.contains('/') {
+                    true => Ok(format!("{path}{section}")),
+                    false => Ok(format!("{}{section}", entry.id)),
+                }
             }
             Self::Missing(path, section) => Err(format!("{path}{section}")),
             Self::Name(path, section) => Ok(format!("{path}{section}")),
@@ -1120,18 +1124,36 @@ impl ContentIndex {
             .collect()
     }
 
+    /// The path that a link in this file counts to, as the index has it: in the campaign, or from the
+    /// root of the disk. The folder of the sessions can be outside the campaign.
+    fn placed(
+        &self,
+        link: &splat::content::links::RelativePath,
+        from: Option<&NoteFile>,
+    ) -> Option<String> {
+        let folder = from_folder(from);
+        let Some(outside) = folder.strip_prefix('/') else {
+            return link.placed(folder);
+        };
+        let placed = std::path::Path::new("/").join(link.placed(outside)?);
+        let inside = placed.strip_prefix(&self.campaign.as_ref()?.path);
+        Some(inside.unwrap_or(&placed).to_str()?.to_owned())
+    }
+
     pub fn relative_link(
         &self,
         destination: &str,
         from: Option<&NoteFile>,
     ) -> Option<RelativeLink> {
         let link = splat::content::links::RelativePath::of(destination)?;
-        let placed = link.placed(from_folder(from));
+        let placed = self.placed(&link, from);
         if let Some(at) = placed.as_deref().and_then(|placed| self.at_path(placed)) {
             return Some(RelativeLink::Note(at, link.section));
         }
         if link.only_placed() {
-            let shown = placed.unwrap_or_else(|| link.path.clone());
+            // Outside the campaign, the DM's words say more than a path from the root of the disk.
+            let shown = placed.filter(|placed| !placed.starts_with('/'));
+            let shown = shown.unwrap_or_else(|| link.path.clone());
             return Some(RelativeLink::Missing(shown, link.section));
         }
         Some(match self.at_path(&link.path) {
@@ -1440,7 +1462,7 @@ impl ContentIndex {
             return Go::Timeline(id.into());
         }
         if let Some(relative) = RelativePath::wiki(link.name) {
-            let placed = relative.placed(from_folder(from));
+            let placed = self.placed(&relative, from);
             return match placed.and_then(|path| self.at_path(&path)) {
                 Some(at) => Go::Item(at, link.heading.map(last)),
                 None => Go::Missing(link.name.to_owned()),

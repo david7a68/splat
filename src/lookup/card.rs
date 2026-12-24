@@ -3,7 +3,7 @@
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
-use crate::world::lines::{Kind, lines, visible};
+use crate::world::lines::{Kind, Line, lines, visible};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -332,8 +332,13 @@ pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
     inside.enumerate().find_map(|(at, own)| {
         let next = all.get(at + 1).map_or(body.len(), |next| next.lines.start);
         let words = lines(&shown[own.lines.end..next], "", &Default::default());
-        let first = words.iter().find(|line| line.kind != Kind::Heading)?;
-        Some(shorten(&first.words()))
+        let words = words.iter().filter(|line| line.kind != Kind::Heading);
+        let first = words.map(Line::words).find(|words| {
+            // A picture leaves its label, which is `image` when the DM wrote none.
+            let label = words.trim_matches(|c: char| !c.is_alphanumeric());
+            !matches!(label, "" | "image")
+        })?;
+        Some(shorten(&first))
     })
 }
 

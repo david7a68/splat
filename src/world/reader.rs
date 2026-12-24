@@ -2563,6 +2563,7 @@ pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown 
         None if choices > 0 => {
             ValueShown::PlaceChoices(format!("{} · {choices} matches", name(value)))
         }
+        None if place && only_text(entry, key, index) => ValueShown::Words(name(value)),
         None => ValueShown::Missing(name(value)),
     }
 }

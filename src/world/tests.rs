@@ -1481,6 +1481,54 @@ fn a_delete_keeps_the_names_as_text_and_undo_brings_the_links_back() {
     }
 }
 
+/// The notes of a deleted place keep its name as text, and no note says that it needs a repair.
+#[test]
+fn a_place_that_is_only_text_is_no_fault() {
+    let keep = "Locations/Keep.md";
+    let hob = hob().replace("splat_mood", "splat_in: '[[Keep]]'\nsplat_mood");
+    let mut desk = Desk::new(&[(HOB, &hob), (keep, &place(2, "Keep", ""))]);
+    let shown = |desk: &Desk| {
+        let (item, index) = (desk.item(HOB), &desk.index);
+        (linked_value(item, index, "in"), broken_links(item, index))
+    };
+    let note = desk.note(keep);
+    desk.files.delete(&note, false);
+    desk.keep_names();
+    desk.load();
+    assert_eq!(desk.read(HOB), hob.replace("[[Keep]]", "Keep"));
+    assert_eq!(shown(&desk), (ValueShown::Words("Keep".into()), None));
+    // A link or a key that leads to no place is one.
+    let fault = Some("Place not found".to_owned());
+    desk.put(HOB, &hob.replace("'[[Keep]]'", "test:places/keep"));
+    desk.load();
+    assert_eq!(shown(&desk).1, fault);
+    desk.put(HOB, &hob);
+    desk.load();
+    assert_eq!(
+        shown(&desk),
+        (ValueShown::Missing("Keep".into()), fault.clone())
+    );
+    // The Undo of the delete brings the place back, and the link leads there.
+    desk.undo_file().unwrap();
+    desk.load();
+    assert_eq!(shown(&desk).1, None);
+    // Text that says a note but leads to none, or to one of two, is a fault.
+    let named = place(2, "Keep", "").replace("splat_type", "aliases: [The Hold]\nsplat_type");
+    desk.put(keep, &named);
+    let says = |desk: &mut Desk, words: &str| {
+        desk.put(HOB, &hob.replace("'[[Keep]]'", words));
+        desk.load();
+        shown(desk)
+    };
+    assert_eq!(says(&mut desk, "Keep").1, None, "one place has the name");
+    for words in ["Locations/Keep", "The Hold"] {
+        assert_eq!(says(&mut desk, words).1, fault, "{words}");
+    }
+    desk.put("Old/Keep.md", &place(3, "Keep", ""));
+    let two = says(&mut desk, "Keep");
+    assert_eq!(two, (ValueShown::Missing("Keep".into()), fault.clone()));
+}
+
 /// The question is `Files::delete` with the words as they are now, and so is the answer.
 #[test]
 fn a_delete_leaves_a_link_with_two_answers_and_reads_each_file_again() {
@@ -1974,6 +2022,29 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
             [played.into(), met.into()]
         )
     );
+}
+
+/// The note of the next session is beside this one, and neither is in the campaign.
+#[test]
+fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().to_string_lossy();
+    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
+    let [before, night] = [11, 12].map(|number| format!("{folder}/{number}.md"));
+    let id = Uuid::from_u128(11);
+    desk.put(&before, &format!("---\nsession_id: {id}\n---\nRain.\n"));
+    desk.load();
+    let from = NoteFile::new(Uuid::from_u128(12), &night);
+    let path = |at: usize| desk.index.items[at].entry.path.clone();
+    let wiki = match desk.index.resolve_link("./11", Some(&from)) {
+        Go::Item(at, _) => Some(path(at)),
+        _ => None,
+    };
+    assert_eq!(wiki.as_ref(), Some(&before));
+    let relative = |to: &str| desk.index.relative_link(to, Some(&from)).unwrap();
+    assert!(matches!(relative("./11.md"), RelativeLink::Note(at, _) if path(at) == before));
+    assert!(matches!(relative("./10.md"), RelativeLink::Missing(words, _) if words == "./10"));
 }
 
 /// The new name can lead to another file from there, so the link says the path.
