@@ -87,6 +87,10 @@ impl Room<'_, '_> {
         self.width - theme::SCROLL_BAR_WIDTH
     }
 
+    pub fn prose_size(&self) -> kit::ProseSize {
+        kit::ProseSize::in_tile(self.content_width())
+    }
+
     pub fn narrow(&self) -> bool {
         self.content_width() < px(320.0)
     }
