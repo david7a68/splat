@@ -499,7 +499,7 @@ fn catalog_row(
                 .flex_none()
                 .child(kit::secondary_text(holding)),
         )
-        .child(kit::text(Type::Small, c.accent, "Add…").flex_none());
+        .child(kit::text(Type::Small, c.muted, "Add…").flex_none());
     Some(row.into_any_element())
 }
 

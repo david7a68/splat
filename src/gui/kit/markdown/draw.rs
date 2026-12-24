@@ -734,10 +734,7 @@ impl Draw {
         let shown = SharedString::from(text.clone());
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
-        let fills = looks
-            .iter()
-            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
-        part.fills = (fills.collect(), self.grounds.clone());
+        part.fills = self.fills(looks);
         part.missing = paragraph.words.missing();
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
@@ -747,8 +744,23 @@ impl Draw {
         if paragraph.links.is_empty() {
             return block.child(part).into_any_element();
         }
-        let part = self.linked_words(&paragraph.links, &shown, part, window, cx);
+        let part = self.linked_words(&paragraph.links, &shown, part, false, window, cx);
         kit::target(block.child(part), shown).into_any_element()
+    }
+
+    pub fn fills(&self, looks: &[(Range<usize>, parse::Look)]) -> select::Fills {
+        let mut fills: Vec<(Range<usize>, Hsla)> = Vec::new();
+        for (range, look) in looks {
+            let Some(color) = look.fill else { continue };
+            // One ground for words that touch: each ground reaches past its words.
+            match fills.last_mut() {
+                Some((last, same)) if last.end == range.start && *same == color => {
+                    last.end = range.end;
+                }
+                _ => fills.push((range.clone(), color)),
+            }
+        }
+        (fills, self.grounds.clone())
     }
 
     pub fn linked_words(
@@ -756,6 +768,7 @@ impl Draw {
         links: &[parse::Link],
         text: &SharedString,
         mut part: select::Label,
+        in_table: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> select::Label {
@@ -774,7 +787,7 @@ impl Draw {
                 entry = range.end;
                 words = text[range.clone()].trim().replace('\u{a0}', " ");
             }
-            let place = self.link_target(link, words.into(), window, cx);
+            let place = self.link_target(link, words.into(), in_table, window, cx);
             part.links.push((range, place));
         }
         part
@@ -785,6 +798,7 @@ impl Draw {
         self: &Rc<Self>,
         link: &parse::Link,
         words: SharedString,
+        in_table: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> select::PlaceLink {
@@ -830,6 +844,7 @@ impl Draw {
                 follow::follow(doc, &target, to.as_ref(), window, cx);
             })
         };
+        let is_name = in_table && !matches!(target, LinkTarget::Roll(_) | LinkTarget::Missing(_));
         let draw = self.clone();
         Box::new(move |lines: Vec<Bounds<Pixels>>| {
             let presses = draw.presses.as_ref();
@@ -860,6 +875,16 @@ impl Draw {
                     element = element.child(kit::on_paint(move |bounds, _, _| {
                         presses.link(bounds, control, focus);
                     }));
+                }
+                if is_name {
+                    let foot = (height - bounds.size.height) / 2.0;
+                    let line = div().absolute().left_0().right_0().bottom(foot);
+                    let line = line.h(HAIRLINE_WIDTH).bg(colors().text);
+                    let line = line.when(!ring, |line| {
+                        line.invisible()
+                            .group_hover(id.to_string(), |line| line.visible())
+                    });
+                    element = element.group(id.to_string()).child(line);
                 }
                 if ring {
                     // Outside the words, so the ring covers no letter.

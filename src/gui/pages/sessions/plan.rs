@@ -156,6 +156,7 @@ pub(super) fn render(
                 .and_then(|index| index.destination_of(change.id));
             let link =
                 kit::Link::object(id(format!("plan-log-owner-{at}")), change.name.clone(), to)
+                    .strong()
                     .wrap()
                     .on_click(go(cx, PlanAct::ReadEntry(change.id)));
             let line = kit::wrapping_row().gap_x(S).child(link);
@@ -931,6 +932,7 @@ impl Draw<'_> {
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));
             let read = kit::Link::object(read, "Read encounter", to)
+                .act()
                 .on_click(go(cx, PlanAct::ReadEntry(fight.id)));
             let members = members.map(|member| kit::body_text(member.words()));
             kit::v_flex()
