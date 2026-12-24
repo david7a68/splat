@@ -92,6 +92,7 @@ pub mod note_editor;
 pub(crate) mod note_outline;
 pub mod npc_card;
 mod pager;
+pub(crate) mod results;
 pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;

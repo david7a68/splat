@@ -182,8 +182,8 @@ pub(super) struct Outcome {
 pub(super) fn outcome(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Outcome> {
     let new = zone.new_tab(kind.cloned());
     let tile = new.tile().to_owned();
-    let (grid, results) = scene.screen.try_add(&scene.grid.id, new)?;
-    let after = scene.draw(&grid, results, Some(&tile));
+    let grid = scene.screen.try_add(&scene.grid.id, new)?;
+    let after = scene.draw(&grid, Some(&tile));
     Some(Outcome { after, grid, tile })
 }
 
@@ -241,7 +241,7 @@ impl Cost {
         Some(Self {
             covers_watched: covered.is_some() && (watched || kinds().any(Kind::is_log)),
             lost,
-            scrolls: after.scroll != now.scroll,
+            scrolls: after.scroll != now.scroll || (after.scrolls && !now.scrolls),
             cramped: watched && zone.keep.is_some_and(|keep| !keep.holds(usual)),
             height: (scene.row(scene.grid) - scene.row(&grid)) as i64,
             covers_pin,
@@ -596,6 +596,7 @@ fn pin(
         }
     } else {
         let from = (root.app.page, root.app.screen.revision());
+        let chose = chose.map(|(words, tile)| (crate::design::ResultOrder::issue(), words, tile));
         root.pages.screen.pinned = Some(Pinned { from, chose });
     }
     Ok(())

@@ -1,5 +1,5 @@
 use super::tooltip::tip;
-use super::{Button, IconButton, Message, OnClick, QuietSection, Status};
+use super::{Button, IconButton, Message, OnClick, Status};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;
@@ -14,8 +14,7 @@ pub(crate) fn control(id: &str, part: &str, order: crate::design::ResultOrder) -
     format!("{id}-{part}-{order:?}").into()
 }
 
-/// The refusal of the last act if it did nothing, the newest result, then the older ones under
-/// one closed section.
+/// A refusal stays with its object. The window shows the newest completed action.
 pub fn acts<'a, W: ?Sized + 'static>(
     id: &'static str,
     acts: impl IntoIterator<Item = &'a Act<W>>,
@@ -41,6 +40,16 @@ pub struct Guard {
     pub allow: fn(&mut SplatRoot) -> bool,
 }
 
+pub fn in_dialog<'a, W: ?Sized + 'static>(
+    id: &'static str,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+) -> Vec<AnyElement> {
+    lines(id, acts, cx, world, store, None)
+}
+
 /// Show the current lock and check again at the press.
 pub fn guarded<'a, W: ?Sized + 'static>(
     id: &'static str,
@@ -48,69 +57,78 @@ pub fn guarded<'a, W: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
-    Guard { blocked, allow }: Guard,
+    guard: Guard,
 ) -> Vec<AnyElement> {
-    let (mut shown, mut older, mut newest) = (Vec::new(), Vec::new(), true);
+    lines(id, acts, cx, world, store, Some(guard))
+}
+
+fn lines<'a, W: ?Sized + 'static>(
+    id: &'static str,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+    guard: Option<Guard>,
+) -> Vec<AnyElement> {
+    let dialog = guard.is_none();
+    let Guard { blocked, allow } = guard.unwrap_or(Guard {
+        blocked: None,
+        allow: |_| true,
+    });
+    let mut shown = Vec::new();
     for act in acts {
         let order = act.id;
         let named = |part: &str| control(id, part, order);
         let refusal = Acts::is_refusal(act);
-        // A refusal does not hide the result under it.
-        let first =
-            refusal || act.refused.is_some() || (std::mem::take(&mut newest) && !act.dismissed);
-        let (tone, words) = match &act.refused {
-            _ if refusal => (Tone::Warning, act.words.clone()),
-            Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
-            None if act.undo.is_some() => (Tone::Success, act.words.clone()),
-            None => (Tone::Info, act.words.clone()),
-        };
-        let mut message = Message::new(tone, words);
-        if let Some(label) = &act.undo {
-            let button = Button::quiet(named("undo"), "Undo")
-                .name(label.clone())
-                .hint(label.clone())
-                .density(Density::Read);
-            let press = super::on_act(cx, move |root| {
-                if allow(root) {
-                    undo(world(root), store, order);
-                }
-            });
-            message = message.action(super::undo_button(button, press).blocked(blocked));
-        }
-        let offers = act.offers.iter().map(|offer| (offer, false));
-        let removal = act.removal.iter().map(|offer| (offer, true));
-        for ((label, run), removes) in offers.chain(removal) {
-            let (id, run) = (named(label), run.clone());
-            let button = match removes {
-                true => Button::destructive(id, label.clone()),
-                false => Button::quiet(id, label.clone()),
+        let local = refusal || act.refused.is_some() || act.attention.is_some() || dialog;
+        let build = || {
+            let (tone, words) = match &act.refused {
+                _ if refusal => (Tone::Warning, act.words.clone()),
+                Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
+                None if act.undo.is_some() => (Tone::Success, act.words.clone()),
+                None => (Tone::Info, act.words.clone()),
             };
-            let press = super::clicked(cx, move |root| {
-                if allow(root) {
-                    run(world(root));
-                }
-            });
-            message = message.action(button.density(Density::Read).on_click(press));
-        }
-        if first || act.undo.is_none() {
-            let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");
-            message = message.dismiss(close.on_click(super::clicked(cx, move |root| {
-                store(world(root)).dismiss(order);
-            })));
-        }
-        let lines = if first { &mut shown } else { &mut older };
-        lines.push(message.into_any_element());
-    }
-    if !older.is_empty() {
-        let title = match older.len() {
-            1 => "1 older result".to_owned(),
-            count => format!("{count} older results"),
+            let mut message = Message::new(act.attention.unwrap_or(tone), words);
+            if let Some(label) = &act.undo {
+                let button = Button::quiet(named("undo"), "Undo")
+                    .name(label.clone())
+                    .hint(label.clone())
+                    .density(Density::Read);
+                let press = super::on_act(cx, move |root| {
+                    if allow(root) {
+                        undo(world(root), store, order);
+                    }
+                });
+                message = message.action(super::undo_button(button, press).blocked(blocked));
+            }
+            let offers = act.offers.iter().map(|offer| (offer, false));
+            let removal = act.removal.iter().map(|offer| (offer, true));
+            for ((label, run), removes) in offers.chain(removal) {
+                let (id, run) = (named(label), run.clone());
+                let button = match removes {
+                    true => Button::destructive(id, label.clone()),
+                    false => Button::quiet(id, label.clone()),
+                };
+                let press = super::clicked(cx, move |root| {
+                    if allow(root) {
+                        run(world(root));
+                    }
+                });
+                message = message.action(button.density(Density::Read).on_click(press));
+            }
+            if local || !act.dismissed {
+                let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");
+                message = message.dismiss(close.on_click(super::clicked(cx, move |root| {
+                    store(world(root)).dismiss(order);
+                })));
+            }
+            message
         };
-        shown.push(
-            QuietSection::new(SharedString::from(format!("{id}-older")), title)
-                .children(older)
-                .into_any_element(),
-        );
+        if local {
+            shown.push(build().into_any_element());
+        } else {
+            super::results::report(cx, order, build, act.dismissed);
+        }
     }
     shown
 }

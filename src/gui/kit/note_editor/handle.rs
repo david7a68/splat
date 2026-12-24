@@ -50,7 +50,7 @@ impl NoteHandle {
         window: &Window,
         cx: &App,
     ) -> (Option<gpui::AnyElement>, Option<gpui::AnyElement>) {
-        let made = super::results::made_lines(&self.0, id, cx);
+        let made = super::results::made_lines(&self.0, id, window, cx);
         (made, super::spelling::spell_result(&self.0, window, cx))
     }
 

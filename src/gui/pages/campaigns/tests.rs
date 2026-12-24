@@ -512,7 +512,11 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Rules and runs");
     shell.press("ctrl-z");
     assert_eq!(folder(&mut shell), saved, "the folder is on the other tab");
-    shell.click_through(&["Link and folder", "Undo discard of run folder"]);
+    shell.click_through(&[
+        "Link and folder",
+        "Recent actions",
+        "Undo discard of run folder",
+    ]);
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
     shell.click("id:session_folder");
     shell.press("end");
@@ -530,7 +534,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.type_text("New name");
     shell.press("ctrl-s");
     assert_eq!(shell.campaign().name, "New name");
-    shell.click("Undo link campaign");
+    shell.click_through(&["Recent actions", "Undo link campaign"]);
     assert!(shell.campaign().dndbeyond_campaign_id.is_some());
     assert_eq!(shell.campaign().name, "New name");
     shell.press("ctrl-s");
@@ -1023,7 +1027,7 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
         }
     }
-    shell.click("Undo remove Missing");
+    shell.click_through(&["Recent actions", "Undo remove Missing"]);
     shell.expect_campaign_content();
     assert!(
         fs::read_to_string(&path)

@@ -531,6 +531,7 @@ fn controls<V: Host>(
             "Mira",
             press(cx, "Show draft"),
         ))
+        .child(kit::help("Completed actions appear above the page for eight seconds. Recent actions opens them again."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(

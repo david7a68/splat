@@ -841,11 +841,20 @@ fn library_author() {
     shell.click("Markdown editor");
     shell.press("ctrl-end");
     shell.type_text(THIRD_WORDS);
+    let editor = shell.expect_unclipped("Markdown editor");
     shell.click("Discard");
     assert!(!shell.library_dirty());
     let undo = shell.expect_unclipped("Undo discard of Ash Exposure");
-    let editor = shell.expect_unclipped("Markdown editor");
-    assert!(undo.top() >= editor.bottom());
+    let line = shell.expect_unclipped("Window results");
+    assert!(
+        undo.right() <= line.right() && line.right() <= editor.left(),
+        "{line:?} over {editor:?}"
+    );
+    assert_eq!(
+        shell.expect_unclipped("Markdown editor"),
+        editor,
+        "a result takes no editing room"
+    );
     shell.capture("library-author__07-library-draft-discarded__1200x800");
     shell.click("id:page-more-button-Library");
     shell.capture("library-author__08-package-actions__1200x800");
@@ -1480,6 +1489,7 @@ fn library_to_encounter_copy() {
     );
     shell.expect_unclipped("Open draft");
     shell.capture("library-to-encounter__03a-added-in-library__1200x800");
+    shell.click("Recent actions");
     shell.click("Undo copy Aboleth to The Emberfall Marches/Creatures");
     assert!(
         copied.is_file()
@@ -1514,7 +1524,10 @@ fn library_to_encounter_copy() {
     shell.click_through(&["Open draft", "Save encounter", "id:encounter-back"]);
     assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
     library(&mut shell);
-    shell.click("Undo copy Aboleth to The Emberfall Marches/Creatures");
+    shell.click_through(&[
+        "Recent actions",
+        "Undo copy Aboleth to The Emberfall Marches/Creatures",
+    ]);
     assert!(
         copied.is_file()
             && shell.has_text(|text| text.contains("The saved roster") && text.contains("Deep Ford.md")),
@@ -3333,7 +3346,11 @@ fn package_rename() {
         &[("splat_name", Some("Watch Ashfall".into()))],
     )
     .unwrap();
-    std::fs::write(package.join("Spells/Watch Ashfall.md"), renamed).unwrap();
+    std::fs::write(
+        package.join("Spells/Watch Ashfall.md"),
+        renamed + "\nSee [[Cinder Wolf]].\n",
+    )
+    .unwrap();
     std::fs::remove_file(old_path).unwrap();
     reload(&mut shell);
     shell.click("Read the watch spell");
@@ -3365,7 +3382,7 @@ fn package_rename() {
     let fixed = shell.library_draft();
     assert!(fixed.contains("| Hit Points | 24 (4d8 + 4) |") && fixed != typed);
     let result = "The stat block now says Hit Points 24.";
-    assert!(reader_shows(&mut shell, result));
+    shell.expect_unclipped(Query::under("window-results", result));
     shell.capture("package-rename__04-stat-fix-undo-message__1200x800");
     shell.click("Undo stat change");
     assert_eq!(shell.library_draft(), typed);
@@ -3376,24 +3393,45 @@ fn package_rename() {
     shell.update_app(move |app| app.library.edit_draft(&renamed));
     shell.click("id:library-save");
     loaded(&mut shell);
-    shell.expect_target("Update links", "missing action");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_target("Update links", "the question waits for an answer");
     let ash_exposure = read(&path);
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
     assert!(reader_shows(&mut shell, offer) && shell.has_target("Update links"));
     assert_eq!(read(&path), ash_exposure);
     shell.capture("package-rename__05-renamed-creature-offers-link-update__1200x800");
+    // A sync changes the second note after Splat offered the update.
+    let synced = read(&spell) + "\nOutside words.\n";
+    std::fs::write(&spell, &synced).unwrap();
     shell.click("Update links");
     loaded(&mut shell);
+    assert_eq!(read(&spell), synced);
     assert!(read(&path).contains("[[Ash Wolf]]"));
+    shell.expect_unclipped(Query::under(
+        "window-results",
+        "Links in 1 note now say “Ash Wolf”.",
+    ));
     assert!(
-        reader_shows(&mut shell, "Links in 1 note now say “Ash Wolf”.")
-            && shell.has_target("Undo link update to Ash Wolf")
+        shell.has_target("Undo link update to Ash Wolf")
             && !shell.has_target("Update links")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",
         names_starting("U")
     );
     shell.capture("package-rename__06-renamed-creature-links-updated__1200x800");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "the success has gone");
+    let kept = "Kept Spells/Watch Ashfall.md";
+    assert!(
+        reader_shows(&mut shell, kept),
+        "the warning still names the file"
+    );
+    shell.click("Dismiss this message");
+    assert!(!shown(&mut shell, kept));
+    shell.click_through(&["Recent actions", "Undo link update to Ash Wolf"]);
+    loaded(&mut shell);
+    assert_eq!(read(&path), ash_exposure);
+    assert_eq!(read(&spell), synced);
     let moved = package.with_file_name("watch-package");
     std::fs::rename(&package, &moved).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);

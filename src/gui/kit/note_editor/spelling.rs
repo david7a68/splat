@@ -467,15 +467,26 @@ pub(super) fn spell_result(
         return None;
     }
     let problem = problem.map(|why| Message::new(Tone::Warning, why.to_owned()).small());
-    let added = word.map(|word| {
-        let label = format!("Undo add “{word}”");
-        let button = kit::Button::quiet(("undo-word", owner), label).density(Density::Read);
-        let undo = kit::undo_button(button, move |window, cx| {
-            spelling::change(owner, None, window, cx);
-        });
-        let words = format!("Added “{word}” to campaign words.");
-        Message::new(Tone::Success, words).small().action(undo)
+    let added = word.and_then(|(order, word)| {
+        let build = || {
+            let label = format!("Undo add “{word}”");
+            let button = kit::Button::quiet(("undo-word", owner), "Undo")
+                .name(label.clone())
+                .hint(label)
+                .density(Density::Read);
+            let undo = kit::undo_button(button, move |window, cx| {
+                spelling::change(owner, None, window, cx);
+            });
+            let words = format!("Added “{word}” to campaign words.");
+            Message::new(Tone::Success, words).small().action(undo)
+        };
+        if problem.is_some() {
+            return Some(build());
+        }
+        kit::results::addition(window, cx, order, build);
+        None
     });
+    let problem = problem?;
     let column = kit::v_flex().gap(XS).pt(XS);
-    Some(column.children(problem).children(added).into_any_element())
+    Some(column.child(problem).children(added).into_any_element())
 }

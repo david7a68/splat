@@ -424,7 +424,7 @@ fn change_a_tracker() {
     shell.type_text("Rations");
     shell.type_in("Remind me at", "1");
     shell.press("enter");
-    shell.click_through(&["1 older result", "Undo edit tracker"]);
+    shell.click_through(&["Recent actions", "Undo edit tracker"]);
     let both = read();
     assert!(
         both.contains("name: Rations")
@@ -669,7 +669,7 @@ fn quick_actions_amounts_and_values() {
     shell.expect_focus("Roll Rival Track");
     shell.press("ctrl-z");
     assert_eq!(shell.due_count(), 2);
-    shell.click("Undo: Fight minute");
+    shell.click_through(&["Recent actions", "Undo: Fight minute"]);
     assert_eq!(
         (value(&mut shell, "race_clock", None), shell.due_count()),
         (0, 0)
@@ -708,10 +708,10 @@ fn quick_actions_amounts_and_values() {
         })
     };
     let added = event(&mut shell);
-    shell.expect_focus(Query::under("lookup-panel", "Show event"));
-    let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
+    shell.expect_focus(Query::under("window-results", "Show event"));
+    let undo_add = || "Undo add Crowd loves it";
     shell.expect_no_target("Add to Timeline", "the event is there");
-    shell.click("Undo: Crowd loves it");
+    shell.click_through(&["Recent actions", "Undo: Crowd loves it"]);
     assert_eq!(
         (events(&mut shell), value(&mut shell, "favor", None)),
         (count + 1, 0)
@@ -739,6 +739,9 @@ fn quick_actions_amounts_and_values() {
                 book.undo(act);
             }
         });
+        if !there {
+            shell.click("Recent actions");
+        }
         let offered = shell.bounds("Add to Timeline").is_some();
         assert_eq!(offered, !there);
     }
@@ -769,6 +772,7 @@ fn quick_actions_amounts_and_values() {
     shell.click(undo_add());
     let left = fs::read_to_string(&timeline).unwrap();
     assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
+    shell.click("Recent actions");
     shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);
 
@@ -930,7 +934,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t ctrl-t");
     shell.expect_unclipped("Roll Rival Track");
     shell.expect_focus("Find a tracker");
-    shell.click("Show notice");
+    shell.click_through(&["Recent actions", "Show notice"]);
     shell.expect_focus("Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
     // A physical die: a wrong one rolls nothing.
@@ -995,7 +999,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("ctrl-t");
     shell.press("ctrl-t");
     shell.expect_focus("Find a tracker");
-    shell.click("Undo: Bell done");
+    shell.click_through(&["Recent actions", "Undo: Bell done"]);
     assert_eq!(shell.due_count(), 1);
     shell.type_in("Find a tracker", "favor");
     shell.expect_no_target("Roll Rival Track", "the filter hides the Bell");
@@ -1068,7 +1072,7 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.due_count(), 1);
     shell.click("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Crowd loves it");
-    shell.click("id:trackers-acts-older");
+    shell.click("id:older-results");
     shell.expect_bounds("Undo: Lose seal", "older results share the short pane");
     shell.click("id:trackers-show-due");
     shell.expect_focus("Roll Encounters (1, 1d6)");

@@ -684,7 +684,7 @@ impl Board {
                 None,
                 Layout::default(),
                 ("Created", "create"),
-                "canvas",
+                &format!("canvas “{}”", board.name),
                 None,
             )
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;

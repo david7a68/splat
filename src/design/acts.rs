@@ -118,6 +118,8 @@ pub struct ResultLine<W: ?Sized> {
     /// The page that shows it, by its object. A new refusal has none until the page opens.
     owner: Option<String>,
     pub dismissed: bool,
+    /// A warning or a question stays at its object while it needs the DM's attention.
+    pub attention: Option<super::Tone>,
     replaced: bool,
     pub offers: Vec<(String, OfferFn<W>)>,
     /// The one button that takes something away.
@@ -191,6 +193,16 @@ impl<W: ?Sized> Acts<W> {
             Kind::UntilChanged,
             None,
         );
+    }
+
+    pub fn warn(&mut self, object: impl ToString, why: impl Into<String>) {
+        self.say(object, why);
+        self.here.last_mut().unwrap().attention = Some(super::Tone::Warning);
+    }
+
+    pub fn ask(&mut self, object: impl ToString, words: impl Into<String>) {
+        self.say(object, words);
+        self.here.last_mut().unwrap().attention = Some(super::Tone::Info);
     }
 
     /// A one-way Undo that expires when the owner reports a change.
@@ -281,6 +293,7 @@ impl<W: ?Sized> Acts<W> {
             owner: (object != REFUSED).then(|| object.clone()),
             object,
             dismissed: false,
+            attention: None,
             replaced: false,
             offers: Vec::new(),
             removal: None,

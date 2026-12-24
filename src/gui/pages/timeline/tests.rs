@@ -332,8 +332,7 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
         60,
         "confirm each direction once"
     );
-    shell.click("Timeline");
-    shell.click("Undo change to Kind");
+    shell.click_through(&["Timeline", "Recent actions", "Undo change to Kind"]);
     assert_eq!(events(&mut shell)[1].minutes(), 480);
     shell.type_in("How long", "3 hours");
     shell.choose_menu("Kind of event", "Short rest");
@@ -514,7 +513,7 @@ fn session_notes_link_to_events() {
     shell.click(&format!("id:timeline-event-{}-mention-{session}", rest.id));
     assert_eq!(shell.page(), crate::Page::Sessions);
     shell.press("alt-left");
-    shell.click("Undo link update");
+    shell.click_through(&["Recent actions", "Undo link update"]);
     assert_eq!(fs::read_to_string(&note).unwrap(), before);
 
     shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
@@ -832,7 +831,7 @@ fn event_notes_link_to_events_and_make_notes() {
     shell.click(&row(&rest));
     shell.expect_no_target("Undo add “Ash Tower”", "the result is the day's");
     shell.click(&row(&day));
-    shell.click("Undo add “Ash Tower”");
+    shell.click_through(&["Recent actions", "Undo add “Ash Tower”"]);
     assert_eq!(notes(&mut shell, &day), "Dawn [[Ash Tower");
     assert!(!made.exists());
 

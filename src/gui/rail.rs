@@ -432,6 +432,7 @@ fn lower_group(
     v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
+        .children(kit::results::history(window, cx))
         .child(lookup)
         .child(trackers)
         .child(notes)

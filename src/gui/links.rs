@@ -1,6 +1,7 @@
 //! Links to the campaign's notes and Timeline events, as every note editor finds and writes them,
 //! and the unfinished names and characters that belong to a note.
 use super::{SplatRoot, kit};
+use crate::design::ResultOrder;
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
@@ -43,7 +44,7 @@ pub(crate) enum Host {
 
 enum Card {
     Held(NpcCard),
-    Discarded(Uuid, Rc<Generated>),
+    Discarded(Uuid, Rc<Generated>, ResultOrder),
 }
 
 pub(crate) type NameKey = (Host, WorldType, String);
@@ -153,10 +154,12 @@ impl Drafts {
                 cards.remove(host);
                 return None;
             }
-            (Some(Card::Held(now)), NpcAction::Discard(id)) if now.id == id => {
-                Card::Discarded(id, Rc::new(now.draft.borrow().current().clone()))
-            }
-            (Some(Card::Discarded(now, npc)), NpcAction::UndoDiscard(id)) if *now == id => {
+            (Some(Card::Held(now)), NpcAction::Discard(id)) if now.id == id => Card::Discarded(
+                id,
+                Rc::new(now.draft.borrow().current().clone()),
+                ResultOrder::issue(),
+            ),
+            (Some(Card::Discarded(now, npc, _)), NpcAction::UndoDiscard(id)) if *now == id => {
                 let card = NpcCard::new((**npc).clone());
                 cards.insert(host.clone(), Card::Held(card.clone()));
                 return Some(card);
@@ -1067,11 +1070,11 @@ impl CampaignLinks {
         }
     }
 
-    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
+    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>, ResultOrder)> {
         let (host, drafts) = self.owner.as_ref()?;
         match drafts.cards.borrow().get(host)? {
             Card::Held(_) => None,
-            Card::Discarded(id, card) => Some((*id, card.clone())),
+            Card::Discarded(id, card, order) => Some((*id, card.clone(), *order)),
         }
     }
 

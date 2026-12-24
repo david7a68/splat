@@ -3777,7 +3777,12 @@ fn shared_inventory_changes() {
         inventory.set_count(&rope, 3);
     });
     shell.click("Enter room");
-    count_goes(&mut shell, "Set Hempen rope in Loose items to 3.");
+    shell.wait_until("the count went", |root| {
+        !root.app.party.reader.inventory.writing()
+    });
+    shell.expect_words("Elapsed race time changed to 10.");
+    shell.click("Recent actions");
+    shell.expect_words("Set Hempen rope in Loose items to 3.");
     shell.press("ctrl-z");
     let after = (value(&mut shell, "race_clock", None), shell.read_app(first));
     shell.press("ctrl-t ctrl-z");
@@ -3811,6 +3816,15 @@ fn shared_inventory_changes() {
         2,
         "the copy inside the other bag survived"
     );
+    shell.update_app(|app| app.party.reader.inventory.lose_reply());
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.click_through(&["id:inventory-row-definition-2-2", "Add 1"]);
+    shell.settle();
+    let warning = "Check the quantity before trying again.";
+    shell.expect_contains(warning);
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_contains(warning);
     shell.press("escape");
     shell.expect_no_target("Add item", "Escape returns to the roster");
     shell.update_app(|app| {

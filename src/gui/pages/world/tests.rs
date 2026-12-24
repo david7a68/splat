@@ -247,7 +247,7 @@ fn world_list_and_new_npc() {
     assert!(!title(&mut shell), "another note's title has none");
     shell.click_starting("Watchkeeper · ");
     assert!(title(&mut shell), "the title has the mark again");
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert!(file.exists() && title(&mut shell));
     shell.expect_unclipped("Discard relationships");
     shell.click("Relationships");
@@ -683,7 +683,7 @@ fn world_places_change_and_undo() {
     shell.show_note(rook);
     shell.expect_bounds("Guard", "Rook's stat block shows before the Undo");
     let before = shell.index_generation();
-    shell.click("Undo change to Stat block");
+    shell.click_through(&["Recent actions", "Undo change to Stat block"]);
     shell.wait_until("the Undo's note loads again", |root| {
         root.app.lookup.index().map(|index| index.generation()) != before
     });
@@ -1046,7 +1046,7 @@ fn world_held_npc_row_discard_and_undo() {
     let wren_id = shell.read_app(|app| app.lookup.current_id().unwrap());
     let wren = shell.campaign().path.join("People/Wren Hallow.md");
     let written = std::fs::read(&wren).unwrap();
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert_eq!(
         std::fs::read(&wren).ok(),
         Some(written),
@@ -3623,7 +3623,7 @@ fn a_linked_note_is_made_only_by_create() {
     shell.press("escape");
     shell.show_note(watch);
     let undo = "Undo change to Leader";
-    shell.click(undo);
+    shell.click_through(&["Recent actions", undo]);
     assert!(made.exists(), "nor does Undo take the note away");
     write(&mut shell, "# Fog\n\nNo one waits.\n");
     shell.click(undo);
@@ -4589,7 +4589,7 @@ fn expand_mentions_and_open_the_source_line() {
     shell.press("ctrl-s");
     shell.settle();
     shell.open_note(source);
-    shell.click("Undo change to Road");
+    shell.click_through(&["Recent actions", "Undo change to Road"]);
     let root = shell.campaign().path;
     assert!(read_note(root.join("Road.md")).ends_with(&body));
     let edited = read_note(root.join("Quay.md"));

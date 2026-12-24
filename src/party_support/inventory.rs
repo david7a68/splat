@@ -544,7 +544,7 @@ impl Inventory {
             if !same {
                 let why = changed(&count.from.name);
                 if !acts.answered(count.ticket, Some(why.clone())) {
-                    acts.say(notice(id), why);
+                    acts.warn(notice(id), why);
                 }
             }
             same
@@ -557,7 +557,7 @@ impl Inventory {
             self.counts.remove(&item.id);
         }
         if !self.acts.answered(ticket, Some(why.clone())) {
-            self.acts.say(notice(change.object()), why);
+            self.acts.warn(notice(change.object()), why);
         }
     }
 
@@ -839,6 +839,10 @@ mod fixture {
     }
 
     impl Inventory {
+        pub fn lose_reply(&mut self) {
+            self.fixture.as_mut().unwrap().lose_reply = true;
+        }
+
         pub fn hold_refresh(&mut self) -> impl FnOnce() + use<> {
             let (tx, rx) = mpsc::channel();
             assert!(self.pending.is_none());

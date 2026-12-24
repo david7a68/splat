@@ -163,7 +163,7 @@ fn an_entry_that_is_pinned_is_selected() {
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_tab_of("other", "Verori", "it is in front");
     shell.expect_tile_focus("other", "Show gives the tile the keyboard");
-    shell.click(&undo);
+    shell.click_through(&["Recent actions", &undo]);
     file.expect_bytes(TILES.as_bytes(), "the pin's own Undo");
 }
 
@@ -357,7 +357,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
             let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
             let most = scroll.max_offset().y;
             if scrolls != long {
-                let words = format!("{name}, {how}: scrolls {most:?}");
+                let words = format!("{name}, {how}: scrolls {most:?}. {tiles:?}");
                 wrong.borrow_mut().push(words);
             }
             tiles
@@ -396,7 +396,8 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
             _ => places[0],
         };
         check(&mut shell, &start, added, "The ferryman");
-        shell.click("Undo pin “What happened”");
+        shell.expect_no_target("Window results", "Done closes the layout message");
+        shell.click_through(&["Recent actions", "Undo pin “What happened”"]);
         let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");
         for (at, place) in places.iter().enumerate() {

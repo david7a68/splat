@@ -1084,6 +1084,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
+        kit::results::begin(window, cx);
         let previous = self.app.shown_page;
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
@@ -1126,14 +1127,19 @@ impl Render for SplatRoot {
                 .child(side);
             column.render(room, side, window, cx)
         });
-        let row = flex_row().flex_1().min_h_0().max_w(room);
+        let results = kit::results::Overlay {
+            width: self.page_width(window, cx),
+            screen: self.app.page == crate::Page::Screen,
+        };
+        let row = flex_row().relative().flex_1().min_h_0().max_w(room);
         let main = v_flex()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .bg(c.page)
             .children(strip)
-            .child(row.child(page).children(side))
+            .child(row.child(page).children(side).child(results))
             .children(party_bar)
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))

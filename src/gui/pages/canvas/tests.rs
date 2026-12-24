@@ -1522,7 +1522,7 @@ fn new_notes_start_in_their_world_template() {
     shell.expect_unclipped("Undo create South jetty");
     shell.expect_no_target("Undo add card", "one result for a new note");
     shell.press("escape escape");
-    shell.click("Undo add card");
+    shell.click_through(&["Recent actions", "Undo add card"]);
     assert_eq!(read(&mut shell, BOARD), before);
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
@@ -1677,7 +1677,7 @@ fn a_double_click_places_a_card() {
     assert!(text.contains("Old quay]]'"), "{text}");
     assert!(text.contains("## Description\n\nVisible at low tide.\n"));
     let placed = read(&mut shell, BOARD);
-    shell.click("Undo add card");
+    shell.click_through(&["Recent actions", "Undo add card"]);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-shift-z");
     assert_eq!(read(&mut shell, BOARD), placed, "the note still exists");
@@ -3040,10 +3040,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
                     shell.click_at(title.center());
                     shell.press("delete");
                     let after = shell.expect_unclipped("Canvas area");
-                    assert!(
-                        title.bottom() > after.bottom() - SCROLL_BAR_WIDTH,
-                        "only when the result goes is the title fully visible: {title:?}, {area:?} to {after:?}"
-                    );
+                    assert_eq!(area, after, "the result leaves the canvas in place");
+                    assert!(title.bottom() <= after.bottom() - SCROLL_BAR_WIDTH);
                 }
                 "only" | "two" => {
                     if act == "two" {
@@ -3517,6 +3515,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let blank = read(&mut shell, BOARD);
     shell.click_starting("Undo create");
     assert!(!path.exists());
+    shell.click("Recent actions");
     shell.click_starting("Undo remove");
     assert!(
         path.exists() && read(&mut shell, BOARD) == original,
