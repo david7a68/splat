@@ -1076,6 +1076,7 @@ It takes no space from a note, list or grid. When the DM presses a control where
 the message stands above the pointer, so the DM can press that control again. Put Undo after the words, then **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here. The message closes after about eight seconds unless the pointer or keyboard is on it.
+It closes at once when a pane gets a newer refusal or question.
 Returning to a note does not replay its message. Closing the message leaves Ctrl+Z available.
 **Recent actions** above Lookup in the rail reopens actions for the objects in view. This includes actions with
 no keyboard equivalent, such as taking back the file of a pasted picture.
