@@ -56,6 +56,16 @@ pub struct MadeFile {
     pub name: String,
     pub kind: MadeKind,
     pub unmake: Unmake,
+    pub step: Option<MadeStep>,
+}
+
+/// The step that Ctrl+Z takes after the DM left the note with the link.
+#[derive(Clone)]
+pub struct MadeStep {
+    /// Gives the app the link and the words that it replaced.
+    pub keep: KeepMade,
+    /// The step took the file away, so the note has no result to show.
+    pub taken: Rc<std::cell::Cell<bool>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +122,7 @@ pub struct Attached {
     pub made: Option<MadeFile>,
 }
 
+pub type KeepMade = Rc<dyn Fn(&str, &str, &mut App)>;
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), UnmakeError>>;
 
 #[derive(Clone)]

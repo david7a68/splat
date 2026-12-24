@@ -37,8 +37,8 @@ mod state;
 pub(crate) mod tests;
 
 pub use link_source::{
-    Attached, EntryName, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey, NoteLink,
-    NoteLinks, NpcAction, NpcCard,
+    Attached, EntryName, Made, MadeFile, MadeKind, MadeStep, NamePlace, NewImage, NewNote, NoteKey,
+    NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 
 pub const EMPTY_HINT: &str = "Nothing written yet. Type [[ to link a note, or / for commands.";

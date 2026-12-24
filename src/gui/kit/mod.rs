@@ -154,8 +154,8 @@ pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
 pub use message::{Message, Tone};
 pub use nav::NavItem;
 pub use note_editor::{
-    Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
-    NoteKey, NoteLink, NoteLinks, NoteRead,
+    Attached, EditAnswer, Made, MadeFile, MadeKind, MadeStep, NewImage, NewNote, NoteEditor,
+    NoteHandle, NoteKey, NoteLink, NoteLinks, NoteRead,
 };
 pub use pane_step::PaneStop;
 pub use panes::{FormLayout, ListDetail, Pane};

@@ -254,6 +254,7 @@ stores! { |r, q|
     WorldNote => q.visit(&mut r.app.world_page.reader, |s| &mut s.acts),
     NoteFile => q.visit(&mut r.app.world_page.files, |s| &mut s.acts),
     Thread => q.visit(&mut r.pages.world.threads, |s| &mut s.acts),
+    Thread => q.visit(r, |s| &mut s.pages.world.made),
     Lookup => q.visit(&mut r.app.lookup, |s| &mut s.acts),
     LookupNote => q.visit(&mut r.app.lookup.reader, |s| &mut s.acts),
     Board => q.visit(r, |s| &mut s.pages.canvas.active.acts),

@@ -6,7 +6,10 @@ use super::{
 };
 use crate::requests::Ask;
 use crate::{
-    design::Acts, file_act::WriteUndo, lookup::Changed, note_draft::SaveDeadline,
+    design::{Acts, ResultOrder},
+    file_act::WriteUndo,
+    lookup::Changed,
+    note_draft::SaveDeadline,
     roll_table::TableAct,
 };
 use std::{ops::Range, time::Instant};
@@ -78,6 +81,31 @@ pub struct FieldDraft {
     name: String,
     #[serde(skip)]
     pub state: FieldState,
+    /// The saves of this open field that each have an act, oldest first.
+    #[serde(skip)]
+    saved: Vec<SavedField>,
+}
+
+/// One save of an open field, for an Undo of its letters that goes back over the save.
+#[derive(Clone)]
+struct SavedField {
+    acts: Vec<ResultOrder>,
+    undo: WriteUndo,
+    before: String,
+    /// The last change of the words was an Undo or a Redo in the field.
+    replayed: bool,
+}
+
+impl SavedField {
+    /// The saves as one, when nothing else wrote the note between them.
+    fn joined(saves: &[Self]) -> Option<Self> {
+        let (first, next) = saves.split_first()?;
+        next.iter().try_fold(first.clone(), |mut all, next| {
+            all.undo = all.undo.join(&next.undo)?;
+            all.acts.extend(&next.acts);
+            Some(all)
+        })
+    }
 }
 
 impl FieldDraft {
@@ -100,6 +128,16 @@ impl FieldDraft {
             self.words.clone_from(&start);
             self.start = start;
             self.state = FieldState::Idle;
+        }
+    }
+
+    /// An Undo or a Redo by Splat changed the file. Unsaved words stay, and their save meets no
+    /// other version.
+    fn follow_undo(&mut self, was: &Entry, now: &Entry) {
+        if !self.dirty() {
+            self.follow(now);
+        } else if self.start.trim() == self.field.read(was).trim() {
+            self.start = self.field.read(now);
         }
     }
 }
@@ -667,7 +705,20 @@ impl Reader {
         };
         match part {
             Part::Link => {
-                self.texts.links.borrow_mut().remove(&(campaign, note));
+                let Some(link) = self.take_link(note) else {
+                    return;
+                };
+                let name = link.creation.name.clone();
+                self.discarded(object(campaign, note, "link"), &name, move |reader| {
+                    let mut links = reader.texts.links.borrow_mut();
+                    match links.entry((campaign, note)) {
+                        std::collections::btree_map::Entry::Vacant(slot) => {
+                            slot.insert(link.clone());
+                            Ok(())
+                        }
+                        _ => Err(TAKEN.into()),
+                    }
+                });
             }
             Part::Field(field) => {
                 if let Some(at) = self.field_at(note, field) {
@@ -734,6 +785,16 @@ impl Reader {
                     no_loop_back(index, note, &path, &undo)?;
                     reader.reload.add(Changed::note(campaign.id, &path));
                     undo = reader.texts.swap(campaign, &path, note, &undo)?;
+                    // The open fields go with the file, before the next key.
+                    let [was, now] = [undo.replaced(), undo.written()];
+                    let entries = [was, now].map(|text| Entry::parse(&path, text));
+                    if let [Ok(was), Ok(now)] = &entries {
+                        let owner = (campaign.id, note);
+                        let fields = reader.fields.iter_mut();
+                        for draft in fields.filter(|d| (d.campaign, d.note) == owner) {
+                            draft.follow_undo(was, now);
+                        }
+                    }
                     Ok(())
                 });
             return object;
@@ -1189,6 +1250,7 @@ impl Reader {
                 words,
                 name: entry.name.clone(),
                 state: FieldState::Idle,
+                saved: Vec::new(),
             });
         }
     }
@@ -1268,6 +1330,11 @@ impl Reader {
         self.texts.links.borrow().get(&owner).cloned()
     }
 
+    fn take_link(&self, note: Uuid) -> Option<LinkDraft> {
+        let owner = (self.campaign.as_ref()?.id, note);
+        self.texts.links.borrow_mut().remove(&owner)
+    }
+
     pub fn start_link(&mut self, note: Uuid, key: &'static str, creation: FieldCreation) -> bool {
         let Some((campaign, index, at)) = self.shown() else {
             return false;
@@ -1304,7 +1371,7 @@ impl Reader {
             && let Some(link) = self.link_draft(note)
         {
             match self.create(link.key, link.creation) {
-                Ok(()) => self.discard_waiting(note, Part::Link),
+                Ok(()) => drop(self.take_link(note)),
                 Err(why) => self.acts.refuse(why),
             }
         }
@@ -1449,10 +1516,18 @@ impl Reader {
     }
 
     pub fn set_field_text(&mut self, field: InlineField, words: &str) {
+        self.change_field_text(field, words, false);
+    }
+
+    /// `replayed`: an Undo or a Redo in the field made this change.
+    pub fn change_field_text(&mut self, field: InlineField, words: &str, replayed: bool) {
         let Some(at) = self.open_at(field) else {
             return;
         };
         let draft = &mut self.fields[at];
+        if let Some(saved) = draft.saved.last_mut() {
+            saved.replayed = replayed;
+        }
         if draft.words == words {
             return;
         }
@@ -1718,7 +1793,7 @@ impl Reader {
         let (Some(campaign), Some(index)) = (self.campaign.clone(), self.index.clone()) else {
             return;
         };
-        let draft = self.fields[at].clone();
+        let mut draft = self.fields[at].clone();
         let (field, key) = (draft.field, draft.field.key());
         let Some(item) = index.position(draft.note).map(|at| &index.items[at]) else {
             return;
@@ -1737,16 +1812,28 @@ impl Reader {
         let saved = field.words(Some(&value));
         let label = field_label(key, item);
         let stamp = self.log_as();
-        let (mut word, mut conflict) = (String::new(), None);
+        // An Undo of the letters that goes back over saves changes their acts. It adds none.
+        let back = |save: &SavedField| save.before.trim() == saved.trim();
+        let back = draft.saved.iter().rposition(back);
+        let from = back.unwrap_or(draft.saved.len().saturating_sub(1));
+        let last = draft.saved.last().filter(|last| last.replayed);
+        let last = last.and_then(|_| SavedField::joined(&draft.saved[from..]));
+        let (mut replaced, mut conflict) = (String::new(), None);
         let written = self.texts.write(&campaign, &entry.path, entry.id, |now| {
+            if let Some(last) = &last
+                && last.before.trim() == saved.trim()
+                && last.undo.written() == now
+            {
+                return Ok(last.undo.replaced().to_owned());
+            }
             let (before, after) =
                 set_value(&index, now, key, &value, value.clone(), stamp.as_deref())?;
             let theirs = field.words(before.as_ref());
-            word = change_words(label, &theirs, &saved);
             if after.is_some() && theirs.trim() != draft.start.trim() {
                 conflict = Some(theirs);
                 return Err(String::new());
             }
+            replaced = theirs;
             Ok(after.unwrap_or_else(|| now.to_owned()))
         });
         match written {
@@ -1756,10 +1843,29 @@ impl Reader {
                 return;
             }
             Ok(written) if written.changed() => {
-                let label = format!("Undo change to {label}");
-                let change = written.change(campaign.id, &entry.path, word, label);
-                if let Ok(change) = change {
-                    self.record(&campaign, entry.id, change);
+                let undo = format!("Undo change to {label}");
+                let change = written.change(campaign.id, &entry.path, String::new(), undo);
+                if let Ok(mut change) = change {
+                    if let Some(last) = last
+                        && let Some(both) = last.undo.join(&change.undo)
+                        && self.acts.retract(&last.acts)
+                    {
+                        draft.saved.truncate(from);
+                        (change.undo, replaced) = (both, last.before);
+                    }
+                    if change.undo.written() == change.undo.replaced() {
+                        self.changed_files(&change);
+                    } else {
+                        change.word = change_words(label, &replaced, &saved);
+                        let undo = change.undo.clone();
+                        self.record(&campaign, entry.id, change);
+                        draft.saved.push(SavedField {
+                            acts: vec![ResultOrder::latest()],
+                            undo,
+                            before: replaced,
+                            replayed: false,
+                        });
+                    }
                 }
             }
             Ok(_) => {}

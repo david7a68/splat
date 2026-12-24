@@ -50,6 +50,17 @@ impl WriteUndo {
         Self(Arc::new(FileAct::completed(vec![file])))
     }
 
+    /// This write and the next one of the same file as one, when nothing came between them.
+    pub fn join(&self, next: &Self) -> Option<Self> {
+        let follows = self.path() == next.path() && self.written() == next.replaced();
+        let file = file_batch::Change {
+            path: self.path().to_owned(),
+            before: self.replaced().to_owned(),
+            after: next.written().to_owned(),
+        };
+        follows.then(|| Self(Arc::new(FileAct::completed(vec![file]))))
+    }
+
     pub fn act(&self) -> &FileAct<String, String> {
         &self.0
     }

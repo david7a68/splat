@@ -4,6 +4,7 @@ use super::{SplatRoot, kit};
 use crate::design::ResultOrder;
 use crate::library::presentation::kind_label;
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
+use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
 use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, world_type};
@@ -573,6 +574,73 @@ fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     lookup.files_changed = true;
 }
 
+/// Removes a note that a link made, while it is as Splat wrote it.
+fn unmake(
+    root: &mut SplatRoot,
+    campaign: &Campaign,
+    made: &crate::world::MadeNote,
+) -> Result<(), UnmakeError> {
+    let app = &root.app;
+    let index = app.lookup.index();
+    if index.is_some_and(|index| index.duplicate_world.contains_key(&made.relative)) {
+        return Err(UnmakeError::Retry(format!(
+            "Another note has the same ID as {}. Resolve the duplicate before you undo this addition.",
+            made.relative
+        )));
+    }
+    if app.world_note_unsaved(made.id) {
+        let name = &made.name;
+        return Err(UnmakeError::Retry(format!(
+            "“{name}” has unsaved changes, so it stays."
+        )));
+    }
+    crate::world::unmake(campaign, made, app.world_notes.texts())?;
+    note_written(root, campaign.id, &made.relative);
+    root.pages.world.made.changed(made.id);
+    let went = &mut root.app.world_page.files.went;
+    went.push(crate::world::files::Went::Gone(made.id, None));
+    Ok(())
+}
+
+/// Removes the note, and puts back the words that its link replaced in the note `host`.
+fn unmake_linked(
+    root: &mut SplatRoot,
+    campaign: &Campaign,
+    made: &crate::world::MadeNote,
+    host: Uuid,
+    [link, replaced]: &[String; 2],
+) -> Result<(), String> {
+    let index = root.app.lookup.index().ok_or(LOADING)?;
+    let texts = root.app.world_notes.texts().clone();
+    let mut linked = None;
+    if let Some(at) = index.position(host) {
+        let entry = &index.items[at].entry;
+        if root.app.world_note_unsaved(host) {
+            let name = &entry.name;
+            return Err(format!("“{name}” has unsaved changes. Save them first."));
+        }
+        let words = texts.whole(campaign, &entry.path, host)?;
+        linked = match words.matches(link.as_str()).count() {
+            0 => None,
+            1 => Some(&entry.path),
+            _ => {
+                return Err(format!(
+                    "“{}” has this link more than once. Remove the other links first.",
+                    entry.name
+                ));
+            }
+        };
+    }
+    unmake(root, campaign, made).map_err(UnmakeError::reason)?;
+    if let Some(path) = linked {
+        let back = |now: &str| Ok(now.replacen(link, replaced, 1));
+        let written = texts.write(campaign, path, host, back);
+        written.map_err(|why| format!("“{}” was removed. Its link stays: {why}", made.name))?;
+        note_written(root, campaign.id, path);
+    }
+    Ok(())
+}
+
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -949,35 +1017,55 @@ impl CampaignLinks {
         })?;
         let root = self.root.clone();
         let name = made.name.clone();
+        let made = Rc::new(made);
+        let step = match &self.owner {
+            Some((Host::World(host), _)) => Some(self.made_step(*host, &campaign, &made)),
+            _ => None,
+        };
         let unmake = move |cx: &mut App| {
-            let closed = || UnmakeError::Ended("The campaign closed.".into());
-            let entity = root.upgrade().ok_or_else(closed)?;
-            let app = &entity.read(cx).app;
-            let index = app.lookup.index();
-            if index.is_some_and(|index| index.duplicate_world.contains_key(&made.relative)) {
-                return Err(UnmakeError::Retry(format!(
-                    "Another note has the same ID as {}. Resolve the duplicate before you undo this addition.",
-                    made.relative
-                )));
-            }
-            if app.world_note_unsaved(made.id) {
-                let name = &made.name;
-                return Err(UnmakeError::Retry(format!(
-                    "“{name}” has unsaved changes, so it stays."
-                )));
-            }
-            crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
-            entity.update(cx, |root, cx| {
-                note_written(root, campaign.id, &made.relative);
+            let taken = root.update(cx, |root, cx| {
                 cx.notify();
+                unmake(root, &campaign, &made)
             });
-            Ok(())
+            taken.unwrap_or_else(|_| Err(UnmakeError::Ended("The campaign closed.".into())))
         };
         Ok(kit::MadeFile {
             name,
             kind: kit::MadeKind::Note,
+            step,
             unmake: Rc::new(unmake),
         })
+    }
+
+    fn made_step(
+        &self,
+        host: Uuid,
+        campaign: &Campaign,
+        made: &Rc<crate::world::MadeNote>,
+    ) -> kit::MadeStep {
+        let taken = Rc::new(std::cell::Cell::new(false));
+        let (root, campaign, made) = (self.root.clone(), campaign.clone(), made.clone());
+        let gone = taken.clone();
+        let keep = move |link: &str, replaced: &str, cx: &mut App| {
+            let (campaign, made, gone) = (campaign.clone(), made.clone(), gone.clone());
+            let link = [link, replaced].map(str::to_owned);
+            let _ = root.update(cx, |root, _| {
+                root.pages.world.made.done(
+                    made.id,
+                    kit::MadeKind::Note.done(&made.name),
+                    format!("Undo add “{}”", made.name),
+                    move |root| {
+                        unmake_linked(root, &campaign, &made, host, &link)?;
+                        gone.set(true);
+                        Ok(())
+                    },
+                );
+            });
+        };
+        kit::MadeStep {
+            keep: Rc::new(keep),
+            taken,
+        }
     }
 
     pub fn attach(
@@ -1015,6 +1103,7 @@ impl CampaignLinks {
         let made = Some(kit::MadeFile {
             name,
             kind: kit::MadeKind::Image { folder, path },
+            step: None,
             unmake: Rc::new(unmake),
         });
         Ok(kit::Attached { embed, made })

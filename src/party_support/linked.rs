@@ -433,7 +433,7 @@ impl Party {
             linked.edited = true;
         }
         let last = self.editing.take().filter(|_| same);
-        let last = last.filter(|last| self.acts.retract(last.act));
+        let last = last.filter(|last| self.acts.retract(&[last.act]));
         let mut changes = last.map_or_else(Vec::new, |last| last.changes);
         let (object, name) = self.object_of(&place);
         // The two death saves have one source, which goes back to the one from before the act.

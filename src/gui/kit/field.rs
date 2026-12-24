@@ -77,6 +77,7 @@ struct FieldState<M: InputModeKind> {
     /// The page has the last key. Words that it brings, such as the next date, are an edit.
     page_key: bool,
     on_change: Option<OnChange>,
+    on_replay: Option<OnChange>,
     on_blur: Option<super::OnAct>,
     // A press that gave a number the keyboard. Selection waits for release so a drag wins.
     first_press: Option<gpui::Point<gpui::Pixels>>,
@@ -111,7 +112,8 @@ impl<M: InputModeKind> FieldState<M> {
                     }
                     InputEvent::Change if now != this.last => {
                         this.last = now.clone();
-                        if let Some(change) = &this.on_change {
+                        let replay = this.on_replay.as_ref().filter(|_| this.replay.is_some());
+                        if let Some(change) = replay.or(this.on_change.as_ref()) {
                             change(&now, window, cx);
                         }
                         // After an act that the change itself makes.
@@ -132,6 +134,7 @@ impl<M: InputModeKind> FieldState<M> {
             replay: None,
             page_key: false,
             on_change: None,
+            on_replay: None,
             on_blur: None,
             first_press: None,
             number: false,
@@ -250,6 +253,7 @@ struct FieldSettings {
     disabled: bool,
     width: Option<gpui::Pixels>,
     on_change: Option<OnChange>,
+    on_replay: Option<OnChange>,
     on_enter: Option<super::OnAct>,
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
@@ -374,6 +378,8 @@ impl TextField {
         placeholder(impl Into<SharedString>),
         list_keys(fn(&gpui::KeyDownEvent)),
         on_change(fn(&str)),
+        // Takes the place of `on_change` for an Undo or a Redo in the field.
+        on_replay(fn(&str)),
         on_enter(fn()),
         on_escape(fn()),
         on_focused(fn()),
@@ -476,6 +482,7 @@ impl RenderOnce for TextField {
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
+            state.on_replay = set.on_replay;
             state.number = set.number;
             state.one_line = true;
             state.show(&value, set.focus == Some(FieldFocus::Typed), window, cx);

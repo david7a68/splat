@@ -833,6 +833,9 @@ impl Ed<'_, '_> {
                     links.npc_action(NpcAction::Saved(card.id));
                 }
                 self.remember_link(written.range.end, false);
+                if let Some(step) = &file.step {
+                    (step.keep)(&written.link, &written.replaced, self.cx);
+                }
                 self.picker.add(file, open.heading, written);
                 self.links_close();
             }
