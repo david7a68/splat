@@ -1591,7 +1591,7 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     assert!(words.contains("Rain{{number}}!"), "{words}");
     shell.capture("templates-ways__field__1200x800");
     // World fills fewer fields, also for a type that the DM named.
-    shell.world_entry("Orders/Ash Hand.md", "secret order", "");
+    shell.world_entry("Orders/Ash Hand.md", "secret_order", "");
     shell.reload_index(None);
     let fields = |shell: &mut Shell| {
         shell.click("Insert field");
@@ -2603,6 +2603,11 @@ fn recorder_health(shell: &mut Shell, health: Health) {
 #[test]
 fn record_asks_first_and_stop_is_always_in_reach() {
     let mut shell = Shell::new("record-consent", Seed::Campaign);
+    shell.click("Session");
+    shell.press("ctrl-shift-r");
+    shell.expect_words(
+        "Nothing is recording. Make a session first. Then choose Record on the Session page.",
+    );
     new_session_on_page(&mut shell, "Watch");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     tab_to(&mut shell, "Record this session");
@@ -2836,6 +2841,7 @@ fn a_recorder_that_stops_says_why() {
     shell.click("Desk microphone");
     shell.press("ctrl-s");
     shell.click("id:nav-Session");
+    shell.expect_focus("Not now");
     tab_to(&mut shell, "Start recording");
     shell.press("enter");
     assert!(is_recording(&mut shell), "the question has the keyboard");
@@ -2858,6 +2864,7 @@ fn a_recorder_that_stops_says_why() {
     shell.press("ctrl-s");
     shell.right_click("id:nav-back");
     shell.click(Query::menu("Templates"));
+    shell.expect_focus("Not now");
     tab_to(&mut shell, "Start recording");
     shell.press("enter");
     assert!(is_recording(&mut shell), "the question has the keyboard");

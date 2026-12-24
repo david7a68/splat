@@ -1932,6 +1932,8 @@ pub struct WorldLists {
     type_folders: world::TypeFolders,
     pub custom_types: ChoiceList<world::WorldType>,
     pub(crate) templates: imbl::OrdMap<String, String>,
+    /// The template names of `custom_types`.
+    pub(crate) own_templates: HashSet<String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     /// Locations, then the notes of the campaign's own types.
@@ -2012,11 +2014,16 @@ impl WorldLists {
                 .iter()
                 .map(|&at| (index.items[at].entry.path.as_str(), kind(at))),
         );
-        let custom = type_folders
+        let custom: Vec<_> = type_folders
             .kinds()
             .filter(|kind| !kind.is_none() && kind.definition().is_none())
-            .map(|kind| (kind.clone(), kind.as_str().to_owned(), None))
             .collect();
+        let own_templates = custom.iter().map(|kind| world::template_name(kind));
+        let own_templates = own_templates.collect();
+        let custom = custom
+            .iter()
+            .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
+        let custom = custom.collect();
         let mut templates = imbl::OrdMap::new();
         let folder = index.campaign.as_ref().map(|campaign| {
             let own = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
@@ -2036,6 +2043,7 @@ impl WorldLists {
         let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
         Self {
             templates,
+            own_templates,
             filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
             custom_types: list_after(before.map(|b| &b.custom_types), custom),
             notes: list(before.map(|b| &b.notes), &mut notes.iter().copied()),
