@@ -1195,6 +1195,8 @@ fn the_switcher_lists_and_changes_the_campaign() {
 /// The page, its tab and the open item come back at a start and with their campaign.
 #[test]
 fn a_campaign_opens_where_the_dm_left_it() {
+    use crate::world::page::View;
+    use splat_content::content::creature_filter::{Facet, Filter};
     const NAME: &str = "last-place";
     let mut shell = Shell::new(NAME, Seed::Campaign);
     let tower = shell.flat_note("Places/Old Tower.md", "splat_type: location", "A stair.\n");
@@ -1213,15 +1215,30 @@ fn a_campaign_opens_where_the_dm_left_it() {
     let mut shell = shell.restart(NAME, Exit::Quit);
     assert_eq!(world(&mut shell), left, "after a restart");
 
+    let mut places = Filter::default();
+    places.toggle(Facet::WorldType, "Location");
+    let set = places.clone();
+    shell.update_and_notify(|root| root.app.world_page.set_filter(set));
     switch(&mut shell, HARBOR);
     shell.click_through(&["Settings", "Recording and processing"]);
     switch(&mut shell, EMBERFALL);
     assert_eq!(world(&mut shell), left, "after another campaign");
+    let filter = shell.read_app(|app| app.world_page.place().filter);
+    assert_eq!(filter, places, "the list keeps its filter");
     switch(&mut shell, HARBOR);
     assert_eq!(shell.page(), Page::Settings);
     let tab = shell.read_app(|app| app.settings_tab);
     assert_eq!(tab, SettingsTab::Recording);
     switch(&mut shell, EMBERFALL);
+    shell.update_and_notify(|root| root.app.world_page.open_view(View::Questions));
+    shell.settle();
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    let questions = (Page::World, "Questions", Some(tower));
+    assert_eq!(
+        world(&mut shell),
+        questions,
+        "the questions, after a restart"
+    );
 
     // Back and Forward change the last place, as a press does.
     let settings = |shell: &mut Shell| (shell.page(), shell.read_app(|app| app.settings_tab));

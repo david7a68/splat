@@ -80,38 +80,21 @@ struct Jump {
     target: Option<Passage>,
 }
 
-/// What the page shows. The history keeps copies of it, and a restart the fields of `kept`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// What the page shows. The history keeps copies of it, and a restart keeps [`Left`].
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
     pub note: Option<Uuid>,
     pub view: View,
     pub layout: Layout,
-    #[serde(skip)]
     pub search: String,
-    #[serde(skip)]
     pub filter: Filter,
-    #[serde(skip)]
     pub resolved: bool,
-    #[serde(skip)]
     pub question_search: String,
-    #[serde(skip)]
     list_visit: u64,
-    #[serde(skip)]
     passage: PassageVisit,
 }
 
 impl Place {
-    /// The tab and the note, for the next time that the campaign opens.
-    pub fn kept(&self) -> Self {
-        Self {
-            note: self.note,
-            view: self.view,
-            layout: self.layout,
-            ..Self::default()
-        }
-    }
-
     /// The tab of the page, or the view that covers it.
     pub fn tab(&self) -> &'static str {
         match (self.view, self.layout) {
@@ -171,6 +154,7 @@ pub struct Left {
     note: Option<Uuid>,
     /// How far the note is scrolled, as its pane counts it.
     scroll: f32,
+    view: View,
     layout: Layout,
     folded: Arc<BTreeSet<GroupKey>>,
     closed_places: Arc<BTreeSet<Uuid>>,
@@ -428,13 +412,15 @@ impl WorldPage {
         let scroll = self.scroll_of_note();
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
-            (view.left.note, view.left.layout) = (self.at.note, self.at.layout);
+            view.left.note = self.at.note;
+            (view.left.view, view.left.layout) = (self.at.view, self.at.layout);
             view.left.scroll = scroll;
             view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
         self.at = Place {
             note: view.left.note,
+            view: view.left.view,
             layout: view.left.layout,
             filter: view.filter.clone(),
             ..Place::default()
@@ -463,7 +449,8 @@ impl WorldPage {
         let mut left: BTreeMap<_, _> = lists.map(|(id, view)| (*id, view.left.clone())).collect();
         if let Some(campaign) = self.campaign {
             let now = left.entry(campaign).or_default();
-            (now.note, now.layout) = (self.at.note, self.at.layout);
+            now.note = self.at.note;
+            (now.view, now.layout) = (self.at.view, self.at.layout);
             now.scroll = self.scroll_of_note();
         }
         left.retain(|_, left| *left != Left::default());

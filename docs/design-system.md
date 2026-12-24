@@ -2199,7 +2199,8 @@ Under the notes, one line that does not scroll has **Questions** and **Things to
 opens its list. The notes that Splat cannot read stand under `Cannot be read`, each with its cause. An unfinished
 repair of a readable file stands under `Repair drafts`. Use `kit::FoldHeading` for each group heading that folds.
 World keeps the open note, the view of the list and its folds for each campaign, also after a restart. The list
-then shows the row of the open note.
+then shows the row of the open note. World is the one owner of this place: the page history opens only the page.
+A filter comes back with its campaign until Splat closes.
 
 **Search and filters.** `Find a note…` reads names, aliases, paths and lines of prose. Exact names come before
 prefixes, whole words, partial words and prose. Show the line that matched on the row's second line, with the
