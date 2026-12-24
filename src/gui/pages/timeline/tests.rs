@@ -246,15 +246,15 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.click("Undo move Rest at the mill");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
 
-    // An active row can differ from the event open beside it.
+    // Space opens and stays on the list. A command before the pause takes the ring's row.
     shell.update(super::focus_list);
     for (keys, open, target) in [
-        ("home enter down", &day, &rest.id),
+        ("home space down", &day, &rest.id),
         ("alt-up", &rest.id, &rest.id),
         ("alt-down", &rest.id, &rest.id),
-        ("home enter down ctrl-, ctrl-alt-4", &day, &day),
+        ("home space down ctrl-, ctrl-alt-4", &day, &day),
         ("down alt-up", &rest.id, &rest.id),
-        ("down enter up", &day, &rest.id),
+        ("down space up", &day, &rest.id),
     ] {
         shell.press(keys);
         assert_eq!(selected(&mut shell).as_deref(), Some(open.as_str()));
@@ -659,6 +659,13 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     let saved = fs::read_to_string(&path).unwrap();
     read_only(&mut shell, |shell| {
         shell.type_in("Where", "Old mill");
+        let open = selected(shell);
+        shell.press("enter up");
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(shell), open);
+        let first = ids(shell)[0].clone();
+        expect_active(shell, &first);
+        shell.expect_words("Kept the event open because it had unsaved changes.");
         shell.press("ctrl-s");
     });
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());
@@ -823,6 +830,70 @@ fn event_notes_link_to_events_and_make_notes() {
     shell.click("Undo add “Ash Tower”");
     assert_eq!(notes(&mut shell, &day), "Dawn [[Ash Tower");
     assert!(!made.exists());
+
+    // A link with a path leads from the folder of the Timeline, also when the main folder has a
+    // note with that name: in the row, in the notes and where Lookup shows the notes.
+    let (near, root) = (file(&mut shell), shell.campaign().path);
+    assert_ne!(near.parent(), Some(&*root));
+    for name in ["Ferry", "Barge"] {
+        let note = format!("{name}.md");
+        fs::write(root.join(&note), "In the main folder.\n\n## Attic\n").unwrap();
+        let words = format!("The {name} by the river.\n\n## Dock\n");
+        fs::write(near.with_file_name(note), words).unwrap();
+    }
+    shell.reload_index(None);
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("By [[./Ferry|boat]] or by [barge](./Barge.md).\n");
+    for (link, words) in [
+        ("boat", "The Ferry by the river."),
+        ("barge", "The Barge by the river."),
+    ] {
+        shell.click(&row(&rest));
+        let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), link));
+        for press in [MouseInput::Down, MouseInput::Up] {
+            shell.mouse(press, at, Default::default());
+        }
+        assert!(shell.shows_text(words), "{link} in the row");
+        shell.click("Close Lookup");
+        shell.click(&row(&day));
+        shell.click(Query::under(format!("timeline-event-{day}-notes"), link));
+        assert!(shell.shows_text(words), "{link} in the notes");
+        shell.press("ctrl-k ctrl-a");
+        shell.type_text("by boat or by barge");
+        shell.click("id:lookup-result-0");
+        shell.click(link);
+        shell.settle();
+        assert!(shell.shows_text(words), "{link} in Lookup");
+        shell.click("Close Lookup");
+    }
+    shell.click(&row(&day));
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("[scow](./Barge.md) at dusk.\n");
+    shell.click(&row(&rest));
+    let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), "scow"));
+    for press in [MouseInput::Down, MouseInput::Up] {
+        shell.mouse(press, at, Default::default());
+    }
+    let shown = shell.shows_text("The Barge by the river.");
+    assert!(shown, "a Markdown link in the row, with no other link");
+    shell.click("Close Lookup");
+    shell.click(&row(&rest));
+    shell.click(NOTES);
+    shell.press("ctrl-end");
+    shell.type_text(" [[./Ferry#");
+    shell.expect_bounds("Link picker", "the headings of the note");
+    assert!(shell.shows_text("#Dock"));
+    assert!(!shell.shows_text("#Attic"));
+    shell.press("escape");
+    shell.press("ctrl-a");
+    shell.insert_text("![[./Barge]]");
+    shell.click(&row(&day));
+    shell.click(&row(&rest));
+    shell.capture("timeline__embed__960x640");
+    assert!(shell.shows_text("The Barge by the river."), "the embed");
+    shell.click(&row(&day));
 
     shell.click(NOTES);
     shell.press("ctrl-end");
@@ -1164,7 +1235,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.type_text("X");
         shell.press("enter ctrl-z");
-        shell.expect_contains("This event changed since, so nothing was undone.");
+        shell.expect_contains("This event changed. Splat left it as it is.");
         shell.press("ctrl-s");
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(
@@ -1400,7 +1471,9 @@ fn moving_and_adding_follow_the_event_on_disk() {
             }
             "picker" => {
                 shell.click_through(&[&name, "Place this event after"]);
+                shell.expect_unclipped("Find an event");
                 shell.press("enter");
+                shell.expect_no_target("Find an event", "Enter closes the picker");
             }
             "filtered-down" => {
                 shell.click("Major events");
@@ -1420,14 +1493,43 @@ fn moving_and_adding_follow_the_event_on_disk() {
     }
     shell.click("Undo move Stop 01");
     assert_eq!(ids(&mut shell), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
+    shell.press("ctrl-z");
+    assert_eq!(ids(&mut shell), original);
 }
 
 #[test]
 fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let (mut shell, ids) = long_timeline("timeline-long", 60);
+    shell.press("ctrl-s");
     shell.expect_unclipped(&row(&ids[59]));
     assert!(shell.bounds(&row(&ids[0])).is_none());
     shell.click(&row(&ids[57]));
+    shell.press("up");
+    shell.wait(Duration::from_millis(70));
+    shell.press("up");
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(selected(&mut shell).as_ref(), Some(&ids[57]));
+    shell.wait(Duration::from_millis(60));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[55]),
+        "the reader follows the last arrow"
+    );
+    expect_active(&mut shell, &ids[55]);
+    shell.press("down down enter");
+    shell.expect_focus("Title");
+    shell.press("enter");
+    shell.press("up ctrl-,");
+    shell.wait(Duration::from_millis(150));
+    assert_eq!(
+        selected(&mut shell).as_ref(),
+        Some(&ids[57]),
+        "the hidden page stays put"
+    );
+    shell.press("ctrl-alt-4");
+    expect_active(&mut shell, &ids[57]);
     let form = shell.expect_bounds("Kind of event", "the open event");
     shell.type_in("Search the timeline", "Stop 1");
     assert!(shell.bounds(&row(&ids[57])).is_none());
@@ -1560,6 +1662,8 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             })
         };
         let wide = width(&mut shell);
+        shell.wait(Duration::from_millis(150));
+        assert_eq!(selected(&mut shell), None, "the list is alone");
         shell.press("enter");
         assert!(width(&mut shell) < wide);
         visits
@@ -1590,12 +1694,12 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-k");
     shell.click("Open the log");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
@@ -1611,12 +1715,25 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let restored = of_run(&mut shell);
     assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
     shell.show_page(crate::Page::Run);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(crate::Page::Timeline);
     open(&mut shell, &fight);
     shell.click("Open the log");
     shell.expect_words(&entry);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    shell.show_page(crate::Page::Timeline);
+    shell.click(&row(&fight));
+    shell.press("delete");
+    assert!(!ids(&mut shell).contains(&fight));
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("This fight is open. Close it first.");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    assert_eq!(on_disk(&path, &fight).notes, "The ogre fled.");
 }
 
 #[test]
@@ -1901,8 +2018,11 @@ fn the_timeline_at_each_window_size() {
             let title = shell
                 .text_bounds(|text| text == "A bargain at the docks")
                 .unwrap();
+            // An event shows nothing beside, so Ctrl+click on its row is a click.
             shell.click_at_with(title.center(), ctrl);
-            assert_eq!(selected(shell).as_ref(), Some(gate));
+            assert_eq!(selected(shell).as_ref(), Some(&events[events.len() - 5]));
+            assert!(!shell.lookup_open());
+            shell.click(&row(gate));
             for (button, modifiers) in [
                 (gpui::MouseButton::Left, gpui::Modifiers::default()),
                 (gpui::MouseButton::Left, ctrl),

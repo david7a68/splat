@@ -1,7 +1,7 @@
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace, XS, colors,
+    Density, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace, XS, colors,
 };
 use crate::rolls::{self, ArmedAction, ArmedView};
 use crate::state_context::{Slot, StateContext};
@@ -315,12 +315,9 @@ impl RollNumber {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .ty(self.ty)
-            .text_color(c.accent)
+            .text_color(c.text)
             .when(row, |el| el.w_full())
-            .hover(move |s| {
-                let s = s.text_color(c.focus);
-                if row { s.bg(c.hover) } else { s }
-            })
+            .hover(|s| s.bg(c.hover))
             .whitespace_nowrap()
             .child(body)
             .relative()
@@ -336,10 +333,14 @@ impl RollNumber {
     }
 }
 
+/// The look of each number that rolls: text on a small fill, as `Look::roll` in a note.
 pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
+    let edge = XS / 2.0;
     div()
-        .border_b(HAIRLINE_WIDTH)
-        .border_color(colors().accent.opacity(0.6))
+        .px(edge)
+        .mx(-edge)
+        .rounded(RADIUS_CONTROL)
+        .bg(colors().raised_hover)
         .child(shown)
 }
 

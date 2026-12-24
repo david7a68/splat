@@ -156,6 +156,7 @@ pub(super) fn render(
                 .and_then(|index| index.destination_of(change.id));
             let link =
                 kit::Link::object(id(format!("plan-log-owner-{at}")), change.name.clone(), to)
+                    .strong()
                     .wrap()
                     .on_click(go(cx, PlanAct::ReadEntry(change.id)));
             let line = kit::wrapping_row().gap_x(S).child(link);
@@ -814,10 +815,9 @@ impl Draw<'_> {
         items.push(
             kit::MenuItem::new("Delete event")
                 .removal()
-                .blocked(running.then_some("This fight is open. Close it first."))
+                .blocked(book.delete_blocked(&key))
                 .on_click(on(cx, move |sessions, book, _| {
-                    sessions.remove_event(&gone, book);
-                    sessions.plan_view().reveal = Some(Reveal::AfterRemoval(slot));
+                    sessions.remove_event(&gone, book, slot);
                 })),
         );
         let open = self.is_open(&key);
@@ -932,6 +932,7 @@ impl Draw<'_> {
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));
             let read = kit::Link::object(read, "Read encounter", to)
+                .act()
                 .on_click(go(cx, PlanAct::ReadEntry(fight.id)));
             let members = members.map(|member| kit::body_text(member.words()));
             kit::v_flex()

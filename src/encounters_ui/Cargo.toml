@@ -6,7 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [features]
-test-support = ["splat-session-records/test-support", "splat-party/test-support", "splat-content-ui/test-support"]
+test-support = ["splat-combat/test-support", "splat-session-records/test-support", "splat-party/test-support", "splat-content-ui/test-support"]
 
 [dependencies]
 imbl = "7.0.2"
@@ -14,6 +14,7 @@ splat-party = { path = "../party_support" }
 splat-session-records = { path = "../session_records" }
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
+splat-combat = { path = "../../crates/combat" }
 splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
@@ -26,6 +27,7 @@ serde_yaml_ng = "0.10"
 
 
 [dev-dependencies]
+splat-combat = { path = "../../crates/combat", features = ["test-support"] }
 splat-session-records = { path = "../session_records", features = ["test-support"] }
 splat-party = { path = "../party_support", features = ["test-support"] }
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }

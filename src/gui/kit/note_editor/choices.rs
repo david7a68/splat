@@ -3,6 +3,7 @@ use super::commands::{Command, commands};
 use super::link_source::{NoteKey, NoteLinks};
 use crate::gui::kit::picker::{Detail, PickerRow, PickerSource};
 use crate::gui::links::offers::BEST;
+use crate::lookup::NoteFile;
 use crate::world::{BUILTINS, WorldDefinition, WorldType};
 use gpui::SharedString;
 use splat_content_ui::note_draft::headings::LinkHeading;
@@ -19,6 +20,8 @@ pub(crate) enum Mode {
 
 pub(crate) struct LinkView {
     pub links: NoteLinks,
+    /// The file that the link stands in.
+    pub from: Option<NoteFile>,
     pub mode: Mode,
     /// The headings and blocks of the note itself, for a link that starts with `#`.
     pub local: Option<Vec<String>>,
@@ -179,7 +182,7 @@ impl PickerSource<LinkView> for Rows {
 }
 
 fn notes(view: &LinkView, query: &str, creates: bool) -> Found {
-    let offers = view.links.offers(&view.near, query);
+    let offers = view.links.offers(&view.near, view.from.as_ref(), query);
     view.more.set(offers.more);
     let enter = offers.enter(creates);
     let rows = offers.rows.into_iter().map(|row| {
@@ -201,7 +204,7 @@ fn sections(view: &LinkView, words: &str) -> Option<Found> {
     let (file, anchors) = if typed.name.is_empty() {
         (None, view.local.clone()?)
     } else {
-        let (key, found) = view.links.sections(typed.name)?;
+        let (key, found) = view.links.sections(typed.name, view.from.as_ref())?;
         (Some(key), found)
     };
     let mut seen = std::collections::HashMap::new();

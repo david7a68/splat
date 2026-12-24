@@ -59,7 +59,7 @@ pub(super) fn render(
             .child(kit::rule().mb(theme::S));
     }
     column
-        .child(div().flex_1().min_h_0().child(pane))
+        .child(kit::pane_step::reader(div().flex_1().min_h_0().child(pane)))
         .into_any_element()
 }
 
@@ -493,8 +493,9 @@ pub(super) fn conflict_message(
         })
     };
     let overwrite = button("overwrite", crate::design::OVERWRITE_DRAFT);
-    let message = kit::Message::new(kit::Tone::Warning, words).copy_draft(part("copy"), draft);
+    let message = kit::Message::new(kit::Tone::Warning, words);
     let message = first.into_iter().fold(message, kit::Message::action);
+    let message = message.copy_draft(part("copy"), draft);
     let reload = button("reload", crate::design::RELOAD_DRAFT);
     let message = message.action(reload.on_click(press(false, cx)));
     if !ask {

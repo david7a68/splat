@@ -593,7 +593,7 @@ fn last_time(
             .blocked(locked)
             .into_any_element()
     } else {
-        kit::Link::new("last-time-link", label.clone())
+        kit::Link::object("last-time-link", label.clone(), None)
             .cut()
             .hint(last.full)
             .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id)))

@@ -432,9 +432,13 @@ fn the_note_shows_its_plan() {
         "Lookup starts at the heading"
     );
     shell.click("Close Lookup");
-    // A scene that links a creature starts its fight from the link.
+    // A scene that links a person starts a fight from the link. With no stat block, the act is in the
+    // menu of the note.
     shell.click(VARRA);
-    shell.expect_unclipped("Start fight");
+    shell.click("id:lookup-world-file-more");
+    let start = Query::menu("Start fight").starting();
+    assert!(start.is_some(), "the menu starts a fight");
+    shell.press("escape");
     shell.click("Close Lookup");
     shell.click("Play session");
     shell.show_page(Page::Sessions);
@@ -502,21 +506,14 @@ fn plan_add_reveals_its_row() {
     shell.click_starting("Shrine of Cinders · ");
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low")));
     shell.click("Add a group");
     shell.click_starting("Goblin Wave · ");
     shell.expect_unclipped("More actions for Goblin Wave");
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    let row = |shell: &mut Shell, start: &str, end: &str| {
-        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
-    };
-    assert!(row(
-        &mut shell,
-        "Draft · XP 800 · Low (",
-        ") · 4 × Ember Cultist"
-    ));
+    shell.expect_words("Draft · XP 800 · Low · 4 × Ember Cultist");
     // The menu says the same as the plan and Start.
     shell.click("Add a fight");
     let same = "In the plan · Draft · XP 800 · Low · 4 × Ember Cultist";
@@ -525,7 +522,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
+    shell.expect_words("XP 400 · Low · 2 × Ember Cultist");
     let page = note_handle(&mut shell);
     let page = shell.inspect(|cx| page.scroll(cx).bounds());
     let rules = probe::find_all("Plan row rule");
@@ -599,7 +596,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.click_starting("Bridge Ambush · ");
     shell.click("Resume fight: Bridge Ambush");
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.close_if_asked();
     shell.click("Session");
     if !shell.has_target("Add a fight") {
@@ -1115,7 +1112,7 @@ fn plan_scene_field() {
     shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
-    shell.click_through(&["Keep editing", field]);
+    shell.click_through(&["id:close-stay", field]);
     let note = shell.expect_unclipped("Note text");
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(4000.)));
     shell.scroll(note.center(), up, Default::default());
@@ -1528,7 +1525,7 @@ fn plan_fight_picker_search() {
         (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
     add_fights(shell, &files);
-    // Each folder is a part of its own, and it is cut at its start: the end tells the two apart.
+    // Each folder is a part of its own in the row. The capture shows that it is cut at its start.
     shell.type_in(menu, "toll house");
     for bank in ["North bank", "South bank"] {
         assert!(shell.has_text(|text| text.ends_with(bank)), "{bank}");
@@ -1665,6 +1662,8 @@ fn plan_group_assembly() {
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");
+    shell.type_in("Add a scene", "The toll bridge");
+    shell.press("escape");
     shell.click("Edit group Ash Pack");
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Back to events");
@@ -1674,7 +1673,24 @@ fn plan_group_assembly() {
         shell.read_app(|app| app.encounters.draft_name()).as_deref(),
         Some("Grey Pack")
     );
-    shell.click_through(&["Discard", "Back to events"]);
+    // The row names the page that it opens: the plan, while the group is open there.
+    shell.show_page(Page::Timeline);
+    shell.open_draft("Grey Pack · Session");
+    assert!(shell.page() == Page::Sessions && is_open(shell));
+    shell.expect_unclipped("Group name");
+    // The row of the scene opens its field in the place of the group, which waits.
+    shell.open_draft("The toll bridge · Session");
+    shell.click("Plan a scene: words, a person or a place");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("The toll bridge", "the scene is on screen");
+    shell.press("ctrl-a backspace escape");
+    shell.open_draft("Grey Pack · Encounters");
+    assert_eq!(shell.page(), Page::Encounters);
+    shell.click("Group name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Grey Pack", "the group waited");
+    shell.click("Discard");
+    shell.show_page(Page::Sessions);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
@@ -1771,7 +1787,7 @@ fn log_from_play() {
     let id = shell.world_entry("NPCs/Wren.md", "npc", "");
     shell.reload_index(Some(id));
     let hidden = fs::read_to_string(&hobb).unwrap();
-    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n";
+    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n4. [x] [[Rowan]], the guard, fled.\n";
     shell.replace_in_note(
         "## What happened\n",
         &format!("## What happened\n\n{tasks}"),
@@ -1779,8 +1795,9 @@ fn log_from_play() {
     shell.expect_bounds("Add to Log: Saw Wren", "a nested task");
     // The line holds the DM's words, and no mark that Splat drew or keeps in the note.
     for (task, line) in [
-        ("Met the scout at dawn", ": Met at dawn"),
-        ("Told Rowan about", ": Told about Unknown"),
+        ("Met the scout at dawn", ": Met the scout at dawn"),
+        ("Told Rowan about", ": Told Rowan about Unknown"),
+        ("Rowan, the guard", ": Rowan, the guard, fled."),
     ] {
         let add = shell.target_starting(&*format!("Add to Log: {task}"));
         shell.click(&add);
@@ -1950,13 +1967,20 @@ fn storyline_copy_keeps_the_task_destinations() {
     set_note(shell, original);
     flush(shell);
     shell.reload_index(Some(court));
-    let links = shell.update(|root, _, cx| {
-        let owner = crate::gui::links::Host::Session(root.app.sessions.gv_selected());
-        crate::gui::links::note_links(root, cx, owner)
+    let (links, from) = shell.update(|root, _, cx| {
+        let session = root.app.sessions.gv_selected();
+        let note = &root.app.sessions.gv_note_of(session.unwrap()).unwrap().path;
+        let from = crate::gui::pages::sessions::note::document(&root.app.campaigns, note);
+        let owner = crate::gui::links::Host::Session(session);
+        (crate::gui::links::note_links(root, cx, owner), from)
     });
-    let found = links.sections("../Places/Court").map(|(key, _)| key);
+    let found = links.sections("../Places/Court", from.as_ref());
+    let found = found.map(|(key, _)| key);
     assert!(matches!(found, Some(crate::gui::kit::NoteKey::File { id, .. }) if id == court));
-    assert!(links.sections("./Court").is_none(), "no such sibling");
+    assert!(
+        links.sections("./Court", from.as_ref()).is_none(),
+        "no such sibling"
+    );
     start_storyline_from_outline(shell, original, "Check");
     shell.type_text("Gate/Inner/The signal");
     shell.press("enter");
@@ -2027,7 +2051,7 @@ fn prep_to_table() {
     open_fight(shell, "Back to setup: Shrine of Cinders", "Fight · Setup");
     assert_eq!(shell.page(), Page::Run);
     shell.capture("prep-to-table__01-run-setup__1200x800");
-    shell.click_through(&["More actions for Brannoch Vale", "Correct"]);
+    shell.click_through(&["More actions for Brannoch Vale", "Edit"]);
     let clears = ["Current HP", "Maximum HP", "Initiative bonus"];
     let clears = clears.map(|label| shell.expect_bounds(&format!("Clear {label}"), label).left());
     assert!(clears.iter().all(|left| *left == clears[0]), "{clears:?}");
@@ -2076,12 +2100,17 @@ fn prep_to_table() {
     shell.click("Start round 1");
     let phase = shell.read_run(|run| run.state().phase.clone());
     assert_eq!(phase, crate::encounter_run::Phase::Running);
+    // The rail says that the sync waits for an account, and the menu of the fight connects one.
+    shell.expect_unclipped("id:rail-account");
+    shell.expect_contains("Not connected");
+    shell.click("Fight menu");
     shell.expect_unclipped("Connect D&D Beyond");
+    shell.press("escape");
     shell.capture("prep-to-table__09-first-turn__1200x800");
     shell.click("Session");
     shell.capture("prep-to-table__10-open-fight__1200x800");
     open_fight(shell, "Back to fight: Shrine of Cinders", "Fight · Round 1");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     let back = "Back to results: Shrine of Cinders";
     open_fight(shell, back, "Fight · Round 1");
     assert_eq!(shell.page(), Page::Run);

@@ -39,7 +39,7 @@ impl TileProse {
     }
 
     pub(crate) fn show(document: Markdown) -> AnyElement {
-        document.in_tile().into_any_element()
+        document.keeps_ctrl().in_tile().into_any_element()
     }
 
     pub(crate) fn new(id: ElementId, words: impl Into<SharedString>) -> Self {
@@ -47,12 +47,7 @@ impl TileProse {
     }
 
     pub(crate) fn note(self, name: String, file: NoteFile) -> Self {
-        Self(
-            self.0
-                .entry(name)
-                .spelling(Default::default())
-                .document(file),
-        )
+        Self(self.0.entry(name).document(file))
     }
 
     pub(crate) fn find(self, handle: &crate::gui::kit::FindHandle) -> Self {

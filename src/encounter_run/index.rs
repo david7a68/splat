@@ -1,7 +1,7 @@
 //! The saved runs of a campaign, read again only where their files changed.
 use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
 use crate::file_batch::Print;
-use splat_campaign::encounter_run::party_hp;
+use splat_combat::encounter_run::party_hp;
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -151,27 +151,30 @@ impl Files {
         Ok(rows.map(|row| row.copy).max().unwrap_or(0) + 1)
     }
 
+    #[cfg(test)]
     pub(crate) fn list(
         &mut self,
         directory: &Path,
         campaign: Uuid,
     ) -> Result<RunFolder, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        Ok(self.folder())
+        Ok(self.folder(directory))
     }
 
     pub(crate) fn changes(
         &mut self,
         directory: &Path,
         campaign: Uuid,
+        root: &Path,
         recover: bool,
     ) -> Result<Option<RunFolder>, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        Ok((recover || self.changed).then(|| self.folder()))
+        Ok((recover || self.changed).then(|| self.folder(root)))
     }
 
-    fn folder(&mut self) -> RunFolder {
+    fn folder(&mut self, root: &Path) -> RunFolder {
         if std::mem::take(&mut self.changed) {
+            self.listing.runs.set_root(root);
             self.mark();
         }
         self.listing.clone()
@@ -179,26 +182,20 @@ impl Files {
 
     /// Name the files with one identity, and the runs whose file changed under them.
     fn mark(&mut self) {
-        let mut twins: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-        for (path, row) in &self.rows {
-            let files = twins.entry(row.id).or_default();
-            files.push(path.display().to_string());
-        }
         let copied: BTreeSet<Uuid> = self.rows.values().filter_map(|row| row.original).collect();
         for (path, row) in &mut self.rows {
-            let twins = &twins[&row.id];
-            let (twin, copied) = (twins.len() > 1, copied.contains(&row.id));
-            if !row.marked && !twin && !copied {
+            let twin = self.listing.runs.duplicate_prefix(row.id, path);
+            let copied = copied.contains(&row.id);
+            if !row.marked && twin.is_none() && !copied {
                 continue;
             }
-            row.marked = twin || copied;
+            row.marked = twin.is_some() || copied;
             self.listing.runs.relabel(path, |label| {
                 if copied {
                     label.insert_str(0, "Changed on disk · ");
                 }
-                if twin {
-                    let files = twins.join(", ");
-                    label.insert_str(0, &format!("Duplicate identity: {files} · "));
+                if let Some(file) = twin {
+                    label.insert_str(0, &file);
                 }
             });
         }
@@ -208,15 +205,15 @@ impl Files {
 #[cfg(test)]
 #[test]
 fn closing_a_fight_reads_only_new_or_changed_files() {
-    use splat_campaign::encounter_run::{body_reads, read_saved};
     use splat_campaign::file_batch::outside;
+    use splat_combat::encounter_run::{body_reads, read_saved};
 
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path();
     let campaign = Uuid::new_v4();
     let mut run = super::tests::started_run_in(directory, campaign);
     let mut saved = read_saved(run.path().unwrap(), campaign).unwrap();
-    let write = |name: &str, saved: &splat_campaign::encounter_run::SavedRun| {
+    let write = |name: &str, saved: &splat_combat::encounter_run::SavedRun| {
         outside::write(directory.join(name), serde_json::to_vec(saved).unwrap()).unwrap();
     };
     for n in 1..=2000 {
@@ -264,9 +261,12 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
     assert!(listed.runs.recheck(directory, campaign, saved.id).is_err());
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();
-    files.folder();
+    files.folder(directory);
     assert!(
-        files.changes(directory, campaign, false).unwrap().is_none(),
+        files
+            .changes(directory, campaign, directory, false)
+            .unwrap()
+            .is_none(),
         "nothing changed"
     );
 }

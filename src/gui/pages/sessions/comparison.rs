@@ -67,12 +67,11 @@ impl kit::PickerSource<SplatRoot> for Choices {
             return ListModel::default();
         }
         let sessions = &root.app.sessions;
-        let mut found = sessions.list_of(words, self.twins.clone());
-        let skip = self.skip.and_then(|id| sessions.place_of(id));
-        if let Some(at) = skip.and_then(|skip| found.rows.binary_search(&skip).ok()) {
-            found.rows.remove(at);
+        let found = sessions.list_of(words, self.twins.clone());
+        match self.skip.and_then(|id| sessions.place_of(id)) {
+            Some(skip) => found.without(skip),
+            None => found,
         }
-        found
     }
 
     fn count(&self, found: &ListModel) -> usize {
@@ -134,7 +133,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
 
     fn position(&self, root: &SplatRoot, found: &ListModel, key: &Uuid) -> Option<usize> {
         let place = root.app.sessions.place_of(*key)?;
-        found.rows.binary_search(&place).ok()
+        found.row_of(place)
     }
 }
 

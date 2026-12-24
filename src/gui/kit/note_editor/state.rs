@@ -4,7 +4,7 @@ use super::field;
 use super::pointer::{Hit, Pointer};
 use super::{Host, NoteEditor, NoteRead};
 use crate::gui::kit::markdown::{
-    HeadingFolds, LinkTarget, SourceProbe, found, heading_type, table,
+    HeadingFolds, LinkTarget, SourceProbe, found, heading_type, link_index_of, table,
 };
 use crate::gui::kit::markdown_source;
 use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
@@ -13,12 +13,12 @@ use gpui::{
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
     div, point, prelude::*, px,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
 };
-use splat_content_ui::note_editor::table::Cell;
-use splat_content_ui::note_editor::{
+use splat_note_editor::table::Cell;
+use splat_note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
     Toward, ViewSelection,
 };
@@ -33,7 +33,8 @@ pub(super) fn target(model: &NoteModel) -> Target {
     model.stamp((model.selection(), model.active_cell(), model.is_source()))
 }
 
-pub(super) const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
+pub(super) const LINK_HINT: &str =
+    "Click to edit. Ctrl+Enter opens the link, and Ctrl+click opens it beside.";
 
 pub(super) const CHOOSE_HINT: &str = "Ctrl+click or Ctrl+Enter to choose a destination.";
 
@@ -50,6 +51,8 @@ pub(super) struct Goal {
 pub(super) enum Reveal {
     /// The byte's line stays this far below the column's top.
     Keep(usize, Pixels),
+    /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
+    Passage(usize),
     Nearest,
 }
 
@@ -71,8 +74,11 @@ pub struct NoteState {
     placeholder_shown: bool,
     composed: bool,
     seated: Option<(Seat, Revision)>,
-    styled: SharedString,
+    /// The words with their styles, and the notes that their links could lead to.
+    styled: (SharedString, Option<u64>),
     pub(super) skip_spelling: Vec<Range<usize>>,
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
     pub(super) words: SharedString,
@@ -84,7 +90,7 @@ pub struct NoteState {
     pub(super) cache: Option<BodyRevision>,
     pub(super) asked: Option<BodyRevision>,
     flush_waits: bool,
-    passage: Option<(Target, Range<usize>, Instant)>,
+    passage: Option<(Target, Range<usize>, Option<Instant>)>,
     pub(super) search: crate::gui::kit::FindHandle,
     pub(super) hint: Option<Stamped<(Selection, &'static str)>>,
     pub(super) focus: FocusHandle,
@@ -92,6 +98,8 @@ pub struct NoteState {
     /// Where the last click was in the note's content, and its byte.
     pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
     pub(super) goal: Option<Goal>,
+    /// Where Page Up or Page Down puts the caret once the page is drawn at its new place.
+    pub(super) turned: Option<Stamped<Point<Pixels>>>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
     /// The empty line that waits for words. The last frame before a press gives it.
@@ -101,6 +109,7 @@ pub struct NoteState {
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
     pub(super) picker: super::links::Links,
+    /// The wrong words of this frame. Their lines are hidden while the DM does not write here.
     pub(super) marks: crate::gui::kit::spelling::Marks,
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
@@ -213,7 +222,8 @@ impl NoteState {
             placeholder_shown: false,
             composed: false,
             seated: None,
-            styled: SharedString::default(),
+            styled: Default::default(),
+            missing: Vec::new(),
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
@@ -232,6 +242,7 @@ impl NoteState {
             pointer: Pointer::Idle,
             last_click: None,
             goal: None,
+            turned: None,
             painted: None,
             probe: SourceProbe::default(),
             writing: None,
@@ -361,14 +372,19 @@ impl NoteState {
         })
     }
 
-    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Instant) {
+    pub(super) fn mark_passage(&mut self, bytes: Range<usize>, until: Option<Instant>) {
         self.reveal = None;
         self.passage = Some((target(&self.model), bytes, until));
     }
 
+    /// A mark with an end goes with the caret too. The mark of a search has none: it stays while the
+    /// text is the one that was searched.
     pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
         let (kept, bytes, until) = self.passage.as_ref()?;
-        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        let shows = match until {
+            Some(until) => cx.background_executor().now() < *until && *kept == target(&self.model),
+            None => self.model.read(kept).is_some(),
+        };
         shows.then(|| bytes.clone())
     }
 
@@ -400,6 +416,7 @@ impl NoteState {
         };
         match self.reveal {
             Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
@@ -493,6 +510,11 @@ impl NoteState {
         }
         hints
     }
+}
+
+/// A number for the notes of the campaign. It changes when a link can lead to another note.
+fn note_names(cx: &App) -> Option<u64> {
+    link_index_of(cx).map(|index| index.generation())
 }
 
 impl Ed<'_, '_> {
@@ -697,7 +719,7 @@ impl Ed<'_, '_> {
             self.area(|input, window, cx| input.set_value(words, window, cx));
             self.seated = key;
         }
-        if reseat || text != self.styled {
+        if reseat || text != self.styled.0 {
             self.restyle(shown);
         }
         let line_end = pointer.and_then(|hit| {
@@ -715,6 +737,7 @@ impl Ed<'_, '_> {
 
     fn restyle(&mut self, text: SharedString) {
         let state = &mut *self.s;
+        state.missing.clear();
         let (source, start) = state.model.style_source();
         let mut style = markdown_source::style_from(source, start);
         state.shown_links.clear();
@@ -734,9 +757,24 @@ impl Ed<'_, '_> {
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             state.shown_links.retain_mut(|(range, _)| project(range));
+            // The words of a link look as the reader draws them.
+            let links = &state.host.links;
+            for (range, target) in &state.shown_links {
+                let target = markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx);
+                let missing = target.is_some_and(|to| field::missing_link(&to, links, self.cx));
+                let own = |look: &&mut TextDecoration| {
+                    range.start <= look.range.start && look.range.end <= range.end
+                };
+                for look in style.decorations.iter_mut().filter(own) {
+                    markdown_source::link_words(&mut look.style, missing);
+                }
+                if missing {
+                    state.missing.push(range.clone());
+                }
+            }
         }
         state.skip_spelling = style.skip_spelling;
-        state.styled = text;
+        state.styled = (text, note_names(self.cx));
         state.prose = style.prose;
         self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
@@ -794,7 +832,8 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn follow(&mut self, now: &Snapshot) {
-        if self.cache == Some(now.revision) && self.edits.is_empty() {
+        let same = self.cache == Some(now.revision) && self.model.header() == now.header;
+        if same && self.edits.is_empty() {
             return;
         }
         self.take(false);
@@ -821,7 +860,7 @@ impl Ed<'_, '_> {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
             }
-            model.follow(&now.words, &path);
+            model.follow(&now.words, now.header, &path);
         });
         if let Some(view) = view {
             self.reveal = view;
@@ -849,15 +888,28 @@ impl Ed<'_, '_> {
         }
         let place = |managed: Option<Managed>| managed.map(|managed| managed as usize);
         if place(before.managed) != place(self.host.managed) {
+            // The words stay, so a passage that shows before the first frame keeps its mark.
+            let kept = self.passage(self.cx).is_some();
             self.program(|model| model.set_managed(given.host.managed));
+            let now = target(&self.model);
+            self.passage = self.passage.take().filter(|_| kept);
+            if let Some((shown, ..)) = &mut self.passage {
+                *shown = now;
+            }
         }
         self.follow(&given.snapshot);
         self.links_given(given.note_links.clone());
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)
         });
+        if self.styled.1 != note_names(self.cx) {
+            self.restyle(self.styled.0.clone());
+        }
         let headings = self.keep_folds(&given.snapshot);
-        self.marks = Default::default();
+        let menu = super::spelling::menu_id(&self.cx.entity());
+        let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
+        let marked = menu || self.owns_keys(self.window, self.cx);
+        self.marks = crate::gui::kit::spelling::Marks::default().hidden(!marked);
         // The rows keep their heights while the pointer is held, so a drag selects what it points at.
         if !self.selecting() {
             let line = self.model.writing_line();
