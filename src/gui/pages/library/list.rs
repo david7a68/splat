@@ -542,6 +542,16 @@ pub(super) fn entries_column(
     let outside = library.outside();
     let mut column = kit::v_flex()
         .size_full()
+        .children(
+            (library.form == Form::Closed && library.entry_draft()).then(|| {
+                kit::pane_step::held_form(
+                    "library-held",
+                    "entry",
+                    &library.new_entry.name,
+                    kit::clicked(cx, |root| root.app.library.open_new_entry()),
+                )
+            }),
+        )
         .child(search)
         .children(outside.map(|name| words(format!("Outside these results: {name}"))))
         .child(div().pt(XS).child(heading))

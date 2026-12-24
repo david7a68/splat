@@ -1016,9 +1016,23 @@ fn a_new_character_form_stands_still() {
         shell.expect_words(why);
         assert_eq!(form(shell), place, "a Save that needs a value");
         shell.capture_step("party-new-form__layout");
+        shell.press("escape");
+        expect_form_closed(shell);
+        shell.expect_unclipped("Unsaved character: Ana Brightwater");
+        shell.expect_unclipped("Show the character");
+        shell.capture_step("party-new-form__held");
+        shell.click("Show the character");
+        assert_eq!(form(shell), place, "the same draft returns");
         shell.click("Discard");
-        assert_eq!(form(shell), place, "Discard empties the form");
-        shell.click("Cancel");
+        expect_form_closed(shell);
+        shell.expect_words("Discarded the draft of “Ana Brightwater”.");
+        shell.capture_step("party-new-form__discard");
+        shell.press("ctrl-z");
+        assert_eq!(form(shell), place, "Undo reopens the draft");
+        assert!(shell.read_app(
+            |app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ana Brightwater"
+        ));
+        shell.click("Discard");
         expect_form_closed(shell);
         shell.size().height - place[2].bottom()
     });
@@ -1043,6 +1057,8 @@ fn a_party_made_by_hand() {
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
     shell.press("escape");
+    expect_form_closed(&mut shell);
+    shell.click("Show the character");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
@@ -1758,11 +1774,23 @@ fn a_member_by_hand_beside_the_linked_ones() {
         "manual HP has no linked source: {item}"
     );
     shell.click("Party");
+    shell.type_in("New character…", "Ada Hand");
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved character: Ada Hand");
+    shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {
         !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
     });
     shell.expect_bounds("Delete Bex Hand", "the form is open again");
+    shell.click("Show the character");
+    shell.expect_words("Save or discard this character first.");
+    assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level == "3"));
+    shell.click("Discard");
+    shell.click("Show the character");
+    assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ada Hand"));
+    shell.click("Discard");
+    shell.expect_member(&id, "Discard returns to Bex");
     shell.press("ctrl-k");
     starts_at(&mut shell, &id, "a restart");
     to_list(&mut shell);
