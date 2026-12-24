@@ -837,7 +837,7 @@ impl WorldPage {
                 }
                 Went::Moved {
                     from: (from, _),
-                    to: (to, _),
+                    to: (to, path),
                 } => {
                     if let Layout::Within(scope) = &mut self.at.layout
                         && scope.place == from
@@ -847,7 +847,7 @@ impl WorldPage {
                     if self.at.note == Some(from) {
                         self.press_note(to);
                     }
-                    lookup.follow_moved(from, to);
+                    lookup.follow_moved(from, to, &path);
                 }
             }
         }

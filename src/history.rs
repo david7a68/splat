@@ -41,6 +41,10 @@ impl<T> Trail<T> {
         self.steps.extend(ahead.into_iter().filter_map(stay));
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.steps.iter_mut()
+    }
+
     pub fn keep_last(&mut self, max: usize) {
         let over = self.steps.len().saturating_sub(max);
         self.steps.drain(..over);

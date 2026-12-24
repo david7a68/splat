@@ -375,7 +375,8 @@ impl Renames<'_> {
             }
         }
         if !matches!(self.shows, Shows::Text) {
-            edits.extend(new.into_values());
+            let other = |(at, new): &Edit| words[at.clone()] != **new;
+            edits.extend(new.into_values().filter(other));
         }
         edits.sort_by_key(|(at, _)| at.start);
         // A link in the title of a link goes with the title.
@@ -460,7 +461,9 @@ fn link_edits(
             edits.push((link.at.start - usize::from(link.embed)..link.at.end, shown));
             continue;
         }
-        edits.push((at..at + name.len(), written(&new)));
+        if new != plain(name) {
+            edits.push((at..at + name.len(), written(&new)));
+        }
         if let Some(new) = new_label {
             edits.push((label_at, written(&new)));
         }
