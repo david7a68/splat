@@ -348,7 +348,11 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     shell.press("ctrl-z");
     assert!(events(&mut shell)[1].duration.is_empty());
 
-    shell.click("Record fight");
+    // A double click on an add button is one event.
+    let record = shell.scroll_into_view("Record fight");
+    shell.click_at_count(record, 1);
+    shell.click_at_count(record, 2);
+    assert_eq!(events(&mut shell).len(), 3, "one fight more");
     shell.type_text("Brawl at the inn");
     shell.press("ctrl-s");
     let path = file(&mut shell);

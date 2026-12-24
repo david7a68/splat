@@ -550,6 +550,8 @@ impl Library {
         let (Some(change), Some(at)) = (self.disk.take(), self.open) else {
             return;
         };
+        // The reason that Ctrl+S gave was about this choice.
+        self.acts.take_refusal();
         let Some(note) = self.note(at) else { return };
         let note = note.clone();
         match change {
@@ -641,6 +643,13 @@ impl Library {
     }
 
     pub fn save(&mut self) {
+        if let Some(disk) = self.disk.as_ref().filter(|disk| disk.choices().is_some()) {
+            let compares = disk.text().is_some();
+            return self.acts.refuse(match compares {
+                true => "Choose one of the two versions first.",
+                false => "Choose what to do with your draft first.",
+            });
+        }
         if self.form == Form::Closed && self.editable() && self.save_state().can_save() {
             self.write(false);
         }

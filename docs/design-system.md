@@ -310,7 +310,7 @@ Read the part's doc comment and its callers. See
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
 | Return from a form or panel | [`pane_step`](../src/gui/kit/pane_step.rs) keeps the controls that had the keyboard in this window. When a control goes away, the control that opened its form gets the keyboard back, or the text where the DM was writing. The close prompt, the find bar and three parts of the DM screen (the place picker, the search for a new tile and Ctrl+J in the log) store the control that had the keyboard and give it back themselves. The image viewer and an opened spell give it back to their own picture or spell | Do nothing when the form goes away. Call `pane_step::leave(page, window, cx)` for an Escape that leaves a control that stays, such as a field. A part that must give the keyboard back itself stores `pane_step::holder(window, cx)`, never `window.focused(cx)`. Give `pane_step::form` the action for Escape after the inner control has finished. Use `pane_step::held_form` for a draft left behind, or `held_row` for a named link |
 | Keep an act from a stray Enter | [`Button::no_return`](../src/gui/kit/button.rs) is for a button that acts again on each press: it ends a turn or a fight, or takes a rest. The keyboard never comes back to it by itself, also not from a menu, the find bar or the close prompt | Add it to each such button: no check finds one without it. Leave it out where a next Enter is meant (quick actions, the steps of a tracker, **Undo** in a fight) |
-| Keep a double click to one control | The window does it: the later presses of a double click act only on the control that took the first press, not on one that came to its place. Quick presses on one control (**Next turn**, a stepper) each act | When the id is a place in a list and the act takes its line out, name the line with [`Button::of_line`](../src/gui/kit/button.rs), also on a `Checkbox` |
+| Keep a double click to one control | The window does it: the later presses of a double click act only on the control that took the first press, not on one that came to its place. Quick presses on one control (**Next turn**, a stepper) each act | When the id is a place in a list and the act takes its line out, name the line with [`Button::of_line`](../src/gui/kit/button.rs), also on a `Checkbox`. [`kit::once`](../src/gui/kit/mod.rs) makes a double click one act where the button stays and a second act is not meant: a rest, an add button of the Timeline |
 | Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
@@ -3094,8 +3094,9 @@ the finder and Lookup stay side by side.
 **The finder.** `6 ghoul` finds the ghoul and adds six: `6 ×` stands at the button. While the search finds a
 name that starts with that number, the number is part of the name. The `CR` menu starts with `Fits the party`,
 which hides each creature that is above High when it fights the party alone. A creature with no rating stays.
-It does not count how many the DM adds, and its hint says `Hides only what is too strong alone.` At the same
-match, book creatures with no challenge rating come last.
+It does not count how many the DM adds, and its hint says `Hides only what is too strong alone.` Of names that
+match equally well, the lower challenge rating comes first, so `3 goblin` gives warriors before their boss. At the
+same match, book creatures with no challenge rating come last.
 
 **The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name, and one save
 row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,
@@ -4204,6 +4205,7 @@ The search reads titles, places, notes, results and checks;
 The count of events outside the filters stands in the header, so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
+A double click on one adds one event.
 Where they do not fit on one line with **Add to**, the day keeps its button and **Add event** has the others in a menu.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until

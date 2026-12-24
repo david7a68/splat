@@ -496,12 +496,9 @@ fn foot(room: &mut Room) -> Option<AnyElement> {
             .density(Density::Read)
             .flush()
             .blocked(blocked.clone())
-            .on_click(room.on(move |root, press: &gpui::ClickEvent, window, cx| {
-                // A double click is one rest.
-                if press.click_count() == 1 {
-                    act(root, window, cx);
-                }
-            }))
+            .on_click(kit::once(room.on(
+                move |root, _: &gpui::ClickEvent, window, cx| act(root, window, cx),
+            )))
     });
     let [short, long] = buttons.each_ref().map(|button| button.width(room.window));
     (short + S + long <= room.width).then(|| kit::button::flush_line(buttons).into_any_element())

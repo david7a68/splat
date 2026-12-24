@@ -923,18 +923,25 @@ fn library_author() {
         shell.clipboard_text().as_deref(),
         Some(shell.library_draft().as_str())
     );
+    let waits = "Choose one of the two versions first.";
+    shell.press("ctrl-s");
+    shell.expect_words(waits);
     assert_eq!(read(&file), edited);
     shell.click("Use disk version");
     loaded(&mut shell);
+    assert!(!shell.shows_text(waits), "the DM chose the disk version");
     assert!(!shell.read_app(|app| app.library.disk.is_some()));
     let draft = |shell: &mut Shell| shell.library_draft();
     assert!(draft(&mut shell).contains("Edited elsewhere."));
     shell.click("Undo discard of Ash Exposure");
     assert!(draft(&mut shell).contains(SECOND_WORDS.trim()));
     shell.expect_unclipped("Library file comparison");
+    shell.press("ctrl-s");
+    shell.expect_words(waits);
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     loaded(&mut shell);
     assert!(read(&file).contains(SECOND_WORDS.trim()));
+    assert!(!shell.shows_text(waits), "the DM chose the draft");
     shell.click("Markdown editor");
     shell.press("ctrl-end");
     shell.type_text(THIRD_WORDS);
@@ -1505,6 +1512,14 @@ fn library_scope() {
     cold.press("ctrl-e");
     cold.replace_in("id:library-field-Hit Points", "41");
     open_from_form(&mut cold, "Ember Cultist");
+    // The draft that waits keeps the campaign open. The campaign can still have a new name.
+    assert!(cold.read_app(|app| app.blocked_switch().is_some()));
+    cold.click_through(&["Campaign", "Link and folder"]);
+    let campaign = cold.campaign().id;
+    cold.click(&format!("id:campaign-rename-{campaign}"));
+    cold.type_text("The Ash Road");
+    cold.press("enter");
+    assert_eq!(cold.campaign().name, "The Ash Road");
     cold.click("World");
     let mut cold = cold.reopen("library-first-visit");
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));

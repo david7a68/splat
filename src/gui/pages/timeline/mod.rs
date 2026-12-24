@@ -902,9 +902,9 @@ fn add_controls(
             .when(kind == Kind::Encounter, |button| button.hint(FIGHT_HELP))
             .density(Density::Read)
             .blocked(blocked)
-            .on_click(
-                cx.listener(move |root, _, window, cx| add_kind(root, kind, None, window, cx)),
-            )
+            .on_click(kit::once(cx.listener(move |root, _, window, cx| {
+                add_kind(root, kind, None, window, cx);
+            })))
     };
     // Day 1 is the first step, so the other events of an empty timeline wait in a menu. They also
     // wait there when their buttons do not fit on one line.

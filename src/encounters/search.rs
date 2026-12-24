@@ -147,7 +147,16 @@ impl Snapshot {
             })
             .collect();
         if by_rank {
-            found.sort_by_key(|(rank, creature)| (*rank, creature.origin));
+            // `3 goblin` more often means the warriors than their boss: of names that match equally
+            // well, the weaker creature comes first.
+            let strength = |rank: &Rank, creature: &Creature| match rank.is_in_name() {
+                true => creature.cr.unwrap_or(f64::INFINITY),
+                false => 0.0,
+            };
+            found.sort_by(|(rank, a), (other, b)| {
+                let order = (rank, a.origin).cmp(&(other, b.origin));
+                order.then_with(|| strength(rank, a).total_cmp(&strength(other, b)))
+            });
         }
         found
     }

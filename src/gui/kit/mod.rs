@@ -220,6 +220,18 @@ pub(crate) fn row_control<E: gpui::InteractiveElement>(element: E) -> E {
 
 pub type OnClick = std::rc::Rc<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>;
 
+/// A double click is one act. The control is still under the pointer after it acts, so a second
+/// press would act again.
+pub fn once(
+    act: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    move |event, window, cx| {
+        if event.click_count() < 2 {
+            act(event, window, cx);
+        }
+    }
+}
+
 pub fn clicked<V: 'static>(
     cx: &gpui::Context<V>,
     change: impl Fn(&mut V) + 'static,

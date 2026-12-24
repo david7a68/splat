@@ -4735,8 +4735,8 @@ fn creature_finder_layout() {
             "Wolf",
             "Scout",
             "Bandit",
-            "Goblin Warrior",
             "Goblin Boss",
+            "Goblin Minion",
         ] {
             shell.replace_in(SEARCH, name);
             shell.click(&format!("Add {name}"));
@@ -4750,11 +4750,11 @@ fn creature_finder_layout() {
         let search = shell.expect_unclipped(SEARCH);
         shell.capture_layout("creature-finder");
         shell.expect_contains("1 in roster");
-        let preview = shell.expect_text("After add · XP 650 · Low".into());
+        let preview = shell.expect_text("After add · XP 450 · Low".into());
         let mark = shell.expect_unclipped("Marked creature");
         assert!(preview.bottom() < mark.bottom() && preview.right() < mark.right());
         shell.expect_contains("Small fey");
-        let title = "Stat block for Goblin Boss";
+        let title = "Stat block for Goblin Minion";
         let origin = wide.then(|| shell.expect_unclipped(title).origin);
         if let Some(origin) = origin {
             assert!(origin.x > search.right());
@@ -4766,27 +4766,27 @@ fn creature_finder_layout() {
         if let Some(origin) = origin {
             assert_eq!(
                 shell
-                    .expect_unclipped("Stat block for Goblin Minion")
+                    .expect_unclipped("Stat block for Goblin Warrior")
                     .origin,
                 origin
             );
             shell.type_then_press_unsettled("", "down up up enter");
             let added = shell.roster_lines().pop().unwrap();
-            assert_eq!((added.name.as_str(), added.count), ("Goblin Boss", 2));
+            assert_eq!((added.name.as_str(), added.count), ("Goblin Minion", 2));
             assert_eq!(shell.expect_unclipped(title).origin, origin);
-            shell.expect_contains("After add · XP 850");
-            assert!(roster_difficulty(shell).contains("650"));
+            shell.expect_contains("After add · XP 475");
+            assert!(roster_difficulty(shell).contains("450"));
             shell.press("enter enter");
         } else {
             shell.expect_unclipped(SEARCH);
-            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
             shell.expect_unclipped(title);
             shell.expect_unclipped("Results");
             assert_eq!(shell.expect_unclipped("Pinned difficulty"), pinned);
             shell.capture_layout("creature-finder-read");
             shell.press("escape");
             shell.expect_target(SEARCH, "Escape from Results closes only the reader");
-            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
             let name = shell.bounds(title).unwrap().center();
             shell.click_at(name);
             shell.press("escape");
@@ -4797,8 +4797,8 @@ fn creature_finder_layout() {
             shell.press("up enter enter enter");
         }
         shell.expect_contains("4 in roster");
-        let boss = shell.roster_lines().pop().unwrap();
-        assert_eq!((boss.name.as_str(), boss.count), ("Goblin Boss", 4));
+        let minion = shell.roster_lines().pop().unwrap();
+        assert_eq!((minion.name.as_str(), minion.count), ("Goblin Minion", 4));
         shell.press("ctrl-a ctrl-c");
         shell.expect_clipboard("goblin", "Enter keeps the search active");
         if shell.size() == size(px(960.), px(640.)) {
@@ -4827,7 +4827,7 @@ fn creature_finder_layout() {
         }
         shell.replace_in(SEARCH, "zzzzzzzzzzzzzz");
         shell.expect_no_target(title, "no block for an empty search result");
-        shell.click(&format!("id:roster-read:{}", boss.key));
+        shell.click(&format!("id:roster-read:{}", minion.key));
         shell.expect_unclipped(title);
         shell.click("Results");
         shell.press("ctrl-a ctrl-c");
@@ -4838,8 +4838,8 @@ fn creature_finder_layout() {
             shell.press("down enter");
             assert_ne!(roster_difficulty(shell), before);
             let after = shell.roster_lines().pop().unwrap();
-            assert_eq!(after.name, "Goblin Minion");
-            shell.click("Undo add Goblin Minion");
+            assert_eq!(after.name, "Goblin Warrior");
+            shell.click("Undo add Goblin Warrior");
             assert_eq!(roster_difficulty(shell), before);
             assert!(!shell.roster_lines().iter().any(|row| row.key == after.key));
             assert_eq!(
@@ -4848,9 +4848,9 @@ fn creature_finder_layout() {
             );
             shell.click(SEARCH);
             shell.press("enter");
-            assert_eq!(shell.roster_lines().pop().unwrap().name, "Goblin Minion");
-            shell.click("Undo add Goblin Minion");
-            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+            assert_eq!(shell.roster_lines().pop().unwrap().name, "Goblin Warrior");
+            shell.click("Undo add Goblin Warrior");
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
             let heading = shell.expect_unclipped(title);
             let edge = |x| gpui::point(x, heading.top() + px(14.));
             shell.drag(
@@ -4858,12 +4858,12 @@ fn creature_finder_layout() {
                 edge(heading.right() - px(1.)),
             );
             shell.press("ctrl-c");
-            shell.expect_clipboard("Goblin Boss", "the stat block owns the selection");
+            shell.expect_clipboard("Goblin Minion", "the stat block owns the selection");
             shell.expect_focus("id:finder-back");
             shell.press("escape");
             shell.expect_unclipped(SEARCH);
-            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
-            shell.click("Add Goblin Boss from stat block");
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
+            shell.click("Add Goblin Minion from stat block");
             assert_eq!(shell.roster_lines().last().unwrap().count, 5);
             shell.press("ctrl-a ctrl-c");
             shell.expect_clipboard("goblin", "Add returns to the search");
@@ -4872,20 +4872,20 @@ fn creature_finder_layout() {
             shell.expect_unclipped("Add Ghast");
             shell.expect_no_target("Add Avatar of Death", "it has no rating");
             // A number before the name is the count.
-            shell.replace_in(SEARCH, "6 goblin boss");
-            shell.expect_unclipped("Add 6 Goblin Boss");
+            shell.replace_in(SEARCH, "6 goblin minion");
+            shell.expect_unclipped("Add 6 Goblin Minion");
             shell.expect_text("6 ×".into());
             shell.capture_layout("creature-finder-count");
             shell.press("enter");
             assert_eq!(shell.roster_lines().last().unwrap().count, 11);
-            shell.click("Undo add Goblin Boss");
+            shell.click("Undo add Goblin Minion");
             assert_eq!(shell.roster_lines().last().unwrap().count, 5);
         }
         if shell.size() == size(px(1920.), px(1080.)) {
             shell.replace_in(SEARCH, "goblin");
-            shell.click(Query::child("encounter-results", "row-1", "Goblin Minion"));
+            shell.click(Query::child("encounter-results", "row-1", "Goblin Warrior"));
             shell.press("enter");
-            assert_eq!(shell.roster_lines().last().unwrap().name, "Goblin Minion");
+            assert_eq!(shell.roster_lines().last().unwrap().name, "Goblin Warrior");
             shell.replace_in(SEARCH, "dragon");
             let found = shell.update_app(|app| {
                 app.encounters
@@ -4937,7 +4937,7 @@ fn creature_finder_layout() {
                 assert!(place(shell).1 < px(0.), "the editor stays scrolled");
                 if width.is_some() {
                     shell.replace_in(SEARCH, "goblin");
-                    shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+                    shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
                     shell.expect_unclipped("Results");
                     shell.click(notes);
                     shell.press("ctrl-end");
@@ -4946,7 +4946,7 @@ fn creature_finder_layout() {
             }
             for in_notes in [true, false] {
                 shell.resize(1200., 800.);
-                shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+                shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
                 shell.expect_unclipped("id:finder-back");
                 shell.expect_no_target(SEARCH, "the explicit reader replaces the results");
                 if in_notes {

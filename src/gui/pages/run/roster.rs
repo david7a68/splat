@@ -42,15 +42,6 @@ fn alone(act: super::OnClick) -> super::OnClick {
     })
 }
 
-/// A double click is one act. An answer, a result and the row itself come under one pointer in turn.
-fn once(act: super::OnClick) -> super::OnClick {
-    Box::new(move |event, window, cx| {
-        if event.click_count() < 2 {
-            act(event, window, cx);
-        }
-    })
-}
-
 /// Underlined words in a row with a press of their own, which does not reach the row.
 fn pressed_words(
     words: gpui::Stateful<gpui::Div>,
@@ -1131,7 +1122,11 @@ fn draw_states(
             continue;
         };
         let press = on_row(cx, p, press);
-        let press = if part.ruling { once(press) } else { press };
+        let press: super::OnClick = match part.ruling {
+            // An answer, a result and the row itself come under one pointer in turn.
+            true => Box::new(kit::once(press)),
+            false => press,
+        };
         let element = pressed_words(element, name.clone(), name, press);
         // Beside the words, so that it has neither their line nor their cut.
         let place = div().relative().child(element).children(card);
@@ -1407,7 +1402,7 @@ fn badge(
     let ask = on_row(cx, p, in_row(Run::ask_again));
     let hint = format!("{words}\nClick to rule again.");
     let badge = div().id(id).min_w_0().child(line);
-    let badge = pressed_words(badge, name, hint, once(ask));
+    let badge = pressed_words(badge, name, hint, Box::new(kit::once(ask)));
     kit::flex_row().min_w_0().child(badge)
 }
 
@@ -1589,7 +1584,7 @@ fn row(
         false => gpui::CursorStyle::PointingHand,
     };
     let on_click: fn(super::OnClick) -> super::OnClick = match run.save_caster() {
-        Some(_) => once,
+        Some(_) => |act| Box::new(kit::once(act)),
         None => |act| act,
     };
     let row = row
