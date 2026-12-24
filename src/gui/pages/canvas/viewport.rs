@@ -612,11 +612,56 @@ key_table::actions! {
     }
 }
 
-pub(crate) fn key_section() -> key_table::Section {
-    let place = "the card title has the keyboard";
-    key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. On an arrow, Space selects, Enter edits the label and Delete removes the selected arrow. Enter on a group edits its name. Escape returns to the title or cancels a move. Shift+click or Shift+drag on empty space selects several cards. Ctrl+A selects note and text cards. On the board, typed words start a text card. Ctrl+V pastes a text card. Shift+F10 on the board opens Add text and Add note here. Drag empty space to pan. Ctrl+wheel or pinch to zoom. Ctrl++ and Ctrl+− zoom the board. Ctrl+0 restores 100%. Shift+1 fits the board.",
-    )
+/// Keys that the board, an arrow or the text of a card reads by itself.
+const fn also(chords: &'static [Chord], words: &'static str) -> kit::KeyRow<()> {
+    kit::KeyRow::new((), chords, words)
+}
+
+const TITLE_KEYS: &[kit::KeyRow<()>] = &[
+    also(
+        &[Chord::Plain("enter")],
+        "Edit the note, open a short card in World or reconnect a missing note",
+    ),
+    also(&[Chord::Plain("tab")], "Go into long text to scroll it"),
+    also(
+        &[Chord::Plain("escape")],
+        "Go back to the title, or cancel a move",
+    ),
+];
+const ARROW_KEYS: &[kit::KeyRow<()>] = &[
+    also(&[Chord::Plain("space")], "Select the arrow"),
+    also(&[Chord::Plain("enter")], "Edit its label"),
+    also(&[Chord::Plain("delete")], "Remove the selected arrow"),
+];
+const BOARD_KEYS: &[kit::KeyRow<()>] = &[
+    also(
+        &[Chord::Click(kit::Held::Shift)],
+        "Select several cards. Shift+drag does the same",
+    ),
+    also(&[Chord::Ctrl("a")], "Select all note cards and text cards"),
+    also(&[Chord::Ctrl("v")], "Paste a text card"),
+    also(&[Chord::Shift("f10")], "Show Add text and Add note here"),
+    also(&[Chord::Ctrl("+")], "Zoom in"),
+    also(&[Chord::Ctrl("-")], "Zoom out"),
+    also(&[Chord::Ctrl("0")], "Go back to 100%"),
+    also(&[Chord::Shift("1")], "Fit the board"),
+];
+
+pub(crate) fn key_sections() -> [key_table::Section; 3] {
+    let title = "the card title has the keyboard";
+    let mut card = key_table::Section::in_mode("On a canvas card", title, CARD_KEYS);
+    TITLE_KEYS.iter().for_each(|row| card.push(row));
+    let arrow = "an arrow has the keyboard";
+    let board = "the board has the keyboard";
+    [
+        card,
+        key_table::Section::in_mode("On a canvas arrow", arrow, ARROW_KEYS),
+        key_table::Section::in_mode("On the canvas", board, BOARD_KEYS)
+            .orders(&[Chord::Ctrl("+"), Chord::Ctrl("-"), Chord::Ctrl("0")])
+            .note(
+                "Type to start a text card. Enter on a group edits its name. Drag empty space to pan. Ctrl+wheel or a pinch zooms.",
+            ),
+    ]
 }
 
 pub(super) fn zoom(root: &mut SplatRoot, act: Zoom, at: Option<Point<Pixels>>, window: &Window) {

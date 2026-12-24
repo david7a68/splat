@@ -245,6 +245,8 @@ pub(super) struct Drawn {
     /// Who had the keyboard at each input, the latest last.
     trail: Vec<Origin>,
     walks: bool,
+    /// The key goes to a panel that can be open already, and Escape there comes back to here.
+    returns_here: bool,
     /// The control that the DM left, and the page around it, until the keyboard is back.
     left: Option<(FocusHandle, FocusHandle)>,
     /// This place of the page holds the keyboard for a control that is not drawn yet, for example
@@ -443,9 +445,13 @@ fn note_holder(window: &Window, cx: &mut App) {
         // A press on a control only lends it the keyboard of a DM who is writing.
         let words = d.trail.last().is_some_and(|last| last.writing);
         here.lent = words && d.writing.is_some() && !here.writing;
+        let returns_here = std::mem::take(&mut d.returns_here);
         if let Some(at) = d.trail.iter().position(|held| held.focus == now) {
             (here.walked, here.lent) = (d.trail[at].walked, d.trail[at].lent);
-            d.trail.truncate(at);
+            match returns_here {
+                true => drop(d.trail.remove(at)),
+                false => d.trail.truncate(at),
+            }
         } else if d.trail.len() == TRAIL {
             d.trail.remove(0);
         }
@@ -458,8 +464,13 @@ pub(crate) fn before_key(key: &gpui::Keystroke, window: &Window, cx: &mut App) {
     note_holder(window, cx);
     let walks = matches!(&*key.key, "tab" | "up" | "down" | "left" | "right" | "f6");
     drawn(window, cx, |d| {
-        (d.left, d.waits, d.walks) = (None, None, walks)
+        (d.left, d.waits, d.walks, d.returns_here) = (None, None, walks, false)
     });
+}
+
+/// This key opens a panel, or goes to the open one. Escape there comes back to where the DM is now.
+pub(crate) fn returns_here(window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.returns_here = true);
 }
 
 /// This key shows again what the DM left open, and moves them there.
@@ -655,7 +666,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
 
 pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {
     note_holder(window, cx);
-    drawn(window, cx, |d| d.waits = None);
+    drawn(window, cx, |d| (d.waits, d.returns_here) = (None, false));
     if !super::layer::open(window, cx) {
         drawn(window, cx, |d| {
             let area = |b: &Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);

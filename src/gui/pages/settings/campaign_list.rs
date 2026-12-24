@@ -703,6 +703,8 @@ fn import(
 }
 
 fn show_link(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    // This act names its page, so the campaign does not open where the DM left it.
+    root.app.campaigns.opened = false;
     root.app.set_campaign_tab(crate::CampaignTab::Link);
     root.show_page(crate::Page::Campaign, cx);
 }

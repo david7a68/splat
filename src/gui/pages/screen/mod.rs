@@ -926,7 +926,7 @@ pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<A
         let button = paused.pop()?.button(cx).density(Density::Read);
         return Some(div().max_w(FIGHT_WIDTH).child(button).into());
     }
-    let words = format!("Paused fights ({})", paused.len());
+    let words = format!("Paused fights {}", paused.len());
     let button = kit::Button::secondary("play-paused", words).icon(icons::RUN);
     let menu = kit::MenuButton::new("play-paused-menu", button.density(Density::Read));
     let items = paused.into_iter().map(|fight| {

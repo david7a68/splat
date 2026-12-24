@@ -563,6 +563,27 @@ fn the_keys_panel_reads_by_keyboard() {
     // A page's key goes there from the panel.
     shell.press("f1 ctrl-alt-2");
     assert!(!open(&mut shell) && shell.page() == Page::Encounters);
+    // The longest key has one line.
+    shell.click("DM screen");
+    shell.press("f1");
+    let key = "Ctrl+Shift+PageDown";
+    let at = shell.text_bounds(|words| words.ends_with(key));
+    let long =
+        shell.read_window(|window, _| kit::measure::width(window, super::theme::Type::Strong, key));
+    let at = at.expect("the key of the next section");
+    assert!(long <= at.size.width, "{long:?} in {at:?}");
+    // The widest keys of one line stand clear of what they do.
+    let key = "Ctrl+Tab or Ctrl+Shift+Tab";
+    let at = shell.text_bounds(|words| words.ends_with(key));
+    let at = at.expect("the keys of the next tab");
+    let act = shell.text_bounds(|words| words.ends_with("Next tab; with Shift, the previous tab"));
+    let act = act.expect("what the keys do");
+    let long =
+        shell.read_window(|window, _| kit::measure::width(window, super::theme::Type::Strong, key));
+    assert!(
+        at.left() + long + super::theme::S <= act.left() + px(1.),
+        "{long:?} {at:?} {act:?}"
+    );
 }
 
 /// A larger window shows more of the keys without a scroll, and never cuts the filter.
@@ -796,6 +817,23 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-k escape");
     let kept = form(&mut shell) == crate::library::Form::Entry;
     assert!(kept && !shell.lookup_open(), "Escape beside a form");
+    // Lookup can be open. Escape there comes back to where the DM was at the last Ctrl+K.
+    let small = shell.size();
+    shell.resize(1920., 1080.);
+    shell.click("Party");
+    shell.press("ctrl-n");
+    // Two fields of one form. The page gives the keyboard to neither by itself.
+    let field = |name| Query::under("party-hand-scroll:new", name);
+    shell.click(field("Class"));
+    shell.press("ctrl-k");
+    assert!(shell.lookup_open());
+    shell.click(field("Maximum HP"));
+    assert!(shell.lookup_open(), "Lookup stays beside the form");
+    shell.press("ctrl-k escape");
+    assert!(!shell.lookup_open());
+    shell.expect_focus(field("Maximum HP"));
+    shell.press("escape");
+    shell.resize(small.width.into(), small.height.into());
     shell.click("Session");
     let templates = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_templates_shown());
     shell.press("ctrl-n");

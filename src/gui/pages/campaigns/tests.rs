@@ -1127,7 +1127,9 @@ fn list_formats_campaign() {
     assert_eq!(fs::read_to_string(&path).unwrap(), after);
     shell.expect_unclipped("1 content issue to repair");
     shell.click("1 content issue to repair");
-    shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
+    let repair = shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
+    let heading = shell.expect_unclipped("1 content issue to repair");
+    assert!(heading.bottom() <= repair.top(), "{heading:?} {repair:?}");
     let extra = after.replacen(
         "## Packages",
         &format!(

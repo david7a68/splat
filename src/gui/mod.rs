@@ -623,6 +623,8 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
+        // Lookup can be open. Escape there comes back to where the DM is now.
+        kit::pane_step::returns_here(window, cx);
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
             self.place_lookup(window, cx);
             self.app.search_lookup();
@@ -1055,7 +1057,7 @@ impl SplatRoot {
             .on_select(kit::on_edit(cx, |root, size: &TextSize| {
                 root.app.text_size = *size;
             }));
-        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page. Outside a note, Ctrl+0 goes back to 100%.";
+        let help = "Applies at once, on this computer. Ctrl+= and Ctrl+− change it on every page but a canvas. Outside a note, Ctrl+0 goes back to 100%.";
         let limited = window.content_zoom() + 0.005 < self.app.text_size.factor();
         let limited = limited.then(|| {
             let percent = (window.content_zoom() * 100.0).floor();
