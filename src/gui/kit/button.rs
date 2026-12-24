@@ -446,7 +446,11 @@ impl RenderOnce for Button {
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         } else if self.reserve_label.is_some() || self.key_rests() && !self.fit {
-            button = button.w(width).justify_center();
+            // At a text edge the words stay at the edge, and the room is after them.
+            let middle = self.start != Start::Flush;
+            button = button
+                .w(width)
+                .when(middle, |button| button.justify_center());
         }
         button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
         button = if self.glyph {

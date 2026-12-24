@@ -626,6 +626,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   `flush_line`. After a field or at the right edge, use `inline_line`.
 - Start a row of actions and other content with `button::toolbar(first)`, or `flush_toolbar(first)`
   where there is no gutter. Add fields, counts or status after it.
+- A flush button that keeps room for a longer label (`reserve_label`) starts at the edge too. The room is
+  after its words. Every other button centres its words in the room.
 - A label wider than its room ends with `…`. Its accessible name and its hover keep the whole label. The
   rows above do this for each button (`Button::fit`). `Button::width(window)` measures the configured
   button.

@@ -19,7 +19,7 @@ pub(crate) fn page_notice() -> Div {
 }
 
 /// The words of a status in the rail stand under the names of the pages.
-pub const ICON_WIDTH: gpui::Pixels = gpui::px(14.0);
+pub const ICON_WIDTH: gpui::Pixels = gpui::px(16.0);
 
 #[derive(Clone, Debug)]
 pub struct Status {

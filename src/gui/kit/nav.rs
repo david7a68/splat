@@ -59,9 +59,8 @@ impl RenderOnce for NavItem {
         } else {
             self.icon
         };
-        let icon = super::icon(icon, Type::Prose, words)
-            .w(px(22.))
-            .pl(XS / 2.0);
+        // The icon stands clear of the mark of the open page and of the name.
+        let icon = super::icon(icon, Type::Prose, words).w(px(24.)).pl(XS);
         let edge = if count.is_some() { XS } else { px(0.) };
         let mut mark = (open || waiting).then(|| {
             div()
