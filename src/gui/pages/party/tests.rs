@@ -58,28 +58,25 @@ impl Shell {
     }
 }
 
-/// The answer stands at its control: this roll with this bonus, the dice, and the total that the
-/// rail shows. `roll` is how the rail names it (`Iselle Marrowind, Dagger: to hit`).
+/// The answer stands at the foot of the pane: who rolled what, the total and its dice. `roll` is how
+/// a log names it (`Iselle Marrowind, Dagger: to hit`).
 #[track_caller]
-fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, roll: &str, bonus: i64) -> String {
-    let detail = shell.read_app(|app| app.number_preview().unwrap().detail.clone());
-    assert!(detail.starts_with(roll), "{roll}: {detail}");
-    let tip = shell.expect_unclipped("Roll result");
-    let near = control.dilate(px(24.)).intersects(&tip);
-    assert!(near && !control.intersects(&tip), "{control:?} {tip:?}");
-    let texts = shell.texts();
-    let mut texts = texts.iter().filter(|(_, at)| tip.contains(&at.center()));
-    let answer = texts.find(|(words, _)| words.contains(" · d20 "));
-    let answer = answer.expect("the dice").0.clone();
-    let total: i64 = answer.split(' ').next().unwrap().parse().unwrap();
-    let (what, die) = (roll.rsplit(": ").next().unwrap(), total - bonus);
-    let natural = format!(" · Natural {die}");
-    let natural = if matches!(die, 1 | 20) { &natural } else { "" };
-    let dice = format!("{total} {what}{natural} · d20 {die} + {bonus}");
-    assert_eq!(answer.lines().next(), Some(&*dice));
-    let totals = answer.lines().filter_map(|line| line.split(" · ").next());
-    shell.expect_words(&totals.collect::<Vec<_>>().join(" · "));
-    answer
+fn expect_answer(shell: &mut Shell, roll: &str, bonus: i64) -> Vec<(String, String)> {
+    let rolled = shell.read_app(|app| (**app.number_preview().unwrap()).clone());
+    assert!(rolled.detail.starts_with(roll), "{roll}: {rolled:?}");
+    let (total, dice) = &rolled.totals[0];
+    let total: i64 = total.split(' ').next().unwrap().parse().unwrap();
+    let die = total - bonus;
+    assert!((1..=20).contains(&die), "{rolled:?}");
+    assert_eq!(*dice, format!("d20 {die} + {bonus}"));
+    let line = shell.expect_unclipped("Roll result");
+    let name = format!("{} · {}", rolled.entry, rolled.name);
+    let totals = rolled.totals.iter().flat_map(|(total, dice)| [total, dice]);
+    for words in totals.chain([&name]) {
+        let inside = |text: &str, at: Bounds<_>| text == words && line.contains(&at.center());
+        assert!(shell.unique_text(inside).is_some(), "{words} in {line:?}");
+    }
+    rolled.totals
 }
 
 /// The form of a new character closed, and its button has the keyboard.
@@ -188,7 +185,6 @@ fn list_and_sheet() {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             shell.expect_unclipped("Roll result");
-            shell.expect_unclipped("id:rail-preview");
             shell.capture("party__04b-attack-preview__1200x800");
         }
     }
@@ -963,11 +959,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.click_through(&[&first, "Stat block", "Dagger"]);
     let dagger = shell.expect_unclipped("Dagger");
     const DAGGER: &str = "Iselle Marrowind, Dagger: to hit";
-    let answer = expect_answer(&mut shell, dagger, DAGGER, 6);
+    let answer = expect_answer(&mut shell, DAGGER, 6);
     shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
     shell.click("Dagger");
-    let next = expect_answer(&mut shell, dagger, DAGGER, 6);
+    let next = expect_answer(&mut shell, DAGGER, 6);
     assert_ne!(answer, next, "each press has its own dice");
     shell.read_changed("9100002", |sheet| {
         let mut staff = sheet.character.attacks[0].clone();
@@ -979,13 +975,14 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         staff.origin, dagger.origin,
         "the staff has the dagger's place"
     );
-    shell.expect_no_target("Roll result", "a read put another attack there");
+    let kept = expect_answer(&mut shell, DAGGER, 6);
+    assert_eq!(kept, next, "a read keeps the answer, which names its roll");
     shell.click(&second);
     shell.expect_no_target("Roll result", "the second sheet has not rolled");
     shell.click("Dagger");
     shell.expect_unclipped("Roll result");
-    shell.press("escape");
-    shell.expect_no_target("Roll result", "Escape ends the answer");
+    shell.click("Hide roll");
+    shell.expect_no_target("Roll result", "the DM hid the answer");
 }
 
 /// Words, a Save and its reason move no field of the form, and a form that closes gives the
@@ -2517,13 +2514,12 @@ fn party_sheet_campaigns() {
 fn sheet_numbers_roll() {
     use crate::gui::kit::probe;
     let mut shell = party("party-rolls");
-    let [check, bonus, stealth] = shell.read_app(|app| {
+    let [check, bonus] = shell.read_app(|app| {
         let sheet = app
             .party
             .sheet(app.party.selected_sheet().unwrap())
             .unwrap();
-        ["strength_modifier", "skill_survival", "skill_stealth"]
-            .map(|name| sheet.stat(name).unwrap())
+        ["strength_modifier", "skill_survival"].map(|name| sheet.stat(name).unwrap())
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell.expect_unclipped("party-score-strength");
@@ -2532,15 +2528,11 @@ fn sheet_numbers_roll() {
     shell.press("escape");
     shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
-    let control = shell.expect_unclipped(&number);
-    expect_answer(&mut shell, control, "Brannoch Vale: Strength check", check);
+    expect_answer(&mut shell, "Brannoch Vale: Strength check", check);
     shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
-    shell.click("id:rail-preview");
-    assert!(shell.has_text(|words| words.contains("Strength check")));
-    shell.press("escape");
     let skill = format!("Survival {}", crate::design::signed(bonus));
-    // Another member rolls in Lookup: the rail names them, not the sheet of the page.
+    // Another member rolls in Lookup: the answer names them, and it leaves the sheet of the page.
     shell.press("ctrl-k");
     shell.expect_index();
     read(&mut shell, "Sable Harrowgate");
@@ -2565,14 +2557,11 @@ fn sheet_numbers_roll() {
     });
     let number = format!("Arcana {}", crate::design::signed(arcana));
     shell.click(&number);
-    let control = shell.expect_unclipped(&number);
-    expect_answer(&mut shell, control, "Sable Harrowgate: Arcana", arcana);
+    expect_answer(&mut shell, "Sable Harrowgate: Arcana", arcana);
     shell.capture("party-rolls__04-lookup__1200x800");
-    let named = shell.read_app(|app| app.number_preview().unwrap().entry.clone());
-    assert_eq!(named, "Sable Harrowgate");
     shell.press("escape");
     shell.click("World");
-    shell.expect_no_target("id:rail-preview", "leaving the page ends the preview");
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
     // On a short screen the keyboard must reveal the last skill, including its focus ring.
     let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
     shell.click("Party");
@@ -2585,19 +2574,8 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    let answer = expect_answer(&mut shell, bounds, "Brannoch Vale: Survival", bonus);
+    expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");
-    // The answer covers the skill above. A press on it takes it away and rolls nothing.
-    let tip = shell.expect_unclipped("Roll result");
-    let stealth = format!("Stealth {}", crate::design::signed(stealth));
-    let covered = shell
-        .expect_bounds(&*stealth, "the skill above")
-        .intersect(&tip);
-    assert!(covered.size.height > px(8.), "{covered:?}");
-    shell.click_at(covered.center());
-    shell.expect_no_target("Roll result", "the press takes the answer away");
-    let kept = shell.read_app(|app| app.number_preview().unwrap().answer.clone());
-    assert_eq!(kept, answer, "the rail keeps the first roll");
     assert_eq!(probe::focused().map(|(at, _)| at), Some(bounds));
 }
 

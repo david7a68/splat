@@ -16,11 +16,7 @@ fn roll_source(doc: &Markdown) -> RollSource {
             .to_str()
     };
     let name = doc.entry.as_ref().map(|name| name.as_ref());
-    let name = name.or_else(stem).unwrap_or("Note");
-    match &doc.file {
-        Some(file) => RollSource::file(name, crate::lookup::Folder::Campaign, file.clone()),
-        None => RollSource::text(name),
-    }
+    RollSource::text(name.or_else(stem).unwrap_or("Note"))
 }
 
 pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {

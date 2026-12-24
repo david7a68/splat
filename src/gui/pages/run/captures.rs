@@ -333,7 +333,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     shell.update_app(|app| app.lookup.open_id(wolf));
     shell.click("Bite");
     let preview = shell.attack_preview("Bite").expect("Lookup previews Bite");
-    shell.scroll_into_view(&*preview);
+    shell.expect_unclipped(&*preview);
     assert_eq!(
         (shell.read_run(fight), armed(&mut shell)),
         (before.clone(), None)
@@ -550,6 +550,20 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     open_saved(&mut shell, RUN);
     assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
     assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
+    // Printed words keep their book in a fight: the rules that they name are links.
+    shell.expect_index();
+    let [wolf, fanatic] = on_run(&mut shell, |run| {
+        ["wolf", "cultist_fanatic"].map(|file| add(run, file))
+    });
+    on_run(&mut shell, |run| run.select(wolf));
+    shell.scroll_into_view(Query::under("run-reader", "Prone"));
+    on_run(&mut shell, |run| run.select(fanatic));
+    shell.click("Spells");
+    shell.click(Query::under("run-reader", "Hold Person"));
+    let link = shell.scroll_into_view(Query::under("run-reader", "Paralyzed"));
+    shell.capture("run-spells__10-names-of-rules__1200x800");
+    shell.click_at(link);
+    shell.expect_words("Paralyzed [Condition]");
 }
 
 #[test]

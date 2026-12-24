@@ -25,7 +25,7 @@ pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
 pub(crate) use page::heading_type;
-pub(crate) use parse::relative_note;
+pub(crate) use parse::{Rules, relative_note};
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
@@ -164,6 +164,7 @@ pub struct Options {
     column: Option<ScrollHandle>,
     landing: Option<Landing>,
     entry: Option<SharedString>,
+    rules: Option<Rules>,
     roll_source: Option<(RollSource, Option<usize>)>,
     managed: Option<Managed>,
     find: Option<FindHandle>,
@@ -406,6 +407,7 @@ impl Markdown {
         writing(usize),
         managed(Managed),
         entry(text),
+        rules(Option<Rules>),
         replace(Replacer),
     }
 
@@ -610,6 +612,7 @@ struct Key {
     start: usize,
     fold_headings: bool,
     file: Option<NoteFile>,
+    rules: Option<(Rules, Option<SharedString>)>,
     chain: Vec<Uuid>,
     index: Option<u64>,
     art: Option<u64>,
@@ -719,6 +722,7 @@ impl Markdown {
             start: self.start,
             fold_headings: self.heading_folds.is_some(),
             file: self.file.clone(),
+            rules: self.rules.map(|rules| (rules, self.entry.clone())),
             chain: self.chain.clone(),
             index: index.as_ref().map(|index| index.generation()),
             art: self.ctx.as_ref().and_then(crate::art::generation),
@@ -750,6 +754,8 @@ impl Markdown {
                 embeds: embeds.then_some(self.chain.as_slice()),
                 previews: key.previews.as_ref(),
                 writing: self.writing,
+                rules: self.rules,
+                entry: self.entry.as_deref().unwrap_or_default(),
             },
         );
         let selectable = self.view.is_reader() && self.mode != Mode::Card;

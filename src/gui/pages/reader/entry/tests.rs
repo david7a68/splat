@@ -59,11 +59,12 @@ fn show(shell: &mut Shell, width: f32, entries: Vec<Entry>) -> (ScrollHandle, Op
             reader = reader.child(title).child(view);
         }
         let (before, after) = crate::gui::kit::scroll::takes_asks(&column, gpui::Axis::Vertical);
+        let column = div().size_full().child(before).child(reader).child(after);
+        let pane = crate::gui::kit::Pane::form("entry-pane")
+            .fixed()
+            .child(column);
         let page = div().size_full().bg(colors().page).p(L);
-        page.child(before)
-            .child(reader)
-            .child(after)
-            .into_any_element()
+        page.child(pane).into_any_element()
     });
     shell.show_preview(preview);
     (scroll, opened)
@@ -113,51 +114,46 @@ fn creature_stat_block_and_its_dice() {
     shell.expect_index();
     let dragon = builtin("creatures/adult_black_dragon");
     let aboleth = builtin("creatures/aboleth");
-    let [dragon_rolls, aboleth_rolls] = [&dragon, &aboleth].map(|entry| {
-        let file = crate::lookup::NoteFile::of(entry);
-        crate::rolls::RollSource::file(&entry.name, crate::lookup::Folder::Builtin, file)
-    });
     let (scroll, _) = show(&mut shell, READER, vec![dragon.clone(), aboleth]);
-    let rolled = |shell: &mut Shell, source: &crate::rolls::RollSource, link: &RollLink| {
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, source, &[link]))
+    let rolled = |shell: &mut Shell| {
+        let rolled = |app: &crate::Splat| (**app.number_preview().unwrap()).clone();
+        let rolled = shell.read_app(rolled);
+        let name = format!("{} · {}", rolled.entry, rolled.name);
+        let line = shell.expect_unclipped("Roll result");
+        let named = |words: &str, at: gpui::Bounds<_>| words == name && line.contains(&at.center());
+        assert!(shell.unique_text(named).is_some(), "{name} in {line:?}");
+        (name, rolled.totals)
     };
-    let check = RollLink::d20(D20::Check, 6, "Strength");
     let action = crate::rolls::plain::actions_of(&dragon.body)[0]
         .1
         .link
         .clone();
-    let skill = RollLink::d20(D20::Skill, 11, "Perception");
-    let save = RollLink::d20(D20::Save, 7, "Dexterity");
-    for (link, name) in [
-        (&check, format!("{} +6", crate::rolls::link_label(&check))),
-        (&save, "Dexterity save +7".to_owned()),
-        (&action, crate::rolls::link_label(&action).to_owned()),
-        (&skill, "Perception +11".to_owned()),
+    for (name, roll) in [
+        ("Initiative +12", "Initiative check"),
+        ("Hit Points 195 (17d12 + 85)", "Hit Points, 17d12+85"),
+        ("Strength +6", "Strength check"),
+        ("Dexterity save +7", "Dexterity save"),
+        ("Perception +11", "Perception"),
+        ("Rend", "Rend"),
     ] {
-        shell.right_click(&name);
-        shell.expect_unclipped("Roll with advantage");
-        shell.press("escape");
-        let bounds = scroll_to(&mut shell, &scroll, &name);
+        if !name.starts_with("Hit") {
+            shell.right_click(name);
+            shell.expect_unclipped("Roll with advantage");
+            shell.press("escape");
+        }
+        let bounds = scroll_to(&mut shell, &scroll, name);
         shell.click_at(point(bounds.left() + px(8.0), bounds.center().y));
-        assert!(rolled(&mut shell, &dragon_rolls, link).is_some(), "{name}");
-        assert!(rolled(&mut shell, &aboleth_rolls, link).is_none(), "{name}");
-        let other = RollLink::d20(D20::Save, 3, "Wisdom");
-        shell.update(|root, _, _| {
-            crate::rolls::Ask::action(Some(&root.ctx), &dragon_rolls, other, None).send(&root.ctx);
-        });
-        assert!(
-            rolled(&mut shell, &dragon_rolls, link).is_none(),
-            "one result for the entry"
-        );
+        let wanted = format!("Adult Black Dragon · {roll}");
+        let (said, first) = rolled(&mut shell);
+        assert_eq!(said, wanted);
         shell.press("enter");
-        assert!(
-            rolled(&mut shell, &dragon_rolls, link).is_some(),
-            "Enter rolls {name} again"
-        );
-        // The answer can cover the number of the next case, and it takes the press there.
-        shell.press("escape");
-        shell.expect_no_target("Roll result", "Escape takes the answer away");
+        let (said, second) = rolled(&mut shell);
+        assert_eq!(said, wanted, "Enter rolls {name} again");
+        assert_ne!(first, second, "{name}: each press has its own dice");
     }
+    shell.capture("reader-roll-answer__01-dragon__1200x800");
+    shell.click("Hide roll");
+    shell.expect_no_target("Roll result", "the DM hid the answer");
     // The name has its recharge or its uses beside it.
     scroll.set_offset(point(px(0.0), px(0.0)));
     shell.settle();
@@ -210,22 +206,22 @@ fn creature_stat_block_and_its_dice() {
     let mut dragon = dragon;
     let whole = dragon.body.clone();
     let printed = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage.";
-    let named = crate::rolls::plain::actions_of(&format!("Snap. {printed}"))[0].clone();
-    let number = RollLink::d20(D20::Attack, 5, "Snap");
     for hidden in [
         "%%Old Melee Attack Roll: __+7__.%%",
         "%%\n\n## Old\n\nSnap. Melee Attack Roll: +7, reach 5 ft.\n\n%%",
     ] {
         dragon.body = format!("{whole}\n\nSnap. {hidden} {printed}\n").into();
-        let file = crate::lookup::NoteFile::of(&dragon);
-        let rolls =
-            crate::rolls::RollSource::file(&dragon.name, crate::lookup::Folder::Builtin, file);
         let (scroll, _) = show(&mut shell, READER, vec![dragon.clone()]);
-        for (name, link) in [("Snap", &named.1.link), ("+5", &number)] {
+        // The name rolls the attack and its damage, the number the attack only.
+        for (name, count) in [("Snap", 2), ("+5", 1), ("Snap", 2)] {
             scroll_to(&mut shell, &scroll, name);
             shell.click(name);
-            let words = rolled(&mut shell, &rolls, link);
-            assert!(words.is_some(), "{hidden}: {name} rolls {link:?}");
+            let (said, totals) = rolled(&mut shell);
+            assert_eq!(said, "Adult Black Dragon · Snap", "{hidden}: {name}");
+            assert_eq!(totals.len(), count, "{hidden}: {name}: {totals:?}");
+            assert!(totals[0].1.ends_with(" + 5"), "{hidden}: {totals:?}");
+            shell.click("Hide roll");
+            shell.expect_no_target("Roll result", "each press makes its own answer");
         }
         assert!(!shell.has_text(|text| text.contains("+7")), "{hidden}");
     }
@@ -297,7 +293,7 @@ fn creature_spell_card_layout() {
                 ),
                 (
                     "ancient_silver_dragon",
-                    "Preview roll Ice Knife · Hit or miss",
+                    "Roll Ice Knife · Hit or miss",
                     ["DC 23 Dexterity · 3d6 cold", "Rolls damage only."],
                 ),
                 (
@@ -348,11 +344,100 @@ fn rollable_spells_can_be_read_without_rolling() {
         shell.press("enter");
         assert_eq!((opened.take(), crate::rolls::ASKS.get()), (id, asks));
     }
-    let roll = shell.scroll_into_view("Preview roll Fireball");
+    let roll = shell.scroll_into_view("Roll Fireball");
     rest_pointer(&mut shell, roll);
     shell.wait(WAIT + std::time::Duration::from_millis(50));
-    shell.expect_words("Press to preview this roll.");
+    shell.expect_words("Press to roll this.");
     assert_eq!(opened.get(), None);
+}
+
+/// Dice in a book's words roll. The rules that the words name are links, and a rule has no link to
+/// itself.
+#[test]
+fn printed_rules_roll_and_link() {
+    let mut shell = Shell::new("reader-rules", Seed::Empty);
+    shell.expect_index();
+    let (scroll, _) = show(&mut shell, READER, vec![builtin("spells/fireball")]);
+    scroll_to(&mut shell, &scroll, "8d6");
+    shell.click("8d6");
+    shell.expect_unclipped("Roll result");
+    shell.expect_words("Fireball · 8d6");
+    shell.capture("reader-rules__01-fireball__1200x800");
+    // Dice in a table have the mark of a roll too.
+    let ring = vec![builtin("items/ring_of_shooting_stars")];
+    let (scroll, _) = show(&mut shell, READER, ring);
+    let die = scroll_to(&mut shell, &scroll, "4d12");
+    let picture = shell.capture_pixels("reader-rules__01b-table__1200x800");
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    // The ground of a box: the colour that most of its points have.
+    let ground = |bounds: gpui::Bounds<gpui::Pixels>| {
+        let at = |v: gpui::Pixels| (f32::from(v) * scale) as u32;
+        let mut points = std::collections::BTreeMap::<_, usize>::new();
+        for x in at(bounds.left())..at(bounds.right()) {
+            for y in at(bounds.top())..at(bounds.bottom()) {
+                *points.entry(picture.get_pixel(x, y).0).or_default() += 1;
+            }
+        }
+        points
+            .into_iter()
+            .max_by_key(|(_, count)| *count)
+            .unwrap()
+            .0
+    };
+    let beside = die + point(die.size.width + px(8.0), px(0.0));
+    assert_ne!(ground(die), ground(beside), "4d12 looks like plain text");
+    let rules = ["glossary/unconscious_condition", "glossary/hazard"].map(builtin);
+    show(&mut shell, READER, rules.to_vec());
+    // The text can name one rule more than once, each time as a link.
+    let links = crate::gui::kit::probe::find_all;
+    for name in ["Incapacitated", "Prone", "Burning", "Falling"] {
+        assert!(!links(name).is_empty(), "{name}: a link to the rule");
+    }
+    assert!(!shell.has_target("Unconscious"), "no link to its own rule");
+    shell.capture("reader-rules__02-links__1200x800");
+    let prone = links("Prone")[0];
+    rest_pointer(&mut shell, prone.center());
+    shell.wait(WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    shell.click_at(prone.center());
+    assert!(shell.lookup_open());
+    shell.expect_words("Prone [Condition]");
+    // Two chapters have “Actions”. The words say which one.
+    shell.click("Close Lookup");
+    show(&mut shell, READER, vec![builtin("glossary/bonus_action")]);
+    shell.click("Actions");
+    let index = shell.read_app(|app| app.lookup.index()).unwrap();
+    let actions = index.position(builtin("rules/actions").id).unwrap();
+    let shown = shell.read_app(|app| app.lookup.showing());
+    assert_eq!(shown, crate::lookup::panel_view::Showing::Entry(actions));
+    let named = |text: &str| -> Vec<String> {
+        let links = index.rule_links(text, None).into_iter();
+        links.map(|(at, _)| text[at].to_owned()).collect()
+    };
+    for (text, links) in [
+        (
+            "See also “Equipment” (“Armor” and “Weapons”).",
+            &["Armor", "Weapons"][..],
+        ),
+        ("See also “Spells.”", &[]),
+        ("See also “Speed.”", &["Speed"]),
+        ("See also “Character Creation” (“Actions”).", &[]),
+    ] {
+        assert_eq!(
+            named(text),
+            links,
+            "{text}: no link when two rules stay possible"
+        );
+    }
+    let fireball = builtin("spells/fireball").id;
+    shell.update_app(|app| app.lookup.open_id(fireball));
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        shell.resize(width, height);
+        shell.settle();
+        shell.click("8d6");
+        shell.expect_unclipped("Roll result");
+        shell.capture(&format!("reader-rules__03-lookup__{width}x{height}"));
+    }
 }
 
 #[test]

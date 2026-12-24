@@ -15,6 +15,7 @@ pub(crate) use events::relative_note;
 use events::{commented, outside};
 use gpui::{Hsla, Pixels, SharedString};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use splat::content::dice_text;
 use splat_content_ui::markdown_source::highlights;
 use splat_content_ui::note_draft::headings::block_id_start;
 use splat_content_ui::note_editor::{BlockKind, Managed, callout, excess_cells, segments_with};
@@ -28,11 +29,22 @@ pub(super) const COMMENT_MARK: &str = "\u{22ef}";
 
 pub(crate) type Control = usize;
 
+/// The text of an entry is rules: its dice roll. A campaign note keeps its words as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rules {
+    /// The DM wrote it.
+    Own,
+    /// A book printed it. The names of conditions, and those after `See also`, are links.
+    Printed,
+    /// As `Printed`, for words whose dice roll elsewhere.
+    Names,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub role: Type,
     pub color: Hsla,
-    pub underline: bool,
+    pub underline: Option<Hsla>,
     pub struck: bool,
     pub fill: Option<Hsla>,
     pub slant: bool,
@@ -46,7 +58,7 @@ impl Look {
         Self {
             role,
             color,
-            underline: false,
+            underline: None,
             struck: false,
             fill: None,
             slant: false,
@@ -408,6 +420,9 @@ pub(crate) struct Inputs<'a> {
     pub previews: Option<&'a super::Previews>,
     /// The empty line that the next words go on.
     pub writing: Option<usize>,
+    pub rules: Option<Rules>,
+    /// The name of the entry, which its dice roll for.
+    pub entry: &'a str,
 }
 
 impl Inputs<'_> {
@@ -475,6 +490,8 @@ struct Reader<'a> {
     strike: usize,
     link: Option<(usize, LinkTarget, Control)>,
     in_figure: bool,
+    /// The link is a name in printed rules: it keeps the colour of the text.
+    quiet: bool,
     /// Bold words that can name an entry: their first shown byte and their source.
     strong_link: Option<(usize, usize)>,
     table: Option<OpenTable>,
@@ -609,14 +626,15 @@ impl Reader<'_> {
         let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
         let linked = self.link.is_some() && !missing && !roll;
         // A name in a table is plain. Its line shows on hover and focus (`Draw::linked_words`).
-        let blue = linked && self.table.is_none();
-        let color = match blue {
+        let lined = linked && self.table.is_none();
+        let color = match lined && !self.quiet {
             _ if missing => colors().muted,
             true => colors().accent,
             false => self.plain(Type::Stat).color,
         };
+        let line = if self.quiet { colors().faint } else { color };
         let marked = Look {
-            underline: blue,
+            underline: lined.then_some(line),
             fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
@@ -799,10 +817,7 @@ impl Reader<'_> {
             Event::Start(tag) => self.start(tag, range, callout),
             Event::End(tag) => self.end(tag, range),
             Event::Text(text) if self.in_figure && &*text == "image" => {}
-            Event::Text(text) => {
-                let (look, line) = self.look(false);
-                self.add(&text, look, line, range);
-            }
+            Event::Text(text) => self.text(&text, range),
             Event::Code(text) => {
                 self.strong_link = None;
                 let (look, line) = self.look(true);
@@ -1004,15 +1019,7 @@ impl Reader<'_> {
             }
             TagEnd::Link => {
                 self.in_figure = false;
-                if let Some((start, target, control)) = self.link.take() {
-                    let (words, links) = self.sink();
-                    let range = start..words.text.len();
-                    links.push(Link {
-                        range,
-                        target,
-                        control,
-                    });
-                }
+                self.end_link();
             }
             TagEnd::Strong => {
                 self.strong = self.strong.saturating_sub(1);
@@ -1081,6 +1088,73 @@ impl Reader<'_> {
         }
     }
 
+    fn end_link(&mut self) {
+        if let Some((start, target, control)) = self.link.take() {
+            let (words, links) = self.sink();
+            let range = start..words.text.len();
+            links.push(Link {
+                range,
+                target,
+                control,
+            });
+        }
+    }
+
+    /// Words of a line. In rules, the dice and the names of rules in them are controls.
+    fn text(&mut self, text: &str, range: Range<usize>) {
+        let mut from = 0;
+        for (at, target) in self.rules_in(text, &range) {
+            let byte = |at: usize| range.start + at;
+            if from < at.start {
+                let (look, line) = self.look(false);
+                self.add(
+                    &text[from..at.start],
+                    look,
+                    line,
+                    byte(from)..byte(at.start),
+                );
+            }
+            from = at.end;
+            self.quiet = !matches!(target, LinkTarget::Roll(_));
+            // A bold name with a control in it is not one link.
+            self.strong_link = None;
+            self.link = Some((self.sink().0.text.len(), target, byte(at.start)));
+            let (look, line) = self.look(false);
+            self.add(&text[at.clone()], look, line, byte(at.start)..byte(at.end));
+            self.end_link();
+            self.quiet = false;
+        }
+        if from == 0 || from < text.len() {
+            let (look, line) = self.look(false);
+            self.add(&text[from..], look, line, range.start + from..range.end);
+        }
+    }
+
+    fn rules_in(&self, text: &str, range: &Range<usize>) -> Vec<(Range<usize>, LinkTarget)> {
+        let head = self.table.as_ref().is_some_and(|t| t.rows.len() == 1);
+        let own_line = self.next.heading.is_some() || self.next.to.code_block;
+        let Some(rules) = self.inputs.rules else {
+            return Vec::new();
+        };
+        if self.link.is_some() || head || own_line || self.note.get(range.clone()) != Some(text) {
+            return Vec::new();
+        }
+        let dice = (rules != Rules::Names).then(|| dice_text::loose(text, self.inputs.entry));
+        let dice = dice
+            .into_iter()
+            .flatten()
+            .map(|(at, link)| (at, LinkTarget::Roll(link)));
+        let mut found: Vec<_> = dice.collect();
+        // The bold words that start a paragraph are its title.
+        let printed = rules != Rules::Own && self.strong == 0;
+        if let Some(index) = self.inputs.index.filter(|_| printed) {
+            let names = index.rule_links(text, self.inputs.from).into_iter();
+            found.extend(names.map(|(at, target)| (at, LinkTarget::Note(target))));
+            found.sort_by_key(|(at, _)| at.start);
+        }
+        found
+    }
+
     fn cell(&mut self) {
         if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
             row.push(Cell::default());
@@ -1145,7 +1219,7 @@ impl Reader<'_> {
             matches!(go, crate::world::Go::Item(..) | crate::world::Go::Many(..))
         }) {
             for (_, look) in words.looks.iter_mut().filter(|(at, _)| at.start >= start) {
-                (look.color, look.underline) = (color, true);
+                (look.color, look.underline) = (color, Some(color));
             }
             let range = start..words.text.len();
             let target = LinkTarget::Lookup(name);
