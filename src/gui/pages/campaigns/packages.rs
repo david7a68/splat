@@ -54,7 +54,7 @@ pub(crate) fn render(
     let (save, loading) = (packages.save_state(), packages.loading());
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
-        faults = faults.child(missing_folder(&active, cx));
+        faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(words) = root.app.campaign_content.error() {
         let mut message = Message::new(Tone::Error, words.to_owned());
         if words.contains("Campaign.md is missing") {
@@ -143,6 +143,7 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
 }
 
 fn missing_folder(
+    root: &SplatRoot,
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
@@ -161,7 +162,9 @@ fn missing_folder(
     Message::new(Tone::Warning, "The campaign folder is missing.")
         .detail(kit::secondary_text(active.path.display().to_string()))
         .action(
-            Button::secondary("content-choose-folder", "Choose the new folder…").on_click(choose),
+            Button::secondary("content-choose-folder", "Choose the new folder…")
+                .blocked(campaign_list::list_lock(root))
+                .on_click(choose),
         )
         .action(Button::quiet("content-create-folder", "Create campaign folder").on_click(create))
 }
