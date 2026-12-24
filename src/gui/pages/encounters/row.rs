@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::reader::human_label;
-use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L, TypeExt};
+use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L};
 use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::list_formats::is_condition;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
@@ -90,27 +90,19 @@ pub(super) fn open(root: &mut SplatRoot, key: &str) {
     toggle(root, key, "review");
 }
 
-fn facts(parts: &[Fact], more: bool) -> Div {
-    let c = colors();
-    let mut line = kit::wrapping_row()
-        .items_baseline()
-        .min_w_0()
-        .ty(Type::Small)
-        .text_color(c.muted);
-    for (at, (words, color, bloodied)) in parts.iter().enumerate() {
-        let part = if *bloodied {
-            let status = kit::Status::new(icons::BLOODIED, words.clone(), c.hp.bloodied);
-            div().child(kit::status(&status))
-        } else {
-            let part = div().text_color(crate::gui::theme::color(*color));
-            #[cfg(test)]
-            let part = kit::shown_text(part, words);
-            part.child(words.clone())
-        };
-        let gap = (at + 1 < parts.len() || more).then(|| div().flex_none().child(" · "));
-        line = line.child(kit::flex_row().min_w_0().child(part).children(gap));
+fn fact((words, color, bloodied): &Fact) -> Div {
+    if *bloodied {
+        let color = colors().hp.bloodied;
+        let status = kit::Status::new(icons::BLOODIED, words.clone(), color);
+        return div().child(kit::status(&status));
     }
-    line
+    kit::text(Type::Small, crate::gui::theme::color(*color), words.clone())
+}
+
+/// A fact with its sign before it.
+fn marked(glyph: &'static str, color: gpui::Hsla, fact: impl IntoElement) -> Div {
+    let sign = small_icon(glyph, color).flex_none().mr(XS);
+    kit::h_flex().min_w_0().child(sign).child(fact)
 }
 
 pub(super) fn row(
@@ -132,10 +124,7 @@ pub(super) fn row(
     let needs_cr = line.needs_cr && table == Table::Roster;
 
     let changed = line.changed.as_ref().filter(|_| !open);
-    let mut detail = facts(
-        &line.facts,
-        line.gone.is_some() || needs_cr || changed.is_some(),
-    );
+    let mut detail: Vec<_> = line.facts.iter().map(fact).collect();
     if let Some(gone) = &line.gone {
         let tone = if gone.error {
             kit::Tone::Error
@@ -143,9 +132,8 @@ pub(super) fn row(
             kit::Tone::Warning
         };
         let (icon, color) = tone.parts_in(c.result);
-        detail = detail
-            .child(small_icon(icon, color).mr(XS))
-            .child(kit::text(Type::Small, color, gone.words.clone()));
+        let words = kit::text(Type::Small, color, gone.words.clone()).min_w_0();
+        detail.push(marked(icon, color, words));
     }
     if needs_cr {
         let link = kit::Link::new(id("set-cr"), "Set CR")
@@ -154,19 +142,15 @@ pub(super) fn row(
             .on_click(act(key, cx, |page, key| {
                 page.make_it_yours(key, CreatureField::Cr)
             }));
-        detail = detail
-            .child(small_icon(icons::WARN, c.result.warning).mr(XS))
-            .child(div().text_color(c.result.warning).child("XP not known"))
-            .child(" · ")
-            .child(link)
-            .children(changed.is_some().then_some(" · "));
+        let color = c.result.warning;
+        let words = kit::text(Type::Small, color, "XP not known");
+        detail.extend([marked(icons::WARN, color, words), div().child(link)]);
     }
     if let Some(changed) = changed {
         let link = kit::Link::new(id("change"), changed.clone()).small().wrap();
-        detail = detail
-            .child(small_icon(icons::CHANGED, c.muted).mr(XS))
-            .child(link.on_click(press(cx)));
+        detail.push(marked(icons::CHANGED, c.muted, link.on_click(press(cx))));
     }
+    let detail = kit::fact::dotted_facts(detail);
     let title = if open && line.gone.is_none() {
         format!("Changes for {}", line.name)
     } else {

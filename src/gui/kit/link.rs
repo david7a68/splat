@@ -14,6 +14,7 @@ pub struct Link {
     color: Hsla,
     /// The words name the object that opens. Its line shows on hover and on focus only.
     is_name: bool,
+    mark: &'static str,
     fit: Fit,
     expanded: Option<bool>,
     opens: Option<super::link_card::Destination>,
@@ -42,6 +43,7 @@ impl Link {
             ty: Type::Body,
             color: colors().text,
             is_name: false,
+            mark: "",
             fit: Fit::Whole,
             expanded: None,
             opens: None,
@@ -72,6 +74,13 @@ impl Link {
     pub fn detail(mut self) -> Self {
         self.color = colors().muted;
         self.small()
+    }
+
+    /// The comma or the full stop directly after the words. It lies in the ring, which would cross
+    /// it else.
+    pub fn ends_with(mut self, mark: &'static str) -> Self {
+        self.mark = mark;
+        self
     }
 
     pub fn width(&self, window: &Window) -> gpui::Pixels {
@@ -149,8 +158,9 @@ impl RenderOnce for Link {
             .items_center()
             .min_h(MIN_TARGET)
             .min_w(XL)
-            // The ring stands off the words, and they stay at the text edge.
-            .mx(-XS)
+            // The ring stands off the words, and they stay at the text edge. A link that can be as
+            // wide as its column keeps the ring in it at the right: a scroll bar or a cut is there.
+            .ml(-XS)
             .px(XS)
             .rounded(RADIUS_CONTROL)
             .ty(self.ty)
@@ -163,13 +173,18 @@ impl RenderOnce for Link {
             .when_some(self.expanded, super::menu::trigger)
             .children(self.reveal);
         let link = match self.fit {
-            Fit::Whole => link.flex_none().child(label.whitespace_nowrap()),
+            Fit::Whole => link.flex_none().mr(-XS).child(label.whitespace_nowrap()),
             Fit::Wrap => link.min_w_0().flex_shrink_1().child(label.min_w_0()),
             Fit::Cut => {
                 let label = label.min_w_0().truncate();
                 link.min_w_0().flex_shrink_1().child(label)
             }
         };
+        let link = link.children((!self.mark.is_empty()).then(|| {
+            let mark = super::markdown::select::label(self.mark);
+            let mark = div().flex_none().underline().child(mark);
+            mark.text_decoration_color(gpui::transparent_black())
+        }));
         #[cfg(test)]
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
@@ -258,4 +273,34 @@ pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Windo
         crate::markdown_view::send_destination(&host.0, to.clone());
     }
     window.refresh();
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::fixtures::Seed;
+    use crate::gui::harness::Shell;
+    use crate::gui::kit;
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px};
+    use std::rc::Rc;
+
+    /// A column that cuts at its right edge, as one beside a scroll bar does.
+    #[test]
+    fn the_ring_of_a_long_link_stays_in_its_column() {
+        const WHOLE: &str = "The lantern keeper of the northern harbour";
+        let mut shell = Shell::new("link-ring", Seed::Empty);
+        shell.show_preview(Rc::new(move |_, _, _| {
+            kit::focus::cut_past_ring(kit::v_flex())
+                .w(px(160.))
+                .child(kit::Link::new("cut", WHOLE).cut().name("cut"))
+                .child(kit::Link::new("wrap", WHOLE).wrap().name("wrap"))
+                .into_any_element()
+        }));
+        for name in ["cut", "wrap"] {
+            shell.press("tab");
+            shell.capture(&format!("link-ring__{name}"));
+        }
+        for name in ["cut", "wrap"] {
+            shell.expect_unclipped(name);
+        }
+    }
 }

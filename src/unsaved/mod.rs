@@ -468,10 +468,15 @@ impl Splat {
         for editor in page.editors().filter(|open| open.kept()) {
             let Some(id) = editor.id() else { continue };
             let name = editor.title().unwrap_or_default().1;
-            let name = crate::encounters::shown_name(&name);
-            let kind = match editor.group {
-                Some(_) => "Group",
-                None => "Encounter",
+            let shown = crate::encounters::shown_name(&name);
+            let (kind, unnamed) = match editor.group {
+                Some(_) => ("Group", "Untitled group"),
+                None => ("Encounter", "Untitled encounter"),
+            };
+            let label = if name.trim().is_empty() {
+                unnamed
+            } else {
+                shown
             };
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
@@ -480,12 +485,12 @@ impl Splat {
             };
             rows.push(Work {
                 stuck: editor.not_saved(),
-                line: format!("{kind} “{name}” has unsaved changes."),
+                line: format!("{kind} “{shown}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
                 lock: Lock::Copy,
                 ..Work::new(
                     format!("encounter:{id}"),
-                    name,
+                    label,
                     Page::Encounters.name(),
                     open,
                 )

@@ -322,6 +322,13 @@ impl Encounters {
             .or_else(|| (self.open.id() == Some(id)).then_some(&self.open))
     }
 
+    /// The list has a row for what this editor holds: it has a file, or a draft that is kept.
+    pub fn has_row(&self, id: Uuid) -> bool {
+        let filed = |open: &Open| open.file(id).is_some_and(|(_, path)| path.is_some());
+        self.editor(id)
+            .is_some_and(|open| open.kept() || filed(open))
+    }
+
     fn owner(&self, id: Uuid) -> Option<Uuid> {
         if self.editor(id).is_some_and(Open::kept) {
             return Some(id);
