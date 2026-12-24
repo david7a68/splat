@@ -102,7 +102,12 @@ pub(super) fn render(
     if let Some(left) = page.follow_scroll(id, scroll.offset().y.into()) {
         root.ctx.request_repaint_after(left);
     }
-    let mut footer = super::footer::page_acts(root, Some(id), cx);
+    let choices = link_choices(root, Host::World, index, cx);
+    let (owner, rest) = ((campaign.id, id), Host::World.rest(root));
+    let origin = &mut root.pages.world.jump.choice_origin;
+    origin.show(owner, choices.is_some(), &rest, window, cx);
+    let mut footer = Vec::from_iter(choices);
+    footer.extend(super::footer::page_acts(root, Some(id), cx));
     footer.extend(super::super::trackers::history::results(root, id, cx));
     let body = render_reader(root, Host::World, at, index, campaign, window, cx);
     let jump = &mut root.pages.world.jump;
@@ -217,6 +222,7 @@ pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
     log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     form_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
+    choice_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -315,6 +321,8 @@ enum Keyboard {
     Text(Uuid, Uuid),
     /// Another field with its own Escape, such as the Log line.
     Own,
+    /// No edit, but a link to several notes shows its choices.
+    Choice,
     /// No edit, but a form is open around it.
     Form,
 }
@@ -337,6 +345,8 @@ fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Ho
         Keyboard::Field(field)
     } else if kit::field::has_own_escape(window) {
         Keyboard::Own
+    } else if reader.many.is_some() {
+        Keyboard::Choice
     } else if reader.form || reader.picker.is_some() {
         Keyboard::Form
     } else {
@@ -360,6 +370,7 @@ pub(crate) fn escape_key(
             reader.leave_field(field);
             window.focus(&host.rest(root), cx);
         }
+        Keyboard::Choice => reader.many = None,
         Keyboard::Form => {
             reader.escape();
         }
@@ -375,7 +386,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
     };
     match edit {
         Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
-        Keyboard::Own => return false,
+        Keyboard::Own | Keyboard::Choice => return false,
         Keyboard::Field(field) => host.reader(root).finish_field(field),
         Keyboard::Form => host.reader(root).save_form(None),
     }
@@ -549,11 +560,13 @@ pub(crate) fn render_reader(
     };
     let (log_focused, text_focused) = (within(&jump.log, cx), within(&jump.text, cx));
     let beside = host == Host::World && root.pages.world.separate_connections;
+    // World shows them under the note, because a link can be far below the title.
+    let choices = (host == Host::Lookup).then(|| link_choices(root, host, index, cx));
     let mut column = kit::v_flex()
         .w_full()
         .relative()
         .pb(theme::L)
-        .children(link_choices(root, host, index, cx))
+        .children(choices.flatten())
         .child(kit::markdown::select::entry(
             host.id(("world-entry", id.as_u128() as u64)),
             Some(crate::lookup::NoteFile::of(&item.entry)),
@@ -721,13 +734,33 @@ fn follow_destination(
     host: Host,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&Destination, &mut Window, &mut gpui::App) + 'static {
-    kit::on_edit(cx, move |root, to: &Destination| {
-        if let Some((_, index)) = super::world(root)
-            && let Some(nav) = host.reader(root).follow(&index, to)
-        {
-            host.take_nav(root, nav, &index);
+    cx.listener(move |root, to: &Destination, window, cx| {
+        if let Some((_, index)) = super::world(root) {
+            follow(root, host, &index, to, window, cx);
         }
+        cx.notify();
     })
+}
+
+/// Goes to the note of a link. Several notes give their choices: in World the keyboard goes to
+/// the first one, and back to the link when they close.
+fn follow(
+    root: &mut SplatRoot,
+    host: Host,
+    index: &ContentIndex,
+    to: &Destination,
+    window: &Window,
+    cx: &mut gpui::App,
+) {
+    let reader = host.reader(root);
+    reader.many = None;
+    if let Some(nav) = reader.follow(index, to) {
+        return host.take_nav(root, nav, index);
+    }
+    if let (Host::World, Some(&first)) = (host, reader.link_choices().first()) {
+        root.pages.world.jump.choice_origin = Default::default();
+        kit::pane_step::request(host.id(("world-many", first)), window, cx);
+    }
 }
 
 pub(crate) fn text_edited(
@@ -884,13 +917,12 @@ fn text_editor(
         super::repair_link(root, &file, &handle, window, cx);
     }
     let from = file.clone();
-    let follow = kit::on_edit(cx, move |root, note: &str| {
-        if let Some((_, index)) = super::world(root)
-            && let to = Destination::from_note(Some(&index), note, Some(&from))
-            && let Some(nav) = host.reader(root).follow(&index, &to)
-        {
-            host.take_nav(root, nav, &index);
+    let follow_note = cx.listener(move |root, note: &str, window, cx| {
+        if let Some((_, index)) = super::world(root) {
+            let to = Destination::from_note(Some(&index), note, Some(&from));
+            follow(root, host, &index, &to, window, cx);
         }
+        cx.notify();
     });
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let links = crate::gui::links::Host::World(id);
@@ -921,7 +953,7 @@ fn text_editor(
         .scroll_in(&scroll)
         .when(!view.words.is_empty(), |editor| editor.lands(&landing))
         .find(&find)
-        .on_note_link(follow)
+        .on_note_link(follow_note)
         .on_destination(follow_destination(host, cx))
         .on_edit(move |edit, base, _, cx| {
             let answer = on_edit.update(cx, |root, cx| {

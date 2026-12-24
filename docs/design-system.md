@@ -942,7 +942,10 @@ A link to an object, and a row of a search result, shows a card with the object'
 - A missing or ambiguous link says so in its card. An editable one also names the way to repair it, and
   only such a card names a menu.
 - A click on a link opens the object here. Ctrl+click or a middle click opens it beside the page, in Lookup,
-  and never replaces what is open. When several notes match the link, Lookup shows the choices. In a pin on the DM screen, Ctrl+click makes a new tab.
+  and never replaces what is open. When several notes match the link, Lookup shows the choices.
+  In a pin on the DM screen, Ctrl+click makes a new tab.
+- After a plain click in World, the choices among several notes come in the fixed area under the note, where
+  its results are. The keyboard goes to the first choice. Escape or Cancel closes them and returns to the link.
 
 ### Columns and side panels
 

@@ -5262,12 +5262,26 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.click_at_with(press, ctrl);
     shell.expect_world_note(long, "the choices are beside");
     assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
-    shell.click(Query::link("Old/Twin.md"));
+    shell.click(Query::link("Campaign · Old/Twin.md"));
     shell.expect_words("The gold is here.");
     shell.update_app(|app| app.lookup.close());
     let press = twin(&mut shell);
     shell.click_at(press);
-    let choice = shell.expect_unclipped(Query::link("NPCs/Twin.md"));
+    // World shows its choices under the note, with the keyboard on the first one.
+    let first = shell.read_app(|app| {
+        let first = app.world_page.reader.link_choices()[0];
+        app.lookup.index().unwrap().items[first].entry.path.clone()
+    });
+    shell.expect_focus(Query::link(&format!("Campaign · {first}")));
+    assert_eq!(shell.world_offset(long), offset);
+    shell.capture("world-note-place__02-link-choices__1200x800");
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
+    shell.target_starting("Focus: Twin");
+    assert_eq!(shell.world_offset(long), offset);
+    let press = twin(&mut shell);
+    shell.click_at(press);
+    let choice = shell.expect_unclipped(Query::link("Campaign · NPCs/Twin.md"));
     shell.click_at_with(choice.center(), ctrl);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Twin"));
     shell.expect_words("The gold is here.");
@@ -5306,7 +5320,8 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     // Ctrl+Enter on the link of a value is Ctrl+click for the keyboard.
     let on_link = (0..60).any(|_| {
         shell.press("tab");
-        shell.bounds("Focus: Quay").is_some()
+        let link = shell.bounds(Query::link("Quay"));
+        link.is_some() && link == kit::probe::focused().map(|(focus, _)| focus)
     });
     assert!(on_link, "Tab reaches the link");
     shell.press("ctrl-enter");
@@ -5334,7 +5349,7 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     );
     shell.expect_world_note(long, "the choices of the source are beside");
     assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
-    shell.click(Query::link("Old/Twin.md"));
+    shell.click(Query::link("Campaign · Old/Twin.md"));
     shell.expect_words("The gold is here.");
     shell.update_app(|app| app.lookup.close());
 
@@ -5456,6 +5471,7 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         std::fs::copy(from, to).unwrap();
     }
     shell.update_app(|app| {
+        app.sessions.open(Uuid::from_u128(2));
         assert!(app.sessions.gv_start_play(Uuid::from_u128(2)));
         assert!(app.sessions.gv_end_play());
     });
