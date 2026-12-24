@@ -12,6 +12,7 @@ use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 pub struct ScrollColumn {
     id: ElementId,
     content: AnyElement,
+    tail: Option<gpui::Div>,
     fit: bool,
     ruled: bool,
     area: Option<Area>,
@@ -22,6 +23,7 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
     ScrollColumn {
         id: id.into(),
         content: content.into_any_element(),
+        tail: None,
         fit: false,
         ruled: false,
         area: None,
@@ -35,6 +37,8 @@ impl ScrollColumn {
         /// A line at the foot shows that more is below.
         ruled(bool),
         handle(ScrollHandle),
+        /// Stands under the content, and gives its spare height before the column scrolls.
+        tail(gpui::Div),
     }
 
     pub fn tracked(self, handle: &ScrollHandle) -> Self {
@@ -59,14 +63,18 @@ impl RenderOnce for ScrollColumn {
         let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
         let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
         // The hover of a heading reaches a little out of the text edge.
-        let content = div().w_full().pl(XS).pr(SCROLL_BAR_WIDTH);
+        let content = div().flex_none().w_full().pl(XS).pr(SCROLL_BAR_WIDTH);
         let content = content.child(self.content);
         let column = div()
             .id(self.id.clone())
             .ml(-XS)
             .overflow_y_scroll()
             .track_scroll(&handle)
-            .child(content);
+            .child(content)
+            .when_some(self.tail, |column, tail| {
+                let column = column.flex().flex_col();
+                column.child(tail.ml(XS).mr(SCROLL_BAR_WIDTH))
+            });
         let frame = div()
             .id((self.id.clone(), "frame"))
             .relative()

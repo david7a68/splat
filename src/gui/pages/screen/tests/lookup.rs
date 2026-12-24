@@ -1,6 +1,7 @@
 //! The Lookup tile: the window's one Lookup, in the grid in place of the side panel.
 use super::*;
 use crate::gui::pages::reader::entry::assert_quiet_frame;
+use crate::gui::pages::world::tests::{compare_stopped_save, whole_line_that_differs};
 use crate::lookup::{Place, SEARCH_NAME};
 
 #[test]
@@ -147,4 +148,29 @@ fn a_second_lookup_tile_says_so_and_can_go() {
     file.expect_bytes(alone.as_bytes(), "its Undo");
     shell.expect_entry(&chosen, "the live tile keeps its entry");
     assert!(shell.lookup_query() == "goblin" && shell.has_target(SEARCH_NAME));
+}
+
+/// The starter grid's tile in the smallest window: the message and a comparison scroll together.
+#[test]
+fn a_stopped_save_keeps_its_choices_in_the_tile() {
+    let mut shell = at("screen-lookup-stopped", (960., 640.));
+    shell.flat_note("NPCs/Iselle.md", "splat_type: npc", "She rows the ferry.\n");
+    shell.reload_index(None);
+    new_session(&mut shell);
+    crate::gui::pages::lookup::tests::read(&mut shell, "Iselle");
+    shell.expect_lookup(Place::Tile, "the starter grid has it");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text("Mine.");
+    let path = shell.campaign().path.join("NPCs/Iselle.md");
+    let words = fs::read_to_string(&path).unwrap();
+    fs::write(&path, words + "Theirs.\n").unwrap();
+    shell.press("ctrl-s");
+    shell.settle();
+    let choice = compare_stopped_save(&mut shell);
+    shell.capture("screen-lookup-stopped__01-compared__960x640");
+    let down = gpui::ScrollDelta::Lines(gpui::point(0., -1000.));
+    shell.scroll(choice.center(), down, Default::default());
+    whole_line_that_differs(&mut shell);
+    shell.capture("screen-lookup-stopped__02-scrolled__960x640");
 }
