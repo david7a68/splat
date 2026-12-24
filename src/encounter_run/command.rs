@@ -448,18 +448,22 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     Ok((label, last))
 }
 
+/// Reads the words of a condition. They can name a creature of this fight: `end of Mara's turn`.
+pub(super) fn read_condition(state: &State, typed: &str) -> Result<Condition, String> {
+    Condition::read_for(typed, |name| {
+        let mut rows = state.here().map(|(_, p)| p);
+        let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
+        Some(row.key.clone())
+    })
+}
+
 fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, String> {
     use Command as C;
     let setup = state.phase == Phase::Setup;
     let waiting = state.moves_after_turn();
     let index = command.row().ok_or("Invalid participant command.")?;
-    let find = |name: &str| {
-        let mut rows = state.here().map(|(_, p)| p);
-        let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
-        Some(row.key.clone())
-    };
     let typed = match &command {
-        C::Condition(_, typed) => Some(Condition::read_for(typed, find)?),
+        C::Condition(_, typed) => Some(read_condition(state, typed)?),
         _ => None,
     };
     if !setup

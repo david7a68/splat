@@ -454,6 +454,10 @@ impl Run {
         {
             self.outcome.clone_from(outcome);
         }
+        if self.state.phase != Phase::Running {
+            // Only a fight that runs has several targets.
+            self.page.also.clear();
+        }
         old.phase
     }
 

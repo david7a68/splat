@@ -31,6 +31,21 @@ pub fn stat(entry: &Entry, key: &str) -> Option<i64> {
     entry.fields.stat(key)
 }
 
+/// The saves that a stat block gives a bonus of their own: `Dex +5`.
+pub fn saves(entry: &Entry) -> Vec<String> {
+    let save = |ability: &&str| {
+        let bonus = stat(entry, &format!("save_{ability}"))?;
+        let mut letters = ability[..3].chars();
+        let first = letters.next()?.to_ascii_uppercase();
+        Some(format!(
+            "{first}{} {}",
+            letters.as_str(),
+            design::signed(bonus)
+        ))
+    };
+    ABILITIES.iter().filter_map(save).collect()
+}
+
 pub fn value(entry: &Entry, key: &str) -> String {
     stat(entry, key).map_or_else(|| "—".into(), |v| v.to_string())
 }
