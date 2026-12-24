@@ -86,7 +86,8 @@ field, use the arrow keys to choose a row first. Escape goes one step back.
 Splat asks before it adds or removes items, because it cannot undo those changes.
 If the reply is lost, check the quantity before trying again. Splat never resends a change
 on its own. Players may need to refresh an open D&D Beyond tab to see the change.
-Manage coins, move existing items and create custom items on D&D Beyond.
+Manage coins, move existing items and create custom items on D&D Beyond. **Coins, moves ↗** at the
+top of the inventory goes there.
 
 ## Add a character by hand
 

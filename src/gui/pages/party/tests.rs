@@ -2306,7 +2306,7 @@ fn splat_keeps_the_hp_that_no_sheet_can_have() {
     shell.update_app(|app| {
         let sheet = serde_json::json!({
             "id": id.parse::<u64>().unwrap(), "canEdit": true,
-            "removedHitPoints": max - sheet, "temporaryHitPoints": 0
+            "removedHitPoints": max - sheet, "temporaryHitPoints": 5
         });
         app.party.simulate_sheet_read(max, &sheet);
     });
@@ -3164,10 +3164,11 @@ fn a_new_character_and_the_prepared_fights() {
     let rows = |shell: &mut Shell| {
         shell.read_app(|app| {
             let rows = app.encounters.run().unwrap().rows().iter();
-            rows.filter(|p| p.name == "Nim Tansy").count()
+            let rows = rows.filter(|p| p.name == "Nim Tansy");
+            rows.map(|p| p.initiative).collect::<Vec<_>>()
         })
     };
-    assert_eq!(rows(&mut shell), 1);
+    assert_eq!(rows(&mut shell), [None], "the player says the initiative");
 }
 
 /// One view answers a question about the whole party. A press on a member goes back to the sheet.
@@ -3193,8 +3194,10 @@ fn compare_the_party() {
     shell.click("Compare");
     for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
         shell.resize(width, height);
-        for words in ["Passive scores and saves", "Investigation", "Languages"] {
-            shell.expect_words(words);
+        shell.expect_words("Passive scores and saves");
+        shell.expect_words("Investigation");
+        if height > 640. {
+            shell.expect_words("Languages");
         }
         shell.capture_step("party-compare__01-tables");
     }

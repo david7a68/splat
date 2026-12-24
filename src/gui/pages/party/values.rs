@@ -148,11 +148,14 @@ fn own_or_sheet(root: &SplatRoot, owner: SheetOwner, cx: &Context<SplatRoot>) ->
     if !party.splat_only(member) {
         return None;
     }
-    let number = |hp: i64, temp: i64| match temp {
-        0 => format!("{hp} HP"),
-        temp => format!("{hp} HP and {temp} temporary HP"),
-    };
     let (now, sheet) = (party.sheet_hp(&Default::default(), record), &record.initial);
+    let number = |hp: i64, temp: i64| {
+        if now.temp == sheet.temporary_hp {
+            format!("{hp} HP")
+        } else {
+            format!("{hp} HP and {temp} temporary HP")
+        }
+    };
     let mine = number(now.hp?, now.temp);
     let theirs = number(sheet.hp, sheet.temporary_hp);
     if mine == theirs {

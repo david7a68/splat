@@ -9,7 +9,7 @@ use crate::gui::{SplatRoot, icons};
 use crate::matching::choices::ChoiceList;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*, px, size,
 };
 use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::{Glance, known};
@@ -19,8 +19,10 @@ use uuid::Uuid;
 const CARD_MIN: Pixels = px(154.);
 const INVENTORY: &str = "Party inventory";
 const COMPARE: &str = "Compare";
-/// The width of the buttons after the cards.
+/// The width of the buttons after the cards. Compare alone gives its words to the cards of a
+/// narrow page.
 const VIEWS: Pixels = px(96.);
+const VIEW_ICON: Pixels = px(32.);
 
 #[derive(Default)]
 pub(crate) struct Ribbon {
@@ -53,6 +55,7 @@ impl Ribbon {
 /// The room for the cards, and how many show whole.
 pub(super) struct Fit {
     shared: bool,
+    views: Pixels,
     room: Pixels,
     page: usize,
 }
@@ -61,9 +64,19 @@ impl Fit {
     pub(super) fn of(root: &SplatRoot, width: Pixels) -> Self {
         let shared = root.app.settings.campaign_session().1.is_some()
             && root.app.party.reader.local_scope().is_some();
-        let room = (width - VIEWS).max(px(1.));
+        let views = if shared || width >= px(960.) {
+            VIEWS
+        } else {
+            VIEW_ICON
+        };
+        let room = (width - views).max(px(1.));
         let page = ((room / CARD_MIN).floor() as usize).max(1);
-        Self { shared, room, page }
+        Self {
+            shared,
+            views,
+            room,
+            page,
+        }
     }
 
     pub(super) fn hides(&self, count: usize) -> bool {
@@ -160,12 +173,12 @@ pub(super) fn list(
         _ => keys.strip(NAME, root, (room, step), card, window, cx),
     };
     let views = views(root, fit.shared);
-    let part = body / views.len() as f32;
+    let place = size(fit.views, body / views.len() as f32);
     let views = views
         .into_iter()
-        .map(|view| view_button(view, part, window, cx));
+        .map(|view| view_button(view, place, window, cx));
     let views = kit::v_flex()
-        .w(VIEWS)
+        .w(fit.views)
         .flex_none()
         .border_l(HAIRLINE_WIDTH)
         .border_color(colors().hairline)
@@ -212,17 +225,18 @@ fn view_id(words: &str) -> &'static str {
 
 fn view_button(
     (words, icon, open, press): (&'static str, &'static str, bool, Press),
-    height: Pixels,
+    place: gpui::Size<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let id = view_id(words);
+    let room = place.width == VIEWS;
     let focus = kit::focus::own_stop(&id.into(), window, cx);
     let button = kit::h_flex()
         .id(id)
         .w_full()
-        .h(height)
+        .h(place.height)
         .px(XS)
         .gap(XS)
         .flex_none()
@@ -232,7 +246,13 @@ fn view_button(
         .when(open, kit::selected_look)
         .aria_toggled(open.into())
         .child(kit::icon(icon, Type::Body, c.muted))
-        .child(kit::text(Type::Strong, c.text, words).flex_1().min_w_0())
+        .map(|button| {
+            if room {
+                button.child(kit::text(Type::Strong, c.text, words).flex_1().min_w_0())
+            } else {
+                button.justify_center().with_tooltip(words)
+            }
+        })
         .on_click(kit::clicked(cx, press));
     let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Border, window, cx);
     let button = kit::named_target(button, gpui::Role::Button, words);

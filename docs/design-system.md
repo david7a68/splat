@@ -4015,7 +4015,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   The form of a new character has no mark.
 - **Compare** stands after the cards, over `Party inventory`. It puts two tables in the place of the sheet: passive
   scores and saves, then senses, languages, Hit Dice and spell slots. The best number of a column is bold when
-  members differ. A press on a card goes back to that sheet.
+  members differ. A press on a card goes back to that sheet. On a page below 960 px where it stands alone, it shows
+  only its icon, so that five cards fit.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
