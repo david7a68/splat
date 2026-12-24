@@ -4930,10 +4930,10 @@ fn an_npc_is_found_and_added_by_its_name() {
     // The keyboard goes from a removed row to the next one, also when that one needs a repair.
     shell.click_starting("id:edit:Encounters/Rook");
     let rows = shell.roster_lines();
-    let [.., rook, guard] = &rows[..] else {
+    let [.., rook, last] = &rows[..] else {
         panic!("Rook and a guard")
     };
-    let menu = format!("id:roster-menu:{}-button", guard.key);
+    let menu = format!("id:roster-menu:{}-button", last.key);
     shell.scroll_into_view(&menu);
     shell.click(&menu);
     shell.press("end enter");
