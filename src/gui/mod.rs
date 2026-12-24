@@ -166,6 +166,8 @@ pub struct SplatRoot {
     text_size: Option<crate::text_size::TextSize>,
     /// The place whose Report a problem the DM pressed last.
     reported: Option<&'static str>,
+    /// The address that the press shows scrolls into view once.
+    reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
     opened_files: Vec<String>,
@@ -200,6 +202,7 @@ impl SplatRoot {
             keys: Default::default(),
             text_size: None,
             reported: None,
+            reveal_report: Default::default(),
             file_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),

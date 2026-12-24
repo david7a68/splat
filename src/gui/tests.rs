@@ -459,10 +459,12 @@ fn the_keys_panel_reads_by_keyboard() {
         // Enter in the filter does nothing.
         shell.press("enter");
         shell.press(keys);
-        let button = shell.expect_unclipped(name);
-        assert!(scroll.bounds().contains(&button.center()), "{name}");
-        shell.press("pageup pageup pageup enter space");
+        shell.expect_focus(name);
+        shell.press("pageup pageup pageup");
         assert_eq!(at(), px(0.), "{name}");
+        // The end shows the address, if a press asked for it.
+        shell.press("enter space pagedown pagedown pagedown");
+        assert_eq!(at(), most, "{name}");
         assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
         assert!(!address(&mut shell), "{name}");
         // The filter is the first stop again.
@@ -472,7 +474,7 @@ fn the_keys_panel_reads_by_keyboard() {
     assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
     assert!(!address(&mut shell));
     shell.press("shift-tab enter");
-    assert!(address(&mut shell));
+    assert!(address(&mut shell), "it scrolls into view");
     shell.click("Find a key");
     shell.type_text("next pane");
     assert!(shell.shows_text(PANE) && !shell.shows_text("Go to Encounters"));

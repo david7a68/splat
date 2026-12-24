@@ -488,6 +488,7 @@ pub(crate) fn report_section(
         .on_click(cx.listener(move |root, _, _, cx| {
             cx.open_url(&issue_page());
             root.reported = Some(id);
+            root.reveal_report.set(true);
             cx.notify();
         }));
     let copy = |part: &str, label: &'static str, hint: &'static str, words: fn() -> String| {
@@ -522,6 +523,11 @@ pub(crate) fn report_section(
                 issue_page()
             )))
             .child(kit::button::line([address]))
+            .children(
+                root.reveal_report
+                    .take()
+                    .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+            )
     });
     kit::v_flex()
         .gap(XS)
