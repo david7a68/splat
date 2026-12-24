@@ -90,6 +90,9 @@ impl<'w> Written<'w> {
             markdown: Vec::new(),
         };
         parts.for_each(|part| written.read(part, true));
+        // The links in the text of a definition come before the others of their part.
+        written.paths.sort_by_key(|path| path.at);
+        written.markdown.sort_by_key(|link| link.at.start);
         // A comment of Obsidian can lie around one of HTML.
         written.comments.sort_by_key(|at| at.start);
         written.comments.dedup_by(|next, before| {
@@ -176,10 +179,16 @@ impl<'w> Written<'w> {
         let part_words = &words[part.clone()];
         let mut events = note_events(part_words);
         for (_, definition) in events.reference_definitions().iter() {
-            if names_file(&definition.dest)
-                && let Some(to) = defined(part_words, &definition.dest, &definition.span)
-            {
+            let Some(to) = defined(part_words, &definition.dest, &definition.span) else {
+                continue;
+            };
+            if names_file(&definition.dest) {
                 self.destination(within(to));
+            } else if holds_link(&definition.dest) {
+                // The parser gives nothing of this text, and a reader draws no link there.
+                let drawn = self.drawn.len();
+                self.read(within(to), shown);
+                self.drawn.truncate(drawn);
             }
         }
         while let Some((event, own)) = events.next() {
@@ -241,9 +250,13 @@ impl<'w> Written<'w> {
                         let to = match link_type {
                             LinkType::Inline => borrowed_range(&dest_url, part_words)
                                 .or_else(|| escaped(part_words, own, &dest_url)),
-                            _ => (events.reference_definitions().get(&id))
-                                .filter(|to| is_destination(&id, &to.dest))
-                                .and_then(|to| defined(part_words, &to.dest, &to.span)),
+                            _ => (events.reference_definitions().get(&id)).and_then(|definition| {
+                                let dest = &definition.dest;
+                                let to = defined(part_words, dest, &definition.span)?;
+                                let alone = link_type == LinkType::Shortcut
+                                    && !part_words[..to.start].ends_with('<');
+                                is_destination(alone, &id, dest).then_some(to)
+                            }),
                         };
                         if let Some(to) = to {
                             self.read_markdown(link_type, within(to), at.clone());
@@ -309,9 +322,12 @@ fn defined(words: &str, dest: &CowStr<'_>, span: &Range<usize>) -> Option<Range<
 }
 
 /// Whether the words of a definition that a link uses are its destination. To the parser a footnote
-/// (`[^1]: Hob`) is a definition too, but its words are text, and so is a `[[link]]`.
-fn is_destination(key: &str, words: &str) -> bool {
-    names_file(words) || !key.starts_with('^') && !words.contains("[[")
+/// (`[^1]: Hob`) is a definition too, but its words are text, and so is a link in them. A plain name is
+/// text when only `[Owner]` uses it (`alone`): the DM can write `[Owner] is out.` and `[Owner]: Hob`.
+/// Nobody writes `<Hob>` as text.
+fn is_destination(alone: bool, key: &str, words: &str) -> bool {
+    let text = alone && !words.contains(['/', '%', '#', '.']);
+    names_file(words) || !(text || key.starts_with('^') || holds_link(words))
 }
 
 /// Whether these words of a definition are the path of a note, also when no link uses it. The DM can
@@ -319,7 +335,11 @@ fn is_destination(key: &str, words: &str) -> bool {
 fn names_file(words: &str) -> bool {
     let path = percent_decoded(words).unwrap_or_default();
     let file = path.split('#').next().unwrap_or_default();
-    file.to_ascii_lowercase().ends_with(".md") && !file.contains("[[")
+    file.to_ascii_lowercase().ends_with(".md") && !holds_link(file)
+}
+
+fn holds_link(words: &str) -> bool {
+    words.contains("[[") || words.contains("](")
 }
 
 /// Where `destination` stands with its `\` at the start of `rest`, which ends at `end`.
