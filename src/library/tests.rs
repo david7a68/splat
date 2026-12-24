@@ -1498,6 +1498,92 @@ fn a_file_with_a_fault_stops_only_itself() {
     assert_eq!(fs::read(bench.file("Bad.md")).unwrap(), NOT_TEXT);
 }
 
+#[test]
+fn a_note_gets_back_the_property_lines_that_it_lost() {
+    const ASH: &str = "Rules/Ash.md";
+    let mut bench = Bench::new(&["Wolf"]);
+    let whole = format!("{}\nMy words.\n", rule("Ash"));
+    let id = note_id(&whole);
+    let without = |start: &str| {
+        let lines = whole.split_inclusive('\n');
+        lines
+            .filter(|line| !line.starts_with(start))
+            .collect::<String>()
+    };
+    let open = |bench: &mut Bench, path: &str, text: &str| {
+        bench.write(path, text);
+        bench.watch();
+        bench.open(path);
+    };
+    let unopened = whole.strip_prefix("---\n").unwrap().to_owned();
+    for (torn, same_id) in [
+        (unopened.clone(), true),
+        (format!("\n{unopened}"), true),
+        (without("splat_schema"), true),
+        (without("splat_kind"), true),
+        (without("splat_name"), true),
+        (without("splat_rule"), true),
+        (without("splat_name").replace('\n', "\r\n"), true),
+        (without("splat_id"), false),
+    ] {
+        open(&mut bench, ASH, &torn);
+        assert!(bench.library.lost_lines(), "{torn}");
+        bench.library.add_lost_lines();
+        bench.frame();
+        let now = bench.read(ASH);
+        let kept = torn.replace('\r', "");
+        let kept = kept.trim_start().trim_start_matches("---\n");
+        assert!(now.ends_with(kept), "{now}");
+        let entry = Entry::parse(ASH, &now).unwrap();
+        assert_eq!((&*entry.name, &*entry.kind), ("Ash", "rule"));
+        assert_eq!(Some(entry.id) == id, same_id, "{torn}");
+        assert_eq!(bench.library.open_name(), Some("Ash"));
+        assert_eq!(bench.undo("Undo added lines"), None);
+        assert_eq!(bench.read(ASH), torn);
+    }
+
+    // A wrong line, or a kind that nothing says, waits for the DM.
+    let wrong = [
+        (ASH, BROKEN.to_owned()),
+        (ASH, whole.replace("splat_id: ", "splat_id: x")),
+        (ASH, without("splat_name").replacen("\n---\n", "\n", 1)),
+        ("Ash.md", without("splat_kind")),
+        ("Ash.md", without("splat_rule")),
+    ];
+    for (path, text) in wrong {
+        open(&mut bench, path, &text);
+        assert!(!bench.library.lost_lines(), "{text}");
+        bench.library.add_lost_lines();
+        assert_eq!(bench.read(path), text);
+        fs::remove_file(bench.file(path)).unwrap();
+    }
+
+    // The editor gets the lines first, and the file at Save.
+    let torn = without("splat_name");
+    open(&mut bench, ASH, &torn);
+    bench.library.set_source(true);
+    bench.library.add_lost_lines();
+    assert_eq!(bench.read(ASH), torn);
+    bench.library.save();
+    assert!(Entry::parse(ASH, &bench.read(ASH)).is_ok());
+    bench.library.set_source(false);
+
+    // Bytes that Splat did not read stay.
+    open(&mut bench, ASH, &torn);
+    let outside = format!("{torn}Words from another editor.\n");
+    bench.write(ASH, &outside);
+    bench.library.add_lost_lines();
+    assert!(bench.refusal().is_some());
+    assert_eq!(bench.read(ASH), outside);
+
+    // The conflict copy of a sync does not get the id of the first file.
+    bench.write(ASH, &whole);
+    open(&mut bench, "Rules/Ash (conflict).md", &torn);
+    bench.library.add_lost_lines();
+    assert!(bench.refusal().unwrap().contains(ASH));
+    assert_eq!(bench.read("Rules/Ash (conflict).md"), torn);
+}
+
 fn rows_of(issues: &Issues) -> Vec<&str> {
     issues.rows.iter().map(|row| row.words.as_str()).collect()
 }

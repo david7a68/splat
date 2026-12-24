@@ -1,4 +1,5 @@
 //! A condition on one participant of a run, with the time, uses or recharge the DM gave.
+use crate::content::dice_text;
 use crate::content::overrides::same_condition;
 use crate::content::spell_list;
 use serde::{Deserialize, Serialize};
@@ -419,7 +420,7 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     if let Some(time) = after.or_else(before) {
         found.push(counter("Legendary actions", time, "legendary".to_owned()));
     }
-    for (at, paragraph) in body.split("\n\n").enumerate() {
+    for (at, item, paragraph) in dice_text::paragraphs(body) {
         let plain = paragraph
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
@@ -436,7 +437,11 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             Some(range) => recharge(range),
             None => note.split_once("/day").and_then(|(count, _)| uses(count)),
         };
-        found.extend(time.map(|time| counter(name, time, format!("action {at}"))));
+        let from = match item {
+            0 => format!("action {at}"),
+            item => format!("action {at}.{item}"),
+        };
+        found.extend(time.map(|time| counter(name, time, from)));
     }
     // `each` gives each spell its own counter. A counter is its place in the list.
     for (at, paragraph) in body.split("\n\n").enumerate() {
@@ -666,6 +671,10 @@ mod tests {
                 &["Legendary actions 2 of 2"],
             ),
             ("Bite. Melee Attack Roll: +5.", &[]),
+            (
+                "- **Toll (Recharge 6).** *Wisdom Saving Throw:* DC 12.\n- **Echo (2/Day).** *Hit:* 7 (2d6) Thunder damage.",
+                &["Toll recharge 6", "Echo 2 of 2"],
+            ),
             (
                 spells,
                 &[

@@ -33,21 +33,25 @@ pub fn module_from_entries(path: PathBuf, entries: &[Entry]) -> Result<Module, S
     })
 }
 
-/// The text of a new note of a kind. `namespace` is for a package.
-pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
+/// The kind that the properties of a note say.
+fn saved_kind(kind: &str) -> &str {
+    match Section::for_kind(kind) {
+        Section::Characters => "rule",
+        _ => kind,
+    }
+}
+
+fn properties(id: Uuid, name: &str, kind: &str, namespace: Option<&str>) -> serde_yaml_ng::Mapping {
     let mut fields = serde_yaml_ng::Mapping::new();
-    let id = crate::hermetic::new_uuid().to_string();
     fields.insert("splat_schema".into(), 2.into());
-    fields.insert("splat_id".into(), id.into());
-    let option = Section::for_kind(kind) == Section::Characters;
-    let saved = if option { "rule" } else { kind };
-    fields.insert("splat_kind".into(), saved.into());
+    fields.insert("splat_id".into(), id.to_string().into());
+    fields.insert("splat_kind".into(), saved_kind(kind).into());
     fields.insert("splat_name".into(), name.into());
     match (namespace, kind) {
         (Some(namespace), _) => drop(fields.insert("splat_namespace".into(), namespace.into())),
         (None, "world") => drop(fields.insert("splat_type".into(), "other".into())),
         (None, "campaign") => {}
-        (None, _) if option => {
+        (None, _) if saved_kind(kind) != kind => {
             let category = [("category".into(), kind.into())];
             let rule = serde_yaml_ng::Mapping::from_iter(category);
             fields.insert("splat_rule".into(), rule.into());
@@ -57,6 +61,61 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
             fields.insert(format!("splat_{kind}").into(), empty);
         }
     }
+    fields
+}
+
+/// The note with the property lines that it lost. Every line that is there stays as it is. Nothing
+/// comes back when a line is wrong, or when neither the note nor its folder says the kind.
+fn completed(path: &str, text: &str, id: Uuid) -> Option<String> {
+    let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
+    let words = text.trim_start();
+    let words = words.strip_prefix("---\n").unwrap_or(words);
+    let (front, body) = words.split_once("\n---\n")?;
+    let fields: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(front).ok()?;
+    let said = fields.get("splat_kind").and_then(|kind| kind.as_str());
+    let mut kinds = content::dm_words::NEW_KINDS.iter().map(|(kind, ..)| *kind);
+    let by_folder = kinds.clone().find(|kind| {
+        let mut folders = path.split('/').rev().skip(1);
+        said.is_none_or(|said| said == saved_kind(kind))
+            && folders.any(|folder| folder == kind_folder(kind))
+    });
+    let kind = by_folder.or_else(|| kinds.find(|kind| Some(*kind) == said))?;
+    let heading = body.lines().find_map(|line| line.strip_prefix("# "));
+    let name = heading.map(str::trim).filter(|name| !name.is_empty());
+    let name = name.or(Path::new(path).file_stem()?.to_str())?;
+    let mut lost = properties(id, name, kind, None);
+    let written = content::stat_blocks::data_roots(kind);
+    lost.retain(|key, _| {
+        let in_table = key.as_str().is_some_and(|key| written.contains(&key));
+        !in_table && !fields.contains_key(key)
+    });
+    // A rule can be a feat or a species: only its folder says so.
+    if by_folder.is_none() && lost.contains_key("splat_rule") {
+        return None;
+    }
+    let lost = match lost.is_empty() {
+        true => String::new(),
+        false => serde_yaml_ng::to_string(&lost).ok()?,
+    };
+    let note = format!("---\n{lost}{words}");
+    Entry::parse(path, &note).is_ok().then_some(note)
+}
+
+/// The note with the property lines that it lost, and if its id is a new one.
+pub fn with_lost_lines(path: &str, text: &str) -> Option<(String, bool)> {
+    let id = crate::hermetic::new_uuid();
+    let note = completed(path, text, id)?;
+    let new = crate::content_workspace::note_id(&note) == Some(id);
+    Some((note, new))
+}
+
+pub fn lost_lines(path: &str, text: &str) -> bool {
+    completed(path, text, Uuid::from_u128(1)).is_some()
+}
+
+/// The text of a new note of a kind. `namespace` is for a package.
+pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
+    let mut fields = properties(crate::hermetic::new_uuid(), name, kind, namespace);
     let starter = match kind {
         "creature" => {
             "splat_creature: {size: medium, type: humanoid, alignment: Neutral, movement_text: 30 ft., cr_text: '1 (XP 200; PB +2)'}

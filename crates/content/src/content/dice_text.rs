@@ -482,6 +482,41 @@ fn sentence_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
+/// The paragraphs of a stat block: the place of each, the item in it, and its words. The items of a
+/// list are paragraphs of their own when each has a name and one of them rolls: `- **Toll.** …`.
+pub fn paragraphs(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let all = text.split("\n\n").map(str::trim).enumerate();
+    all.flat_map(|(place, words)| {
+        let items = named_items(words).unwrap_or_else(|| vec![words]);
+        let items = items.into_iter().enumerate();
+        items.map(move |(item, words)| (place, item, words))
+    })
+}
+
+fn named_items(paragraph: &str) -> Option<Vec<&str>> {
+    let marked = |line: &str| ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+    if !marked(paragraph) {
+        return None;
+    }
+    let lines = paragraph.match_indices('\n').map(|(at, _)| at + 1);
+    let starts = lines.filter(|at| marked(&paragraph[*at..]));
+    let starts: Vec<_> = [0].into_iter().chain(starts).collect();
+    let ends = starts.iter().skip(1).copied().chain([paragraph.len()]);
+    let items = starts.iter().zip(ends);
+    let items: Vec<_> = items
+        .map(|(start, end)| paragraph[start + 2..end].trim())
+        .collect();
+    let named = |item: &&str| {
+        let bold = item
+            .strip_prefix("**")
+            .map(|name| name.trim_start_matches('*'));
+        let name = bold.and_then(|name| name.split_once("**"));
+        name.is_some_and(|(name, rest)| name.trim_end().ends_with('.') || rest.starts_with('.'))
+    };
+    let rolls = |item: &&str| !find(&item.replace(['*', '_'], ""), "").is_empty();
+    (items.iter().all(|item| named(item)) && items.iter().any(|item| rolls(item))).then_some(items)
+}
+
 pub fn find(text: &str, label: &str) -> Vec<Span> {
     let mut groups: Vec<(Range<usize>, DamagePart, bool)> = Vec::new();
     // Damage groups first: an average, then its dice in brackets.

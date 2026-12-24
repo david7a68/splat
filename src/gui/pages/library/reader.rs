@@ -333,7 +333,12 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     }
     let words = library.problem()?;
     let Some(repair) = library.manifest_repair() else {
-        let message = kit::Message::new(kit::Tone::Error, words);
+        let mut message = kit::Message::new(kit::Tone::Error, words);
+        if library.lost_lines() {
+            let add = |root: &mut SplatRoot| root.app.library.add_lost_lines();
+            let label = "Add the missing lines";
+            message = message.action(quiet_choice("library-add-lines", label, None, add, cx));
+        }
         let fix = |root: &mut SplatRoot| root.app.library.set_source(true);
         let fix = quiet_choice("library-repair", "Fix in editor", None, fix, cx);
         return Some(match library.source {
@@ -505,8 +510,8 @@ fn head(
         let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
         let add = (!library.source).then(|| {
             let label = match library.opens_form() {
-                true => "Add",
-                false => "Add in Markdown",
+                true => format!("Add {}", parsed.gaps[0]),
+                false => "Add in Markdown".into(),
             };
             kit::Link::new("library-add-gap", label)
                 .small()

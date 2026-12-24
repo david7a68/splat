@@ -1544,6 +1544,24 @@ fn library_file_fault() {
     loaded(&mut shell);
     shell.expect_no_target("Try again", "the entry reads again");
     shell.expect_library_entry("Cinder Wolf");
+
+    // A line of the properties is gone. One press writes it again.
+    let whole = String::from_utf8(text).unwrap();
+    let torn = whole.replacen("splat_name: Cinder Wolf\n", "", 1);
+    assert_ne!(whole, torn);
+    std::fs::write(&path, &torn).unwrap();
+    reload(&mut shell);
+    shell.expect_words("splat_name is missing in the properties. Put the line back.");
+    shell.expect_unclipped("Fix in editor");
+    shell.capture("library-file-fault__02-lost-line__1200x800");
+    shell.click("Add the missing lines");
+    loaded(&mut shell);
+    assert!(read(&path).contains("splat_name: Cinder Wolf\n"));
+    shell.expect_words("Added the missing lines.");
+    shell.capture("library-file-fault__03-line-is-back__1200x800");
+    shell.click("Undo added lines");
+    loaded(&mut shell);
+    assert_eq!(read(&path), torn);
 }
 
 #[test]
@@ -5444,7 +5462,7 @@ fn package_to_table() {
     let empty = shell.texts().into_iter().filter(|(words, _)| words == "—");
     assert_eq!(empty.count(), 2, "Armor Class and Hit Points");
     shell.capture("package-to-table__03b-what-is-not-set__1200x800");
-    shell.click("id:library-add-gap");
+    shell.click("Add Armor Class");
     shell.expect_focus("id:library-field-Armor Class");
     shell.type_text("15");
     shell.press("ctrl-s");
@@ -5473,6 +5491,13 @@ fn package_to_table() {
     assert!(!shell.library_source_open());
     let saved = read(&file);
     assert!(saved.contains("| Hit Points | 22 |") && saved.contains("| Str | 18 | +4 |"));
+    // Actions in a list are actions too.
+    let list = "- **Toll.** *Melee Attack Roll:* +6, reach 5 ft. *Hit:* 8 (1d8 + 4) Thunder damage.\n- **Echo (Recharge 5–6).** *Wisdom Saving Throw:* DC 12, each creature in a 15-foot Cone. *Failure:* 9 (2d8) Thunder damage.\n";
+    std::fs::write(&file, format!("{}\n\n{list}", saved.trim_end())).unwrap();
+    reload(&mut shell);
+    shell.expect_words("Reach 5 ft");
+    shell.expect_words("15-ft cone");
+    shell.capture("package-to-table__05-actions-in-a-list__1200x800");
     shell.type_in("id:library-new", "Copper Spark");
     shell.click_through(&["Kind of entry", "Spell", "Create entry"]);
     loaded(&mut shell);
