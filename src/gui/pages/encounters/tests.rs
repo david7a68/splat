@@ -829,6 +829,31 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(runs(&mut shell), saved);
     assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
 
+    // The menu button of a row chooses the row, so the next key of the list is for that row.
+    shell.click("Select Mill Raid");
+    let more = shell.target_starting("id:menu:Encounters/Watch Post.md");
+    shell.click(&more);
+    shell.press("escape");
+    assert_eq!(active(&mut shell).as_deref(), Some("Watch Post"));
+    shell.press("f2");
+    shell.expect_words("Rename “Watch Post”");
+    shell.press("escape");
+    // Enter on the button does the same. The keyboard is in the list again after the question.
+    let more = shell.target_starting("id:menu:Encounters/Mill Raid.md");
+    let reached = (0..12).any(|_| {
+        shell.press("shift-tab");
+        let at = shell.bounds(&more);
+        crate::gui::kit::probe::focused().is_some_and(|(focused, _)| at == Some(focused))
+    });
+    assert!(reached, "Shift+Tab goes back to the menu button");
+    shell.press("enter");
+    shell.click(Query::menu("Rename…"));
+    shell.expect_words("Rename “Mill Raid”");
+    shell.press("escape");
+    shell.press("f2");
+    shell.expect_words("Rename “Mill Raid”");
+    shell.press("escape");
+
     // F2 gives a new name. The file keeps its path.
     shell.click("Select Mill Raid");
     shell.press("f2");

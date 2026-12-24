@@ -5,8 +5,8 @@ use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, SCROLL_BAR_WIDTH, colors};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, UniformListScrollHandle, Window, div,
+    KeyDownEvent, Keystroke, ParentElement, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -1013,6 +1013,31 @@ impl<V: 'static> Keys<V> {
         }
         self.set_active(view, row);
         (self.owner)(view).focus(window, cx);
+    }
+
+    /// The buttons that a row draws itself. A press on one is not a press on the row, so a double
+    /// click there does not act as Enter. It chooses the row and gives the list the keyboard, as a
+    /// press on the row does: the next key is for the row that the DM used.
+    pub fn row_buttons(
+        &self,
+        row: usize,
+        buttons: Stateful<Div>,
+        cx: &mut Context<V>,
+    ) -> Stateful<Div> {
+        let (press, key) = (self.clone(), self.clone());
+        super::row_control(buttons)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                press.set_active(view, row);
+                let list = (press.owner)(view).focus_handle(cx);
+                super::menu::opened_from(&list, window, cx);
+                cx.notify();
+            }))
+            .capture_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+                if matches!(&*event.keystroke.key, "enter" | "space") {
+                    key.set_active(view, row);
+                    cx.notify();
+                }
+            }))
     }
 
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
