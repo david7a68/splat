@@ -80,8 +80,13 @@ pub(super) fn layer(
     )
 }
 
+/// The latest roll shows its total and the start of a name in this room.
+pub(crate) const LEAST: gpui::Pixels = px(120.0);
+/// With less room than this after the total, the name has no letters.
+const NAME_START: gpui::Pixels = px(36.0);
+
 pub(crate) fn space(reader: &Reader, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let width = px(if reader.signed_in() { 120.0 } else { 0.0 });
+    let width = if reader.signed_in() { LEAST } else { px(0.0) };
     kit::h_flex()
         .flex_1()
         .min_w(width)
@@ -119,23 +124,71 @@ pub(super) fn hint(reader: &Reader) -> String {
     format!("{text}\n{action}")
 }
 
-pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
     let entry = reader.rolls.entries().front()?;
-    let label = summary(entry);
     let private = matches!(&entry.report, Report::Roll(roll) if roll.private);
-    Some(
-        kit::Button::quiet("latest-beyond-roll", label)
-            .name(format!(
-                "{}Show recent D&D Beyond rolls",
-                if private { "Private roll. " } else { "" }
-            ))
-            .hint(hint(reader))
-            .density(Density::Scan)
-            .when(!private, |button| button.icon(icons::DICE))
-            .fit()
-            .on_click(cx.listener(|root, _, window, cx| toggle(root, false, window, cx)))
-            .into_any_element(),
-    )
+    let button = latest_button(reader, summary(entry), private, cx).fit();
+    Some(button.when(!private, |button| button.icon(icons::DICE)))
+}
+
+fn latest_button(
+    reader: &Reader,
+    label: String,
+    private: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Button {
+    kit::Button::quiet("latest-beyond-roll", label)
+        .name(format!(
+            "{}Show recent D&D Beyond rolls",
+            if private { "Private roll. " } else { "" }
+        ))
+        .hint(hint(reader))
+        .density(Density::Scan)
+        .on_click(cx.listener(|root, _, window, cx| toggle(root, false, window, cx)))
+}
+
+/// The room that the total alone needs. It is the same for each total of up to three digits, so that
+/// the next roll moves nothing.
+pub(crate) fn total_width(reader: &Reader, window: &Window) -> Option<gpui::Pixels> {
+    let Report::Roll(roll) = &reader.rolls.entries().front()?.report else {
+        return None;
+    };
+    let width = |label: String| {
+        let button = kit::Button::quiet("latest-beyond-roll", label);
+        button.density(Density::Read).flush().width(window).ceil()
+    };
+    Some(width("000".into()).max(width(roll.total.to_string())))
+}
+
+/// The latest roll in this room of the fight's line, as high as that line: its words, else its total
+/// alone, which is never cut. The rail says that the rolls are offline, so such a report shows only
+/// when it fits.
+pub(crate) fn latest_in(
+    reader: &Reader,
+    room: gpui::Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Button> {
+    let whole = latest(reader, cx)?.density(Density::Read);
+    if whole.width(window) <= room {
+        return Some(whole);
+    }
+    let Report::Roll(roll) = &reader.rolls.entries().front()?.report else {
+        return None;
+    };
+    let mut button = |label| latest_button(reader, label, roll.private, cx).density(Density::Read);
+    let total = match roll.private {
+        true => button(format!("Private · {}", roll.total)),
+        false => button(roll.total.to_string()).icon(icons::DICE),
+    };
+    let marked = total.width(window);
+    Some(if marked + NAME_START <= room {
+        whole
+    } else if marked <= room {
+        total
+    } else {
+        button(roll.total.to_string()).flush()
+    })
 }
 
 fn report_row(entry: &Entry, newest: bool) -> gpui::Div {

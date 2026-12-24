@@ -451,6 +451,17 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
 
 /// Rolls that arrive as the live stream sends them.
 fn rolls(shell: &mut Shell, ids: std::ops::Range<usize>, who: &str, private: bool) {
+    rolls_of(shell, 12, ids, who, private);
+}
+
+/// Rolls with this total.
+pub(crate) fn rolls_of(
+    shell: &mut Shell,
+    total: i32,
+    ids: std::ops::Range<usize>,
+    who: &str,
+    private: bool,
+) {
     shell.update_and_notify(|root| {
         for id in ids {
             let (scope, target) = if private {
@@ -462,7 +473,7 @@ fn rolls(shell: &mut Shell, ids: std::ops::Range<usize>, who: &str, private: boo
                 "eventType": "dice/roll/fulfilled", "messageScope": scope, "messageTarget": target,
                 "data": { "context": { "name": who }, "action": "Stealth", "rolls": [
                     { "rollType": "check", "diceNotationStr": "1d20+4",
-                      "result": { "total": 12, "values": [8] } }] } });
+                      "result": { "total": total, "values": [8] } }] } });
             root.app
                 .party
                 .reader

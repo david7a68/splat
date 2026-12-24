@@ -39,7 +39,7 @@ pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 pub(crate) use tiles::section::notes_key;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) struct TileState {
     pub(crate) focus: FocusHandle,

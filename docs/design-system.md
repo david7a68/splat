@@ -3321,7 +3321,11 @@ the rows or their places. In a list below 640 px the phase has one more line, ov
    560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
    its smaller size, then both names are cut.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
-   the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit show the start of the first one and how many
+   the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. The last roll
+   always shows, in a small place its total only, because the DM waits for it. The reminders get the room beside it. When
+   their words do not fit there, Undo gives some of its width. After the first roll `Add to fight` is its icon in a line
+   that is not wide, and the next roll moves nothing. `Alt+R` opens the list of the rolls.
+   Reminders that do not fit show the start of the first one and how many
    more there are, `Lair action at 20 +2`, and only the number in the narrowest place; a press opens the list. The menu has the acts on the whole fight: the way
    out, the party sync with `Connect D&D Beyond`, `Pause fight` (`Close fight` in Setup) and `End fight…`. Below 560 px it has `Log` and
    `Prep` too. After the end `Add to fight` is blocked.
@@ -4546,9 +4550,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   are rows of their own.
 - The unread count stands beside the **Rolls** tab, and seeing the newest row clears it.
   While the DM reads older rolls the list stays still.
-- One line shows the latest roll: in the run strip or header during a fight, else in the grid's band. A press on
-  it, the die beside the account in the rail or Alt+R opens the list near that control. A new roll never opens a
-  panel, takes the keyboard or makes a sound.
+- One line shows the latest roll: in the run strip or header during a fight, else in the grid's band. In a small
+  header it is the total alone. A press on it, the die beside the account in the rail or Alt+R opens
+  the list near that control. A new roll never opens a panel, takes the keyboard, moves the line or makes a sound.
 - Without a connection the tile links to Settings, and without a campaign link to Campaign. The rail says
   **Rolls offline** while the connection is down.
 - A roll is a report. Splat never groups it, matches it to a target or changes the fight with it.
