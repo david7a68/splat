@@ -1057,13 +1057,16 @@ pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
     names.contains(&name.to_ascii_lowercase())
 }
 
+/// The template of the campaign, by name.
+pub fn own_template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
+    campaign_template(index, kind).map(|name| format!("Template · {name}"))
+}
+
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    if let Some(name) = campaign_template(index, kind) {
-        Some(format!("Template · {name}"))
-    } else {
+    own_template_hint(index, kind).or_else(|| {
         kind.definition()
             .map(|_| format!("Built-in {} headings", type_label(kind)))
-    }
+    })
 }
 
 fn entry_fields(
