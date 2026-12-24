@@ -1647,7 +1647,7 @@ mod tests {
         let rows = Run::list(dir.path(), campaign).unwrap().runs;
         let twice = rows
             .iter()
-            .filter(|row| row.label.contains("Duplicate identity"));
+            .filter(|row| row.label.contains("Two files have this fight"));
         assert_eq!(twice.count(), 2);
         fs::remove_file(dir.path().join("conflict.json")).unwrap();
         // The renamed file keeps its identity, and the fight that is saved again gets its own.
