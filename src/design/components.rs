@@ -223,6 +223,15 @@ impl ResultOrder {
         id
     }
 
+    /// The order as a word that the context of a field can hold, and back.
+    pub fn word(self) -> String {
+        self.0.to_string()
+    }
+
+    pub fn of_word(word: &str) -> Option<Self> {
+        word.parse().ok().map(Self)
+    }
+
     pub fn latest() -> Self {
         LATEST.get()
     }

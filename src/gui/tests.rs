@@ -2776,6 +2776,132 @@ fn undo_from_a_page_form_asks_first() {
     }
 }
 
+/// An edit of a field and an act on the page: the key takes the one that came last.
+#[test]
+fn ctrl_z_in_a_field_takes_what_came_last() {
+    let mut shell = Shell::new("undo-in-a-field", Seed::Groups);
+    shell.expect_index();
+    let rows = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let page = &app.encounters;
+            (
+                page.search.clone(),
+                page.open.group.as_ref().map_or(0, |group| group.rows.len()),
+            )
+        })
+    };
+    shell.show_page(crate::Page::Encounters);
+    shell.settle();
+    shell.click("New group…");
+    shell.type_in("Find a creature", "gold");
+    shell.click("Add Adult Gold Dragon");
+    shell.settle();
+    assert_eq!(rows(&mut shell), ("gold".to_owned(), 1));
+    for (words, count) in [("gold", 0), ("", 0)] {
+        shell.press("ctrl-z");
+        assert_eq!(rows(&mut shell), (words.to_owned(), count), "Ctrl+Z");
+    }
+    shell.press("ctrl-shift-z");
+    assert_eq!(rows(&mut shell), ("gold".to_owned(), 0), "Ctrl+Shift+Z");
+    // The add of a creature has no Redo, and the field has none left.
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    shell.click("Add Adult Gold Dragon");
+    // The other way round: the words are newer than the creature.
+    shell.type_in("Find a creature", " dragon");
+    shell.press("ctrl-z");
+    assert_eq!(rows(&mut shell).1, 1, "the creature stays");
+
+    type Act = fn(&mut crate::Splat, Rc<Cell<bool>>);
+    let places: [(crate::Page, &str, Act); 3] = [
+        (crate::Page::Library, "Search the Library", |app, back| {
+            swap(&mut app.library.acts, back)
+        }),
+        (crate::Page::World, "Search the world", |app, back| {
+            swap(&mut app.world_page.acts, back)
+        }),
+        (crate::Page::Party, "Maximum HP", |app, back| {
+            swap(&mut app.party.acts, back)
+        }),
+    ];
+    // World shows its search over notes only.
+    let mut shell = Shell::new("undo-in-a-field-of-a-page", Seed::World);
+    shell.expect_index();
+    for (page, field, act) in places {
+        shell.show_page(page);
+        shell.settle();
+        if page == crate::Page::Party {
+            shell.press("ctrl-n");
+            shell.click(Query::under("party-hand-scroll:new", field));
+        } else {
+            shell.click(field);
+        }
+        shell.type_text("77");
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        let shows = |shell: &mut Shell, words: &str| {
+            words
+                == shell.read_app(|app| match page {
+                    crate::Page::Library => app.library.view.search.clone(),
+                    crate::Page::World => app.world_page.at.search.clone(),
+                    _ => app.party.by_hand.form.as_ref().unwrap().form.max_hp.clone(),
+                })
+        };
+        for _ in 0..2 {
+            if !back.get() {
+                assert!(shows(&mut shell, "77"), "{page:?}: the words stay");
+                shell.press("ctrl-z");
+            }
+        }
+        assert!(
+            back.get() && shows(&mut shell, "77"),
+            "{page:?}: the act goes first"
+        );
+        shell.press("ctrl-z");
+        assert!(!shows(&mut shell, "77"), "{page:?}: then the words");
+        shell.press("ctrl-shift-z");
+        assert!(
+            back.get() && shows(&mut shell, "77"),
+            "{page:?}: the words again"
+        );
+        for _ in 0..2 {
+            if back.get() {
+                shell.press("ctrl-shift-z");
+            }
+        }
+        assert!(
+            !back.get() && shows(&mut shell, "77"),
+            "{page:?}: then the act again"
+        );
+        // The words are newer than this act.
+        let back = Rc::new(Cell::new(false));
+        shell.update_app(|app| act(app, back.clone()));
+        shell.press("end");
+        shell.type_text("5");
+        assert!(shows(&mut shell, "775"), "{page:?}: more words");
+        shell.press("ctrl-z");
+        assert!(
+            !back.get() && !shows(&mut shell, "775"),
+            "{page:?}: the word goes first"
+        );
+        // A held key steps back the letters and stops before the act.
+        shell.type_text("5");
+        shell.key_down("ctrl-z");
+        for _ in 0..4 {
+            shell.repeat_key("ctrl-z");
+        }
+        assert!(!back.get(), "{page:?}: a held key takes no act");
+        shell.key_up("ctrl-z");
+        for _ in 0..2 {
+            if !back.get() {
+                shell.press("ctrl-z");
+            }
+        }
+        assert!(back.get(), "{page:?}: an act among the letters");
+        shell.press("escape");
+    }
+}
+
 /// Each place of the keyboard, with a change that the DM sees there and one that a page hides.
 #[test]
 fn each_place_has_one_owner_of_ctrl_z() {
@@ -2818,6 +2944,12 @@ fn each_place_has_one_owner_of_ctrl_z() {
         let stack = shell.read_window(|window, _| format!("{:?}", window.context_stack()));
         assert_eq!(shell.read_root_window(Keyboard::of), place, "{stack}");
         // The one match: a new place says here what the first press does.
+        // The act is newer than the edit, so the place around the field answers.
+        let place = match (place, shell.read_app(|app| app.page)) {
+            (EditedField, crate::Page::Run) => BesideFight,
+            (EditedField, _) => Form,
+            _ => place,
+        };
         let (first, second) = match place {
             Asked | FindBar | Editor | EditedField | Fight => (false, false),
             Form => (false, true),
@@ -2877,7 +3009,10 @@ fn each_place_has_one_owner_of_ctrl_z() {
     };
     for (place, go) in in_fight {
         let trackers = place == BesideFight;
-        each(&mut shell, place, go, trackers, tracker);
+        // The step of a tracker opens the panel, and the DM sees the next one there.
+        if place != EditedField {
+            each(&mut shell, place, go, trackers, tracker);
+        }
         each(&mut shell, place, go, false, entry);
     }
     let mut shell = Shell::new("undo-places", Seed::Campaign);
@@ -2894,6 +3029,14 @@ fn change<W: ?Sized>(
     back: Rc<Cell<bool>>,
 ) {
     named(acts, owner, "Made the change.", back);
+}
+
+/// An act with a Redo.
+fn swap<W: ?Sized>(acts: &mut crate::design::acts::Acts<W>, back: Rc<Cell<bool>>) {
+    acts.swap("test", "Made the change.", "Undo the change", move |_| {
+        back.set(!back.get());
+        Ok(())
+    });
 }
 
 fn named<W: ?Sized>(

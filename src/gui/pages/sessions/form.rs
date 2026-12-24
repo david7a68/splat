@@ -22,7 +22,7 @@ fn input(
     kit::TextField::new(id, words)
         .name(label)
         .when(matches!(field, FormField::Date), |input| {
-            input.list_keys(move |event, _, cx| {
+            input.keys_edit().list_keys(move |event, _, cx| {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }

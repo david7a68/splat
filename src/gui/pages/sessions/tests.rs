@@ -1504,6 +1504,14 @@ fn a_form_creates_and_edits_a_session() {
     assert_eq!(shell.expect_unclipped("Session template"), template);
     shell.press("down");
     assert_eq!(shell.session_form().date, "2024-02-29");
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.session_form().date,
+        "march 1 2024",
+        "a step is an edit"
+    );
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.session_form().date, "2024-02-29");
     shell.capture("session-notes__02-session-form__1200x800");
     shell.press("escape");
     shell.click("New session");
