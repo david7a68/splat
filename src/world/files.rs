@@ -11,7 +11,7 @@ use crate::{
 };
 use splat::content::{
     Requirements,
-    links::{LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name},
+    links::{LinkText, NOTE_LINK, RelativePath, fold, percent_decoded, same_name, with_edits},
     uses::{self, UseTarget},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -1197,7 +1197,8 @@ fn plan_links(
         Some(moves) => {
             // A link to another note with the new name can lead to this one then.
             let new_stem = path_and_stem(moves.to).1;
-            let new = Some(new_stem).filter(|name| index.has_file_named(name));
+            let taken = |name: &&str| index.named_items(&fold(name)).next().is_some();
+            let new = Some(new_stem).filter(taken);
             let stems = [old_stem].into_iter().chain(new);
             stems.map(str::to_lowercase).collect()
         }
@@ -1468,10 +1469,12 @@ fn plan_timeline(
     let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
-        let find = |words: &str| renames.in_timeline(&path, words, &mut asked);
+        let find = |words: &str, value| renames.in_timeline(&path, words, value, &mut asked);
         let unread =
             "Splat could not read it after the change, so its links stay. Change them in Obsidian.";
-        let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
+        let (new, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
+        asked.lines(0, &text, &new);
+        let after = (!new.is_empty()).then(|| with_edits(&text, &new));
         let events = match after.is_some() || day_stays {
             true => timeline::parse(&before)?,
             false => Vec::new(),

@@ -1865,7 +1865,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     let (book, night) = (&*in_sessions("Timeline.md"), &*in_sessions("12.md"));
     let map = "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock) [ask](splat-note:Gate(East)#Wall)\n";
     // Only the reader of the link can tell that this names the file.
-    let key = "The [key][e].\n\n[e]: Notes%2FG%61te(East).md\n";
+    let key = "The [key][e], [wall][W] and [w].\n\n[e]: Notes%2FG%61te(East).md\n[w]: <Notes/Gate\\(East\\).md#Wall> \"Wall\"\n";
     let wall = "The [wall](Notes/Gate\\(East\\).md#Wall).\n";
     let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
     let timeline = "---\ntimeline_version: 3\n---\nAt [[Gate(East)#Wall]].\n\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\" # Keep this secret\n  - Notes: Shut [[Gate(East)#Wall]]. Copy \\[[Gate(East)]].\n";
@@ -1939,7 +1939,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     );
     assert_eq!(
         desk.read("Ref.md"),
-        "The [key][e].\n\n[e]: Notes%2FEast%20Gate.md\n"
+        "The [key][e], [wall][W] and [w].\n\n[e]: Notes%2FEast%20Gate.md\n[w]: <Notes/East Gate.md#Wall> \"Wall\"\n"
     );
     assert_eq!(
         desk.read("Wall.md"),
@@ -2023,6 +2023,14 @@ fn each_changed_link_leads_to_the_note_after_a_rename() {
     );
     desk.undo_file().unwrap();
     assert_eq!(desk.read(crew), "[it](Rook.md)\n", "the DM's link stays");
+    // The same when only the title of the other note is the name.
+    let captain = typed(9, "Rook", "splat_type: npc", "");
+    let mut desk = Desk::hob(&[("Places/Captain.md", &captain), (crew, "[it](Rook.md)\n")]);
+    desk.rename(HOB, "Rook", false).unwrap();
+    let kept = desk.kept_files();
+    let led =
+        format!("Kept {crew}: “Rook.md” led to Places/Captain.md, and now it leads to {new}.");
+    assert!(kept.contains(&led), "{kept:?}");
     // The space needs `<…>`, which the `>` of the folder would end.
     let map = "[x](splat-note:a>b/Hob)\n";
     let gate = typed(9, "Red Rook", "splat_type: location", "");
@@ -2154,6 +2162,8 @@ fn a_second_rename_of_a_plain_note_ends_the_first_warning() {
 #[test]
 fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
     let book = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] meets [[Ash]] ^road\n";
+    let fields = "  - Check at 6h: 3 · They meet [[NPCs/Hob|Hob]]\n  - Check at 9h: '4 · By [[NPCs/Hob|Hob]]'\n  - Guide: [[NPCs/Hob|Hob]] # by night\n";
+    let book = &*format!("{book}{fields}");
     let early = "[[Rook]] is a name for later.\n";
     let map = "Canvases/Map.canvas";
     let board = |file: &str, x: u8| {
@@ -2185,6 +2195,8 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
                 "More.md",
                 "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n",
             ),
+            ("Only.md", "[[Hob|Hob]], see [log](a.md)\n"),
+            ("Ways.md", "- [[Hob|Hob]]\n- [[NPCs/Hob|Rook]]\n"),
             ("Cut.md", "Old [[Hob]].\n"),
             ("Gone.md", "Old [[Hob]].\n"),
             (map, &board(HOB, 1)),
@@ -2197,6 +2209,9 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
             "Quay.md",
             "Rain. Ask [[Rook|him]] or `[[Rook]]`, by [here](NPCs/Rook.md).\n",
         );
+        desk.put("Only.md", "[[Rook|Rook]], see [ledger](c.md)\n");
+        // Lines that differ only in how they name the note.
+        desk.put("Ways.md", "- [[NPCs/Rook|Rook]]\n- [[Rook|Rook]]\n");
         desk.put("Cut.md", "Old.\n");
         // The paragraphs changed places, and one came between them.
         desk.put(
@@ -2235,8 +2250,8 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
         );
         assert_eq!(
             desk.read("Words.md"),
-            "[[Hob|Hob]] by [[Elm]], see [log](NPCs/Hob.md) and [Hob][h].\n\n[[Hob|Rook]] stays.\n\n[[Hob|Rook]] by [[Elm]], or [Rook](NPCs/Hob.md).\n\n[h]: NPCs/Hob.md\n",
-            "only the words that the rename wrote go back"
+            "[[Hob|Rook]] by [[Elm]], see [log](NPCs/Hob.md) and [Rook][h].\n\n[[Hob|Rook]] stays.\n\n[[Hob|Rook]] by [[Elm]], or [Rook](NPCs/Hob.md).\n\n[h]: NPCs/Hob.md\n",
+            "each line changed since, so its words stay"
         );
         assert_eq!(
             desk.read("Swapped.md"),
@@ -2252,6 +2267,16 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
             desk.read("More.md"),
             "- [[Hob|Hob]], see [log](a.md)\n- [[Hob|Rook]], see [map](b.md)\n- [[Hob|Rook]], see [ledger](c.md)\n",
             "a new line does not change the others"
+        );
+        assert_eq!(
+            desk.read("Only.md"),
+            "[[Hob|Rook]], see [ledger](c.md)\n",
+            "the DM wrote the line that is there now"
+        );
+        assert_eq!(
+            desk.read("Ways.md"),
+            "- [[NPCs/Hob|Rook]]\n- [[Hob|Hob]]\n",
+            "each line keeps its own words"
         );
         assert_eq!(desk.read(map), board(HOB, 5), "the card moved since");
         assert_eq!(desk.read("Same.md"), "[[Hob]]\r\n");
@@ -2269,16 +2294,81 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
             act.words
         );
         let kept = desk.kept_files();
-        assert_eq!(kept.len(), 3, "{kept:?}");
+        assert_eq!(kept.len(), 6, "{kept:?}");
         for part in [
             "Kept Cut.md: ",
             "Kept Early.md: It still links to Rook.",
             "Kept Plain.md: ",
+            "Kept New.md: A link there still shows the new name",
+            "Kept Only.md: A link there still shows the new name",
+            "Kept Words.md: A link there still shows the new name",
         ] {
             assert!(kept.iter().any(|line| line.starts_with(part)), "{kept:?}");
         }
         assert!(desk.undo_file_act("Undo rename Elm").is_ok());
         assert_eq!(desk.read("Sessions/Timeline.md"), book);
+    }
+    // In the Timeline too, the line of a check or of an own field decides for its link. `since`: the
+    // words that the DM changes after the rename.
+    let (path, more) = ("Sessions/Timeline.md", "- Long rest ^rest\n");
+    let guide = "  - Guide: [[NPCs/Hob|Hob]]\n";
+    let check = "  - Check at 6h: 3 · They meet [[NPCs/Hob|Hob]]\n";
+    let quoted = "  - Guide: '[[NPCs/Hob|Hob]]'\n";
+    let both = "  - Guide: [[NPCs/Rook|Rook]]\n  - Scout: [[NPCs/Rook|Rook]]\n";
+    let again = "  - Guide: [[NPCs/Hob|Hob]]\n  - Scout: [[NPCs/Hob|Rook]]\n";
+    for (line, name, since, back, stays) in [
+        (
+            guide,
+            "Rook",
+            ["- Guide:", "- Scout:"],
+            "  - Scout: [[NPCs/Hob|Rook]]\n",
+            true,
+        ),
+        (
+            check,
+            "Rook",
+            ["6h", "8h"],
+            "  - Check at 8h: 3 · They meet [[NPCs/Hob|Rook]]\n",
+            true,
+        ),
+        (
+            quoted,
+            "Rook's",
+            ["", ""],
+            "  - Guide: \"[[NPCs/Hob|Hob]]\"\n",
+            false,
+        ),
+        (
+            guide,
+            "Rook",
+            ["  - Guide: [[NPCs/Rook|Rook]]\n", both],
+            again,
+            false,
+        ),
+    ] {
+        // The first event has no id, so the rename writes one at the end of its line.
+        let text = |line: &str, id: &str| {
+            format!("---\ntimeline_version: 3\n---\n- Travel: By [[NPCs/Hob|Hob]]{id}\n{line}")
+        };
+        let mut desk = Desk::hob(&[(path, &text(line, ""))]);
+        desk.rename(HOB, name, false).unwrap();
+        let now = desk.read(path);
+        let first = now.lines().nth(3).unwrap();
+        let id = &first[first.find(" ^").expect("the id")..];
+        desk.put(path, &(now.replace(since[0], since[1]) + more));
+        desk.load();
+        desk.undo_file_act(&format!("Undo rename {name}")).unwrap();
+        assert_eq!(desk.read(path), text(back, id) + more);
+        // Without a file that stays, the Undo leaves no act.
+        let kept = if desk.files.acts.newest_first().next().is_some() {
+            desk.kept_files()
+        } else {
+            Vec::new()
+        };
+        let says = kept
+            .iter()
+            .any(|line| line.contains("still shows the new name"));
+        assert_eq!((says, kept.len()), (stays, usize::from(stays)), "{kept:?}");
     }
 }
 
