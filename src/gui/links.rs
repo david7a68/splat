@@ -1566,6 +1566,9 @@ mod tests {
         };
         let mere = make(&mut shell, "Quiet Mere");
         let path = file(&mut shell, "Quiet Mere");
+        // An editor that saves other line endings changes no word.
+        let words = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, words.replace('\n', "\r\n")).unwrap();
         assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
         assert!(!path.exists());
         let pool = make(&mut shell, "Still Pool");

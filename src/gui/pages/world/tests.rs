@@ -3361,6 +3361,33 @@ fn world_note_renamed_takes_the_file_name() {
             .contains(&index.position(tower).unwrap())
     });
     assert!(leads, "Tower still leads to the note");
+    // The id of Quay comes from its path. Lookup follows the note there and back.
+    let quay = note_id(&mut shell, "Quay");
+    shell.open_note(quay);
+    shell.update_app(|app| app.lookup.open_id(quay));
+    let open = |shell: &mut Shell| {
+        shell.reload_index(None);
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let at = index.position(app.lookup.current_id()?)?;
+            Some(index.items[at].entry.path.clone())
+        })
+    };
+    assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"));
+    shell.click_through(&["id:world-file-more", "Rename…"]);
+    shell.replace_in("New name", "Wharf");
+    shell.press("enter");
+    assert_eq!(open(&mut shell).as_deref(), Some("Wharf.md"));
+    shell.update_app(|app| {
+        let files = &mut app.world_page.files;
+        let mut acts = files.acts.newest_first();
+        let rename = acts.find(|act| act.undo.as_deref() == Some("Undo rename Wharf"));
+        let id = rename.expect("the rename").id;
+        drop(acts);
+        let undone = crate::design::acts::undo(files, |files| &mut files.acts, id);
+        assert_eq!(undone, None);
+    });
+    assert_eq!(open(&mut shell).as_deref(), Some("Quay.md"));
 }
 
 #[test]

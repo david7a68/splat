@@ -61,6 +61,11 @@ impl WriteUndo {
         follows.then(|| Self(Arc::new(FileAct::completed(vec![file]))))
     }
 
+    /// The Undo of this file in an act over many: only the words there decide.
+    pub fn by_words(&self) -> Self {
+        Self(Arc::new(FileAct::completed(self.0.files().to_vec())))
+    }
+
     pub fn act(&self) -> &FileAct<String, String> {
         &self.0
     }

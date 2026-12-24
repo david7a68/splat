@@ -1388,7 +1388,8 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let now = bench.files();
         assert!(bench.undo(&undo).is_some());
         assert_eq!(bench.files(), now);
-        fs::write(copy.join("Ash.md"), &ash).unwrap();
+        // The editor that puts the words back writes other line endings.
+        fs::write(copy.join("Ash.md"), ash.replace('\n', "\r\n")).unwrap();
         bench.frame();
         let before = read(&fight);
         let wolf = read(&copy.join("Wolf.md"));

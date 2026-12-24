@@ -1524,6 +1524,9 @@ fn new_notes_start_in_their_world_template() {
     shell.type_in("Add note", "The jetty");
     shell.choose_menu("Create by type", "Location");
     let (file, ..) = last_card(&mut shell);
+    // A tool that saves the canvas with other line endings changes no word.
+    let made = read(&mut shell, BOARD);
+    write(&mut shell, BOARD, &made.replace('\n', "\r\n"));
     shell.click_starting("Undo create");
     assert!(!shell.campaign().path.join(file).exists());
     assert_eq!(read(&mut shell, BOARD), before);

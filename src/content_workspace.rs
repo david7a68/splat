@@ -3,7 +3,7 @@
 use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
-    file_batch::{Change, FileAct},
+    file_batch::{Change, FileAct, held},
     library::{OwnerKey, note_path, note_path_rule, note_text},
     persistence::{Campaign, Module},
 };
@@ -468,8 +468,13 @@ impl ContentEdits {
         }
         let files = self.files.iter().zip(self.act.files());
         let inverse = files.map(|((root, path), change)| {
-            let (before, after) = (change.before.clone(), change.after.clone());
-            (root.clone(), path.clone(), after, before)
+            // Other line endings on disk are no change: the write starts from the bytes there.
+            let now = held(&change.path, Some(change.after.as_bytes()))
+                .ok()
+                .flatten();
+            let now = now.and_then(|now| String::from_utf8(now).ok());
+            let after = now.unwrap_or_else(|| change.after.clone());
+            (root.clone(), path.clone(), after, change.before.clone())
         });
         Ok(inverse.collect())
     }

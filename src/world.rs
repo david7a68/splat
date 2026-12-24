@@ -1504,7 +1504,7 @@ pub fn unmake(
     }
     removed_creation(
         &file.path,
-        batch::remove_read(&file.path, file.after.as_bytes()),
+        batch::remove_seen(&file.path, &batch::Print::of(file.after.as_bytes())),
     )
 }
 

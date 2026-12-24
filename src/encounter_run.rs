@@ -2917,6 +2917,13 @@ mod tests {
         assert!(!run.needs_save() && run.save_state().status().word == "Saved");
         assert_eq!(json(&Run::open(&path, campaign).unwrap()), json(&run));
 
+        // Other line endings are no change.
+        let words = fs::read_to_string(&path).unwrap();
+        fs::write(&path, words.replace('\n', "\r\n")).unwrap();
+        run.play(Command::Damage(0, 1));
+        run.autosave();
+        assert_eq!(run.save_problem(), None, "only the line endings changed");
+
         // The next key in a setup total changes a step that the file holds.
         let mut run = self::run();
         let dir = tempfile::tempdir().unwrap();

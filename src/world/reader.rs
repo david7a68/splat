@@ -369,6 +369,8 @@ pub struct Reader {
     pub index: Option<Arc<ContentIndex>>,
     pub reload: Changed,
     pub nav: Option<Nav>,
+    /// The whole note that the last change of a link, or its Undo, left.
+    wrote: Option<String>,
     texts: texts::Texts,
     draft_editor: splat_content::recovery::Editor,
     showing: Option<(Uuid, String)>,
@@ -795,6 +797,7 @@ impl Reader {
                             draft.follow_undo(was, now);
                         }
                     }
+                    reader.wrote = Some(undo.written().to_owned());
                     Ok(())
                 });
             return object;
@@ -1089,7 +1092,8 @@ impl Reader {
         let making = plan.as_ref().and_then(PlannedNote::words);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
             // A link joins the list as it is now. One value takes the place of what the DM saw.
-            if !list || plan.is_some() {
+            // What this reader wrote last is no change from outside, also before the index has it.
+            if (!list || plan.is_some()) && self.wrote.as_deref() != Some(now) {
                 as_shown(entry, now, key)?;
             }
             let value = if list {
@@ -1137,6 +1141,7 @@ impl Reader {
         match change {
             Ok(Some(mut change)) => {
                 change.created.extend(made);
+                self.wrote = Some(change.undo.written().to_owned());
                 Ok(Some(self.record(&campaign, entry.id, change)))
             }
             Ok(None) => Ok(None),

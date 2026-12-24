@@ -1743,6 +1743,13 @@ impl Lookup {
         self.refresh();
     }
 
+    /// The id of a note can come from its path. The open entry comes back after the next read.
+    pub fn follow_moved(&mut self, from: Uuid, to: Uuid) {
+        if from != to && self.current_id() == Some(from) {
+            self.here.waiting_for = Some(WaitingFor::Id(to));
+        }
+    }
+
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
         let Some(card) = self.npc.take().map(OpenCard::into_current) else {
