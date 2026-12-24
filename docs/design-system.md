@@ -2459,10 +2459,10 @@ An empty new card leaves no file change. Keep a local draft for unsaved words. C
 before replacing outside changes. After a restart, let the DM choose what to keep.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
-Show the saved card. After a visit that Enter, a double click or a menu began, select the card and give it
-the keyboard: on it, only the letter A acts, and draws an arrow. After a visit that typing or Ctrl+V on the board
-began, select no card and give the board the keyboard, so that the next letter starts the next card. Place
-that card as if the last one were selected. A visit opens with the caret after the last word.
+Show the saved card. After a visit to a card that was there before, select the card and give it the
+keyboard: on it, only the letter A acts, and draws an arrow. After a visit that made the card, in any way,
+select no card and give the board the keyboard, so that the next letter starts the next card. Place that
+card as if the last one were selected. A visit opens with the caret after the last word.
 End the visit before placing a note, choosing an Undo step, changing campaigns or closing.
 
 On a text card, **Make a World note…** opens a name field with the first line selected.

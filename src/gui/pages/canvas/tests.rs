@@ -1754,6 +1754,7 @@ fn a_double_click_places_a_card() {
     let card = saved.cards().last().unwrap();
     let id = &card.id;
     let size = card.height;
+    shell.click("Canvas item What if the captain lied?");
     shell.press("enter");
     shell.expect_unclipped("Text card editor");
     shell.insert_text(&"\nMore".repeat(7));
@@ -1777,6 +1778,7 @@ fn a_double_click_places_a_card() {
     let placed = board(&mut shell);
     let card = placed.cards().last().unwrap();
     let id = &card.id;
+    shell.click("Canvas item On the edge");
     shell.press("right");
     let moved = read(&mut shell, BOARD);
     assert!(board(&mut shell).card(id).unwrap().x > card.x);
@@ -1875,6 +1877,18 @@ fn a_double_click_places_a_card() {
         board(&mut shell).cards().last().unwrap().caption(),
         "Sixth idea"
     );
+    // A card that a double click made goes on in the same way.
+    shell.click_at_count(area.origin + point(px(200.), px(605.)), 2);
+    shell.type_text("Seventh idea");
+    shell.press("escape");
+    shell.type_text("Eighth idea");
+    shell.press("escape");
+    let saved = board(&mut shell);
+    let [seventh, eighth] = saved.cards().last_chunk().unwrap();
+    let captions = [seventh.caption(), eighth.caption()];
+    assert_eq!(captions, ["Seventh idea", "Eighth idea"]);
+    let beside = rect(seventh).top_right() + point(px(120.), px(0.));
+    assert_eq!(rect(eighth).origin, beside);
 }
 
 #[test]

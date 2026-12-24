@@ -117,8 +117,8 @@ struct Tab {
     acted: Option<Revision>,
     compact: Option<(ResultOrder, Compact)>,
     selection: Option<Selection>,
-    /// The card that typing or a paste on the board made last. With no selection, the next card stands beside it.
-    typed: Option<String>,
+    /// The text card that the DM made last. With no selection, the next card stands beside it.
+    made: Option<String>,
     unreadable: bool,
     view: viewport::State,
     search: actions::State,
@@ -133,7 +133,7 @@ impl Tab {
             acted: None,
             compact: None,
             selection: None,
-            typed: None,
+            made: None,
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
@@ -163,7 +163,7 @@ impl Tab {
             &self.board,
             Self::cards(self.selection.as_ref())
                 .map(|s| &s.id)
-                .or(self.typed.as_ref())
+                .or(self.made.as_ref())
                 .map(String::as_str),
             size,
             shifted,
@@ -793,9 +793,9 @@ impl State {
     fn select(&mut self, next: Option<String>) {
         self.finish_text();
         if let Some(tab) = self.tab_mut() {
-            // A press on empty space, with nothing selected, keeps the row of typed cards.
+            // A press on empty space, with nothing selected, keeps the row of new cards.
             if next.is_some() || tab.selection.is_some() {
-                tab.typed = None;
+                tab.made = None;
             }
             tab.selection = next.map(Selection::new);
         }
@@ -1039,17 +1039,18 @@ fn cancel(root: &mut SplatRoot) {
         .error
         .take()
         .filter(|_| matches!(state.mode, Mode::Form(_)));
-    let typed = match &state.mode {
-        Mode::Text(v) if v.typed => Some(v.card.id.clone()),
+    let made = match &state.mode {
+        Mode::Text(v) if v.new => Some(v.card.id.clone()),
         _ => None,
     };
-    if let Some(id) = typed {
+    if let Some(id) = made {
         // The board has the keyboard, so the next letter starts the next card.
         state.select(None);
-        state.viewport().added(&id);
+        state.viewport().return_to(&id);
+        state.viewport().focus_board();
         // A card that the DM emptied is not on the board. The row goes on from the one before it.
         if let Some(tab) = state.tab_mut().filter(|tab| tab.board.card(&id).is_some()) {
-            tab.typed = Some(id);
+            tab.made = Some(id);
         }
     } else if state.renaming() {
         // The tab or its menu takes the keyboard back. The selected card stays put.
