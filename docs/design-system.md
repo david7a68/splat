@@ -4394,8 +4394,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Current section tile
 
 - It shows one section of the session in the play bar, from just below its heading through its subheadings, with
-  private reminders and their actions below a rule. Its title, or its tab, is the name of the section. The tile
-  starts at the top when the section changes.
+  private reminders and their actions below a rule. Its title, or its tab, is the name of the section. At the title
+  of the note it is `Whole note`, because the bar has the name of the session. The tile starts at the top when the
+  section changes.
 - It is the one place on the screen that changes the section. **Previous section**, **Next section**, the list of
   the sections and **Open note** stand in the title line. A tile with no room for them beside a name of 160 px has
   the list alone, with the other acts first in it. Ctrl+Shift+PageUp and Ctrl+Shift+PageDown step from each tile,
@@ -4567,8 +4568,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Encounter tile
 
-- **Fights and groups** lists the paused fights of the session in play, then the last fight that ended, then what
-  is still to come of the plan in its order, then the other fights that ended, muted and without a button. A row
+- **Fights and groups** lists the open fight with its round and the way back to it, the paused fights of the
+  session in play, then the last fight that ended, then what is still to come of the plan in its order, then the other fights that ended, muted and without a button. A row
   has the name, then the second line of its **Events** row, with the difficulty before the creatures. A plan line
   whose fight is paused in this session can start one more. A long second line
   takes two lines while every row has the room. The row changes no selection on the Session page.

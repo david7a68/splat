@@ -469,7 +469,10 @@ impl RenderOnce for Button {
                 padding
             };
             let label = super::markdown::select::label(self.label.clone());
-            let button = button.pl(start).pr(padding).overflow_hidden();
+            let flush = self.start == Start::Flush;
+            let button = button.pl(start).pr(padding);
+            // The ring of a flush button starts outside it. Its words cut themselves.
+            let button = button.when(!flush, |button| button.overflow_hidden());
             let words = div().min_w_0().when(!value, |words| words.truncate());
             #[cfg(test)]
             let words = match value {
@@ -535,6 +538,8 @@ impl RenderOnce for Button {
                 button = target(button, format!("primary:{}", self.label));
             }
             self.press.ring = Ring::OnAccent;
+        } else if self.start == Start::Flush {
+            self.press.ring = Ring::TextEdge;
         }
         let button = if self.listed {
             self.press.without_stop(button, false)

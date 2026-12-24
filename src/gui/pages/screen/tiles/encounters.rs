@@ -1,5 +1,5 @@
-//! The fights of the session in play: a paused one, the plan's fights and groups that are still
-//! to come, and the ended ones.
+//! The fights of the session in play: the open one, a paused one, the plan's fights and groups that
+//! are still to come, and the ended ones.
 use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
 use crate::encounter_run::{Run, RunGroup, RunTarget, Standing};
@@ -109,8 +109,8 @@ impl Coming {
 }
 
 enum ComingWhat {
-    /// A fight that started in this session: its state, its act and its encounter. Only the last
-    /// one that ended can go on.
+    /// A fight that started in this session: its state, its act and its encounter. The one that is
+    /// open leads back to it, and only the last one that ended can go on.
     Played(String, Option<Act>, Option<Uuid>),
     /// Its words with their strong ranges, and its act.
     Fight(Uuid, String, Vec<std::ops::Range<usize>>, Act),
@@ -126,9 +126,20 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         at.zip(index)
             .is_some_and(|(at, index)| index.items[at].entry.kind == "encounter")
     };
-    let started = rows.fights.iter().filter(|(_, run)| Some(*run) != open);
-    let started = started.filter_map(|&(at, run)| {
+    let started = rows.fights.iter().filter_map(|&(at, run)| {
         let saved: Vec<_> = plan.saved_runs.with_id(run).collect();
+        if Some(run) == open {
+            let open = plan.open_fight.as_ref()?;
+            let encounter = saved.first().map(|saved| saved.source);
+            let encounter = encounter.filter(is_encounter);
+            let back = Some(Act::Back(open.back));
+            let row = Coming {
+                key: format!("open-{run}"),
+                name: book.events()[at].title.clone(),
+                what: ComingWhat::Played(open.words.clone(), back, encounter),
+            };
+            return Some((0, row));
+        }
         let (rank, what) = match saved[..] {
             [saved] => {
                 let goes_on = rows.continues == Some(at);
@@ -188,7 +199,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
         };
         (2, row)
     });
-    // A paused fight, the last fight, what is still to come, then the other fights that ended.
+    // An open or a paused fight, the last fight, what is still to come, then the other fights that ended.
     let mut all: Vec<_> = started.chain(planned).collect();
     all.sort_by_key(|(rank, _)| *rank);
     all.into_iter().map(|(_, row)| row).collect()

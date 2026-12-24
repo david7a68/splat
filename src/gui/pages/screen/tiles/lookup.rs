@@ -42,7 +42,7 @@ fn preview(room: &Room) -> View {
     let index = lookup.index();
     match (lookup.showing(), index) {
         (Showing::Entry(at), Some(index)) => {
-            column = column.child(super::entries::preview(&index, at, room));
+            column = column.child(super::entries::preview(&index, at, true, room));
         }
         (Showing::Choice, Some(index)) => {
             let choices = lookup.reader.link_choices().iter().take(limit);
