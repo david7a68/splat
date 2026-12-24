@@ -2072,8 +2072,13 @@ mod tests {
         sessions.refresh();
         sessions.select(Some(new));
         book.open_fight = Some(bridge_fight(run));
-        sessions.wants_move_run = Some((run, new));
+        sessions.say_where_the_run_stays(new, &book);
+        let asked = sessions.acts.of(new).expect("the question of the fight");
+        assert!(matches!(asked.attention, Some(design::Tone::Info)));
+        let (_, move_it) = asked.offers[0].clone();
+        move_it(&mut sessions);
         sessions.move_run_here(&mut book);
+        assert!(sessions.acts.of(new).is_none(), "the answer ends it");
         assert_eq!(book.events()[0].session, Some(new));
         let id = sessions.event_act.expect("its Undo");
         design::acts::undo(&mut book, |book| &mut book.acts, id);

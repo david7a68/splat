@@ -575,3 +575,28 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(!page.finish_check());
     assert!(page.review.failure.is_some());
 }
+
+#[test]
+fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
+    let (_temp, active, mut content, _) = one_package();
+    let file = active.path.join("Campaign Package/Items/Rod.md");
+    let line = |content: &CampaignContent| {
+        let act = content.acts.of("apply").unwrap();
+        (act.words.clone(), act.attention)
+    };
+    let warning = Some(design::Tone::Warning);
+    let why = campaign_package::NotKnown::Changed;
+    let applied = Applied::not_known_for_tests(vec![], &file, why);
+    assert!(!content.show_applied(ResultOrder::step(), applied));
+    let words = "Apply did not finish. It has no Undo: a file changed at the same time.";
+    assert_eq!(line(&content), (words.to_owned(), warning));
+    let kept = |kept| Undone::Done {
+        kept,
+        faults: vec![],
+    };
+    assert!(!content.show_undone(ResultOrder::step(), kept(vec![file.clone()])));
+    let words = "Apply undone. Splat kept Rod.md: it changed since the Apply.";
+    assert_eq!(line(&content), (words.to_owned(), warning));
+    assert!(content.show_undone(ResultOrder::step(), kept(vec![])));
+    assert_eq!(line(&content), ("Apply undone.".to_owned(), None));
+}

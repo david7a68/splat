@@ -720,7 +720,7 @@ impl Run {
 
     /// The result of the last step, for the page `from` that made it.
     pub fn say_added(&mut self, from: &'static str) {
-        let (Some(step), Some(mut line)) = (self.next_step(false), self.state.log.last().cloned())
+        let (Some(step), Some(line)) = (self.next_step(false), self.state.log.last().cloned())
         else {
             return;
         };
@@ -738,16 +738,20 @@ impl Run {
                 (count, group) => format!("{count} of {group}"),
             };
             let total = arrival.initiative.unwrap_or_default();
-            line.push_str(&format!(" Tied with {other} at {total}, placed after."));
+            let mut words = format!("Tied with {other} at {total}, placed after.");
             let acted = state.order[..=state.cursor].contains(&before);
             if acted && state.phase == Phase::Running {
-                line.push_str(&format!(" If you move {who}, the turn comes next round."));
+                words.push_str(&format!(" If you move {who}, the turn comes next round."));
             }
-            (first, before, format!("Move {who} before {other}"))
+            (first, before, words, format!("Move {who} before {other}"))
         });
         // Travel clears this result. The run keeps the reverse step.
         if from == ON_RUN {
-            self.added.say(from, line);
+            if let Some((_, _, words, _)) = &tie {
+                self.added.ask(from, format!("{line} {words}"));
+            } else {
+                self.added.say(from, line);
+            }
         } else {
             let label = self.undo_label();
             self.added
@@ -757,8 +761,12 @@ impl Run {
                     }
                     run.travel(id)
                 });
+            if let Some((_, _, words, _)) = &tie {
+                self.added.ask(format!("{from} tie"), words);
+                self.added.owned_by(from);
+            }
         }
-        if let Some((first, before, label)) = tie {
+        if let Some((first, before, _, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
                 run.arrives(from, Command::MoveArrivalBefore(first, before));
             });
@@ -5383,7 +5391,17 @@ mod tests {
             "they act after this turn: {said}"
         );
         assert_eq!(words, "Move Second before Guard 4");
+        let info = Some(crate::design::Tone::Info);
+        assert_eq!(run.added.of(ON_RUN).unwrap().attention, info);
+        // Beside an Undo, the question is a line of its own.
+        run.say_added("plan");
+        let (done, tie) = (run.added.of("plan"), run.added.of("plan tie"));
+        let (done, tie) = (done.unwrap(), tie.unwrap());
+        assert!(done.undo.is_some() && done.offers.is_empty() && done.attention.is_none());
+        assert_eq!((tie.attention, tie.offers[0].0.as_str()), (info, &*words));
+        assert!(tie.words.starts_with("Tied with Guard 4 at 15"));
         press(&mut run);
+        assert!(run.added.of("plan tie").is_none(), "the next step ends it");
         assert_eq!(
             (run.state().order.as_slice(), run.current()),
             (&[0, 1, 5, 6, 3, 4, 2][..], Some(3))

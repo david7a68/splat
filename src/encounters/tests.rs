@@ -814,7 +814,8 @@ fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
     assert!(
         desk.page
             .row_results()
-            .any(|act| act.words.contains("cleared its pending loot rolls")),
+            .any(|act| act.words.contains("cleared its pending loot rolls")
+                && matches!(act.attention, Some(design::Tone::Warning))),
         "both comparisons closed without a roll notice"
     );
 }

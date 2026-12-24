@@ -5235,11 +5235,17 @@ fn package_folder_copied() {
     shell.capture(
         "package-folder-copied__06-copied-package-registered-alongside-original__1200x800",
     );
+    let torn = shell.campaign().path.join("Encounters/Torn Page.md");
+    std::fs::write(&torn, "---\nsplat_id: [\n---\n").unwrap();
     shell.click("Use the copy in encounters");
     loaded(&mut shell);
     shell.expect_contains("These encounters and groups now use the copy: ");
     shell.expect_unclipped("Undo source change");
     shell.capture("package-folder-copied__07-encounters-use-the-copy__1200x800");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo source change", "the result is behind Recent actions");
+    shell.expect_contains("Splat could not read Encounters/Torn Page.md.");
+    std::fs::remove_file(torn).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
     shell.expect_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
@@ -5248,6 +5254,7 @@ fn package_folder_copied() {
     shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
+    assert!(!shown(&mut shell, "Splat could not read"));
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
     shell.capture("package-folder-copied__11-copied-package-registration-undone__1200x800");
 }

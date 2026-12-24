@@ -1554,7 +1554,7 @@ impl CampaignContent {
             0 => "Nothing was applied.".to_owned(),
             _ => format!("{} applied.", count(done, "change", "changes")),
         };
-        let mut stale = 0;
+        let (mut left, mut stale) = (String::new(), 0);
         for line in applied.lines() {
             match &line.outcome {
                 Outcome::Stale => stale += 1,
@@ -1564,13 +1564,13 @@ impl CampaignContent {
                     archived,
                 } => {
                     let name = &line.proposal.name;
-                    words += &format!(" Splat could not finish the change to {name}. {reason}");
+                    left += &format!(" Splat could not finish the change to {name}. {reason}");
                     if let Some(path) = added {
                         let file = file_name(path);
-                        words += &format!(" Splat added the D&D Beyond data to {file}.");
+                        left += &format!(" Splat added the D&D Beyond data to {file}.");
                     }
                     if let Some(path) = archived {
-                        words += &format!(" Its note is archived at {}.", file_name(path));
+                        left += &format!(" Its note is archived at {}.", file_name(path));
                     }
                 }
                 Outcome::Moved | Outcome::Removed { .. } => {}
@@ -1578,9 +1578,10 @@ impl CampaignContent {
         }
         if stale > 0 {
             let changes = count(stale, "change", "changes");
-            words += &format!(" Splat skipped {changes} because the review is out of date.");
+            left += &format!(" Splat skipped {changes} because the review is out of date.");
         }
         let clean = done == applied.lines().len() && applied.not_known().is_none();
+        self.acts.changed(LEFT);
         if applied.undoable() {
             self.acts
                 .done_at(id, "apply", words, "Undo apply", move |page| {
@@ -1591,11 +1592,14 @@ impl CampaignContent {
                     page.undo_apply = Some((id, applied.clone()));
                     Ok(())
                 });
+            if !left.is_empty() {
+                self.acts.warn(LEFT, left.trim_start());
+            }
         } else if applied.wrote() {
-            words += " It has no Undo: a file changed at the same time.";
-            self.acts.say("apply", words);
+            words += &format!("{left} It has no Undo: a file changed at the same time.");
+            self.acts.warn("apply", words);
         } else {
-            self.acts.refuse(words);
+            self.acts.refuse(words + &left);
         }
         clean
     }
@@ -1611,7 +1615,12 @@ impl CampaignContent {
                 let left: Vec<_> = kept.chain(faults).collect();
                 let words = format!("Apply undone. {}", left.join(" "));
                 self.acts.answered(id, None);
-                self.acts.say("apply", words.trim_end());
+                self.acts.changed(LEFT);
+                if left.is_empty() {
+                    self.acts.say("apply", words.trim_end());
+                } else {
+                    self.acts.warn("apply", words);
+                }
                 return left.is_empty();
             }
             Undone::Changed { path, refusal } => refusal.words(&path),
@@ -1629,6 +1638,9 @@ impl CampaignContent {
         false
     }
 }
+
+/// What an Apply left undone. Its warning stays beside the packages, apart from the Undo.
+const LEFT: &str = "apply left";
 
 fn use_folder(
     campaigns: &mut Campaigns,

@@ -424,7 +424,7 @@ impl Sessions {
         {
             let words = format!("{} stays in {}.", fight.name, note.label());
             let run = fight.id;
-            self.acts.say(new, words);
+            self.acts.ask(new, words);
             self.acts.owned_by(new);
             self.acts.offer("Move it here", move |sessions| {
                 sessions.wants_move_run = Some((run, new));

@@ -500,7 +500,7 @@ impl Encounters {
             }
         }
         for key in lost {
-            self.open.row_acts.say(
+            self.open.row_acts.warn(
                 format!("{key}:rolls"),
                 "This note changed. Splat cleared its pending loot rolls.",
             );
