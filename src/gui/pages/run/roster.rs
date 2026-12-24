@@ -419,8 +419,8 @@ impl Part {
     }
 }
 
-/// The states that always show, the conditions, the DM's note, whose icon always shows, and the facts
-/// that show when there is room.
+/// The states that always show, the conditions, the DM's note, whose icon has its room after them, one
+/// condition and the count, and the facts that show when there is room.
 pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
@@ -696,14 +696,22 @@ impl States {
         let count = groups.len();
         let all = groups.iter().map(|group| sum(group));
         let all = all.fold(px(0.0), |a, b| a + b);
+        // The name of the first condition can be cut, down to a few letters.
+        let spare = |group: &[Part]| (group[0].width(scale, window) - px(64.0)).max(px(0.0));
         let waits = |at: usize, group: &[Part]| at < cuts && group[0].press.is_some();
         let held = groups.iter().enumerate();
         let held = held.filter(|(at, group)| waits(*at, group));
         let mut held = held.fold(px(0.0), |held, (_, group)| held + sum(group));
-        // The icon of the note keeps its room, after what waits and the count of the rest.
-        if note.is_some() && all.min(held + more(9, tight, false).width(scale, window)) > end {
-            end += icon;
-            (note, icon, whole) = (None, px(0.0), false);
+        // The icon of the note has its room after the states that always show, one condition and
+        // the count of the rest.
+        if note.is_some() {
+            let always = groups[..cuts].iter().map(|group| sum(group));
+            let one = groups.get(cuts).map(|group| sum(group) - spare(group));
+            let least = always.chain(one).fold(px(0.0), |a, b| a + b);
+            if all.min(least + more(9, tight, false).width(scale, window)) > end {
+                end += icon;
+                (note, icon, whole) = (None, px(0.0), false);
+            }
         }
         let counted = all > end;
         let (mut parts, mut free, mut hidden, mut waiting) = (Vec::new(), end, 0, false);
@@ -720,9 +728,7 @@ impl States {
                 held
             };
             let fits = need + after <= free;
-            // The name of the first condition can be cut, down to a few letters.
-            let over = (group[0].width(scale, window) - px(64.0)).max(px(0.0));
-            let cut = at == cuts && need - over + after <= free;
+            let cut = at == cuts && need - spare(&group) + after <= free;
             if (waits || (hidden == 0 && !cut_one)) && (fits || cut) {
                 whole &= fits;
                 // A cut name takes the room that the count leaves, so no other name stands with it.

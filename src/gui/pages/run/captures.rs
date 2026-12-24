@@ -927,12 +927,18 @@ fn fight_layouts() {
         if shell.shows_text("Ember Cultist:") {
             let actor = shell.expect_text(Query::from("Ember Cultist:"));
             // The narrowest head has the actions in their menu.
-            let action = probe::names().into_iter().find(|name| {
-                let menu = name.starts_with('+') && name.ends_with(" actions");
-                menu || name.starts_with("Scorching Sickle")
-            });
-            let action = action.expect("an action, or the menu of the actions");
+            let narrow = shell.size().width <= px(960.0);
+            let action = match narrow {
+                true => "id:run-compact-more".to_owned(),
+                false => shell.target_starting("Scorching Sickle"),
+            };
             assert!(actor.right() <= shell.expect_unclipped(&*action).left());
+            if narrow {
+                shell.click(&action);
+                let item = shell.target_starting(Query::menu("Scorching Sickle"));
+                shell.expect_unclipped(Query::menu(&item));
+                shell.press("escape");
+            }
         } else {
             // A wide window keeps the panel, with the name over the card.
             card(shell, "Ember Cultist · AC 12");
@@ -1159,14 +1165,18 @@ fn fight_layouts() {
         }
         shell.capture_step("fight-phases__18-two-conditions");
         shell.click("Stop");
-        // The note keeps its icon beside a long effect and beside what waits, and a press opens
-        // its field.
+        // The note keeps its icon beside a long effect and beside what waits. A press opens its
+        // field. A short window has no room for the icon, and the menu of the row has the note.
+        let short = shell.size().height <= px(800.0);
         let small = px(theme::RUN_COMPACT.condition);
         let icon =
             shell.update(|_, window, _| measure::width_at(window, Type::Body, small, icons::NOTE));
         for name in ["Cinder Wolf 9", HERO] {
             let note = format!("Read the note on {name}");
-            shell.scroll_into_view(&*note);
+            shell.scroll_into_view(name);
+            if short && !shell.has_target(&note) {
+                continue;
+            }
             let target = shell.expect_unclipped(&*note);
             let shown = shell.texts().into_iter().find(|(words, at)| {
                 words.starts_with(icons::NOTE) && target.contains(&at.center())
@@ -1177,7 +1187,13 @@ fn fight_layouts() {
                 "{name} cuts the icon: {at:?}"
             );
         }
-        shell.click(&format!("Read the note on {HERO}"));
+        let note = format!("Read the note on {HERO}");
+        if shell.has_target(&note) {
+            shell.click(&note);
+        } else {
+            shell.right_click(HERO);
+            shell.click(Query::menu("Note"));
+        }
         shell.type_text("Not yet");
         let key = shell.read_run(|run| run.rows()[index_in(run, HERO)].key.clone());
         let typed = shell.read_run(|run| run.typed(&key, Field::Note).map(str::to_owned));
