@@ -436,6 +436,10 @@ enum Found {
     Words(Range<usize>),
 }
 
+pub(super) fn nothing_yet(heading: &str) -> String {
+    format!("Nothing under “{heading}” yet.")
+}
+
 const REPEATED: &str = "This heading occurs more than once. Rename it or choose another.";
 const GONE: &str = "This heading is gone. Choose another section.";
 
@@ -697,16 +701,13 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         }
         (Found::Missing { add }, ..) => missing(room, section, draft.map(|_| add), source.name),
         // Arrange takes no words, and its links do nothing.
-        (Found::Empty { .. }, ..) if draft.is_some() && room.arranging => {
-            View::empty(format!("Nothing under “{}” yet.", section.heading), None)
-        }
-        (Found::Empty { .. }, ..) if draft.is_some() => {
+        (Found::Empty { .. }, ..) if draft.is_some() && !room.arranging => {
             let write = open_link(room, section, "write-here", "Write here");
             let links = kit::wrapping_row().gap_x(theme::L).children(write);
             let links = links.children(add_events(room, section, session));
             // The links take their own clicks.
             let action = Some(links.occlude().into_any_element());
-            let words = format!("Nothing under “{}” yet.", section.heading);
+            let words = nothing_yet(&section.heading);
             let nothing = tile::body(Body::Empty { words, action });
             let (key, section) = (room.key.clone(), section.clone());
             let write = room.on(move |root, _: &gpui::ClickEvent, window, cx| {
@@ -719,8 +720,8 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
                 .child(nothing);
             View::body(Body::Content(area.on_click(write).into_any_element()))
         }
-        (Found::Empty { .. }, ..) if session.is_some() => {
-            View::empty(format!("Nothing under “{}” yet.", section.heading), None)
+        (Found::Empty { .. }, ..) if draft.is_some() || session.is_some() => {
+            View::empty(nothing_yet(&section.heading), None)
         }
         (Found::Empty { .. }, ..) => View::empty(
             format!("Nothing under “{}”. Read-only.", section.heading),

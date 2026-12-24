@@ -409,12 +409,10 @@ impl State {
 
     /// The name of a group, in the form of the page.
     fn open_group(&mut self, id: &str) {
-        let card = self.tab().and_then(|tab| tab.board.card(id));
-        let Some(canvas::Content::Group { label, .. }) = card.map(|card| &card.content) else {
-            return;
-        };
-        let label = label.clone();
-        self.open_form(Field::Group(id.to_owned()), label);
+        let label = self.tab().and_then(|tab| tab.board.group_name(id).ok());
+        if let Some(label) = label.map(str::to_owned) {
+            self.open_form(Field::Group(id.to_owned()), label);
+        }
     }
 
     /// The form of a group ends, and the group has the keyboard.

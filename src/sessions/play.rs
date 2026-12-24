@@ -259,7 +259,7 @@ impl Sessions {
     /// that the last run left open.
     fn left_open(&self) -> Option<Uuid> {
         let here = |id: &Uuid| self.place_of(*id).is_some();
-        let play = self.place().map(|place| place.session);
+        let play = self.in_play();
         let play = play.filter(|id| self.explicit_play().is_none() || here(id));
         let form = self.form.as_ref().filter(|form| form.recovered);
         play.or_else(|| form.and_then(Form::owner).filter(here))

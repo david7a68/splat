@@ -393,8 +393,7 @@ impl Sessions {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{file} has new words since then. No note changed."));
         }
-        let place = self.place().map(|place| place.session);
-        let playing = self.explicit_play().or(place);
+        let playing = self.explicit_play().or(self.in_play());
         let playing = playing.and_then(|id| self.gv_note_of(id));
         match playing.is_some_and(|note: &Note| ours(&note.path)) {
             true => Err("End play to undo.".to_owned()),

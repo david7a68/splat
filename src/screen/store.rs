@@ -338,27 +338,6 @@ impl Part {
         }
     }
 
-    /// The layout with the other side of this step, or why it cannot go there.
-    fn turned(
-        &self,
-        other: &Self,
-        id: &str,
-        places: &[String],
-        now: &Screen,
-        undo: bool,
-    ) -> Result<Screen, String> {
-        if !self.stands(now, id) {
-            return Err("Nothing was put back. A later change replaced this one.".into());
-        }
-        if matches!(other, Self::Grid(None)) && now.grids.len() == 1 {
-            return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
-        }
-        let mut next = now.clone();
-        other.put(id, places, &mut next)?;
-        next.check(undo)?;
-        Ok(next)
-    }
-
     /// Make this part of `screen` as it is on this side of the step. `places` has every grid, the
     /// removed ones too.
     fn put(&self, id: &str, places: &[String], screen: &mut Screen) -> Result<(), String> {
@@ -395,13 +374,35 @@ impl Part {
     }
 }
 
+/// What a step changed: the part as it is now, and as the next Undo or Redo makes it.
+#[derive(Clone)]
+struct Sides {
+    grid: String,
+    now: Part,
+    other: Part,
+}
+
+impl Sides {
+    /// The layout with the other side of this step, or why it cannot go there.
+    fn turned(&self, places: &[String], now: &Screen, undo: bool) -> Result<Screen, String> {
+        if !self.now.stands(now, &self.grid) {
+            return Err("Nothing was put back. A later change replaced this one.".into());
+        }
+        if matches!(self.other, Part::Grid(None)) && now.grids.len() == 1 {
+            return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
+        }
+        let mut next = now.clone();
+        self.other.put(&self.grid, places, &mut next)?;
+        next.check(undo)?;
+        Ok(next)
+    }
+}
+
 /// One act of the DM on the layout. Undo and Redo change its two sides over.
 struct Step {
     id: ResultOrder,
     object: String,
-    grid: String,
-    now: Part,
-    other: Part,
+    sides: Sides,
     undone: bool,
     /// The tab that an Undo shows again.
     shows: Option<Selection>,
@@ -427,9 +428,7 @@ struct KeyRun {
 /// An Undo that the layout refused.
 struct RefusedUndo {
     step: ResultOrder,
-    grid: String,
-    now: Part,
-    other: Part,
+    sides: Sides,
     /// The step that ended the reason. Ctrl+Z then takes this Undo first.
     freed: Option<ResultOrder>,
 }
@@ -851,9 +850,11 @@ impl DmScreen {
         let mut step = Step {
             id,
             object: told.object.clone(),
-            grid: told.grid,
-            now: told.after,
-            other: told.before,
+            sides: Sides {
+                grid: told.grid,
+                now: told.after,
+                other: told.before,
+            },
             undone: false,
             shows,
             elsewhere,
@@ -897,11 +898,9 @@ impl DmScreen {
             Err(why) => return Err(why),
             Ok(()) => {}
         }
-        let id = &*step.grid;
+        let sides = &mut step.sides;
         let now = self.read.clone().map_err(|why| why.headline())?;
-        let turned = step
-            .now
-            .turned(&step.other, id, &self.order, &now, !step.undone);
+        let turned = sides.turned(&self.order, &now, !step.undone);
         self.refused.retain(|undo| undo.step != step.id);
         let next = match turned {
             Ok(next) => next,
@@ -909,9 +908,7 @@ impl DmScreen {
                 if !step.undone {
                     self.refused.push(RefusedUndo {
                         step: step.id,
-                        grid: step.grid.clone(),
-                        now: step.now.clone(),
-                        other: step.other.clone(),
+                        sides: sides.clone(),
                         freed: None,
                     });
                 }
@@ -919,10 +916,10 @@ impl DmScreen {
             }
         };
         let mut turned = Turned {
-            grid: step.grid.clone(),
+            grid: sides.grid.clone(),
             tiles: Vec::new(),
         };
-        if let Part::Tiles(was) = &step.other {
+        if let Part::Tiles(was) = &sides.other {
             for (key, _) in was.iter().filter(|(_, tile)| tile.is_some()) {
                 // A tile that goes back is on the other grid of the step.
                 turned.grid.clone_from(&key.grid);
@@ -947,7 +944,7 @@ impl DmScreen {
             }
             Ok(()) => {}
         }
-        if let Part::Order(order) | Part::All(_, order) = &step.other {
+        if let Part::Order(order) | Part::All(_, order) = &sides.other {
             self.order_back(order);
         }
         self.follow_order(&next);
@@ -956,11 +953,11 @@ impl DmScreen {
         let visit = self.visit.as_ref();
         let apart = visit.is_some_and(|visit| visit.apart.contains(&step.id));
         let visit = visit.filter(|_| self.here && !step.undone && !apart);
-        if visit.is_some_and(|visit| step.now.stands(&visit.left, id)) {
+        if visit.is_some_and(|visit| sides.now.stands(&visit.left, &sides.grid)) {
             step.elsewhere = false;
         }
         if !step.elsewhere && !apart {
-            self.visited(id, &step.now, &step.other);
+            self.visited(&sides.grid, &sides.now, &sides.other);
         }
         self.key_run = None;
         self.select = shows;
@@ -969,7 +966,7 @@ impl DmScreen {
             self.replaced(&step.object);
             self.acts.show_result(step.id);
         }
-        std::mem::swap(&mut step.now, &mut step.other);
+        std::mem::swap(&mut sides.now, &mut sides.other);
         step.undone = !step.undone;
         self.refused_again(step.id);
         Ok(())
@@ -982,8 +979,7 @@ impl DmScreen {
         // The newest step goes last, so Ctrl+Z takes it before the others.
         self.refused.sort_by_key(|undo| undo.step);
         for undo in &mut self.refused {
-            let RefusedUndo { grid, other, .. } = undo;
-            match undo.now.turned(other, grid, &self.order, now, true) {
+            match undo.sides.turned(&self.order, now, true) {
                 Ok(_) if undo.freed.is_none() => {
                     undo.freed = Some(by);
                     self.acts.try_again(undo.step);

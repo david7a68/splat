@@ -75,11 +75,15 @@ fn color(value: &str) -> Option<crate::design::Color> {
 }
 
 impl Card {
+    pub fn is_group(&self) -> bool {
+        matches!(self.content, Content::Group { .. })
+    }
+
     /// This group has the whole of the other card in its frame. A group moves with such cards.
     pub fn holds(&self, card: &Self) -> bool {
         let ends = |at: i32, size: i32| (at, at.saturating_add(size));
         let inside = |(from, to): (i32, i32), (start, end)| from <= start && end <= to;
-        matches!(self.content, Content::Group { .. })
+        self.is_group()
             && inside(ends(self.x, self.width), ends(card.x, card.width))
             && inside(ends(self.y, self.height), ends(card.y, card.height))
     }
@@ -719,9 +723,9 @@ impl Board {
         if card.color.as_deref() == code {
             return Ok(());
         }
-        let object = match card.content {
-            Content::Group { .. } => "group colour",
-            _ => "card colour",
+        let object = match card.is_group() {
+            true => "group colour",
+            false => "card colour",
         };
         self.change(("Changed", "change"), object, |file| {
             item(&mut file.nodes, id).edit(|node| match code {
@@ -773,7 +777,7 @@ impl Board {
         for (id, pos) in positions {
             let card = self.card(id).ok_or("Choose a card on this canvas.")?;
             changed |= (card.x, card.y) != *pos;
-            group |= matches!(card.content, Content::Group { .. });
+            group |= card.is_group();
         }
         if !changed {
             return Ok(());

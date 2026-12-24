@@ -1,7 +1,7 @@
 //! Screen positions = file positions × zoom + plane shift + scroll offset.
 //! The grid stays in file coordinates when the DM pans or zooms.
 use super::{CARD_HEIGHT, CARD_WIDTH};
-use crate::canvas::{Board, Card, Content, Edge};
+use crate::canvas::{Board, Card, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S, Type, TypeFace};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
@@ -54,7 +54,7 @@ impl Grid {
             let rect = bounds(card);
             spread = spread.union(&rect);
             last = last.max(&rect.origin);
-            if !matches!(card.content, Content::Group { .. }) {
+            if !card.is_group() {
                 cell = cell.max(&rect.size);
             }
         }
@@ -67,7 +67,7 @@ impl Grid {
             edges: HashMap::new(),
         };
         for (at, card) in board.cards().iter().enumerate() {
-            if matches!(card.content, Content::Group { .. }) {
+            if card.is_group() {
                 layout.groups.push(at);
                 continue;
             }
