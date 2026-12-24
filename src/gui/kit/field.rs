@@ -23,6 +23,8 @@ struct FieldState<M: InputModeKind> {
     last: SharedString,
     on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
+    // A press that gave a number the keyboard. Selection waits for release so a drag wins.
+    first_press: Option<gpui::Point<gpui::Pixels>>,
     _changes: Subscription,
 }
 
@@ -58,6 +60,7 @@ impl<M: InputModeKind> FieldState<M> {
             last: SharedString::default(),
             on_change: None,
             on_blur: None,
+            first_press: None,
             _changes: changes,
         }
     }
@@ -128,6 +131,7 @@ struct FieldSettings {
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
     focus: Option<FieldFocus>,
+    number: bool,
     text_type: Option<Type>,
     search: bool,
     tight: bool,
@@ -135,7 +139,11 @@ struct FieldSettings {
     keeps_on_escape: bool,
     trailing: Option<AnyElement>,
     list_keys: Option<OnKey>,
+    list_copy: Option<OnCopy>,
 }
+
+/// Copies something else when no words are selected. False: there is nothing to copy.
+type OnCopy = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
 pub(crate) struct SearchEdit {
@@ -245,6 +253,19 @@ impl TextField {
         on_blur(fn()),
     }
 
+    pub(super) fn list_copy(
+        mut self,
+        copy: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.set.list_copy = Some(Rc::new(copy));
+        self
+    }
+
+    /// The panel around the field has its own use for Escape.
+    pub(super) fn escape_is_taken(&self) -> bool {
+        self.set.keeps_on_escape
+    }
+
     pub fn focus(mut self, wanted: bool) -> Self {
         if wanted {
             self.set.focus = Some(FieldFocus::Caret);
@@ -256,6 +277,11 @@ impl TextField {
         if wanted {
             self.set.focus = Some(FieldFocus::Select);
         }
+        self
+    }
+
+    pub(super) fn number(mut self) -> Self {
+        self.set.number = true;
         self
     }
 
@@ -287,6 +313,16 @@ impl TextField {
     }
 }
 
+/// Clear takes the words out of a field and leaves the keyboard in it.
+pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    field.update(cx, |input, cx| {
+        if !input.is_composing() && input.is_editable() {
+            input.replace_all(SharedString::default(), window, cx);
+        }
+        input.focus(window, cx);
+    });
+}
+
 pub(crate) fn clears_on_escape(window: &Window) -> bool {
     in_context("FilledSearch", window)
 }
@@ -296,7 +332,7 @@ pub(crate) fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }
 
-fn in_context(name: &str, window: &Window) -> bool {
+pub(super) fn in_context(name: &str, window: &Window) -> bool {
     let stack = window.context_stack();
     stack.iter().any(|context| context.contains(name))
 }
@@ -379,14 +415,7 @@ impl RenderOnce for TextField {
                 return slot;
             }
             let field = input.clone();
-            let clear: super::OnAct = Rc::new(move |window, cx| {
-                field.update(cx, |input, cx| {
-                    if !input.is_composing() && input.is_editable() {
-                        input.replace_all(SharedString::default(), window, cx);
-                    }
-                    input.focus(window, cx);
-                });
-            });
+            let clear: super::OnAct = Rc::new(move |window, cx| empty(&field, window, cx));
             if !set.keeps_on_escape {
                 escape = Some(clear.clone());
             }
@@ -402,6 +431,36 @@ impl RenderOnce for TextField {
         if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
             context.add("FilledSearch");
         }
+        if set.number && !set.disabled {
+            let pressed = state.clone();
+            frame = frame
+                .capture_any_mouse_down(move |down, window, cx| {
+                    pressed.update(cx, |field, cx| {
+                        let input = field.input.read(cx);
+                        let first = down.button == gpui::MouseButton::Left
+                            && down.click_count == 1
+                            && !down.modifiers.modified()
+                            && !input.focus_handle(cx).is_focused(window)
+                            && !input.is_composing();
+                        field.first_press = first.then_some(down.position);
+                    });
+                })
+                .on_mouse_up(gpui::MouseButton::Left, move |up, window, cx| {
+                    let at = state.update(cx, |field, _| field.first_press.take());
+                    if at.is_some_and(|at| !past_slop(at, up.position)) {
+                        let field = state.read(cx).input.clone();
+                        field.update(cx, |input, cx| {
+                            if input.focus_handle(cx).is_focused(window)
+                                && input.is_editable()
+                                && !input.is_composing()
+                                && input.selected_range().is_empty()
+                            {
+                                input.select_all(window, cx);
+                            }
+                        });
+                    }
+                });
+        }
         frame = frame.key_context(context);
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
@@ -413,6 +472,7 @@ impl RenderOnce for TextField {
             .child(caret_mark(input.clone()));
         if set.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
+                self.id.clone(),
                 input.clone(),
             )));
         }
@@ -428,10 +488,22 @@ impl RenderOnce for TextField {
                 }
             });
         }
+        if let Some(copy) = set.list_copy {
+            let input = input.clone();
+            frame = frame.capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+                if input.read(cx).selected_range().is_empty() && copy(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }
         for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
+                let input = input.clone();
                 frame = frame.on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
+                    if event.keystroke.key == key
+                        && !event.keystroke.modifiers.modified()
+                        && (key != "enter" || !input.read(cx).is_composing())
+                    {
                         act(window, cx);
                         cx.stop_propagation();
                     }
@@ -773,7 +845,10 @@ pub(super) fn follow_links_in(
                 return;
             };
             if !missing_link(&target, &links, cx) {
-                follow_link(target, &links, window, cx);
+                let to = note_of(&target, &links, cx);
+                if !super::link::beside(to.as_ref(), event.modifiers, window, cx) {
+                    follow_link(target, &links, window, cx);
+                }
             } else if let Some(repair) = &repair {
                 repair(byte, window, cx);
             }
@@ -840,6 +915,21 @@ pub(super) fn character_at_point(
         return None;
     }
     Some(byte)
+}
+
+/// The note or the entry that a link leads to, or the choices among several.
+pub(super) fn note_of(
+    target: &super::markdown::LinkTarget,
+    links: &Links,
+    cx: &App,
+) -> Option<super::link_card::Destination> {
+    let super::markdown::LinkTarget::Note(note) = target else {
+        return None;
+    };
+    let index = super::markdown::link_index_of(cx);
+    let from = links.from.as_ref();
+    let to = super::link_card::Destination::from_note(index.as_deref(), note, from);
+    super::link::has_place_beside(&to).then_some(to)
 }
 
 pub(super) fn follow_link(

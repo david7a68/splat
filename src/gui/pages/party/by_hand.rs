@@ -8,7 +8,7 @@ pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
     let hand = &mut root.app.party.by_hand;
     hand.add();
-    root.pages.party.focus_name = !hand.dirty();
+    root.pages.party.focus_name = hand.form.as_ref().is_some_and(|draft| draft.id().is_none());
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
@@ -30,7 +30,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         true => "new".to_owned(),
         false => draft.key(),
     };
-    let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
+    let focus_name = std::mem::take(&mut root.pages.party.focus_name);
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
         .key(root.pages.save.on_page())
         .steady(true)
@@ -147,7 +147,7 @@ fn fields(
         let id = named(field.label(), place);
         let mut input = kit::TextField::new(id, mine.clone())
             .name(field.label())
-            .focus(focus_name && field == Field::Name)
+            .focus_selected(focus_name && field == Field::Name)
             .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 root.app.party.by_hand.edit(field, words);

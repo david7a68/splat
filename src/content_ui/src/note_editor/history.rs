@@ -258,12 +258,7 @@ impl Edit {
         }
     }
 
-    pub(super) fn exact(
-        range: Range<usize>,
-        text: String,
-        before: Selection,
-        after: Selection,
-    ) -> Self {
+    pub fn exact(range: Range<usize>, text: String, before: Selection, after: Selection) -> Self {
         Self {
             exact: true,
             ..Self::alone(range, text, before, after)

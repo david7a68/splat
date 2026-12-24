@@ -237,6 +237,11 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.update(super::close_details);
     shell.press("home down enter");
     assert_eq!(selected(&mut shell), Some(rest.id.clone()));
+    shell.update(super::focus_list);
+    shell.press("f2");
+    shell.expect_focus("Title");
+    shell.press("enter");
+    shell.update(super::focus_list);
     shell.press("shift-f10 enter");
     let link = shell.read(|root| super::event_reference(root, &rest.id));
     assert_eq!(shell.clipboard_text(), link);
@@ -327,8 +332,7 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
         60,
         "confirm each direction once"
     );
-    shell.click("Timeline");
-    shell.click("Undo change to Kind");
+    shell.click_through(&["Timeline", "Recent actions", "Undo change to Kind"]);
     assert_eq!(events(&mut shell)[1].minutes(), 480);
     shell.type_in("How long", "3 hours");
     shell.choose_menu("Kind of event", "Short rest");
@@ -509,7 +513,7 @@ fn session_notes_link_to_events() {
     shell.click(&format!("id:timeline-event-{}-mention-{session}", rest.id));
     assert_eq!(shell.page(), crate::Page::Sessions);
     shell.press("alt-left");
-    shell.click("Undo link update");
+    shell.click_through(&["Recent actions", "Undo link update"]);
     assert_eq!(fs::read_to_string(&note).unwrap(), before);
 
     shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
@@ -827,7 +831,7 @@ fn event_notes_link_to_events_and_make_notes() {
     shell.click(&row(&rest));
     shell.expect_no_target("Undo add “Ash Tower”", "the result is the day's");
     shell.click(&row(&day));
-    shell.click("Undo add “Ash Tower”");
+    shell.click_through(&["Recent actions", "Undo add “Ash Tower”"]);
     assert_eq!(notes(&mut shell, &day), "Dawn [[Ash Tower");
     assert!(!made.exists());
 
@@ -1235,7 +1239,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.type_text("X");
         shell.press("enter ctrl-z");
-        shell.expect_contains("This event changed since, so nothing was undone.");
+        shell.expect_contains("This event changed. Splat left it as it is.");
         shell.press("ctrl-s");
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(
@@ -1471,7 +1475,9 @@ fn moving_and_adding_follow_the_event_on_disk() {
             }
             "picker" => {
                 shell.click_through(&[&name, "Place this event after"]);
+                shell.expect_unclipped("Find an event");
                 shell.press("enter");
+                shell.expect_no_target("Find an event", "Enter closes the picker");
             }
             "filtered-down" => {
                 shell.click("Major events");
@@ -1490,6 +1496,10 @@ fn moving_and_adding_follow_the_event_on_disk() {
         shell.expect_unclipped("Undo move Stop 01");
     }
     shell.click("Undo move Stop 01");
+    assert_eq!(ids(&mut shell), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
+    shell.press("ctrl-z");
     assert_eq!(ids(&mut shell), original);
 }
 
@@ -1688,12 +1698,12 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-k");
     shell.click("Open the log");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_unclipped("Copy log");
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
@@ -1709,12 +1719,25 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let restored = of_run(&mut shell);
     assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
     shell.show_page(crate::Page::Run);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(crate::Page::Timeline);
     open(&mut shell, &fight);
     shell.click("Open the log");
     shell.expect_words(&entry);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+
+    shell.show_page(crate::Page::Timeline);
+    shell.click(&row(&fight));
+    shell.press("delete");
+    assert!(!ids(&mut shell).contains(&fight));
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.show_page(crate::Page::Timeline);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("This fight is open. Close it first.");
+    assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
+    assert_eq!(on_disk(&path, &fight).notes, "The ogre fled.");
 }
 
 #[test]
@@ -1999,8 +2022,11 @@ fn the_timeline_at_each_window_size() {
             let title = shell
                 .text_bounds(|text| text == "A bargain at the docks")
                 .unwrap();
+            // An event shows nothing beside, so Ctrl+click on its row is a click.
             shell.click_at_with(title.center(), ctrl);
-            assert_eq!(selected(shell).as_ref(), Some(gate));
+            assert_eq!(selected(shell).as_ref(), Some(&events[events.len() - 5]));
+            assert!(!shell.lookup_open());
+            shell.click(&row(gate));
             for (button, modifiers) in [
                 (gpui::MouseButton::Left, gpui::Modifiers::default()),
                 (gpui::MouseButton::Left, ctrl),

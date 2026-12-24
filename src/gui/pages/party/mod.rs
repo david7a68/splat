@@ -16,13 +16,16 @@ mod values;
 use crate::design::Tone;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::kit::{self, Button, Link, Message};
-use crate::gui::theme::{L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, colors};
+use crate::gui::theme::{
+    L, LIST_MEASURE, PARTY_SMALL, PARTY_TIGHT, READER_MEASURE, RUN_COMPACT, RUN_LARGE, RUN_REGULAR,
+    RunScale, S, Type, TypeFace, colors,
+};
 use crate::gui::{SplatRoot, icons};
 use crate::rests::AskedIn;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
-use splat_campaign::encounter_run::FightRow;
+use splat_combat::encounter_run::FightRow;
 use splat_party::party::Member as PartyMember;
 use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
@@ -43,14 +46,13 @@ pub struct State {
     compared: std::cell::RefCell<Memo<Stamp, gpui::SharedString>>,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Read>>,
-    measured: Memo<Stamp, Arc<Vec<Measured>>>,
+    measured: Memo<Stamp, Arc<Widths>>,
     focus_name: bool,
     /// The state of the open sheet's sync opens with the page.
     open_state: bool,
     /// The sheet whose Hit Dice open after its read.
     dice_for: Option<splat_party::party::SheetOwner>,
-    /// The keyboard goes back to `New character…` when the form closes.
-    form_origin: Option<kit::pane_step::Origin>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -173,6 +175,13 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     }
 }
 
+pub(crate) fn show_held(root: &mut SplatRoot) {
+    if root.app.party.by_hand.held_name().is_some() {
+        uncover(root);
+        by_hand::add(root);
+    }
+}
+
 pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.app.page = crate::Page::Party;
     root.pages.party.inventory.focus = false;
@@ -255,12 +264,26 @@ fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     read(root).0
 }
 
-type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
+/// The sizes that the members are drawn in. The bar has the last one.
+pub(crate) const SCALES: [RunScale; 5] = [
+    RUN_LARGE,
+    RUN_REGULAR,
+    RUN_COMPACT,
+    PARTY_SMALL,
+    PARTY_TIGHT,
+];
+
+/// The widths of the members' words in each of [`SCALES`].
+type Widths = [Vec<Measured>; SCALES.len()];
 
 /// The members and the widths of their words, for the bar and the tile.
-pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> Members {
+pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> (Arc<Vec<Glance>>, Arc<Widths>) {
     let (stamp, glances) = (stamp(root), glances(root));
-    let widths = || Vec::from_iter(glances.iter().map(|g| bar::measure(window, g))).into();
+    let at = |scale: RunScale| {
+        let rows = glances.iter();
+        Vec::from_iter(rows.map(|glance| bar::measure(window, glance, &scale)))
+    };
+    let widths = || SCALES.map(at).into();
     let widths = root.pages.party.measured.get_or(stamp, widths).clone();
     (glances, widths)
 }
@@ -275,7 +298,7 @@ fn conditions(
 }
 
 fn condition_lines(
-    fight: Option<&[splat_campaign::encounter_run::effect::Condition]>,
+    fight: Option<&[splat_combat::encounter_run::effect::Condition]>,
     sheet: Option<&splat_character::character::EntitySnapshot>,
 ) -> Vec<String> {
     let saved = sheet.map_or_else(Vec::new, splat_party::party::sheet_conditions);
@@ -387,14 +410,14 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let form = root.app.party.by_hand.opened_new();
+    root.pages.party.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.party.by_hand.opened_new(),
+        &root.focus,
+        window,
+        cx,
+    );
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
-    let state = &mut root.pages.party;
-    if form {
-        state.form_origin = Some(kit::pane_step::Origin::control(&add));
-    } else if let Some(origin) = state.form_origin.take() {
-        origin.resume(&root.focus, window, cx);
-    }
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -448,20 +471,35 @@ pub(crate) fn render(
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
-            actions.push(new_character("party-add", false, &add, cx).into());
+            actions.push(
+                new_character("party-add", false, &add, cx)
+                    .new_key(window, cx)
+                    .into(),
+            );
         }
     }
     actions.push(context.into());
     let jump = !reviewing && (narrow(room) || list::Fit::of(root, room).hides(members.len()));
     let jump = (jump && root.app.party.has_members()).then(|| list::jump(root, window, cx));
+    let held = root
+        .app
+        .party
+        .by_hand
+        .held_name()
+        .filter(|_| !reviewing)
+        .map(|name| {
+            kit::pane_step::held_form("party-held", "character", name, kit::clicked(cx, show_held))
+        });
     let page = kit::v_flex()
         .size_full()
-        .child(kit::page_header_with("Party", jump, actions));
+        .child(kit::page_header_with("Party", jump, actions))
+        .children(held);
     let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
-        empty_page(root, &add, connected, linked, cx)
+        kit::pane_step::home(add.clone(), window, cx);
+        empty_page(root, &add, (connected, linked), window, cx)
     } else {
         body(root, connected, room, window, cx)
     };
@@ -538,9 +576,9 @@ const NO_CHARACTERS: &str = "No characters yet";
 fn empty_page(
     root: &SplatRoot,
     add: &gpui::FocusHandle,
-    connected: bool,
-    linked: bool,
-    cx: &Context<SplatRoot>,
+    (connected, linked): (bool, bool),
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let reader = &root.app.party.reader;
     let title = if linked && reader.loading() {
@@ -550,7 +588,8 @@ fn empty_page(
     } else {
         NO_CHARACTERS
     };
-    let steps = kit::empty::steps([new_character("party-empty-add", true, add, cx)]);
+    let new = new_character("party-empty-add", true, add, cx).new_key(window, cx);
+    let steps = kit::empty::steps([new]);
     let inventory = (connected && linked).then(|| {
         Button::secondary("party-empty-inventory", "Party inventory")
             .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))

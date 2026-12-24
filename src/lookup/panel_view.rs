@@ -11,14 +11,17 @@ use std::sync::mpsc::{self, TryRecvError};
 const RESULTS_SHOWN: usize = 5;
 const RECENT_SHOWN: usize = 5;
 const RECENT_LOOKS: usize = 50;
+/// More than the list shows, because a note can go away.
+const RECENT_KEPT: usize = 10;
 pub const RESULTS_LISTED: usize = 8;
-pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
+pub const SEARCH_HELP: &str = "Rules, spells, creatures, items and your notes.";
+pub const SEARCH_HELP_ALONE: &str = "Rules, spells, creatures and items.";
 pub const SEARCH_HINT: &str = "Search…";
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
-pub const BUILT_IN_NAMES: &str = "Built-in names.";
+pub const BUILT_IN_NAMES: &str = "Names from Splat’s lists.";
 pub const USE_OWN_NAMES: &str = "Use your own names";
 
 /// A place that Back can return to, found again after a reload.
@@ -29,6 +32,30 @@ pub enum Shown {
     Written(WrittenIn),
     Card,
 }
+
+/// A place of `Recent` in the saved UI state.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// The path says which file it was when two have one id.
+    Entry(Uuid, String),
+    Session(Uuid),
+    Event(String),
+}
+
+impl Kept {
+    fn of(place: &Shown) -> Option<Self> {
+        Some(match place {
+            Shown::Entry(file) => Self::Entry(file.id, file.path.clone()),
+            Shown::Written(WrittenIn::Session(id)) => Self::Session(*id),
+            Shown::Written(WrittenIn::Event(id)) => Self::Event(id.clone()),
+            Shown::Tracker(..) | Shown::Card => return None,
+        })
+    }
+}
+
+/// What `Recent` had in each campaign.
+pub type KeptRecent = std::collections::BTreeMap<Uuid, Vec<Kept>>;
 
 /// What the reader shows, as positions in the index and the written notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +76,8 @@ pub struct Seen {
     /// The words found the entry. A link did not use them.
     found: bool,
     results_open: bool,
+    /// The DM chose the entry, which closed the list. The entry comes back without the list.
+    chosen: bool,
     pub show_all: bool,
     pub passage: u64,
     target: Option<Passage>,
@@ -174,7 +203,7 @@ enum Search {
     #[default]
     Idle,
     Pending(mpsc::Receiver<Matches>),
-    Ready(Matches),
+    Ready(Box<Matches>),
 }
 
 /// How the index follows the files.
@@ -211,6 +240,13 @@ pub struct Here {
     tracker_focus: Option<(Uuid, String)>,
 }
 
+#[derive(Clone, Copy)]
+pub enum IndexRead<'a> {
+    Reading,
+    Failed(&'a str),
+    Current,
+}
+
 #[derive(Default)]
 pub struct Lookup {
     draft_editor: splat_content::recovery::Editor,
@@ -227,6 +263,8 @@ pub struct Lookup {
     load: Load,
     pub here: Here,
     visits: world::passage::Visits,
+    /// `Recent` of the last time, and of the other campaigns.
+    kept: KeptRecent,
     // What the app does next.
     pub files_changed: bool,
     pub library_draft: bool,
@@ -235,7 +273,7 @@ pub struct Lookup {
 #[cfg(any(test, feature = "test-support"))]
 impl Lookup {
     pub fn busy(&self) -> bool {
-        !self.load.checked || self.updating_index() || self.read_in_flight()
+        matches!(self.index_read(), IndexRead::Reading) || self.search_pending()
     }
 
     fn read_in_flight(&self) -> bool {
@@ -272,6 +310,17 @@ impl Lookup {
 
     pub fn updating_index(&self) -> bool {
         self.load.answer.is_some() || self.load.next != Changed::Nothing
+    }
+
+    /// Even before the scan finds a changed file, a search result can be out of date.
+    pub fn index_read(&self) -> IndexRead<'_> {
+        if !self.load.checked || self.load.checking.is_some() || self.updating_index() {
+            IndexRead::Reading
+        } else if let Some(why) = &self.error {
+            IndexRead::Failed(why)
+        } else {
+            IndexRead::Current
+        }
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
@@ -360,8 +409,10 @@ impl Lookup {
             self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
         }
         self.reader.many = None;
+        if index.last_full_read == index.generation {
+            self.error = None;
+        }
         self.index = Some(Arc::new(index));
-        self.error = None;
         self.check_target();
         self.restart_search();
         if self.load.next == Changed::Nothing {
@@ -382,6 +433,7 @@ impl Lookup {
     }
 
     fn leave_campaign(&mut self, next: Option<Uuid>) {
+        self.kept = self.recent_to_keep();
         self.acts.campaign(next);
         if self.load.scope.is_some() {
             self.index = None;
@@ -469,7 +521,7 @@ impl Lookup {
         matches!(self.place(), Place::Panel | Place::Tile)
     }
 
-    fn show(&mut self) {
+    pub fn show(&mut self) {
         self.open |= self.host == Host::Free;
         self.view = View::Lookup;
     }
@@ -477,13 +529,16 @@ impl Lookup {
     /// Shows Lookup, with the keyboard in the search and its words selected.
     pub fn take_keyboard(&mut self) {
         let resume = self.view == View::Interrupted;
+        let closed = self.place() == Place::Closed;
         self.show();
         self.back_from_trackers();
-        if resume {
+        let chosen = self.here.seen.chosen;
+        if resume || closed && chosen {
             return;
         }
         if self.here.open == Showing::Nothing || !self.here.query.is_empty() {
             self.open_results();
+            self.here.seen.chosen = chosen;
         } else {
             self.close_results();
         }
@@ -608,9 +663,11 @@ impl Lookup {
     }
 
     fn visit(&self) -> Option<Visit> {
+        let mut seen = self.here.seen.clone();
+        seen.results_open &= !seen.chosen;
         Some(Visit {
             shown: self.place_of(self.showing())?,
-            seen: self.here.seen.clone(),
+            seen,
         })
     }
 
@@ -717,12 +774,12 @@ impl Lookup {
     pub fn recent(&self) -> Vec<(Shown, String, String)> {
         let here = self.place_of(self.showing());
         let mut found: Vec<(Shown, String, String)> = Vec::new();
-        for visit in self.here.trail.ahead(Step::Back).take(RECENT_LOOKS) {
-            let place = &visit.shown;
-            if Some(place) == here.as_ref() || found.iter().any(|(other, ..)| other == place) {
+        let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
+        for place in self.left().cloned().chain(kept) {
+            if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
                 continue;
             }
-            let (title, detail) = match (self.find(place), &self.index) {
+            let (title, detail) = match (self.find(&place), &self.index) {
                 (Some(Showing::Entry(at)), Some(index)) => {
                     let title = index.name_of(&index.items[at]).to_owned();
                     (title, index.result_detail(at))
@@ -733,12 +790,64 @@ impl Lookup {
                 }
                 _ => continue,
             };
-            found.push((place.clone(), title, detail));
+            found.push((place, title, detail));
             if found.len() == RECENT_SHOWN {
                 break;
             }
         }
         found
+    }
+
+    /// The places of the history, the last one first.
+    fn left(&self) -> impl Iterator<Item = &Shown> {
+        let visits = self.here.trail.ahead(Step::Back).take(RECENT_LOOKS);
+        visits.map(|visit| &visit.shown)
+    }
+
+    fn kept_here(&self) -> &[Kept] {
+        let campaign = self.campaign.as_ref();
+        let kept = campaign.and_then(|campaign| self.kept.get(&campaign.id));
+        kept.map_or(&[], Vec::as_slice)
+    }
+
+    fn shown(&self, kept: &Kept) -> Option<Shown> {
+        Some(match kept {
+            Kept::Entry(id, path) => {
+                let index = self.index.as_ref()?;
+                let renamed = || index.one_file(*id).ok();
+                let at = index.at_file(*id, path).or_else(renamed)?;
+                Shown::Entry(index.entry_file(at)?)
+            }
+            Kept::Session(id) => Shown::Written(WrittenIn::Session(*id)),
+            Kept::Event(id) => Shown::Written(WrittenIn::Event(id.clone())),
+        })
+    }
+
+    pub fn restore_recent(&mut self, kept: &KeptRecent) {
+        self.kept.clone_from(kept);
+    }
+
+    /// `Recent` of each campaign for the saved UI state, with what is open first.
+    pub fn recent_to_keep(&self) -> KeptRecent {
+        let mut all = self.kept.clone();
+        let Some(campaign) = &self.campaign else {
+            return all;
+        };
+        let open = self.place_of(self.here.open);
+        let places = open.iter().chain(self.left()).filter_map(Kept::of);
+        let mut recent: Vec<Kept> = Vec::new();
+        for place in places.chain(self.kept_here().iter().cloned()) {
+            if recent.len() == RECENT_KEPT {
+                break;
+            }
+            if !recent.contains(&place) {
+                recent.push(place);
+            }
+        }
+        if !recent.is_empty() {
+            all.insert(campaign.id, recent);
+        }
+        all
     }
 
     pub fn open_recent(&mut self, recent: &Shown) {
@@ -753,11 +862,23 @@ impl Lookup {
         self.here.seen.results_open = false;
     }
 
-    fn open_item(&self) -> Option<&Arc<Item>> {
-        match self.here.open {
+    fn item_of(&self, showing: Showing) -> Option<&Arc<Item>> {
+        match showing {
             Showing::Entry(at) => self.index.as_ref()?.items.get(at),
             _ => None,
         }
+    }
+
+    /// The reader’s `Add to fight` for the open entry, before the reader draws it.
+    pub fn press_fight(&mut self) {
+        if let Some(item) = self.open_item().cloned() {
+            self.reader.open_item(&item);
+            self.reader.press_fight();
+        }
+    }
+
+    fn open_item(&self) -> Option<&Arc<Item>> {
+        self.item_of(self.here.open)
     }
 
     pub fn current_id(&self) -> Option<Uuid> {
@@ -957,13 +1078,18 @@ impl Lookup {
     }
 
     pub fn open_action_label(&self) -> Option<&'static str> {
-        match self.showing() {
+        self.open_label(self.showing())
+    }
+
+    /// The page that has this entry or note, as the words of an action.
+    pub fn open_label(&self, showing: Showing) -> Option<&'static str> {
+        match showing {
             Showing::Written(at) => Some(match self.written_at(at)?.place {
                 WrittenIn::Session(_) => "Open this session",
                 WrittenIn::Event(_) => "Open on the timeline",
             }),
             Showing::Entry(_) => {
-                let item = self.open_item()?;
+                let item = self.item_of(showing)?;
                 match item.note_role() {
                     _ if item.in_world() => Some("Open in World"),
                     None => Some("Open in Library"),
@@ -974,8 +1100,8 @@ impl Lookup {
         }
     }
 
-    pub fn open_reason(&self) -> Option<String> {
-        (self.library_draft && self.open_action_label() == Some("Open in Library"))
+    pub fn open_reason(&self, label: &str) -> Option<String> {
+        (self.library_draft && label == "Open in Library")
             .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
@@ -1006,11 +1132,17 @@ impl Lookup {
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let line = matches.excerpt(self.here.highlight?)?.0;
-        let hit = matching::first_found(&line, &matches.terms)?;
+        let row = self.here.highlight?;
+        let line = matches.excerpt(row)?.0;
+        let hit = matching::first_found(&line, &matches.line_words(row))?;
+        let words = line[hit].to_owned();
+        // The reader counts the places inside a longer number too.
+        let text = crate::body_search::prose(&item.entry);
+        let first = matching::first_found(&text, std::slice::from_ref(&words));
+        let before = 0..first.map_or(0, |first| first.start);
         Some(ReaderMatch {
-            words: line[hit].to_owned(),
-            occurrence: 0,
+            occurrence: matching::find_ignoring_case(&text, before, &words).len(),
+            words,
             options: Default::default(),
             source: None,
         })
@@ -1111,6 +1243,29 @@ impl Lookup {
         }
     }
 
+    /// The words of the search to find in the open session note or event. The reader goes to the
+    /// line that the row shows. All the words count when the title has them all, or without a row.
+    pub fn found_words(&self) -> Vec<String> {
+        let all = || Some(self.index.as_ref()?.search_words(&self.here.query));
+        let shown = self.found_row().map(|(found, row)| {
+            let shown = found.line_words(row);
+            if shown.is_empty() {
+                found.terms(row)
+            } else {
+                shown
+            }
+        });
+        shown.or_else(all).unwrap_or_default()
+    }
+
+    fn found_row(&self) -> Option<(&Matches, usize)> {
+        self.matches().zip(self.here.highlight)
+    }
+
+    pub fn has_found_row(&self) -> bool {
+        self.found_row().is_some()
+    }
+
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {
         let found = self.matches()?;
         Some((found, *found.hits.get(row)?))
@@ -1131,7 +1286,7 @@ impl Lookup {
         };
         self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
         self.here.highlight = highlight;
-        self.here.search = Search::Ready(found);
+        self.here.search = Search::Ready(Box::new(found));
         self.open_requested_match();
     }
 
@@ -1186,6 +1341,11 @@ impl Lookup {
             self.show_typed(Showing::Entry(at), target.is_some());
             let id = index.items[at].entry.id;
             self.reader.show_passage(Some(id), target.clone());
+            if target.is_none() && index.items[at].in_world() {
+                // The name matches, so the note opens without the mark of an earlier search.
+                self.visits.restore(self.index_campaign(), id, 0);
+                self.here.seen.passage = 0;
+            }
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
@@ -1213,8 +1373,32 @@ impl Lookup {
         opened
     }
 
+    /// What a row of the results opens, and the id of its entry.
+    pub fn result_opens(&self, row: usize) -> Option<(Showing, Option<Uuid>)> {
+        let (_, hit) = self.hit(row)?;
+        let showing = match hit {
+            Hit::Entry(at) | Hit::Heading(at, _) => Showing::Entry(at),
+            Hit::Written(at) => Showing::Written(at),
+        };
+        let id = self.item_of(showing).map(|item| item.entry.id);
+        Some((showing, id))
+    }
+
     pub fn match_count(&self) -> usize {
         self.matches().map_or(0, |found| found.hits.len())
+    }
+
+    /// The kinds of the results and their counts, when the list does not show all of them at once.
+    pub fn kinds(&self) -> &[(filters::Kind, usize)] {
+        let found = self.matches();
+        let found = found.filter(|found| found.hits.len() > RESULTS_SHOWN + 1);
+        found.map_or(&[], |found| &found.kinds)
+    }
+
+    pub fn show_kind(&mut self, kind: filters::Kind) {
+        let words = kind.only(&self.here.query);
+        self.set_query(&words);
+        self.focus_search = SearchFocus::Selected;
     }
 
     pub fn search_pending(&self) -> bool {
@@ -1237,6 +1421,7 @@ impl Lookup {
 
     pub fn open_results(&mut self) {
         self.here.seen.results_open = true;
+        self.here.seen.chosen = false;
         self.here.requested = true;
     }
 
@@ -1245,6 +1430,7 @@ impl Lookup {
         if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
             self.here.typed = false;
             self.here.seen.results_open = false;
+            self.here.seen.chosen = true;
         }
     }
 
@@ -1291,7 +1477,7 @@ impl Lookup {
             detail: String::new(),
             line: found.second_line(row),
             folder: false,
-            terms: found.terms.clone(),
+            terms: found.terms(row),
             selected: Some(row) == self.here.highlight,
             file: None,
             event: None,
@@ -1487,6 +1673,12 @@ impl Lookup {
             self.show();
             self.show_now(Showing::Generated, false);
         }
+    }
+
+    /// The card gives its place to what stood there. The NPC waits in a row with `Show`.
+    pub fn hide_generated(&mut self) {
+        self.here.npc_shown = false;
+        self.focus_search = SearchFocus::Selected;
     }
 
     fn hold(&mut self, card: GeneratedCard) {

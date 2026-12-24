@@ -58,28 +58,25 @@ impl Shell {
     }
 }
 
-/// The answer stands at its control: this roll with this bonus, the dice, and the total that the
-/// rail shows. `roll` is how the rail names it (`Iselle Marrowind, Dagger: to hit`).
+/// The answer stands at the foot of the pane: who rolled what, the total and its dice. `roll` is how
+/// a log names it (`Iselle Marrowind, Dagger: to hit`).
 #[track_caller]
-fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, roll: &str, bonus: i64) -> String {
-    let detail = shell.read_app(|app| app.number_preview().unwrap().detail.clone());
-    assert!(detail.starts_with(roll), "{roll}: {detail}");
-    let tip = shell.expect_unclipped("Roll result");
-    let near = control.dilate(px(24.)).intersects(&tip);
-    assert!(near && !control.intersects(&tip), "{control:?} {tip:?}");
-    let texts = shell.texts();
-    let mut texts = texts.iter().filter(|(_, at)| tip.contains(&at.center()));
-    let answer = texts.find(|(words, _)| words.contains(" · d20 "));
-    let answer = answer.expect("the dice").0.clone();
-    let total: i64 = answer.split(' ').next().unwrap().parse().unwrap();
-    let (what, die) = (roll.rsplit(": ").next().unwrap(), total - bonus);
-    let natural = format!(" · Natural {die}");
-    let natural = if matches!(die, 1 | 20) { &natural } else { "" };
-    let dice = format!("{total} {what}{natural} · d20 {die} + {bonus}");
-    assert_eq!(answer.lines().next(), Some(&*dice));
-    let totals = answer.lines().filter_map(|line| line.split(" · ").next());
-    shell.expect_words(&totals.collect::<Vec<_>>().join(" · "));
-    answer
+fn expect_answer(shell: &mut Shell, roll: &str, bonus: i64) -> Vec<(String, String)> {
+    let rolled = shell.read_app(|app| (**app.number_preview().unwrap()).clone());
+    assert!(rolled.detail.starts_with(roll), "{roll}: {rolled:?}");
+    let (total, dice) = &rolled.totals[0];
+    let total: i64 = total.split(' ').next().unwrap().parse().unwrap();
+    let die = total - bonus;
+    assert!((1..=20).contains(&die), "{rolled:?}");
+    assert_eq!(*dice, format!("d20 {die} + {bonus}"));
+    let line = shell.expect_unclipped("Roll result");
+    let name = format!("{} · {}", rolled.entry, rolled.name);
+    let totals = rolled.totals.iter().flat_map(|(total, dice)| [total, dice]);
+    for words in totals.chain([&name]) {
+        let inside = |text: &str, at: Bounds<_>| text == words && line.contains(&at.center());
+        assert!(shell.unique_text(inside).is_some(), "{words} in {line:?}");
+    }
+    rolled.totals
 }
 
 /// The form of a new character closed, and its button has the keyboard.
@@ -93,8 +90,11 @@ fn expect_form_closed(shell: &mut Shell) {
             .is_none_or(|f| f.id().is_some())
     }));
     let add = shell.expect_unclipped("New character…");
-    let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
-    assert_eq!(focused, Some(add), "New character… has the keyboard");
+    assert_eq!(keyboard(), Some(add), "New character… has the keyboard");
+}
+
+fn keyboard() -> Option<gpui::Bounds<gpui::Pixels>> {
+    crate::gui::kit::probe::focused().map(|(at, _)| at)
 }
 
 fn party(name: &str) -> Shell {
@@ -189,7 +189,6 @@ fn list_and_sheet() {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             shell.expect_unclipped("Roll result");
-            shell.expect_unclipped("id:rail-preview");
             shell.capture("party__04b-attack-preview__1200x800");
         }
     }
@@ -253,10 +252,9 @@ fn list_and_sheet() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
     shell.replace_in("Filter this page", "not on this sheet");
-    shell.expect_words("No actions, spells or traits match. Try fewer words.");
+    shell.expect_words("No actions, spells or traits match “not on this sheet”.");
     shell.expect_unclipped("Clear sheet search");
-    shell.click("Filter this page");
-    shell.press("ctrl-a backspace");
+    shell.click("Clear the search");
     attacks(&mut shell, "clearing restores the available tiles");
     shell.click("Stat block");
     // Offline, the connection link replaces Refresh.
@@ -685,7 +683,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("ctrl-k");
     shell.expect_unclipped("Sheet comparisons");
     shell.type_in("Filter this page", "absent");
-    shell.expect_words(&crate::design::no_matches("actions, spells or traits"));
+    shell.expect_words("No actions, spells or traits match “absent”.");
     shell.capture("party-ribbon__lookup-empty__960x640");
     shell.click("Clear sheet search");
     shell.press("ctrl-k escape");
@@ -965,11 +963,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.click_through(&[&first, "Stat block", "Dagger"]);
     let dagger = shell.expect_unclipped("Dagger");
     const DAGGER: &str = "Iselle Marrowind, Dagger: to hit";
-    let answer = expect_answer(&mut shell, dagger, DAGGER, 6);
+    let answer = expect_answer(&mut shell, DAGGER, 6);
     shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
     shell.click("Dagger");
-    let next = expect_answer(&mut shell, dagger, DAGGER, 6);
+    let next = expect_answer(&mut shell, DAGGER, 6);
     assert_ne!(answer, next, "each press has its own dice");
     shell.read_changed("9100002", |sheet| {
         let mut staff = sheet.character.attacks[0].clone();
@@ -981,13 +979,14 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         staff.origin, dagger.origin,
         "the staff has the dagger's place"
     );
-    shell.expect_no_target("Roll result", "a read put another attack there");
+    let kept = expect_answer(&mut shell, DAGGER, 6);
+    assert_eq!(kept, next, "a read keeps the answer, which names its roll");
     shell.click(&second);
     shell.expect_no_target("Roll result", "the second sheet has not rolled");
     shell.click("Dagger");
     shell.expect_unclipped("Roll result");
-    shell.press("escape");
-    shell.expect_no_target("Roll result", "Escape ends the answer");
+    shell.click("Hide roll");
+    shell.expect_no_target("Roll result", "the DM hid the answer");
 }
 
 /// Words, a Save and its reason move no field of the form, and a form that closes gives the
@@ -1018,9 +1017,23 @@ fn a_new_character_form_stands_still() {
         shell.expect_words(why);
         assert_eq!(form(shell), place, "a Save that needs a value");
         shell.capture_step("party-new-form__layout");
+        shell.press("escape");
+        expect_form_closed(shell);
+        shell.expect_unclipped("Unsaved character: Ana Brightwater");
+        shell.expect_unclipped("Show the character");
+        shell.capture_step("party-new-form__held");
+        shell.click("Show the character");
+        assert_eq!(form(shell), place, "the same draft returns");
         shell.click("Discard");
-        assert_eq!(form(shell), place, "Discard empties the form");
-        shell.click("Cancel");
+        expect_form_closed(shell);
+        shell.expect_words("Discarded the draft of “Ana Brightwater”.");
+        shell.capture_step("party-new-form__discard");
+        shell.press("ctrl-z");
+        assert_eq!(form(shell), place, "Undo reopens the draft");
+        assert!(shell.read_app(
+            |app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ana Brightwater"
+        ));
+        shell.click("Discard");
         expect_form_closed(shell);
         shell.size().height - place[2].bottom()
     });
@@ -1041,10 +1054,14 @@ fn a_party_made_by_hand() {
     shell.click("Party");
     shell.expect_words("No characters yet");
     shell.capture("party__12-no-party-yet__960x640");
+    let add = shell.expect_unclipped("id:party-empty-add").center();
+    shell.hint_at(add, "New character (Ctrl+N)");
     shell.block_campaign_drafts();
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
     shell.press("escape");
+    expect_form_closed(&mut shell);
+    shell.click("Show the character");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
@@ -1074,6 +1091,8 @@ fn a_party_made_by_hand() {
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id);
+    assert!(in_lookup(&mut shell, ana), "Lookup has the new character");
     assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
     assert_eq!(focused(), Some(field), "the DM still writes in the field");
     shell.press("backspace");
@@ -1081,6 +1100,13 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
     assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    shell.expect_index();
+    let found = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(ana).unwrap()];
+        item.entry.fields.stat("passive_perception")
+    });
+    assert_eq!(found, Some(14), "Lookup has the saved value");
     assert_eq!(focused(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
@@ -1144,7 +1170,7 @@ fn a_party_made_by_hand() {
     assert_eq!(level(&mut shell), "4", "the DM's value stays");
     shell.capture("party__15-changed-on-disk__960x640");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
-    shell.click_through(&["Keep editing", "Load the file"]);
+    shell.click_through(&["id:close-stay", "Load the file"]);
     // A note with a wrong level arrives. It is named, and Ana stays.
     let broken = original.replace("level: 3", "level: three").replace(
         &shell.read_app(|app| app.party.by_hand.members()[0].id.to_string()),
@@ -1207,11 +1233,24 @@ fn a_party_made_by_hand() {
     delete_by_hand(&mut shell, &file);
 }
 
+/// Lookup finds the note without a return to the window.
+fn in_lookup(shell: &mut Shell, id: uuid::Uuid) -> bool {
+    shell.expect_index();
+    shell.read_app(|app| app.lookup.index().unwrap().position(id).is_some())
+}
+
 /// Delete waits while the form has unsaved values. Its Undo puts the note's exact bytes back,
 /// leaves a new form alone, and refuses while another note or file holds Ana's place.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
+    // Rename goes to the character whose menu opened.
+    let member = shell.target_starting("Ana Brightwater · Guest · ");
+    shell.right_click(&member);
+    shell.expect_unclipped(Query::menu("Show file"));
+    shell.capture("party-by-hand__file-menu__960x640");
+    shell.click(Query::menu("Rename…"));
+    shell.press("ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Ana Brightwater"));
     // Delete waits for the unsaved form, and the note stays.
-    shell.click_starting("Ana Brightwater · Guest · ");
     shell.replace_in("Level", "4");
     shell.click("Delete Ana Brightwater");
     assert!(ana.exists(), "the visible Delete waits too");
@@ -1255,9 +1294,11 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
                 .map(|draft| draft.form.name.clone())
         })
     };
+    let id = shell.read_app(|app| app.party.by_hand.members()[0].id);
     focus_ribbon(shell);
     shell.press("home delete");
     shell.expect_words("Deleted “Ana Brightwater”.");
+    assert!(!in_lookup(shell, id), "Lookup lost her");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.capture("party__20-deleted__960x640");
     shell.press("ctrl-z");
@@ -1266,6 +1307,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         Some(&ana_bytes),
         "the exact bytes"
     );
+    assert!(in_lookup(shell, id), "Undo gives her back to Lookup");
     assert_eq!(typed(shell).as_deref(), Some("Bram Oakes"));
     shell.target_starting("Ana Brightwater · Guest · ");
     // Another note holds Ana now: her Undo would make two, so it waits and says why.
@@ -1713,11 +1755,31 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.expect_words("Connected · Last read 3 h ago");
     focus_ribbon(&mut shell);
     shell.press("end enter");
-    shell.click_through(&["New character…", "Cancel"]);
-    expect_form_closed(&mut shell);
-    shell.click("New character…");
-    shell.press("escape");
-    expect_form_closed(&mut shell);
+    let field = keyboard();
+    assert_ne!(
+        field,
+        shell.bounds("New character…"),
+        "Bex's form has the keyboard"
+    );
+    for leave in ["Cancel", "Escape"] {
+        shell.click("New character…");
+        match leave {
+            "Cancel" => shell.click(leave),
+            _ => shell.press("escape"),
+        }
+        assert!(shell.read_app(|app| {
+            app.party
+                .by_hand
+                .form
+                .as_ref()
+                .is_some_and(|f| f.id() == Some(id))
+        }));
+        assert_eq!(
+            keyboard(),
+            field,
+            "{leave} gives the keyboard back to the field the DM was in"
+        );
+    }
     shell.expect_words("Bex Hand");
     assert!(!shell.has_text(|s| s.contains("Last read")));
     shell.expect_bounds("Refresh party", "refresh stays on the manual form");
@@ -1735,11 +1797,29 @@ fn a_member_by_hand_beside_the_linked_ones() {
         "manual HP has no linked source: {item}"
     );
     shell.click("Party");
+    shell.type_in("New character…", "Ada Hand");
+    shell.press("escape");
+    shell.expect_unclipped("Unsaved character: Ada Hand");
+    shell.click("Show the character");
+    shell.press("escape");
+    shell.expect_focus("Show the character");
+    shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {
         !root.app.party.reader.loading() && !root.app.party.reader.sheets.is_empty()
     });
     shell.expect_bounds("Delete Bex Hand", "the form is open again");
+    shell.click("Show the character");
+    shell.expect_words("Save or discard this character first.");
+    assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level == "3"));
+    shell.click("Discard");
+    shell.click("Show the character");
+    assert!(shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ada Hand"));
+    shell.click("Discard");
+    shell.expect_member(&id, "Discard returns to Bex");
+    shell.update(|root, window, cx| {
+        assert!(root.pages.party.members.focus_handle(cx).is_focused(window));
+    });
     shell.press("ctrl-k");
     starts_at(&mut shell, &id, "a restart");
     to_list(&mut shell);
@@ -2152,7 +2232,8 @@ fn the_fight_holds_the_values_until_it_ends() {
         }
     });
     shell.show_page(Page::Run);
-    shell.click_through(&["End fight…", "id:run-end-confirm", "Close fight"]);
+    shell.click_through(&["Fight menu", "End fight…"]);
+    shell.click_through(&["id:run-end-confirm", "Close fight"]);
     fight_ends(&mut shell);
     assert!(shows_hp(&mut shell, "19"), "the last fight's HP");
     // Another value of the same character leaves the fight's HP on the page.
@@ -2517,7 +2598,7 @@ fn party_sheet_review() {
     }
     shell.outside_change(PARTY_TILE);
     shell.expect_unclipped("tile Party");
-    shell.press("alt-1 down enter");
+    shell.press("alt-1 down shift-f10 enter");
     assert_eq!(shell.page(), Page::Party);
     shell.expect_member(&a, "selected member");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
@@ -2556,6 +2637,17 @@ fn party_sheet_review() {
     shell.click("Party");
     assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
     shell.click(Query::under("party-review", "Unsent sheet changes"));
+    // The row of a new character opens its form over the review.
+    shell.click_through(&["Session", "Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.click_through(&["Session", "Unsent sheet changes"]);
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+    shell.open_draft("Taryn · Party");
+    shell.expect_unclipped("id:party-hand-discard");
+    shell.click("Name");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("Taryn", "the form is on screen");
+    shell.click("id:party-hand-discard");
     shell.click_through(&["Session", "Unsent sheet changes"]);
     assert_eq!(shell.page(), Page::Party);
     // An empty offline cache does not prove a character left the party.
@@ -2698,13 +2790,12 @@ fn party_sheet_campaigns() {
 fn sheet_numbers_roll() {
     use crate::gui::kit::probe;
     let mut shell = party("party-rolls");
-    let [check, bonus, stealth] = shell.read_app(|app| {
+    let [check, bonus] = shell.read_app(|app| {
         let sheet = app
             .party
             .sheet(app.party.selected_sheet().unwrap())
             .unwrap();
-        ["strength_modifier", "skill_survival", "skill_stealth"]
-            .map(|name| sheet.stat(name).unwrap())
+        ["strength_modifier", "skill_survival"].map(|name| sheet.stat(name).unwrap())
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell.expect_unclipped("party-score-strength");
@@ -2713,15 +2804,11 @@ fn sheet_numbers_roll() {
     shell.press("escape");
     shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
-    let control = shell.expect_unclipped(&number);
-    expect_answer(&mut shell, control, "Brannoch Vale: Strength check", check);
+    expect_answer(&mut shell, "Brannoch Vale: Strength check", check);
     shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
-    shell.click("id:rail-preview");
-    assert!(shell.has_text(|words| words.contains("Strength check")));
-    shell.press("escape");
     let skill = format!("Survival {}", crate::design::signed(bonus));
-    // Another member rolls in Lookup: the rail names them, not the sheet of the page.
+    // Another member rolls in Lookup: the answer names them, and it leaves the sheet of the page.
     shell.press("ctrl-k");
     shell.expect_index();
     read(&mut shell, "Sable Harrowgate");
@@ -2746,14 +2833,11 @@ fn sheet_numbers_roll() {
     });
     let number = format!("Arcana {}", crate::design::signed(arcana));
     shell.click(&number);
-    let control = shell.expect_unclipped(&number);
-    expect_answer(&mut shell, control, "Sable Harrowgate: Arcana", arcana);
+    expect_answer(&mut shell, "Sable Harrowgate: Arcana", arcana);
     shell.capture("party-rolls__04-lookup__1200x800");
-    let named = shell.read_app(|app| app.number_preview().unwrap().entry.clone());
-    assert_eq!(named, "Sable Harrowgate");
     shell.press("escape");
     shell.click("World");
-    shell.expect_no_target("id:rail-preview", "leaving the page ends the preview");
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
     // On a short screen the keyboard must reveal the last skill, including its focus ring.
     let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
     shell.click("Party");
@@ -2766,19 +2850,8 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    let answer = expect_answer(&mut shell, bounds, "Brannoch Vale: Survival", bonus);
+    expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");
-    // The answer covers the skill above. A press on it takes it away and rolls nothing.
-    let tip = shell.expect_unclipped("Roll result");
-    let stealth = format!("Stealth {}", crate::design::signed(stealth));
-    let covered = shell
-        .expect_bounds(&*stealth, "the skill above")
-        .intersect(&tip);
-    assert!(covered.size.height > px(8.), "{covered:?}");
-    shell.click_at(covered.center());
-    shell.expect_no_target("Roll result", "the press takes the answer away");
-    let kept = shell.read_app(|app| app.number_preview().unwrap().answer.clone());
-    assert_eq!(kept, answer, "the rail keeps the first roll");
     assert_eq!(probe::focused().map(|(at, _)| at), Some(bounds));
 }
 
@@ -3088,9 +3161,13 @@ fn find_knows_every_word_of_a_member() {
             shell.click(**fold);
         }
         let texts = reader_texts(&mut shell);
-        for words in some.iter().chain(&[name]) {
+        for words in some {
             assert!(texts.contains(*words), "{words} among {texts:?}");
         }
+        // The name stands over the text that scrolls. Find marks it there.
+        assert!(!texts.contains(name), "{name} among {texts:?}");
+        assert!(finds(&mut shell, name));
+        assert_eq!(shell.marks_miss(name), None);
         assert_eq!(not_found(&mut shell, &texts), Vec::<String>::new(), "open");
         // A mark over the first word of a line or of the title is not a mark over all of it.
         for words in some
@@ -3425,7 +3502,7 @@ fn party_rest_from_the_header() {
     assert_eq!(rests(&mut shell), before, "nothing was taken");
 
     crowded_fight(&mut shell);
-    stopped(&mut shell, ASKED, crate::encounters::REST_BLOCKED_BY_RUN);
+    stopped(&mut shell, ASKED, "Close the open fight before a rest.");
 }
 
 /// The bar and the DM screen's tile leave out the same values, and passive Perception last.
@@ -3455,7 +3532,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             (name, count, has)
         });
         for (name, count, has) in others {
-            assert_eq!(count, most.1.min(has), "{name}");
+            // On the tile a condition takes the place of the player's own last values.
+            let own = name == "Kestrel Dunmoor" && shell.page() == Page::Screen;
+            let least = if own { 1 } else { most.1.min(has) };
+            assert!(
+                (least..=most.1.min(has)).contains(&count),
+                "{name}: {count}"
+            );
         }
         most.1
     };
@@ -3487,13 +3570,16 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
                 shell.expect_words(name);
             }
             temps(shell);
-            shown(shell)
+            let name = shell.text_bounds(|text| text == "Brannoch").unwrap();
+            let line = f32::from(name.size.height) as usize;
+            (shown(shell), line)
         });
-        // The tile of four columns has room for the word.
-        shell.expect_words("+5 temp");
-        [bar, small, tile]
+        let word = shell.has_text(|text| text == "+5 temp");
+        let words = [bar, small.0, tile.0, usize::from(word)];
+        (words, [small.1, tile.1])
     };
-    let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    let both = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    let (sizes, lines) = (both.map(|size| size.0), both.map(|size| size.1));
     // The bar has one line. In a taller window the tile has taller rows, with a line for values.
     for (low, high) in [(sizes.minimum, sizes.narrow), (sizes.desktop, sizes.tall)] {
         assert_eq!(low[0], high[0], "the height gives the bar no value");
@@ -3503,8 +3589,23 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         );
     }
     assert_eq!(
-        sizes.narrow[1], 1,
-        "a tall tile of two columns shows passive Perception"
+        sizes.narrow[1], 2,
+        "a tall tile of two columns shows passive Perception and AC"
+    );
+    let words = sizes.map(|size| size[3]);
+    let words = [
+        words.minimum,
+        words.narrow,
+        words.compact,
+        words.desktop,
+        words.tall,
+        words.full_4k,
+    ];
+    assert_eq!(words, [1; 6], "a tile of four columns has the word");
+    assert!(
+        lines.minimum[0] < lines.desktop[0] && lines.desktop[1] < lines.full_4k[1],
+        "the type grows with the window: {:?}",
+        [lines.minimum, lines.desktop, lines.full_4k]
     );
     // At one height a wider tile keeps each value, also where a table takes the place of the lines.
     let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
@@ -3533,15 +3634,10 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
     }
     let short = widths.map(|(_, short)| short);
-    let kept = |wide: &[(bool, usize, usize)]| {
-        let [(pp, before, _), (still, after, rows)] = wide else {
-            unreachable!()
-        };
-        pp <= still && (before <= after || *rows == PLAYERS.len())
-    };
+    let values = short.map(|(pp, values, _)| (pp, values));
     assert!(
-        short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
-        "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
+        short.iter().all(|(.., rows)| *rows == PLAYERS.len()) && values.is_sorted() && values[7].0,
+        "a short tile shows each player, then passive Perception, then the others: {short:?}"
     );
     // Two long names have no room beside passive Perception, on one line or on two. So two lines
     // win nothing, and the rests in the foot stay.
@@ -3605,7 +3701,7 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.capture("party-tile-long-hp__960x1080");
-    assert_eq!(shown(&mut shell), 1, "a long HP line takes no value");
+    assert_eq!(shown(&mut shell), 2, "a long HP line takes no value");
     temps(&mut shell);
     // Two players named Kestrel have longer names. The rests in the foot take no line from them.
     let widths = [960., 1040., 1120., 1200.].map(|width| {
@@ -3627,32 +3723,44 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shell.whole_rows("screen-row-press-table-")
     });
     assert_eq!(widths, [PLAYERS.len(); 4], "the rests take no line");
-    // Beside Notes, passive Perception and the count have just the room of their line.
+    // Beside Notes, passive Perception and the condition have just the room of their line.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
     crowded_fight(&mut shell);
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.click("Notes");
-    shell.capture("party-tile-beside-notes__960x1080");
-    assert_eq!(
-        shown(&mut shell),
-        1,
+    // The narrowest page with a grid: a narrower one has the tiles in one column.
+    let mut width = 960.;
+    while shell.expect_bounds("tile Party", "the tile").size.width > px(200.) {
+        width += 8.;
+        shell.resize(width, 1080.);
+    }
+    shell.capture(&format!("party-tile-beside-notes__{width}x1080"));
+    assert!(
+        shown(&mut shell) >= 1,
         "a gap before the first value takes no room"
     );
     let pp = shell.expect_unclipped("Kestrel Dunmoor PP");
-    let count = shell.target_starting("conditions ");
-    let count = shell.expect_unclipped(&count);
-    let words = shell.text_bounds(|text| text == "1 cond.").unwrap();
-    assert!(count.contains(&words.center()), "{count:?} {words:?}");
+    let condition = shell.target_starting("conditions ");
+    let condition = shell.expect_unclipped(&condition);
+    // The name can end in `…`. A mark or a hover alone is not enough.
+    let words = shell.text_bounds(|text| text.starts_with("Poiso"));
+    let words = words.expect("the name of the condition");
     assert!(
-        pp.right() <= count.left() && pp.contains(&gpui::point(pp.left(), count.center().y)),
-        "the count stands beside passive Perception: {pp:?} {count:?}"
+        condition.contains(&words.center()) && words.right() <= condition.right() + gpui::px(1.),
+        "{condition:?} {words:?}"
+    );
+    let apart = (pp.center().y - condition.center().y).abs();
+    assert!(
+        !pp.intersects(&condition) && apart < gpui::px(40.),
+        "the condition shows beside passive Perception: {pp:?} {condition:?}"
     );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
-        four, [4; 4],
-        "a tile of four columns has room for each value"
+        four,
+        [3, 4, 4, 4],
+        "four columns show each value. The least window has larger type in place of the last one"
     );
     // In a tile of two columns the values give way last to the name and the HP.
     for (place, from) in [(0, 0), (1, 1)] {
@@ -4015,7 +4123,12 @@ fn shared_inventory_changes() {
         inventory.set_count(&rope, 3);
     });
     shell.click("Enter room");
-    count_goes(&mut shell, "Set Hempen rope in Loose items to 3.");
+    shell.wait_until("the count went", |root| {
+        !root.app.party.reader.inventory.writing()
+    });
+    shell.expect_words("Elapsed race time changed to 10.");
+    shell.click("Recent actions");
+    shell.expect_words("Set Hempen rope in Loose items to 3.");
     shell.press("ctrl-z");
     let after = (value(&mut shell, "race_clock", None), shell.read_app(first));
     shell.press("ctrl-t ctrl-z");
@@ -4049,6 +4162,15 @@ fn shared_inventory_changes() {
         2,
         "the copy inside the other bag survived"
     );
+    shell.update_app(|app| app.party.reader.inventory.lose_reply());
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.click_through(&["id:inventory-row-definition-2-2", "Add 1"]);
+    shell.settle();
+    let warning = "Check the quantity before trying again.";
+    shell.expect_contains(warning);
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_contains(warning);
     shell.press("escape");
     shell.expect_no_target("Add item", "Escape returns to the roster");
     shell.update_app(|app| {
@@ -4193,5 +4315,5 @@ fn shared_inventory_container_actions() {
     shell.settle();
     shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
     shell.type_in("Filter party inventory", "absent");
-    shell.expect_words("No items match. Try fewer words.");
+    shell.expect_words("No items match “absent”.");
 }

@@ -8,7 +8,7 @@ use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
 use splat_content::recovery;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -524,9 +524,13 @@ pub enum OnDisk<'a> {
     Unreadable(&'a str),
 }
 
+pub(crate) const NEW_CHARACTER: &str = "New character";
+
 #[derive(Default)]
 pub struct ByHand {
     draft_editor: recovery::Editor,
+    /// A new character put aside with Escape. The open member can have edits of its own.
+    held: Option<Draft>,
     root: Option<(Uuid, PathBuf)>,
     read: Revised<Read>,
     pub form: Option<Draft>,
@@ -538,6 +542,8 @@ pub struct ByHand {
     pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
     portraits_for: Option<(Option<u64>, Revision)>,
+    /// The notes that came, went or changed since the last [`ByHand::take_changed`].
+    changed: BTreeSet<String>,
 }
 
 impl ByHand {
@@ -565,14 +571,24 @@ impl ByHand {
             }
         }
         checkpoint.changes(drafts, self.dirty(), || &self.form);
+        let (checkpoint, held) =
+            drafts.claim::<Draft>(&self.draft_editor, recovery::Kind::PARTY_HELD);
+        if self.held.is_none() {
+            self.held = held;
+        }
+        checkpoint.changes(drafts, self.held.is_some(), || &self.held);
     }
 
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
             self.acts.campaign(campaign.as_ref().map(|(id, _)| *id));
             self.root = campaign;
+            self.held = None;
+            self.back = None;
+            self.made = None;
             self.form = None;
             self.reload();
+            self.changed.clear();
         }
         let open = self.form.as_ref().map(Draft::key);
         self.acts.open(open.unwrap_or_default());
@@ -585,6 +601,13 @@ impl ByHand {
             let old = self.member(member.id).filter(|old| old.text == member.text);
             member.portrait = old.and_then(|old| old.portrait.clone());
         }
+        let notes = |read: &Read| -> BTreeSet<_> {
+            let notes = read.members.iter();
+            notes.map(|m| (m.path.clone(), m.text.clone())).collect()
+        };
+        let changed = &notes(&self.read) ^ &notes(&read);
+        self.changed
+            .extend(changed.into_iter().map(|(path, _)| path));
         self.read.set(read);
         if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty())
             && self.on_disk(draft) != OnDisk::Same
@@ -594,8 +617,21 @@ impl ByHand {
         }
     }
 
+    /// For the other readers of the campaign's notes.
+    pub fn take_changed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.changed)
+    }
+
     pub fn dirty(&self) -> bool {
         self.form.as_ref().is_some_and(Draft::dirty)
+    }
+
+    /// The name in the open form, as typed.
+    pub fn shown_name(&self) -> &str {
+        let typed = self.form.as_ref().map(|draft| draft.form.name.trim());
+        typed
+            .filter(|name| !name.is_empty())
+            .unwrap_or(NEW_CHARACTER)
     }
 
     pub fn dirty_for(&self, id: Uuid) -> bool {
@@ -668,11 +704,15 @@ impl ByHand {
         leave
     }
 
+    pub fn held_name(&self) -> Option<&str> {
+        Some(&self.held.as_ref()?.form.name)
+    }
+
     pub fn add(&mut self) {
         if self.may_leave() && self.form.as_ref().is_none_or(|form| form.of.is_some()) {
             self.back = self.form.take().and_then(|form| form.id());
             self.made = None;
-            self.form = Some(Draft::of_new());
+            self.form = Some(self.held.take().unwrap_or_else(Draft::of_new));
         }
     }
 
@@ -715,22 +755,34 @@ impl ByHand {
             return;
         };
         self.reload();
-        match draft.id() {
-            Some(id) => self.open(id),
-            None => self.form = Some(Draft::of_new()),
-        }
+        let (name, undo) = if let Some(id) = draft.id() {
+            self.open(id);
+            (
+                draft.saved.name.as_str(),
+                format!("Undo discard {}", draft.saved.name),
+            )
+        } else {
+            self.return_to_member();
+            let name = match draft.form.name.trim() {
+                "" => "New character",
+                name => name,
+            };
+            (name, format!("Undo discard of {name}"))
+        };
         if draft.dirty() {
-            let undo = format!("Undo discard {}", draft.saved.name);
-            let words = "Discarded the draft.";
-            self.acts
-                .done(draft.key(), words, undo.trim_end(), move |hand| {
-                    if hand.dirty() {
-                        return Err(SAVE_OR_DISCARD.into());
-                    }
-                    hand.form = Some(draft.clone());
-                    hand.chosen = draft.id();
-                    Ok(())
-                });
+            let words = crate::design::discarded_draft(name);
+            self.acts.done(draft.key(), words, undo, move |hand| {
+                if hand.dirty() || (draft.id().is_none() && hand.held.is_some()) {
+                    return Err(SAVE_OR_DISCARD.into());
+                }
+                if draft.id().is_none() {
+                    hand.back = hand.form.as_ref().and_then(Draft::id);
+                    hand.made = None;
+                }
+                hand.form = Some(draft.clone());
+                hand.chosen = draft.id();
+                Ok(())
+            });
         }
     }
 
@@ -770,11 +822,15 @@ impl ByHand {
     }
 
     pub fn cancel(&mut self) {
-        if self.may_leave() {
-            self.form = None;
-            if let Some(id) = self.back.take() {
-                self.open(id);
-            }
+        if self.form.as_ref().is_some_and(|draft| draft.id().is_none()) {
+            self.held = self.form.take().filter(Draft::dirty);
+            self.return_to_member();
+        }
+    }
+
+    fn return_to_member(&mut self) {
+        if let Some(id) = self.back.take() {
+            self.open(id);
         }
     }
 

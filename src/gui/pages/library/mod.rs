@@ -36,12 +36,16 @@ pub struct State {
     to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
+    /// Where the columns of a stat block stand.
+    columns: kit::ColumnsTop,
     /// Where each entry was read to, the newest last.
     places: Vec<(Option<Uuid>, FileId, ScrollHandle)>,
     pub(crate) asked: kit::markdown::PaneJump<Reading>,
     pub(crate) find: kit::FindHandle,
     /// Ctrl+F in the search field goes on in this entry.
     find_after_open: Option<Reading>,
+    /// An entry of Lookup opens here, and its reader takes the keyboard.
+    pub(crate) to_reader: bool,
     entry_keys: Option<kit::Keys<SplatRoot>>,
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
@@ -104,6 +108,7 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     let app = &mut root.app;
     if app.page != Page::Library {
         root.pages.library.added.clear();
+        root.pages.library.to_reader = false;
         return;
     }
     if let Some((id, name)) = app.library.renamed.take()
@@ -140,18 +145,25 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
 }
 
 /// Add a creature to the open encounter or group draft.
-fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &str) -> bool {
+fn add_to_draft(
+    root: &mut SplatRoot,
+    key: Uuid,
+    (id, name): (Uuid, &str),
+    place: &str,
+    count: u64,
+) -> bool {
     let encounters = &mut root.app.encounters;
     let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
         return false;
     };
-    let Some(row) = encounters.add_copy_to_draft(id, name) else {
+    let Some(row) = encounters.add_copy_to_draft(id, name, count) else {
         return false;
     };
     let state = &mut root.pages.library;
     state.added.clear();
     state.added_to = Some((key, row));
-    let words = format!("Added “{name}” from {place} to “{draft}”.");
+    let many = super::encounters::add_to::times(count);
+    let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added
         .done("", words, format!("Undo add {name}"), move |root| {
@@ -187,6 +199,11 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
     );
     let joined = super::run::added(root, "library-fight-add", "library", cx);
     lines.extend(joined);
+    lines.extend(super::encounters::add_to::results(
+        root,
+        super::encounters::add_to::From::Library,
+        cx,
+    ));
     lines.extend(kit::acts(
         "library-acts",
         (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
@@ -203,7 +220,10 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
-    root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    let pending = root.pages.library.keys.pending_reader(window);
+    root.app
+        .library
+        .begin(&root.ctx, &mut root.app.campaigns, pending);
     root.pages.library.form_origin.show(
         root.app.campaigns.active_id(),
         root.app.library.form != Form::Closed,
@@ -211,16 +231,32 @@ pub(crate) fn render(
         window,
         cx,
     );
+    if root.pages.library.to_reader && !root.app.library.waits_to_read() {
+        root.pages.library.to_reader = false;
+        if root.app.library.reading().is_some() && !root.modal_open(window, cx) {
+            root.pages.library.find.focus_reader(window, cx);
+        }
+    }
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
+    let library = &root.app.library;
+    let held = (library.form == Form::Closed && library.entry_draft()).then(|| {
+        kit::pane_step::held_form(
+            "library-held",
+            "entry",
+            &library.new_entry.name,
+            kit::clicked(cx, |root| root.app.library.open_new_entry()),
+        )
+    });
     div()
         .id("library-page")
         .flex()
         .flex_col()
         .size_full()
         .child(header)
+        .children(held)
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -348,6 +384,7 @@ fn body(
                 let sections = list::sections_column(root, window, cx);
                 let columns = kit::ListDetail::new("library-columns-sections", size, sections);
                 let room = f32::from(columns.detail_width(px(width), cx));
+                kit::results::beside_editor(px(width - room), window, cx);
                 let reader = reader::pane(root, index, room, window, cx);
                 columns.detail(reader).into_any_element()
             }
@@ -385,6 +422,7 @@ fn body(
         kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };
     let room = f32::from(columns.detail_width(px(width), cx));
+    kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
 }

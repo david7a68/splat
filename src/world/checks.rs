@@ -299,6 +299,15 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
     ((Reverse(count), name), requests.keys().copied().collect())
 }
 
+/// Whether the line is a question of the DM with no check box: it stands under `Open questions`.
+fn asks(line: &super::lines::Line) -> bool {
+    use super::lines::Kind;
+    let heading = line.heading.as_deref().unwrap_or_default().trim();
+    let own = ["Open questions", "Questions"];
+    own.iter().any(|title| heading.eq_ignore_ascii_case(title))
+        && (line.kind == Kind::Item || line.kind == Kind::Paragraph && line.text.ends_with('?'))
+}
+
 impl Words {
     fn read(index: &ContentIndex, page: usize) -> Arc<Self> {
         let item = &index.items[page];
@@ -345,6 +354,9 @@ impl Words {
             }
             if line.kind == super::lines::Kind::Heading || line.in_log() {
                 continue;
+            }
+            if line.task.is_none() && asks(line) {
+                questions.push(found(line.words()));
             }
             if !dated && line.has_date() {
                 dates.push(found(line.words()));
@@ -529,7 +541,7 @@ mod tests {
                     "Kabrigar",
                     "splat_type: location",
                     &format!(
-                        "The capital of [[Kaun]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
+                        "The capital of [[Kaun]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
                     ),
                 ),
             ),
@@ -598,14 +610,21 @@ mod tests {
             questions,
             [
                 ("Kabrigar", "Who rules it now?"),
+                ("Kabrigar", "Who pays the ringers"),
+                ("Kabrigar", "Who has the key?"),
                 ("Setting", "One treaty or several?")
             ]
         );
+        let boxes = checks
+            .questions
+            .iter()
+            .map(|found| found.open_box.is_some());
+        assert_eq!(boxes.collect::<Vec<_>>(), [true, false, true, true]);
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
         open.replace(second, &Default::default());
-        assert_eq!((open.len(), open.groups().count()), (1, 1));
+        assert_eq!((open.len(), open.groups().count()), (3, 1));
         assert_eq!(open.iter().next().unwrap().page, first);
         let first = checks.questions.iter().next().unwrap();
         let (_, task) = *first.open_box.clone().unwrap();

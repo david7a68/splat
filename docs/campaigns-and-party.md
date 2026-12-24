@@ -4,18 +4,24 @@
 
 - **Local campaign.** In **Settings**, open the **Add campaign** form if it is
   closed. Enter a **Campaign name** and a **Folder**. You can use **Browse…**
-  to choose an existing folder in an Obsidian vault. If you type a folder path,
-  select **Check folder**. Browse checks it for you. Select **Add campaign**
-  to create a campaign or **Open campaign** to open the one Splat found.
+  to choose an existing folder in an Obsidian vault. Splat reads the folder and
+  says what it found. Select **Create campaign** to make a campaign or
+  **Open campaign** to open the one that Splat found.
 - **D&D Beyond campaign.** After connecting, expand **Add from D&D Beyond**
   and select **Add…** beside the campaign. Splat fills in its name. Check the
-  folder and select **Add campaign**. Each D&D Beyond campaign can link to
+  folder and select **Create campaign**. Each D&D Beyond campaign can link to
   one local campaign. If the campaign disappears from the list, open the
   drafts menu to review, copy or discard the unfinished import. Connect and
   refresh to resume it when the campaign returns.
 - **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
-  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. To remove
+  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. Splat saves
+  your notes before the change, and unfinished forms wait for their campaign. When something needs
+  a decision first, the menu says what and opens it. To remove
   a registration, open **More actions** on its row. The campaign files stay.
+- **Rename.** Open **More actions** on the campaign's row and select **Rename…**. Type the name and press
+  Enter. Escape keeps the old name. The folder keeps its name.
+- **Move the folder.** Move it in your file manager. The campaign's row then says that the folder is
+  missing. Select **Choose the new folder…** there.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a
   session, each campaign keeps the tab you chose last.

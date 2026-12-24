@@ -138,6 +138,21 @@ fn searched<'a>(root: &'a SplatRoot, place: &Place) -> (&'a str, Option<SpellFil
     search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
 }
 
+fn search_id(place: &Place) -> gpui::ElementId {
+    id(format!("{}-search-{}", place.0, place.1))
+}
+
+/// The search or the filter of a sheet left nothing.
+fn none_found(root: &SplatRoot, record: &EntitySnapshot, host: &Host, things: &str) -> AnyElement {
+    let place = place(host, record);
+    match searched(root, &place).0 {
+        words if words.trim().is_empty() => {
+            kit::secondary_text(format!("No {things} have this filter.")).into_any_element()
+        }
+        words => kit::NoMatches::new(search_id(&place), things, words).into_any_element(),
+    }
+}
+
 /// The filters that the sheet offers.
 fn offered(record: &EntitySnapshot) -> &'static [SpellFilter] {
     match has_spells(record) {
@@ -207,7 +222,7 @@ fn search_field(
 ) -> gpui::Div {
     let (words, chosen) = searched(root, &place);
     let field = TextField::search_for(
-        id(format!("{}-search-{}", place.0, place.1)),
+        search_id(&place),
         words.to_owned(),
         "Filter this page",
         hint,
@@ -403,14 +418,19 @@ fn life(hp: Hp, values: Option<&Values>) -> AnyElement {
 }
 
 pub(super) fn comparisons(hp: Hp, numbers: Numbers, values: Option<&Values>) -> gpui::Div {
-    let [ac, pp, insight, dc] = numbers.map(known);
-    let others = format!("PP {pp} · Ins {insight} · DC {dc}");
+    let ac = known(numbers[0]);
     let row = kit::wrapping_row()
         .gap_x(S)
         .child(life(hp, values))
         .child(kit::secondary_text(format!("AC {ac}")))
-        .child(kit::secondary_text(others));
+        .child(passives(numbers));
     kit::target(row, "Sheet comparisons")
+}
+
+/// The numbers that the head of a fight's card does not show.
+fn passives(numbers: Numbers) -> gpui::Div {
+    let [_, pp, insight, dc] = numbers.map(known);
+    kit::secondary_text(format!("PP {pp} · Ins {insight} · DC {dc}"))
 }
 
 fn identity(
@@ -495,10 +515,8 @@ pub(crate) fn page_body(
                 window.refresh();
             }
         });
-        let hp = (live.hp, live.max_hp, live.temporary_hp);
-        let compared = comparisons(hp, numbers(record), None);
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(compared).child(stats.panel());
+        let page = page.child(passives(numbers(record))).child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or(Host::Party, |_| Host::Run);
@@ -780,11 +798,9 @@ fn equipment(
         }
         None => fact("Coins", [coins]),
     };
-    let none = shown.is_empty().then(|| {
-        kit::help(match search.is_empty() {
-            true => NONE.to_owned(),
-            false => crate::design::no_matches("entries"),
-        })
+    let none = shown.is_empty().then(|| match search.is_empty() {
+        true => kit::help(NONE).into_any_element(),
+        false => none_found(root, record, host, "entries"),
     });
     let rows = shown.iter().map(|(at, entry)| {
         let owner = record.definition.splat_id;

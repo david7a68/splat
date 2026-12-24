@@ -149,7 +149,10 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     );
     shell.press("shift-tab shift-f10");
     shell.capture("screen-rest-one__01-menu__1920x1080");
-    shell.press("enter");
+    let open = shell.expect_unclipped(Query::menu("Open in Party"));
+    let short = format!("Short rest for {name}…");
+    assert!(open.top() < shell.expect_unclipped(Query::menu(&short)).top());
+    shell.click(Query::menu(&short));
     let ask = format!(
         "Take a short rest for {name}? It goes to {name}’s sheet on D&D Beyond, which cannot undo it."
     );
@@ -248,7 +251,8 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.expect_contains("HP after the long rest");
     shell.expect_words(old);
     shell.capture("screen-rest-one__03-lookup__1920x1080");
-    shell.click("Undo add Long rest");
+    shell.click_through(&["Recent actions", "Undo add Long rest"]);
+    assert_eq!(rests(&mut shell), 0);
     hp(&mut shell, "58");
     shell.expect_contains("HP from the sheet");
     assert!(!shell.shows_text(old));
@@ -274,6 +278,9 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     ] {
         let stay = long_rests(&mut shell);
         assert_eq!(stay, made[..left], "each Undo takes the last one back");
+        if left < 3 {
+            shell.click("Recent actions");
+        }
         assert_eq!(said(&mut shell, line), 1, "{line}");
         if left == 2 {
             shell.capture("screen-rest-one__05-two-rests__1920x1080");
@@ -318,14 +325,41 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     assert!(new.len() == 1 && new != gone, "{new:?}");
     shell.click(undo);
     assert_eq!((rests(&mut shell), lines(&mut shell)), (0, [0, 0]));
-    playing(&mut shell);
+    let redo_in_fight = |shell: &mut Shell| {
+        playing(shell);
+        shell.show_page(Page::Timeline);
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("Close the open fight before a rest.");
+        assert_eq!(rests(shell), 0, "Redo also checks the open fight");
+    };
+    redo_in_fight(&mut shell);
+    shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
     let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
     assert_eq!(
         blocked.as_deref(),
-        Some(crate::encounters::REST_BLOCKED_BY_RUN)
+        Some("Close the open fight before a rest.")
     );
+
+    let mut shell = resting("screen-rest-short");
+    shell.update_app(|app| app.settings.simulate(NotConnected));
+    shell.click("id:screen-table-4:wide-view-party-short");
+    assert_eq!(count(&mut shell, Event::ShortRest), 1);
+    shell.click("Undo add Short rest");
+    assert_eq!(rests(&mut shell), 0);
+    redo_in_fight(&mut shell);
+
+    // Restoring an old rest is not taking a new one.
+    let id = shell.update_app(|app| {
+        app.timeline
+            .add_long_rest(app.sessions.gv_played().unwrap())
+    });
+    shell.click(&format!("id:timeline-row-{id}"));
+    shell.press("delete");
+    assert_eq!(rests(&mut shell), 0);
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&id).is_some()));
 }
 
 /// `Choose Hit Dice…` goes to a sheet whose editor has not started. The dice open after its first
@@ -457,7 +491,7 @@ fn beyond_rolls_show_in_their_tab_and_on_the_band() {
     assert_eq!(unread(&mut shell), 0, "the tab shows them");
     // The reading place stays when a roll arrives. The top reads it.
     let place = |shell: &mut Shell| tab_state(shell, "what-happened", |tab| tab.body.offset().y);
-    shell.press("alt-5 pagedown");
+    shell.press("alt-3 pagedown");
     let down = place(&mut shell);
     rolls(&mut shell, 30..31, "Sable", false);
     assert_eq!((place(&mut shell), unread(&mut shell)), (down, 1));

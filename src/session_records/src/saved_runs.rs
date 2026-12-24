@@ -116,8 +116,18 @@ impl SavedRuns {
     }
 
     pub fn duplicate_prefix(&self, id: Uuid, path: &Path) -> Option<String> {
-        self.duplicate_on_disk(id)
-            .then(|| format!("Duplicate identity: {} · ", self.display_path(path)))
+        if !self.duplicate_on_disk(id) {
+            return None;
+        }
+        let files = if self.by_id[&id].len() == 2 {
+            "Two files"
+        } else {
+            "Several files"
+        };
+        Some(format!(
+            "{files} have this fight: {} · ",
+            self.display_path(path)
+        ))
     }
 
     pub fn relabel(&mut self, path: &Path, edit: impl FnOnce(&mut String)) {
@@ -244,8 +254,9 @@ impl SavedRuns {
             .any(|run| run.standing == Standing::Unfinished && run.round > 0)
     }
 
-    pub fn paused(&self) -> Option<&SavedRunInfo> {
-        self.beside(Some(&self.unfinished)).next()
+    /// The fights that wait, the latest one first.
+    pub fn paused(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        self.beside(Some(&self.unfinished))
     }
 
     pub fn unfinished_count(&self) -> usize {

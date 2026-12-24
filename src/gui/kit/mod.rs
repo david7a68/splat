@@ -58,6 +58,7 @@ pub mod action_tile;
 pub mod acts;
 pub mod button;
 pub mod checkbox;
+pub mod columns;
 pub mod comparison;
 mod copied;
 pub use copied::Copied;
@@ -92,6 +93,7 @@ pub mod note_editor;
 pub(crate) mod note_outline;
 pub mod npc_card;
 mod pager;
+pub(crate) mod results;
 pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;
@@ -119,11 +121,12 @@ pub mod world_type;
 pub use acts::{SaveBar, acts};
 pub use button::{Button, IconButton};
 pub use checkbox::{Checkbox, Switch};
+pub use columns::{ColumnsTop, columns};
 pub use comparison::DraftComparison;
 pub use creature_filter::FilterBar;
 pub use dialog::Dialog;
 pub use edge::EdgeColumn;
-pub use empty::empty_state;
+pub use empty::{NoMatches, empty_state};
 pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
@@ -383,6 +386,10 @@ pub(crate) mod probe {
 
     pub(super) fn note_match(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
         record("Current match".into(), None, bounds, window, false);
+    }
+
+    pub(super) fn note_selected(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
+        record("Selected words".into(), None, bounds, window, false);
     }
 
     pub(super) fn target(name: SharedString, role: Option<gpui::Role>) -> gpui::Canvas<()> {

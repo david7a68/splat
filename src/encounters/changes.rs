@@ -166,7 +166,12 @@ impl Row {
             let alone = stat.alone(Some(change));
             match alone.resolve(&base) {
                 Err(error) => problems.push(error),
-                Ok(now) if stat.key == "max_hp" => max = now.max_hp,
+                Ok(now) if stat.key == "max_hp" => {
+                    max = now.max_hp;
+                    if let Some(value) = max.filter(|_| max == base.max_hp) {
+                        words.push(format!("Maximum HP fixed at {value}"));
+                    }
+                }
                 Ok(_) if stat.set.is_none() => words.extend(alone.table_bonuses(&base)),
                 Ok(_) => {
                     for row in alone.rows(&base) {

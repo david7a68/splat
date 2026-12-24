@@ -312,9 +312,13 @@ impl Encounters {
 
     pub fn creature_disk(&self) -> Option<DiskView> {
         let form = self.open.creature.as_ref()?;
-        form.disk.change.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
-        form.disk.view(&form.text().unwrap_or_default(), what)
+        form.disk.view(what, || form.text(), || {
+            let CreatureFields { name, hp, armor_class, initiative, cr, body } = &form.fields;
+            format!(
+                "Name: {name}\nHit points: {hp}\nArmor class: {armor_class}\nInitiative: {initiative}\nCR: {cr}\n\nMarkdown:\n{body}"
+            )
+        })
     }
 
     fn open_creature(&mut self, form: CreatureDraft) {
@@ -440,9 +444,9 @@ impl Encounters {
             Some(CopyTo::Row(key)) => {
                 self.edit_row(&key, |row| row.creature = Some(EntryRef::id(id)))
             }
-            Some(_) => self.add_new(Table::Roster, id, &name),
+            Some(_) => self.add_new(Table::Roster, id, &name, 1),
             None if made_up => {
-                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name);
+                self.add_new(self.adding().unwrap_or(Table::Roster), id, &name, 1);
                 self.made_creature(id, name, act);
             }
             None => self.acts.changed(format!("creature:{id}")),

@@ -9,7 +9,7 @@ crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
 src/content_ui/src/file_act.rs ban-allow 2
-src/content_workspace.rs ban-allow 2
+src/content_workspace.rs ban-allow 1
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
 src/hermetic.rs ban-allow 1
@@ -48,6 +48,12 @@ src/session_records/src/rewards.rs xp-words 2
 # The mark of an unsaved row, and an event's line, which saves by itself and has no Save.
 src/timeline/page.rs save-words 2
 
+# What an Undo of a text card takes back, not the state of a draft.
+src/canvas/src/lib.rs save-words 1
+
+# The answer to a saving throw, not the state of a draft.
+src/encounter_run/rolling.rs save-words 1
+
 # A sentence that names the participant.
 src/encounter_run/view.rs fact-by-hand 1
 
@@ -55,16 +61,17 @@ src/encounter_run/view.rs fact-by-hand 1
 src/gui/pages/run/correct.rs plain-name 3
 src/gui/pages/run/panel.rs plain-name 1
 src/gui/pages/run/roster.rs plain-name 8
-src/gui/pages/run/setup.rs plain-name 5
+src/gui/pages/run/setup.rs plain-name 3
 
 # An act in place (HP, a condition) and a word with a hover card: neither is a link.
 src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
 
 # A control's own place of the keyboard: none is around a page's content.
+src/gui/pages/encounters/add_to.rs page-focus 2
 src/gui/pages/lookup/mod.rs page-focus 2
 src/gui/pages/reader/entry/mod.rs page-focus 2
-src/gui/pages/run/live.rs page-focus 3
+src/gui/pages/run/live.rs page-focus 5
 src/gui/pages/run/mod.rs page-focus 2
 src/gui/pages/screen/arrange.rs page-focus 1
 src/gui/pages/screen/band.rs page-focus 2
@@ -99,7 +106,7 @@ src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
 src/gui/pages/world/checks.rs list-row-by-hand 1
-src/gui/pages/run/panel.rs list-row-by-hand 1
+src/gui/pages/run/log.rs list-row-by-hand 1
 
 # Sizes that no token has.
 src/gui/theme.rs theme-size 8
