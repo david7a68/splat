@@ -556,6 +556,11 @@ fn action_status(
                     .children(feedback),
             );
     }
+    if let Some(verdict) = super::dock::death_verdict(run, turn) {
+        return slot
+            .child(div().pl(theme::S).child(verdict))
+            .children(feedback);
+    }
     if let Some(roll) = run.card_roll() {
         let total = roll.total;
         let die = roll.natural_face();
@@ -644,6 +649,10 @@ pub(super) fn compact_actions(
                 None => div().child(kit::secondary_text(armed.status)),
             })
             .into_any_element();
+    }
+    // Until it is marked, it stands where the actions are.
+    if let Some(verdict) = super::dock::death_verdict(run, turn) {
+        return verdict;
     }
     let chips = run.chips(row);
     let mut line = kit::h_flex()

@@ -179,7 +179,10 @@ impl Participant {
     }
 
     fn leaves_at_zero(&self, rule: &Initiative) -> bool {
-        !rule.dead_keep_turns && !self.of_party()
+        match self.of_party() {
+            true => self.failures == 3,
+            false => !rule.dead_keep_turns,
+        }
     }
 
     /// Whether it has a turn in round 1, before the fight follows the rule.
@@ -437,11 +440,18 @@ impl Participant {
         Ok(())
     }
 
+    /// A dead hero has no turn, until a failure goes or HP comes back.
+    pub fn set_death_saves(&mut self, successes: u8, failures: u8) {
+        if self.of_party() && (self.failures == 3) != (failures == 3) {
+            self.out_at_zero = failures == 3;
+        }
+        (self.successes, self.failures) = (successes, failures);
+    }
+
     /// HP from 0 clears the death saves. HP 0 ends concentration.
     pub fn set_hp(&mut self, hp: Option<i64>) {
         if self.hp == Some(0) && hp.is_some_and(|hp| hp > 0) {
-            self.successes = 0;
-            self.failures = 0;
+            self.set_death_saves(0, 0);
         }
         // The DM can mark it again for a creature that is at 0 HP.
         if hp == Some(0) && self.hp != Some(0) {

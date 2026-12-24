@@ -9,6 +9,7 @@ use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
 use crate::gui::pages::trackers::tests::{race_in_play, value};
 use gpui::{Modifiers, Window, px};
+use splat::dice::Random;
 use splat_campaign::file_batch::outside;
 use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use std::fs;
@@ -872,23 +873,49 @@ fn correct_makes_one_step_of_one_typed_value() {
         let p = row(shell, PLAYER);
         (p.successes, p.failures)
     };
-    shell.click_through(&[
-        "Increase Successes",
-        "Increase Failures",
-        "Next turn",
-        PLAYER,
-    ]);
+    shell.click_through(&["Saved 1 of 3", "Failed 1 of 3", "Next turn", PLAYER]);
     assert_eq!(saves(&mut shell), (1, 1));
-    shell.scroll_into_view("Decrease Failures");
-    shell.click("Decrease Failures");
+    // The last full circle takes itself back.
+    shell.click("Failed 1 of 3");
     assert_eq!(saves(&mut shell), (1, 0));
     shell.click("id:run-undo");
-    shell.scroll_into_view("Successes");
-    shell.replace_in("Successes", "2");
-    shell.click("Increase Successes");
+    shell.click("Saved 3 of 3");
     assert_eq!(saves(&mut shell), (3, 1));
+    let hero = index(&mut shell, PLAYER);
+    shell.expect_contains("Stable");
     shell.click("id:run-undo");
     assert_eq!(saves(&mut shell), (1, 1));
+
+    // The die says what it means, and Enter marks it. Undo asks again.
+    on_run(&mut shell, |run| {
+        run.fixture_state().random = Random::controlled([1])
+    });
+    on_run(&mut shell, |run| run.page.show(Panel::Log));
+    shell.click("Roll a death save");
+    assert_eq!(panel(&mut shell), Panel::Reference, "the answer shows");
+    assert_eq!(saves(&mut shell), (1, 1), "the die marks nothing");
+    let verdict = shell.expect_unclipped("2 failures");
+    shell.expect_unclipped("Mark");
+    shell.capture("run-death-saves__01-rolled__1200x800");
+    shell.press("enter");
+    assert_eq!(saves(&mut shell), (1, 3));
+    shell.expect_contains("Dead");
+    let out = |shell: &mut Shell| shell.read_run(|run| !run.rows()[hero].takes_turns());
+    assert!(out(&mut shell), "the dead have no turn");
+    shell.capture("run-death-saves__02-dead__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!((saves(&mut shell), out(&mut shell)), ((1, 1), false));
+    assert_eq!(shell.expect_unclipped("2 failures"), verdict);
+
+    // A hit at 0 HP offers its failed save in the row.
+    enter(&mut shell, PLAYER, "4");
+    let mark = format!("Mark 1 failed death save for {PLAYER}");
+    shell.expect_unclipped(&*mark);
+    shell.capture("run-death-saves__03-hit-at-0__1200x800");
+    shell.click(&*mark);
+    assert_eq!(saves(&mut shell), (1, 2));
+    assert!(!shell.has_target(&mark));
+    shell.click("id:run-undo");
 
     // With a second target the counts say whose they are.
     enter(&mut shell, SABLE, "=0");
@@ -896,11 +923,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     shell.expect_unclipped("Roll a death save");
     ctrl_click(&mut shell, SABLE);
     whole(&mut shell, &["Selected: 2 targets"]);
-    shell.scroll_into_view("Increase Successes");
+    shell.scroll_into_view("Saved 2 of 3");
     let owner = shell.expect_text(Query::from("Death saves: Iselle Marrowind"));
-    let counts = shell.expect_unclipped("Increase Successes");
+    let counts = shell.expect_unclipped("Saved 2 of 3");
     assert!(owner.bottom() <= counts.top());
-    shell.click("Increase Successes");
+    shell.click("Saved 2 of 3");
     assert_eq!(saves(&mut shell), (2, 1));
 }
 
@@ -1534,7 +1561,7 @@ fn a_linked_player_plays_from_the_sheet() {
     let max = Some(row_max(&mut shell));
     play(&mut shell, Command::Health(row, Some(0), max));
     assert_eq!(saves(&mut shell), [""; 0]);
-    shell.expect_unclipped("Increase Successes");
+    shell.expect_unclipped("Saved 1 of 3");
     shell.expect_unclipped("Roll a death save");
     assert_eq!(shell.expect_unclipped("id:run-sheet-pages-Actions"), tab);
     play(&mut shell, Command::Health(row, Some(before - 1), max));

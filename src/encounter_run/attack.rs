@@ -52,6 +52,8 @@ pub enum Enter {
     RollDamage,
     /// The attack deals nothing.
     Pass,
+    /// Marks the death save that the die gave.
+    MarkSave,
 }
 
 impl Run {
@@ -175,6 +177,9 @@ impl Run {
         if !self.amount().is_empty() {
             return Some(Enter::Apply);
         }
+        if self.death_save().is_some() {
+            return Some(Enter::MarkSave);
+        }
         let armed = self.armed()?;
         if let Some(strike) = self.strike() {
             return (!strike.typed()).then_some(Enter::Pass);
@@ -195,6 +200,7 @@ impl Run {
             }
             Some(Enter::RollDamage) => self.armed_action(ArmedAction::RollDamage),
             Some(Enter::Pass) => self.end_cast(true),
+            Some(Enter::MarkSave) => self.mark_death_save(),
             None => {}
         }
     }

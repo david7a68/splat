@@ -1169,6 +1169,11 @@ fn fight_layouts() {
             shell.expect_unclipped(&shown)
         });
         assert!(counts[0].right() <= counts[1].left());
+        whole(
+            shell,
+            &["Saved 1 of 3", "Failed 3 of 3", "Roll a death save"],
+        );
+        shell.capture_step("fight-phases__11b-death-saves");
         select(shell, OTHER);
         shell.right_click(OTHER);
         whole(shell, &["Keep its turns", "Remove from fight"]);

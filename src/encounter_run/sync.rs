@@ -51,7 +51,7 @@ pub(super) fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: O
         .filter(|_| p.hp().is_none_or(|hp| hp == 0))
     {
         let count = |key: &str| death[key].as_u64().unwrap_or(0).min(3) as u8;
-        (p.successes, p.failures) = (count("successCount"), count("failCount"));
+        p.set_death_saves(count("successCount"), count("failCount"));
     }
     let Some(on_sheet) = values.get(STATES).and_then(serde_json::Value::as_object) else {
         return;

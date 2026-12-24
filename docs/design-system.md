@@ -3190,7 +3190,7 @@ is armed the column says `HIT` and gives the chance to hit.
   the order of the file, then the order of the turns.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
   (`State::sits_out`). It keeps its place in the order, so its turns come back there. A creature of the party
-  at 0 HP keeps its place and its colours, and its row counts the death saves (`2 failed 1 saved`, each with its
+  at 0 HP keeps its place and its colours until its third failed death save, and its row counts the death saves (`2 failed 1 saved`, each with its
   mark; a narrow row keeps the marks and the numbers).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill, and its name keeps its colour: a name in blue has the turn, in the row and in the title
@@ -3414,7 +3414,18 @@ Amount takes no letter.
   total stays with `Enter a whole number.`, and the last valid total stays in the order. When the row that has
   the turn gets a new total, it moves at the end of its turn.
 - Death saves show at 0 HP for a player, and for another row when a count is recorded. In the fight they are in the
-  head of the card. `Roll` records the die only. The DM sets the counts.
+  head of the card: three circles for `Saved` and three for `Failed`. A press on a circle sets the count, and a
+  press on the last full one takes it back.
+- `Roll` says what the die means: `Success`, `Failure`, `2 failures` (a natural 1) or `Back at 1 HP` (a natural
+  20). It marks nothing. Enter or `Mark` does, as one step, and Undo asks again (`encounter_run/dying.rs`). The next
+  step of the fight ends an answer that is not marked.
+- Damage to a hero who has 0 HP offers `Mark 1 failed save` in the row until the next step. Splat never counts it
+  alone: the DM knows whether it was a critical hit, or whether it killed.
+- With three failures the row says `Dead` and the hero has no more turns, until the DM takes a failure back or
+  gives HP. With three successes it says `Stable`. A failure after that
+  sets `Saved` back to 0.
+- The answer ends when the counts change before the mark, for example from the sheet. With several targets and in
+  Setup `Roll` shows the die only.
 
 Lookup or Notes in the panel's place has the head of the card above it (`live::beside`): the name, Amount and its
 buttons keep their place. The actions follow in one line. Those that fit are buttons, and the rest go in

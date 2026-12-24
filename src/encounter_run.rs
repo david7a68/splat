@@ -7,6 +7,8 @@ pub mod ad_hoc;
 pub mod attack;
 #[path = "encounter_run/dock.rs"]
 pub mod dock;
+#[path = "encounter_run/dying.rs"]
+pub mod dying;
 pub use splat_combat::encounter_run::effect;
 #[path = "encounter_run/arrivals.rs"]
 pub mod arrivals;
@@ -276,6 +278,7 @@ pub struct Run {
     dock: rolling::Dock,
     /// The action that waits for the review of a sheet.
     waiting: Option<rolling::Cast>,
+    dying: Option<dying::Roll>,
     /// What the last Undo put in Amount, until the DM goes on.
     returned: Option<dock::Applied>,
     pub inspiration: Option<Inspiration>,
