@@ -16,7 +16,7 @@ use gpui::{
     px,
 };
 use splat_content_ui::note_draft::NoteBody;
-use splat_content_ui::note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
+use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -274,6 +274,13 @@ impl Bench {
             .unwrap_or_else(|| panic!("{words:?} is in the note"))
     }
 
+    /// Whether the dots of a link to no note are under `words`.
+    fn dotted(&mut self, words: &str) -> bool {
+        let at = self.of(words);
+        let [from, to] = [at, at + words.len() - 1].map(|at| self.at(at));
+        self.has_missing_mark(Bounds::from_corners(from, to + point(px(0.), px(12.))))
+    }
+
     fn click_word(&mut self, words: &str) {
         let at = self.of(words);
         let at = self.at(at);
@@ -432,6 +439,8 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("## ‸Meet [[Oak]]", "backspace", "‸Meet [[Oak]]"),
         ("> [!warning] ‸Ice\n> Thin.", "backspace", "‸Ice\nThin."),
         ("> Ash\n> ‸Elm", "backspace", "> Ash‸Elm"),
+        // The items below keep the right number in the file.
+        ("1. ash‸\n2. elm", "enter", "1. ash\n2. ‸\n3. elm"),
         // An item that cannot go one level out loses its bullet where it is.
         (
             "1. Market\n   1. ‸Buy\n   2. Sell",
@@ -492,6 +501,17 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     }
     bench.press("ctrl-shift-z ctrl-y ctrl-y");
     bench.expect("- Count oaks\n- Sit‸");
+    // The DM's numbers are rounds. They stay, also when a new item makes one of them its place.
+    let rounds = "3. Guards arrive\n5. Dragon lands";
+    bench.set(&format!("1. Alarm‸\n{rounds}"));
+    bench.press("enter");
+    bench.type_text("Smoke");
+    bench.press("enter");
+    bench.expect(&format!("1. Alarm\n2. Smoke\n3. ‸\n{rounds}"));
+    for back in ["1. Alarm\n2. Smoke‸", "1. Alarm\n2. ‸", "1. Alarm‸"] {
+        bench.press("ctrl-z");
+        bench.expect(&format!("{back}\n{rounds}"));
+    }
     // A style with no words selected takes the words typed until the same key, and says so at the
     // caret.
     for (before, typed, after) in [
@@ -566,6 +586,12 @@ fn typed_words_are_the_block_that_they_look_like() {
         // Blanks on the line change nothing.
         ("- ash\n‸  ", "", "Elm", "- ash\n\nElm‸  "),
         ("> ash\n  ‸", "", "Elm", "> ash\n\n  Elm‸"),
+        (
+            "1. ash\n2. ‸\n3. fir",
+            "tab",
+            "elm",
+            "1. ash\n   1. elm‸\n2. fir",
+        ),
         ("> ash‸", "enter", "elm", "> ash\n> elm‸"),
         (&format!("{table}‸"), "", "Elm", &format!("{table}\nElm‸")),
         (&format!("{table}‸"), "", "| c", &format!("{table}| c‸")),
@@ -1094,6 +1120,19 @@ fn copy_cut_and_paste() {
         note.paste_from_page(cx.read_from_clipboard(), window, cx);
     });
     bench.expect_words("Ash elm\n");
+    // Words pasted into an item that Tab moved in keep their own numbers.
+    bench.set("1. History\n2. ‸");
+    bench.press("tab");
+    bench.clip(ClipboardItem::new_string(
+        "The gates opened\n1998. That was the year.".into(),
+    ));
+    bench.press("ctrl-v");
+    let pasted = "1. History\n   1. The gates opened\n   1998. That was the year.‸";
+    bench.expect(pasted);
+    bench.press("ctrl-z");
+    bench.expect_words("1. History\n2. ");
+    bench.press("ctrl-shift-z");
+    bench.expect(pasted);
 }
 
 #[test]
@@ -1635,7 +1674,7 @@ fn sections_fold() {
 /// A view of one section, and a block that Splat writes, leave the words around them.
 #[test]
 fn a_part_of_a_note_keeps_the_rest() {
-    use splat_content_ui::note_editor::PartRule;
+    use splat_note_editor::PartRule;
     let section = |words: &str| {
         let start = words
             .find("## Open\n")
@@ -2231,13 +2270,23 @@ fn the_link_picker() {
     bench.expect_contains("Ash Tower");
     assert!(made.is_file());
     bench.click("Dismiss");
-    // Create by type asks for the place, and makes the note there.
+    // The row after Create makes an NPC, with one more press of an arrow.
+    bench.set("Met ‸");
+    bench.type_text("[[Edda Voss");
+    let place = bench.target_starting("Create location “Edda Voss” · Locations/Edda Voss.md");
+    bench.expect_unclipped(&place);
+    bench.capture("note-editor__08-new-name__1200x800");
+    bench.press("down enter");
+    bench.expect("Met [[Edda Voss]]‸");
+    let npc = bench.campaign().path.join("NPCs/Edda Voss.md");
+    let words = std::fs::read_to_string(&npc).unwrap();
+    assert!(words.contains("splat_type: npc"), "{words}");
+    // Create by type asks for the place, and makes the note there. Its first type is active.
     bench.set("Met ‸");
     bench.type_text("[[Reed Fort");
     bench.click("Create by type…");
     bench.capture("note-editor__07-types__1200x800");
-    bench.type_text("location");
-    bench.press("enter");
+    bench.press("down enter");
     bench.expect("Met [[Reed Fort]]‸");
     assert!(
         bench
@@ -2698,6 +2747,22 @@ fn tables_by_the_mouse() {
     short.click_at(point(margin, y));
     let end = short.of(" |\n| Second");
     assert_eq!((short.cell(), short.selection()), (Some((1, 0)), end..end));
+    // A link to no note keeps its dots in a cell that is drawn, open and left.
+    let mut link = linked("note-table-missing", 960., 800.);
+    link.load("| Post | Watch |\n| --- | --- |\n| [[Nowhere]] | First |\n\nAt dawn");
+    let (cell, dawn) = (link.cell_at("Nowhere"), link.cell_at("At dawn"));
+    for (at, open) in [(dawn, None), (cell, Some((1, 0))), (dawn, None)] {
+        link.click_at(at);
+        assert_eq!(link.cell(), open);
+        let dots = match open {
+            Some(_) => link.dotted("Nowhere"),
+            None => {
+                let drawn = link.text_bounds(|drawn| drawn == "Nowhere");
+                link.has_missing_mark(drawn.expect("the cell is drawn"))
+            }
+        };
+        assert!(dots, "{open:?}");
+    }
     // A right click opens its cell, and the one menu there has the clipboard too.
     let first = bench.text_bounds(|drawn| drawn == "First");
     let first = first.expect("the first cell");
@@ -2854,6 +2919,28 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.press("escape ctrl-enter");
     bench.expect_unclipped("Choose existing");
     bench.press("escape");
+    // The paragraph with the caret draws its links and marks as the others do: no word moves.
+    bench.load("See [[Nowhere]] and [[Verori]] at the ==old== mill.\n\nAsh");
+    let places = ["Nowhere", "Verori", "old", "mill"].map(|word| bench.of(word));
+    let looks = [("Ash", "09-links-drawn"), ("mill", "10-links-open")].map(|(word, name)| {
+        bench.click_word(word);
+        bench.capture(&format!("note-menus__{name}__960x1080"));
+        let dots = ["Nowhere", "Verori"].map(|word| bench.dotted(word));
+        assert_eq!(
+            dots,
+            [true, false],
+            "{name}: only the missing note has dots"
+        );
+        let lines = bench.read_window(|window, _| window.painted_underlines().len());
+        (places.map(|at| bench.at(at).x), lines)
+    });
+    let [(drawn, lines), (open, open_lines)] = looks;
+    assert_eq!((lines, open_lines), (1, 1), "only the good link has a line");
+    let moved = drawn
+        .iter()
+        .zip(open.iter())
+        .any(|(a, b)| (*a - *b).abs() > px(1.));
+    assert!(!moved, "{drawn:?} {open:?}");
     // Selected words.
     bench.set("At «dusk»");
     bench.right("dusk");

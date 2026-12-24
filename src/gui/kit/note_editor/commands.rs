@@ -2,7 +2,7 @@
 use super::link_source::NoteLinks;
 use crate::world::{BUILTINS, WorldDefinition};
 use splat_content_ui::note_editor::slice;
-use splat_content_ui::note_editor::table::Size;
+use splat_note_editor::table::Size;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

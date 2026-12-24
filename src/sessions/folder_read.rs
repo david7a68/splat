@@ -2,7 +2,7 @@
 
 use super::page::plain_words;
 use crate::design::memo::{Changed, Revised};
-use crate::matching::{cut_from, first_found};
+use crate::matching::{cut_from, find_ignoring_case};
 use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
@@ -141,8 +141,12 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// bytes of `body` that show the match. When only the target of a link holds the match, the line
 /// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
 pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
-    let terms = [needle.to_owned()];
-    let hit = first_found(body, &terms)?;
+    // The list finds a part of a number too.
+    let first = |words: &str| {
+        let mut places = find_ignoring_case(words, 0..words.len(), needle).into_iter();
+        places.next()
+    };
+    let hit = first(body)?;
     let start = body[..hit.start].rfind('\n').map_or(0, |end| end + 1);
     let end = body[hit.end..].find('\n');
     let end = end.map_or(body.len(), |end| hit.end + end);
@@ -150,7 +154,7 @@ pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
     let cut = |words: &str, at| cut_from(words, at, 8, 120);
     let read = |targets| {
         let line = plain_words(body, start..end, targets);
-        let found = first_found(&line.shown, &terms)?;
+        let found = first(&line.shown)?;
         Some((line.source(&found), cut(&line.shown, found.start)))
     };
     read(false).or_else(|| read(true)).or_else(|| {
@@ -158,7 +162,7 @@ pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
         let from = from.map_or(start, |at| start + at + "<!--".len());
         let to = body[hit.end..end].find("-->");
         let words = body[from..to.map_or(end, |at| hit.end + at)].trim();
-        let found = first_found(words, &terms)?;
+        let found = first(words)?;
         Some((hit, cut(words, found.start)))
     })
 }
@@ -348,13 +352,14 @@ impl SessionFolder {
         if (self.files.values()).any(|file| !file.found.text || file.found.broken) {
             return None;
         }
-        let fight = |event: &str| {
-            book.position(event)
-                .is_some_and(|at| book.events()[at].run.is_some())
-        };
         let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();
         let mut awards = earlier.map(|note| &self.files[&note.path].found.awards);
-        awards.find_map(|awards| Some(awards.iter().rfind(|(event, _)| fight(event))?.1))
+        awards.find_map(|awards| {
+            let (_, xp) = awards
+                .iter()
+                .rfind(|(event, _)| book.is_played_fight(event))?;
+            Some(*xp)
+        })
     }
 
     pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {

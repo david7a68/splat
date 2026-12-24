@@ -7,21 +7,26 @@ use splat_content::content::{Entry, adapters};
 use splat_party::party::{Party, calendar_time, record_age, text};
 
 /// The connection, the age of the shown sheet and where the party's HP comes from. A sheet's card
-/// and its Sync say the rest.
+/// and its own state say the rest. `Combat sync` is a wish that stays offline, and an open fight
+/// has its own (`apart`: that one is off), so the words name what waits.
 pub fn page_status(
     party: &Party,
-    connected: bool,
-    linked: bool,
+    (connected, linked, apart): (bool, bool, bool),
     showing_sheet: bool,
     hp_from: Option<&str>,
 ) -> (&'static str, String) {
     let reader = &party.reader;
-    let (icon, word) = if !connected {
+    let wishes = party.combat_sync() && linked && !reader.members.is_empty();
+    let (icon, word) = if !connected && wishes {
+        (icons::OFFLINE, "Sync on · Not connected")
+    } else if !connected {
         (icons::OFFLINE, "Not connected")
     } else if !linked {
         (icons::OFFLINE, "Campaign not linked")
     } else if reader.loading() {
         (icons::BUSY, "Reading…")
+    } else if wishes && apart {
+        (icons::SYNC_OFF, "Party sync on. This fight: off")
     } else {
         (icons::ONLINE, "Connected")
     };

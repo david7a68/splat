@@ -33,9 +33,15 @@ pub(crate) struct LinkView {
     pub more: Cell<bool>,
 }
 
+/// The World types that a new name takes at once, next to a plain note.
+pub(crate) const FIRST_KINDS: [&WorldDefinition; 2] =
+    [&WorldDefinition::NPC, &WorldDefinition::LOCATION];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LinkKey {
     ChooseType,
+    /// A new note of this type with the typed name.
+    Make(WorldType),
     Section(Option<NoteKey>, String),
     Type(WorldType),
     Note(NoteKey),
@@ -137,6 +143,13 @@ impl PickerSource<LinkView> for Rows {
         Some(Detail::Words(to.unwrap_or_else(|why| why).into()))
     }
 
+    fn alternate_detail(&self, view: &LinkView, way: usize, words: &str) -> Option<Detail> {
+        let kind = FIRST_KINDS.get(way)?.kind();
+        let name = view.links.link_text(words).name;
+        let to = view.links.destination(name, &kind);
+        Some(Detail::Words(to.unwrap_or_else(|why| why).into()))
+    }
+
     fn ranked(&self, found: &Found) -> bool {
         found.ranked
     }
@@ -146,7 +159,7 @@ impl PickerSource<LinkView> for Rows {
     }
 
     fn suggests(&self, view: &LinkView) -> bool {
-        view.mode == Mode::Notes
+        matches!(view.mode, Mode::Notes | Mode::Types)
     }
 
     fn second_part(&self, found: &Found) -> Option<(usize, &'static str)> {

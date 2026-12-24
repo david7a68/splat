@@ -5,7 +5,7 @@ use super::{
 };
 use std::ops::Range;
 
-const BLANKS: [char; 2] = [' ', '\t'];
+use splat_content_ui::note_editor::cells::{BLANKS, Slot, slots};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -115,12 +115,6 @@ pub enum Move {
 }
 
 #[derive(Clone, Debug)]
-struct Slot {
-    padded: Range<usize>,
-    words: Range<usize>,
-}
-
-#[derive(Clone, Debug)]
 struct Row {
     line: Range<usize>,
     slots: Vec<Slot>,
@@ -131,46 +125,6 @@ pub struct Table {
     pub range: Range<usize>,
     lines: Vec<Row>,
     prefix: String,
-}
-
-fn separators(line: &str) -> impl Iterator<Item = usize> {
-    line.match_indices('|')
-        .map(|(at, _)| at)
-        .filter(move |&at| !line[..at].ends_with('\\'))
-}
-
-/// As the parser cuts them: the first bar is optional, and nothing after the last is a cell.
-fn slots(row: &str, start: usize) -> Vec<Slot> {
-    let line = row.trim_end_matches(['\n', '\r']);
-    let lead = line.len() - line.trim_start_matches(BLANKS).len();
-    let mut from = lead + usize::from(line[lead..].starts_with('|'));
-    let mut ends: Vec<usize> = separators(line).filter(|&bar| bar >= from).collect();
-    let last = ends.last().map_or(from, |bar| bar + 1);
-    if !line[last..].trim_matches(BLANKS).is_empty() {
-        ends.push(line.len());
-    }
-    let slot = |to: usize| {
-        let raw = &line[from..to];
-        let words = raw.trim_matches(BLANKS);
-        let lead = if words.is_empty() {
-            raw.len() / 2
-        } else {
-            raw.len() - raw.trim_start_matches(BLANKS).len()
-        };
-        let at = start + from + lead;
-        let padded = start + from..start + to;
-        from = to + 1;
-        Slot {
-            padded,
-            words: at..at + words.len(),
-        }
-    };
-    ends.into_iter().map(slot).collect()
-}
-
-pub fn excess(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
-    let extra = slots(row, start).into_iter().skip(head);
-    extra.map(|slot| slot.words).collect()
 }
 
 impl Table {
@@ -606,7 +560,7 @@ mod tests {
         let post = table.cell(1, 1);
         assert!(note.open_cell(post, original.find("AB").unwrap() + 1));
         assert!(!note.widen_by_mark() && !note.widen(Toward::Start) && !note.widen(Toward::End));
-        let mut draft = crate::note_draft::NoteBody::new(original);
+        let mut draft = splat_content_ui::note_draft::NoteBody::new(original);
         let old = draft.revision();
         draft.edit(old, type_in(&mut note, "A|B", 2));
         let piped = original.replace("AB", r"A\|B");

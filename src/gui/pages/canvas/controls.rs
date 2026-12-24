@@ -346,7 +346,7 @@ fn copy(
             super::note::card_words(item, held.as_ref()).to_owned()
         }
         CopyNote::Link => {
-            let context = splat_content_ui::note_editor::LinkContext::Prose;
+            let context = splat_note_editor::LinkContext::Prose;
             let link = crate::gui::links::written_link(&index, at, None, context)?;
             link.text().to_owned()
         }
@@ -357,20 +357,30 @@ fn copy(
 pub(super) fn card_menu(
     root: &SplatRoot,
     menu: gpui::ElementId,
-    id: &str,
+    card: &Card,
     revision: Revision,
-    actions: impl Iterator<Item = kit::MenuItem>,
+    actions: Vec<kit::MenuItem>,
+    links: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
+    for action in actions {
+        layer = layer.item(action);
+    }
+    let id = &card.id;
     let owner = Subject::current(root, id);
-    if board(root).and_then(|b| b.card(id)).is_some_and(Card::note) {
+    if card.note() {
         for (what, label, icon) in [
             (CopyNote::Words, "Copy note", icons::COPY),
             (CopyNote::File, "Copy note file", icons::DOCUMENT),
             (CopyNote::Link, "Copy note link", icons::LINK),
         ] {
             let item = kit::MenuItem::new(label).icon(icon);
+            let item = if matches!(what, CopyNote::Words) {
+                item.rule_before()
+            } else {
+                item
+            };
             layer = layer.item(match owner.clone() {
                 Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
                     match copy(what, root, &owner, window, cx) {
@@ -383,14 +393,15 @@ pub(super) fn card_menu(
             });
         }
     }
-    for action in actions {
-        layer = layer.item(action);
+    for link in links {
+        layer = layer.item(link);
     }
     let label = removal(root, id).unwrap_or_else(|| REMOVE.to_owned());
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     layer.item(
         kit::MenuItem::new(label)
+            .key("Delete")
             .removal()
             .rule_before()
             .on_click(click),
@@ -451,7 +462,32 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         })
 }
 
-fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Only the current step of this canvas can move out of the footer.
+/// An edited note loses its creation result, leaving the placement Undo.
+fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
+    let state = &root.pages.canvas;
+    let tab = state.tab()?;
+    let &(id, ref display) = tab.compact.as_ref()?;
+    let act = state.active.acts.of(tab.key())?;
+    if act.id != id || act.refused.is_some() || tab.acted != Some(tab.board.revision()) {
+        return None;
+    }
+    match display {
+        super::Compact::Move => Some((id, Some(act.undo.clone()?))),
+        super::Compact::Created(card, creation) => {
+            // The placement already knows the card while World is indexing its new file.
+            let files = &root.app.world_page.files;
+            (card == selected(root)?
+                && files
+                    .acts
+                    .newest_first()
+                    .any(|act| act.id == *creation && !act.dismissed && act.refused.is_none()))
+            .then_some((id, None))
+        }
+    }
+}
+
+fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
     let add = if searching {
@@ -470,9 +506,25 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     row = row.child(add.compact());
     let tab = root.pages.canvas.tab();
     if tab.is_none_or(|tab| tab.board.cards().is_empty()) {
-        return row.into_any_element();
+        return row;
     }
-    row.child(card_picker(root, picking, cx)).into_any_element()
+    row.child(card_picker(root, picking, cx))
+}
+
+fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+    let (id, Some(label)) = compact(root)? else {
+        return None;
+    };
+    let button = kit::Button::quiet("canvas-undo-move", if narrow { "" } else { "Undo" })
+        .compact()
+        .name(label.clone())
+        .hint(label);
+    let press = kit::on_act(cx, move |root: &mut SplatRoot| {
+        if (crate::gui::pages::world::guard().allow)(root) {
+            crate::design::acts::undo(root, |r| &mut r.pages.canvas.active.acts, id);
+        }
+    });
+    Some(kit::undo_button(button, press))
 }
 
 pub(super) fn card_actions(
@@ -661,15 +713,19 @@ pub(super) fn render(
         index_cards(root);
     }
     let cards = card_controls(root, cx);
+    let undo = undo_move(root, narrow, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);
-    let controls = if narrow {
-        controls.child(head).child(zoom(scale, cx))
+    if narrow {
+        let row = kit::h_flex().child(zoom(scale, cx)).children(undo);
+        controls.child(head).child(row).child(cards)
     } else {
-        controls.child(head.child(div().flex_1()).child(zoom(scale, cx)))
-    };
-    controls.child(cards).into_any_element()
+        controls
+            .child(head.child(div().flex_1()).child(zoom(scale, cx)))
+            .child(cards.children(undo))
+    }
+    .into_any_element()
 }
 
 pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -701,7 +757,12 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
                 .into_any_element(),
         );
     }
-    let acts = state.active.acts.shown(state.shown_owners());
+    let hidden = compact(root).map(|(id, _)| id);
+    let acts = state
+        .active
+        .acts
+        .shown(state.shown_owners())
+        .filter(|act| Some(act.id) != hidden);
     lines.extend(kit::acts::guarded(
         "canvas-acts",
         acts,

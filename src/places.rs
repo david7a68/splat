@@ -213,6 +213,19 @@ impl Places {
         self.visits(step, app).next().map(|(_, place)| place)
     }
 
+    /// Where an arrow leads. When a World note stays open, the tab says what changes.
+    pub(crate) fn way(&self, step: Step, app: &mut Splat) -> Option<String> {
+        let to = self.destination(step, app)?;
+        if let (Some(Item::World(here)), Item::World(at)) =
+            (self.here.as_ref().map(|here| &here.item), &to.item)
+            && here.note == at.note
+            && here.tab() != at.tab()
+        {
+            return Some(at.tab().to_owned());
+        }
+        Some(to.label(app).0)
+    }
+
     pub(crate) fn visits<'a>(
         &'a self,
         step: Step,
@@ -337,7 +350,10 @@ impl Place {
 
     pub(crate) fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
-            Item::World(at) => at.passage_detail(app.lookup.index()?.as_ref()),
+            Item::World(at) => {
+                let passage = at.passage_detail(app.lookup.index()?.as_ref());
+                passage.or_else(|| Some(at.tab().to_owned()))
+            }
             Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
             Item::Event(id) => Some(format!("Event {}", app.timeline.position(id)? + 1)),
             Item::Library(at) => app.library.place_source(at),
@@ -377,8 +393,7 @@ impl Splat {
     pub(crate) fn reveal_encounter(&mut self) {
         use crate::encounters::Reveal;
         self.encounter_section = match self.encounters.reveal {
-            Some(Reveal::Note(_, section)) => section,
-            Some(Reveal::Run(_)) => EncounterSection::History,
+            Some(Reveal::Note(_, section) | Reveal::Run(_, section)) => section,
             None => return,
         };
         self.encounter_search_origin = None;
@@ -389,7 +404,7 @@ impl Splat {
             return Item::Page(self.page);
         };
         let item = match page {
-            Page::World => self.world_page.place().map(Box::new).map(Item::World),
+            Page::World => Some(Item::World(Box::new(self.world_page.place()))),
             Page::Sessions if self.sessions.gv_templates_shown() => Some(Item::Templates),
             Page::Sessions => self.sessions.gv_selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),

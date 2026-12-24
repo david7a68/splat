@@ -45,6 +45,8 @@ pub struct Button {
     expanded: Option<bool>,
     compact: bool,
     small: bool,
+    /// The words say that something needs the DM.
+    warns: bool,
     full_width: bool,
     fit: bool,
     /// The label is a value: it is read as text, and it wraps.
@@ -74,6 +76,7 @@ impl Button {
             expanded: None,
             compact: false,
             small: false,
+            warns: false,
             full_width: false,
             fit: false,
             value: false,
@@ -152,7 +155,7 @@ impl Button {
 
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
-    properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, }
+    properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, warns, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -406,6 +409,7 @@ impl RenderOnce for Button {
             Kind::Primary if enabled => (c.accent_fill, None, c.on_accent),
             Kind::Primary => (clear, Some(c.field_border), c.muted),
             Kind::Secondary => (clear, Some(c.field_border), c.text),
+            Kind::Quiet if self.warns => (clear, None, c.result.warning),
             Kind::Quiet => (clear, None, c.muted),
             Kind::Destructive => (clear, Some(c.destructive), c.destructive),
         };
