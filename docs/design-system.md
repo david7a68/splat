@@ -2955,8 +2955,8 @@ tab with its number of matches. Each tab keeps its chosen row and its place. A s
 read stays under In progress with its file, and History names it once. When two encounters have the same
 name, each shows its folder or file everywhere it is named.
 
-The search finds encounters, groups and fights by name, creature, session and note. Each word can be in another
-of these. A saved fight is found by who fought in it, also when its encounter has other creatures now. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
+The search finds encounters, groups and fights by name, creature, session (its number or title) and note.
+Each word can be in another of these. A saved fight is found by who fought in it, also when its encounter has other creatures now. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
 does not show the found words, a line below the name shows them in their place. The search opens the first tab
 with a match when the open tab has none. New words choose the best match, so the pane shows it and Enter acts on
 it. Clear returns to the

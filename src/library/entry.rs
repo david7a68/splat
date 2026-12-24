@@ -263,8 +263,21 @@ impl Library {
     /// Why the draft cannot be saved.
     fn wrong(&self) -> Option<String> {
         let refusal = self.refusal()?;
-        let (problem, _) = repair_problem(&self.open_note()?.path, &self.draft);
-        Some(problem.unwrap_or(refusal))
+        Some(self.draft_problem().unwrap_or(refusal))
+    }
+
+    /// Why the draft does not parse, in the words of the editor that shows it.
+    fn draft_problem(&self) -> Option<String> {
+        if self.mode() == Mode::Form {
+            let parsed = self.parsed()?;
+            let mut fields = parsed.fields.iter();
+            if fields
+                .any(|field| field.label == content::form::NAME && field.value.trim().is_empty())
+            {
+                return Some(super::forms::NO_NAME.into());
+            }
+        }
+        repair_problem(&self.open_note()?.path, &self.draft).0
     }
 
     pub fn save_state(&self) -> design::Save<'_> {
@@ -897,7 +910,7 @@ impl Library {
     /// Why the entry cannot be read, in the draft or else in its file.
     pub fn problem(&self) -> Option<String> {
         let note = self.open_note().filter(|note| note.fault.is_none())?;
-        let (problem, _) = repair_problem(&note.path, &self.draft);
+        let problem = self.draft_problem();
         let Some(error) = &note.error else {
             let refusal = self.refusal().filter(|_| self.dirty())?;
             return Some(problem.unwrap_or(refusal));

@@ -556,6 +556,19 @@ fn encounter_list() {
         lists(&mut shell, "Shrine of Cinders"),
         "the search reads each session, also those that the row counts"
     );
+    shell.replace_in(search, "flooded mill");
+    assert!(!lists(&mut shell, "Shrine of Cinders"));
+    let path = folder.join("Session 8.md");
+    let titled = std::fs::read_to_string(&path).unwrap();
+    let titled = titled.replace("session_title: Plans", "session_title: The Flooded Mill");
+    std::fs::write(&path, titled).unwrap();
+    shell.update_app(|app| app.sessions.refresh());
+    shell.settle();
+    assert!(
+        lists(&mut shell, "Shrine of Cinders"),
+        "the search finds the title of a session that plans it"
+    );
+    shell.expect_contains("Session 8: The Flooded Mill");
     shell.press("escape");
     shell.click("Select Bridge Ambush");
     shell.type_in("Search encounters, groups and fights by name", "Shrine");

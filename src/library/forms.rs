@@ -6,7 +6,7 @@ use crate::content_workspace::{
 use splat_content_ui::file_act::save_entry;
 use std::{cell::RefCell, rc::Rc};
 
-const NO_NAME: &str = "Type a name first.";
+pub(super) const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
 const NEW_PACKAGE: &str = "new package";
 const REGISTRATION_CHANGED: &str =
