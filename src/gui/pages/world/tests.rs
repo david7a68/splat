@@ -2873,41 +2873,6 @@ fn world_at_960() {
     let mut shell = world("world-places", small_size());
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "  in: '[[Ashfall Keep]]'\n");
     let keep = shell.world_entry("Locations/Ashfall Keep.md", "location", "");
-    let name = "Keeper of the Long Stair";
-    for (path, status) in [("Aldo", "alive"), (name, "dead")] {
-        let words =
-            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
-        shell.flat_note(&format!("NPCs/{path}.md"), &words, "- [ ] Who knows?\n");
-    }
-    shell.reload_index(None);
-    let row = format!("{name} · dead");
-    let title = |shell: &mut Shell| {
-        let in_list = |text: &str, at: Bounds<_>| text == name && at.left() < px(300.);
-        shell.unique_text(in_list).unwrap().1
-    };
-    let before = title(&mut shell);
-    shell.expect_unclipped(row.as_str());
-    assert!(!shell.has_text(|text| text == "alive"), "an NPC is alive");
-    shell.capture("world-list");
-    shell.click(row.as_str());
-    shell.settle();
-    assert_eq!(
-        title(&mut shell),
-        before,
-        "the open note keeps the width of its name"
-    );
-    let rows = Query::under("column-world_list_panel", "Notes");
-    let rows = shell.expect_bounds(rows, "the list");
-    let filter = shell.expect_bounds("Filter notes", "the filter");
-    let questions = shell.target_starting("Questions · ");
-    let questions = shell.expect_bounds(questions.as_str(), "the questions");
-    assert!(
-        rows.top() - filter.bottom() <= px(8.),
-        "{filter:?} {rows:?}"
-    );
-    assert!(questions.top() >= rows.bottom());
-    std::fs::remove_file(shell.campaign().path.join(format!("NPCs/{name}.md"))).unwrap();
-    std::fs::remove_file(shell.campaign().path.join("NPCs/Aldo.md")).unwrap();
     shell.reload_index(Some(rook));
     shell.click("Search the world");
     shell.press("down enter");
@@ -2938,6 +2903,40 @@ fn world_at_960() {
     shell.right_click(&row(first));
     shell.expect_bounds("Open in Lookup", "a right-click opens it");
     shell.press("escape");
+    let name = "Keeper of the Long Stair";
+    for (path, status) in [("Aldo", "alive"), (name, "dead")] {
+        let words =
+            format!("splat_type: npc\nsplat_status: {status}\nsplat_in: '[[Ashfall Keep]]'");
+        shell.flat_note(&format!("NPCs/{path}.md"), &words, "- [ ] Who knows?\n");
+    }
+    shell.reload_index(None);
+    let keeper = format!("{name} · dead");
+    let title = |shell: &mut Shell| {
+        let in_list = |text: &str, at: Bounds<_>| text == name && at.left() < px(300.);
+        shell.unique_text(in_list).unwrap().1
+    };
+    let before = title(&mut shell);
+    shell.expect_unclipped(keeper.as_str());
+    assert!(!shell.has_target("Aldo · alive"), "an NPC is alive");
+    shell.capture("world-list");
+    shell.click(keeper.as_str());
+    shell.settle();
+    assert_eq!(
+        title(&mut shell),
+        before,
+        "the open note keeps the width of its name"
+    );
+    let rows = Query::under("column-world_list_panel", "Notes");
+    let rows = shell.expect_bounds(rows, "the list");
+    let filter = shell.expect_bounds("Filter notes", "the filter");
+    let questions = shell.target_starting("Questions · ");
+    let questions = shell.expect_bounds(questions.as_str(), "the questions");
+    assert!(
+        rows.top() - filter.bottom() <= px(8.),
+        "{filter:?} {rows:?}"
+    );
+    assert!(questions.top() >= rows.bottom());
+    shell.show_note(second);
     let at = shell.scroll_into_view(&row(first));
     shell.button_at(at, gpui::MouseButton::Middle, gpui::Modifiers::default());
     let beside = shell.read_app(move |app| {let index = app.lookup.index().expect("the notes");
