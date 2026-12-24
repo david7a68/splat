@@ -4894,18 +4894,25 @@ fn many_notes_of_a_vault_become_sessions() {
         if left_out {
             std::fs::write(file(7), "Rain and wind.\n").unwrap();
         }
-        shell.update(|root, window, cx| {
+        // The write can end at any time from here, and the window with it: nothing may draw it.
+        shell.update_unsettled(|root, window, cx| {
             root.app.sessions.use_old_notes();
             assert!(!root.should_close(window, cx));
         });
         let ended = (0..400).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(5));
             shell.idle_until_closed(crate::gui::POLL_EVERY)
-                || !shell.read_app(|app| app.sessions.using_old_notes())
+                || left_out && !shell.read_app(|app| app.sessions.using_old_notes())
         });
         assert!(ended, "the notes are written");
         let closed = shell.idle_until_closed(std::time::Duration::from_secs(1));
         assert_eq!(closed, !left_out);
+        let written = |n: &usize| {
+            let text = std::fs::read_to_string(file(*n)).unwrap();
+            text.contains("session_id: ")
+        };
+        let count = (1..=120).filter(written).count();
+        assert_eq!(count, 120 - usize::from(left_out));
         if left_out {
             assert!(shell.page() == Page::Sessions);
             shell.expect_contains("Session 7.md changed on disk.");
