@@ -1128,7 +1128,8 @@ Use `file_act::put_back` to prepare the text. Check every file before writing th
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
 taken back, in its original place. Only a new action ends Redo. For a hidden change, press once
-to see the action and page, then again to act. From a form that can take the
+to see the action and page, then again to act. After a refused step, the key goes on to another one. It
+names it and asks in the same way, also when the page shows it. From a form that can take the
 place of the page (`pane_step::page_form`, or `saved_page_form` for a saved character), the first press
 always names the action and asks. For an inventory count or package Apply, the second press also opens
 the page to show the reply. A plan shows the steps of its own session.
@@ -1148,7 +1149,9 @@ own still checks the shared history for a change elsewhere.
 `Keyboard::of` in `kit::undo_key` is the one reader of where the keyboard is, and `Keyboard::taker` says who
 takes the key there. Add a place to that enum and to its table test, not a condition elsewhere. Each act tells
 `ResultOrder::step` whether it has an Undo (`HasUndo`). In every GUI test, Ctrl+Z straight after an act must take
-or name that act, and a store in the table must have it (`harness/undo.rs`).
+or name that act, and a store in the table must have it (`harness/undo.rs`). That check skips an act that the test
+makes from inside the app, a press in a dialog, an editor or the find bar, an act of another store while the
+keyboard is in the fight, and a window with one part in it. Give those a test of their own.
 
 Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
 The closure checks and swaps the values on success. Use the same closure in both directions.

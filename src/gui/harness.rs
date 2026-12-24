@@ -971,8 +971,9 @@ impl Shell {
 
     /// Act as an event does, with no entity held, then settle.
     pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let newest = crate::design::ResultOrder::latest_with_undo();
         let (result, sent) = self.with_window(|window, cx| (act(window, cx), FRAMES.get()));
-        self.acts = undo::Acts::default();
+        self.acts.inside_app(newest);
         self.after_dispatch(sent);
         result
     }

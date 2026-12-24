@@ -2,7 +2,7 @@ use super::Button;
 use crate::Page::{self, *};
 use crate::design::{
     Acts, ResultOrder,
-    acts::{Choice, undo},
+    acts::{self, Choice, undo},
 };
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
@@ -431,9 +431,14 @@ impl SplatRoot {
         let id = step.id;
         #[cfg(test)]
         self.undo.answered.replace(id);
-        if !here && prior != Some((id, redo)) {
+        // The fight stops at its own refused step.
+        let asks = !here || !fight && acts::past_refused(id, redo);
+        if asks && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {} Press again to {verb}.", step.label));
+        }
+        if !fight {
+            acts::go_past_refused(redo);
         }
         match site {
             // A delayed write shows its answer beside the action.

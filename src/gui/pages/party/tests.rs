@@ -4505,8 +4505,7 @@ fn shared_inventory_changes() {
     fail();
     shell.settle();
     assert!(!shell.read_app(|app| app.party.reader.inventory.writing()));
-    shell.press("ctrl-z");
-    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.undo_day_after_refusal(&day);
     shell.click("Party");
     shell.expect_contains("Refresh the party to check the inventory.");
     assert_eq!(shell.read_app(first), 4);

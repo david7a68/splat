@@ -1734,7 +1734,9 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.press("delete");
     assert!(!ids(&mut shell).contains(&fight));
-    shell.press("ctrl-z ctrl-s");
+    let day = shell.add_day_to_undo();
+    let words = shell.read_app(|app| app.timeline.acts.of(&day).unwrap().words.clone());
+    shell.press("ctrl-z ctrl-z ctrl-s");
     assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
     crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.show_page(crate::Page::Timeline);
@@ -1742,6 +1744,7 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.expect_contains("This fight is open. Close it first.");
     assert_eq!(of_run(&mut shell).notes, "The ogre fled.");
     assert_eq!(on_disk(&path, &fight).notes, "The ogre fled.");
+    shell.day_after_refusal("redo", &day, &words);
 }
 
 #[test]

@@ -40,6 +40,27 @@ impl Shell {
         assert!(self.read_app(|app| app.timeline.position(event).is_some()));
     }
 
+    /// The step before this one refused, so the key names the day before it takes it.
+    #[track_caller]
+    pub(crate) fn undo_day_after_refusal(&mut self, event: &str) {
+        let words = self.read_app(|app| app.timeline.acts.of(event).unwrap().words.clone());
+        self.day_after_refusal("undo", event, &words);
+    }
+
+    #[track_caller]
+    pub(crate) fn day_after_refusal(&mut self, verb: &str, event: &str, words: &str) {
+        let redo = verb == "redo";
+        let key = if redo { "ctrl-shift-z" } else { "ctrl-z" };
+        for there in [!redo, redo] {
+            self.press(key);
+            let found = self.read_app(|app| app.timeline.position(event).is_some());
+            assert_eq!(found, there, "{key}");
+            if there != redo {
+                self.expect_contains(&format!("{words} Press again to {verb}."));
+            }
+        }
+    }
+
     pub(crate) fn expect_primary(&mut self, label: &str) {
         self.settle();
         let primaries: Vec<_> = kit::probe::names()
@@ -2682,9 +2703,9 @@ fn each_place_has_one_owner_of_ctrl_z() {
     use super::pages::run::{tests::CASTER, tests_open::open_saved};
     use kit::undo_key::Keyboard::{self, *};
     type Go = fn(&mut Shell);
-    let tracker: fn(&mut crate::Splat, _) =
-        |app, back| change(&mut app.trackers.acts, "test", back);
-    let entry: fn(&mut crate::Splat, _) = |app, back| change(&mut app.library.acts, "test", back);
+    type Act = fn(&mut crate::Splat, &str, Rc<Cell<bool>>);
+    let tracker: Act = |app, name, back| named(&mut app.trackers.acts, name, name, back);
+    let entry: Act = |app, name, back| named(&mut app.library.acts, name, name, back);
     let in_fight: [(Keyboard, Go); 5] = [
         (Fight, |shell| shell.click(CASTER)),
         (Fight, |shell| shell.type_in("Amount", "9")),
@@ -2712,7 +2733,7 @@ fn each_place_has_one_owner_of_ctrl_z() {
     ];
     let mut shell = Shell::new("undo-places-fight", Seed::Campaign);
     open_saved(&mut shell, crate::fixtures::RUN);
-    let each = |shell: &mut Shell, place, go: Go, in_view, act: fn(&mut crate::Splat, _)| {
+    let each = |shell: &mut Shell, place, go: Go, in_view, act: Act| {
         go(shell);
         shell.settle();
         let stack = shell.read_window(|window, _| format!("{:?}", window.context_stack()));
@@ -2724,14 +2745,56 @@ fn each_place_has_one_owner_of_ctrl_z() {
             BesideFight | Page => (in_view, true),
         };
         let back = Rc::new(Cell::new(false));
-        shell.update_app(|app| act(app, back.clone()));
+        shell.update_app(|app| act(app, "Made it.", back.clone()));
         for (press, taken) in [("first", first), ("second", second)] {
             // The menu of a row closes at the first press.
             if place != Asked || press == "first" {
                 shell.press("ctrl-z");
                 assert_eq!(back.get(), taken, "{place:?}, in view: {in_view}, {press}");
+                let answered = shell.read_root_window(|root, _, _| root.undo.answered);
+                // The fight has steps of its own.
+                let own = second || place == Fight || answered.is_none();
+                assert!(own, "{place:?}, {press}: the shared Undo answered");
             }
         }
+        if !second {
+            return;
+        }
+        // Refused before: the key names the older act first, also when the DM sees it. After the
+        // answer it goes on as before.
+        let [oldest, older] = [(); 2].map(|_| Rc::new(Cell::new(false)));
+        shell.update_app(|app| {
+            act(app, "Made the oldest.", oldest.clone());
+            act(app, "Made the older.", older.clone());
+            let acts = &mut app.library.acts;
+            change(acts, "refused", Rc::default());
+            let id = acts.newest_first().next().unwrap().id;
+            acts.blocked(id, "Locked.");
+        });
+        let asked = |words: &str| Some(format!("{words} Press again to undo."));
+        let then = (!first).then(|| asked("Made the oldest.")).flatten();
+        for (taken, question) in [
+            ((false, false), asked("Made the older.")),
+            ((true, false), None),
+            ((true, first), then),
+        ] {
+            shell.press("ctrl-z");
+            let row = format!("{place:?}, in view: {in_view}");
+            assert_eq!((older.get(), oldest.get()), taken, "{row}");
+            let notice = shell.read_root_window(|root, _, _| root.undo.notice.clone());
+            let words = notice.map(|words| words.split_once(" · ").unwrap().1.to_owned());
+            assert_eq!(words, question, "{row}");
+        }
+        // The button of an old act refused: the key takes the newest act as always.
+        let newest = Rc::new(Cell::new(false));
+        shell.update_app(|app| {
+            change(&mut app.library.acts, "refused", Rc::default());
+            let id = app.library.acts.newest_first().next().unwrap().id;
+            act(app, "Made the newest.", newest.clone());
+            app.library.acts.blocked(id, "Locked.");
+        });
+        shell.press("ctrl-z");
+        assert_eq!(newest.get(), first, "{place:?}, in view: {in_view}, newest");
     };
     for (place, go) in in_fight {
         let trackers = place == BesideFight;
@@ -2751,7 +2814,16 @@ fn change<W: ?Sized>(
     owner: impl ToString,
     back: Rc<Cell<bool>>,
 ) {
-    acts.done(owner, "Made the change.", "Undo the change", move |_| {
+    named(acts, owner, "Made the change.", back);
+}
+
+fn named<W: ?Sized>(
+    acts: &mut crate::design::acts::Acts<W>,
+    owner: impl ToString,
+    words: &str,
+    back: Rc<Cell<bool>>,
+) {
+    acts.done(owner, words, "Undo the change", move |_| {
         back.set(true);
         Ok(())
     });

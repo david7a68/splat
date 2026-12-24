@@ -397,8 +397,10 @@ impl Run {
             // Only a file refusal blocks the key. The DM ends the other one, then presses again.
             step.refused = waits.is_none().then(|| why.clone());
             self.steps.insert(at, step);
+            crate::design::acts::tried(id, forward, true);
             return Err(why);
         }
+        crate::design::acts::tried(id, forward, false);
         step.moved();
         step.file = file;
         self.unsaved = self.storage.is_none();
