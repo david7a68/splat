@@ -447,7 +447,14 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let other = fs::read_to_string(&other_file).unwrap();
     let played = shell.update_app(|app| app.sessions.gv_played());
     assert_eq!(played, first, "a sync alone does not switch play");
-    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
+    shell.update_and_notify(|root| {
+        assert!(
+            root.app
+                .sessions
+                .play_shown(newer, &root.app.timeline)
+                .is_ok()
+        )
+    });
     assert_eq!(shell.selected_session(), first, "while the DM composes");
     commit(&mut shell, "a", "楓");
     assert_eq!(shell.selected_session(), Some(newer), "then it follows");
@@ -644,7 +651,14 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     // The question about that note takes a line under the page before play and in play.
     shell.click("DM screen");
     let log = tile_box(&mut shell, "log");
-    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(session.unwrap()).is_ok()));
+    shell.update_and_notify(|root| {
+        assert!(
+            root.app
+                .sessions
+                .play_shown(session.unwrap(), &root.app.timeline)
+                .is_ok()
+        )
+    });
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);
     let waits = "The note open in Session has unsaved changes.";
@@ -763,7 +777,7 @@ fn a_heading_that_is_not_there_can_be_added() {
     let rests = "- Road to the ford\n- Long rest\n- Long rest";
     assert_eq!(words.unwrap().trim(), rests);
     let session = shell.selected_session().unwrap();
-    assert!(shell.update_app(|app| app.sessions.play_shown(session).is_ok()));
+    assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
     shell.click("DM screen");
 
     // The tile shows the session in play, whatever Sessions has open.

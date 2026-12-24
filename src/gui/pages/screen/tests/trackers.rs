@@ -217,10 +217,24 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     let first = shell.selected_session().unwrap();
     let before = fs::read(&ledger).ok();
     ask(&mut shell, "6");
-    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
+    shell.update_and_notify(|root| {
+        assert!(
+            root.app
+                .sessions
+                .play_shown(newer, &root.app.timeline)
+                .is_ok()
+        )
+    });
     shell.press("enter");
     assert_eq!(fs::read(&ledger).ok(), before, "neither session gets it");
-    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(first).is_ok()));
+    shell.update_and_notify(|root| {
+        assert!(
+            root.app
+                .sessions
+                .play_shown(first, &root.app.timeline)
+                .is_ok()
+        )
+    });
     // The rule changes while the field is open.
     ask(&mut shell, "4");
     let minus = words.replace(

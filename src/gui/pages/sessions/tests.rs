@@ -169,7 +169,7 @@ pub(crate) fn create_default_session(app: &mut crate::Splat) {
 pub(crate) fn play_new_session(app: &mut crate::Splat) {
     create_default_session(app);
     let id = app.sessions.gv_selected().unwrap();
-    assert!(app.sessions.play_shown(id).is_ok());
+    assert!(app.sessions.play_shown(id, &app.timeline).is_ok());
 }
 
 pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
@@ -2875,6 +2875,11 @@ fn the_notes_of_a_vault_become_sessions() {
         set_note(&mut shell, words);
         shell.press("ctrl-s");
         assert!(read(&folder)[1].ends_with(words));
+        if words.ends_with('x') {
+            // No other program changed the file, so the reason names the new words.
+            shell.click(UNDO);
+            shell.expect_contains("Session 2 2024-03-12.md has new words since then.");
+        }
     }
     shell.click(UNDO);
     assert_eq!(read(&folder), before);
@@ -4595,7 +4600,7 @@ fn resume_play_waits_for_the_dm() {
     // A heading can have no words.
     let named = |shell: &mut Shell, words: &'static str| {
         shell.update_and_notify(move |root| {
-            let mut places = root.app.sessions.places.values_mut();
+            let mut places = root.app.sessions.play.places.values_mut();
             let section = places.find_map(|place| place.resume.section.as_mut());
             section.unwrap().words = words.into();
         });
@@ -4907,6 +4912,10 @@ fn resume_play_respects_the_fight_and_the_recording() {
     let station = shell.selected_session();
     let more = "More actions for this session";
     let switch = [more, "Switch play to this session", "Prep"];
+    shell.click_through(&switch);
+    assert_eq!(shell.played_session(), station);
+    shell.click("Undo start of play");
+    assert_eq!(shell.played_session(), ferry);
     shell.click_through(&switch);
     assert_eq!(shell.played_session(), station);
     shell.open_session(ferry);

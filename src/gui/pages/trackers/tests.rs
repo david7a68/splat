@@ -94,7 +94,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
         );
         root.app.sessions.gv_note_set(&words);
         let id = root.app.sessions.gv_selected().unwrap();
-        assert!(root.app.sessions.play_shown(id).is_ok());
+        assert!(root.app.sessions.play_shown(id, &root.app.timeline).is_ok());
         root.app.sessions.flush();
     });
 }
@@ -737,6 +737,10 @@ fn quick_actions_amounts_and_values() {
         0,
         "both tracker presses"
     );
+    // The start of play is the oldest act of the page.
+    shell.expect_words("In play");
+    shell.press("ctrl-z");
+    shell.expect_words("Planned");
     shell.press("ctrl-z");
     shell.expect_words("Nothing more to undo.");
     shell.expect_focus("Enter room");
@@ -1180,7 +1184,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.press("escape");
     shell.capture("trackers__04-rolled__960x640");
     // The press that raised the notice waits for the roll made on it.
-    shell.click("1 older result");
+    shell.click("2 older results");
     shell.click("Undo: Cistern or Sands");
     assert!(shell.has_text(|words| words.contains("Undo or delete “Rival Track roll")));
     assert_eq!(value(&mut shell, "race_clock", None), 20);

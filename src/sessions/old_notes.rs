@@ -378,7 +378,7 @@ impl Sessions {
         Ok(())
     }
 
-    /// The DM has no unsaved words in these notes, and plays none of them.
+    /// The DM has no new words in these notes, and plays none of them.
     fn may_swap(&mut self, files: &Files) -> Result<(), String> {
         let files = files.lock().unwrap_or_else(PoisonError::into_inner);
         let ours = |path: &Path| files.files().iter().any(|file| file.path == path);
@@ -388,6 +388,10 @@ impl Sessions {
             || self.form.iter().chain(&self.other_forms).any(edits)
         {
             return Err("Save or discard this draft to undo.".to_owned());
+        }
+        if let Some(path) = files.saved_since() {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!("{file} has new words since then. No note changed."));
         }
         let place = self.place().map(|place| place.session);
         let playing = self.explicit_play().or(place);

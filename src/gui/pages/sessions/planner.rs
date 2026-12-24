@@ -424,7 +424,7 @@ pub(super) fn jump_to_heading(
 
 fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     if root.app.page == crate::Page::Screen {
-        let played = root.app.sessions.play_shown(id);
+        let played = root.app.sessions.play_shown(id, &root.app.timeline);
         return started(root, id, played, cx);
     }
     let sessions = &mut root.app.sessions;
@@ -460,7 +460,7 @@ pub(crate) fn play_here(
 
 /// Play of the open session starts, or the page says why not.
 fn plays(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> bool {
-    let played = root.app.sessions.play_shown(id);
+    let played = root.app.sessions.play_shown(id, &root.app.timeline);
     let plays = played.is_ok();
     if !plays {
         started(root, id, played, cx);

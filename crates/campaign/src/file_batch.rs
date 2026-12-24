@@ -412,6 +412,16 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         Some(faults.find(|(_, why)| why.changed())?.0)
     }
 
+    /// A file with new words that Splat itself saved after this act.
+    pub fn saved_since(&self) -> Option<&Path> {
+        let again = self.files.iter().zip(&self.receipts);
+        let mut again = again.filter(|(_, receipt)| receipt.ended());
+        let changed = |file: &Change<B, A>| {
+            holds(&file.path, file.after.bytes()).is_err_and(|why| why.changed())
+        };
+        Some(&again.find(|(file, _)| changed(file))?.0.path)
+    }
+
     pub fn verify(&self) -> Result<(), String> {
         match self.faults().next() {
             Some((path, why)) => Err(why.words(path)),

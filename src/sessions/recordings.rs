@@ -600,6 +600,9 @@ impl Sessions {
         let label = self.recording_session_label(session);
         let recorder = Recorder::start(tool, input, path)?;
         self.play_for_activity(session, label.clone());
+        if let Some(start) = &mut self.undo_play {
+            start.blocked = Some(super::play::CHANGED);
+        }
         self.notices.retain(|notice| {
             let recorder = matches!(notice.clip, Clip::Saved | Clip::Stopped | Clip::Check);
             notice.session != session || !recorder

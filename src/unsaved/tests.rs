@@ -470,7 +470,7 @@ fn each_row_opens_its_own_work() {
     shell.update_app(|app| {
         app.sessions.flush();
         let beta = app.sessions.gv_selected().unwrap();
-        assert!(app.sessions.play_shown(beta).is_ok());
+        assert!(app.sessions.play_shown(beta, &app.timeline).is_ok());
         app.sessions.gv_edit_details();
         app.sessions.gv_form_set(FormField::Title, "Beta at night");
         app.sessions.leave_form();

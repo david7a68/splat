@@ -3886,7 +3886,10 @@ another session does not change it. **Switch play to this session** is in the ot
 shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
-session is the one in play. **End play** waits while a fight is open or a recording runs. It opens the
+session is the one in play. The result `Play of “…” started.` has an Undo. It puts back all of the state
+from before: the session is **Planned** again, or the other session is in play again. It refuses with its reason while
+a fight is open or a recording runs, when something was written in the session (its note, its events, a
+recording), and when a long rest counts since then. **End play** waits while a fight is open or a recording runs. It opens the
 session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
 from the same section. When a fight waits in its setup, the result says that it is still open. The result has
 the next steps, and none of them runs by itself:

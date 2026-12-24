@@ -23,7 +23,7 @@ use splat_content_ui::requests::Ask;
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -249,30 +249,15 @@ pub struct Sessions {
     /// The first note of each day.
     days: HashMap<String, Uuid>,
     pub running: Option<Uuid>,
-    next_event: Option<Option<Uuid>>,
-    events_to: EventTarget,
-    pub places: BTreeMap<Uuid, play::SessionPlace>,
-    /// The sessions of each campaign whose play ended, also before a restart. A copy of a campaign
-    /// has sessions with the same IDs.
-    pub ended: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
-    /// Those that ended while Splat was open.
-    ended_now: HashSet<Uuid>,
-    /// The session whose play started, until its rests have their order. It stays after End play
-    /// while the Timeline cannot take the order.
-    pub started: Option<Uuid>,
-    /// The World notes from before the last play that began, for what the evening made.
-    before_play: Option<Rc<evening::Before>>,
+    pub play: play::Play,
+    /// The start of play that the DM can take back.
+    undo_play: Option<play::Started>,
     /// The notes that Splat moved: the id and the file before, and those after.
     moves: Vec<[(Uuid, String); 2]>,
     /// The newest session, as the results last knew it.
     newest: Option<Uuid>,
     /// The session of the last End play, with the steps that need its note.
     next_steps: Option<(Uuid, Vec<String>)>,
-    /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
-    /// and play of another session ends it.
-    deleted_play: Option<play::Resume>,
-    /// The fight that a restart interrupted. It keeps its session until the DM chooses play.
-    interrupted: Option<play::Interrupted>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
 
@@ -352,6 +337,7 @@ impl Sessions {
         self.follow_fight(book);
         self.move_run_here(book);
         self.follow_run_that_stays(book);
+        self.follow_start(book);
         self.follow_left();
         self.follow_steps();
         self.poll_recordings(ctx);
@@ -454,8 +440,8 @@ impl Sessions {
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
-        self.before_play = None;
-        self.started = None;
+        self.play.before = None;
+        self.play.started = None;
         self.next_steps = None;
         self.moves.clear();
         self.event_act = None;
@@ -539,10 +525,10 @@ impl Sessions {
                 Changed::Yes
             });
         }
-        if let Some(Some(id)) = self.next_event
+        if let Some(Some(id)) = self.play.next_event
             && self.gv_note_of(id).is_none()
         {
-            self.next_event = Some(None);
+            self.play.next_event = Some(None);
         }
     }
 
@@ -759,7 +745,7 @@ impl Sessions {
     }
 
     pub(super) fn destination(&self) -> Option<Option<Uuid>> {
-        match self.events_to {
+        match self.play.events_to {
             EventTarget::Unassigned => Some(None),
             EventTarget::Interrupted(owner) => Some(owner),
             EventTarget::Playing(id) => Some(Some(id)),
@@ -786,7 +772,7 @@ impl Sessions {
     }
 
     pub fn played_session(&mut self) -> Played {
-        match self.events_to {
+        match self.play.events_to {
             EventTarget::Playing(_) => self
                 .gv_list_playing()
                 .map_or(Played::NoNote, Played::Session),
@@ -844,15 +830,17 @@ impl Sessions {
     }
 
     pub fn send_next_event_to(&mut self, session: Option<Uuid>) {
-        self.next_event = Some(session);
+        self.play.next_event = Some(session);
     }
 
     pub fn timeline_destination(&mut self) -> Option<Uuid> {
-        self.next_event.unwrap_or_else(|| self.gv_list_playing())
+        self.play
+            .next_event
+            .unwrap_or_else(|| self.gv_list_playing())
     }
 
     pub fn follow_play_for_events(&mut self) {
-        self.next_event = None;
+        self.play.next_event = None;
     }
 
     fn label_of(&self, session: Uuid) -> Option<String> {
@@ -1208,7 +1196,7 @@ mod tests {
             sessions.acts_here().any(|act| act.words == words)
         };
         sessions.select(Some(newest));
-        assert!(sessions.play_shown(newest).is_ok());
+        assert!(sessions.play_shown(newest, &book).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
         assert_eq!(next(&mut sessions, &book), [newest, one, today]);
         // Many later sessions do not hide it. A copy with its number shows its file too.
@@ -1281,14 +1269,43 @@ mod tests {
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.
         sessions.select(Some(today));
-        assert!(sessions.play_shown(today).is_ok());
+        // The Undo of its start gives the play from before back, while nothing was written since.
+        let start = "Undo start of play";
+        let file = path(&mut sessions, today);
+        let bytes = fs::read(&file).unwrap();
+        for written in [false, true] {
+            assert!(sessions.play_shown(today, &book).is_ok());
+            assert_eq!(sessions.stage(today, &book), Some(InPlay));
+            if written {
+                fs::write(&file, [&*bytes, b"Rain."].concat()).unwrap();
+                sessions.refresh();
+                let why = undo(&mut sessions, start).unwrap();
+                assert!(why.starts_with("Something was written in this session"));
+                assert_eq!(sessions.gv_explicit_play(), Some(today));
+                fs::write(&file, &bytes).unwrap();
+                sessions.refresh();
+            }
+            sessions.follow_start(&book);
+            assert_eq!(undo(&mut sessions, start), None);
+            assert_eq!(sessions.gv_explicit_play(), Some(newest));
+            assert_eq!(sessions.stage(today, &book), Some(Planned));
+        }
+        // A long rest that waited counts from the start on, and that can change HP.
+        let rest = book.add(Kind::LongRest, Some(today));
+        book.set_restores(&rest, true, true);
+        assert!(sessions.play_shown(today, &book).is_ok());
+        book.play(&[today]);
+        sessions.follow_start(&book);
+        let why = undo(&mut sessions, start).unwrap();
+        assert!(why.starts_with("A long rest counts since play started"));
+        assert_eq!(sessions.gv_explicit_play(), Some(today));
         assert_eq!(sessions.stage(newest, &book), Some(Played));
         // The session of today was played too, so the open one keeps the words of Ctrl+J.
         assert!(sessions.gv_end_play());
         sessions.select(Some(newest));
         assert_eq!(sessions.takes_notes(), Some(newest));
         sessions.select(Some(today));
-        assert!(sessions.play_shown(today).is_ok());
+        assert!(sessions.play_shown(today, &book).is_ok());
         // The open note waits for a choice, so the page does not leave it.
         sessions.select(Some(later));
         sessions.gv_note_set("Mine.");
@@ -1305,10 +1322,10 @@ mod tests {
         assert_ne!(sessions.current(), Some(next));
         // The same after a restart, without a word in the note. An old session that the DM opens
         // to read takes no notes then.
-        let over = sessions.ended.clone();
+        let over = sessions.play.ended.clone();
         assert!(sessions.play_ended(today) && sessions.play_ended(newest));
         let (mut sessions, _) = opened(&campaign);
-        sessions.ended = over;
+        sessions.play.ended = over;
         assert_eq!(sessions.on_screen().session(), Some(next));
         // The numbers started again: an old session with the highest one is not to come.
         let old = NewNote {
@@ -1329,7 +1346,7 @@ mod tests {
         sessions.select(Some(newest));
         assert_eq!(sessions.takes_notes(), Some(today));
         // Play that starts again is not over.
-        assert!(sessions.play_shown(newest).is_ok() && !sessions.play_ended(newest));
+        assert!(sessions.play_shown(newest, &book).is_ok() && !sessions.play_ended(newest));
         // Words under What happened do not end play: the DM writes in the session of today, and it
         // stays on the DM screen.
         let file = path(&mut sessions, today);
@@ -1344,7 +1361,7 @@ mod tests {
             repeated: false,
         };
         let (_, label) = (sessions.select(Some(newest)), "Newest".to_owned());
-        sessions.deleted_play = Some(play::Resume {
+        sessions.play.deleted = Some(play::Resume {
             session: newest,
             label,
             section: Some(section.clone()),
@@ -2214,7 +2231,7 @@ mod tests {
         sessions.read_folder();
         let one = sessions.notes[0].clone();
         sessions.select(Some(one.id));
-        assert!(sessions.play_shown(one.id).is_ok());
+        assert!(sessions.play_shown(one.id, &book).is_ok());
         let words = fs::read(&one.path).unwrap();
         fs::remove_file(&one.path).unwrap();
         sessions.read_folder();
@@ -2224,7 +2241,7 @@ mod tests {
         assert!(sessions.gv_end_play());
         // Its play waits, and its file goes away. It comes back while the form of a new session
         // is open.
-        assert!(sessions.play_shown(one.id).is_ok());
+        assert!(sessions.play_shown(one.id, &book).is_ok());
         sessions.target(EventTarget::Latest);
         sessions.select(Some(one.id));
         fs::remove_file(&one.path).unwrap();

@@ -696,7 +696,7 @@ mod tests {
         };
         let (live, previous) = (note(PLAIN_TONIGHT), note(PLAIN_LAST));
         app.sessions.open(live);
-        assert!(app.sessions.play_shown(live).is_ok());
+        assert!(app.sessions.play_shown(live, &app.timeline).is_ok());
 
         let [first, second, ..] = &HEROES;
         for hero in [first, second] {
@@ -812,7 +812,7 @@ mod tests {
         expect(&mut app, "not playing", no_play, None, wrong_plan);
 
         app.sessions.open(live);
-        assert!(app.sessions.play_shown(live).is_ok());
+        assert!(app.sessions.play_shown(live, &app.timeline).is_ok());
         app.encounters
             .refresh_now(&campaign, app.campaigns.modules());
         let saved = app
