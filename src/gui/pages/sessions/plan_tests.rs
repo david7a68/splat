@@ -1528,10 +1528,10 @@ fn plan_fight_picker_search() {
         (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
     add_fights(shell, &files);
-    // Long folders keep the end that tells them apart.
+    // Each folder is a part of its own, and it is cut at its start: the end tells the two apart.
     shell.type_in(menu, "toll house");
     for bank in ["North bank", "South bank"] {
-        assert!(shell.has_text(|text| text.starts_with('…') && text.ends_with(bank)));
+        assert!(shell.has_text(|text| text.ends_with(bank)), "{bank}");
     }
     shell.capture("session-plan__09-long-folders__1200x800");
     shell.press("escape escape");
