@@ -894,6 +894,11 @@ impl Sessions {
         }
     }
 
+    /// The event or link that is open in the plan, by `RowId::key`.
+    pub fn open_plan_row(&self) -> Option<&str> {
+        self.scenes.open.as_deref()
+    }
+
     pub fn plan_view(&mut self) -> &mut Scenes {
         &mut self.scenes
     }

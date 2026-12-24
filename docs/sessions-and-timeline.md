@@ -430,6 +430,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.
   The new event goes immediately after that row. A session filter sets its session. With no session
   filter it takes the row’s session. Undo takes you to the next visible event or the last one left.
+  The words you type in a new event belong to it until your next action. One **Ctrl+Z** in the list
+  removes the event with those words, and **Ctrl+Shift+Z** brings both back.
+- Press **F2** or choose **Rename…** on an event to change its title. **Undo rename** puts the old title back.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Drag it to the gap or use
   **Place after** to move it farther. Press **Escape** to cancel a drag. You can undo a move from **Events** or
   Timeline while the event and the order are unchanged. If a sync splits the two events around
