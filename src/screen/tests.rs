@@ -137,6 +137,17 @@ fn each_tile_keeps_its_last_undo() {
     assert_eq!(desk.disk(), None, "no file, as before the first act");
 }
 
+/// The layout with these empty grids after `Table`.
+fn with_grids(ids: &[&str]) -> String {
+    let mut file: Value = serde_json::from_str(LAYOUT).unwrap();
+    let grids = file["grids"].as_array_mut().unwrap();
+    grids.extend(
+        ids.iter()
+            .map(|id| json!({ "id": id, "name": id, "tiles": [] })),
+    );
+    file.to_string()
+}
+
 /// The page shows the screen, or another page is in front of it.
 fn front(desk: &mut Desk, shown: bool) {
     let folder = desk.folder.path().to_owned();
@@ -148,7 +159,8 @@ fn front(desk: &mut Desk, shown: bool) {
 /// again. The way back in one press is a step too.
 #[test]
 fn a_visit_to_arrange_is_one_history() {
-    let mut desk = Desk::new(Some(LAYOUT));
+    let file = with_grids(&["b", "c"]);
+    let mut desk = Desk::new(Some(&file));
     front(&mut desk, true);
     desk.screen.arrange(true);
     assert_eq!(desk.screen.layout_waits(), Some("The layout is as it was."));
@@ -179,30 +191,39 @@ fn a_visit_to_arrange_is_one_history() {
     kept(&desk);
     desk.screen.move_grid(&second, false).unwrap();
     kept(&desk);
+    for _ in 0..2 {
+        desk.screen.move_grid("b", true).unwrap();
+        kept(&desk);
+    }
+    desk.screen.remove_grid("b").unwrap();
+    kept(&desk);
     desk.screen.remove_grid("table").unwrap();
     kept(&desk);
 
     let end = layouts.len() - 1;
-    for _ in 0..2 {
+    for visit in 0..3 {
+        // The last time, the way back in one press comes before the steps.
+        if visit == 2 {
+            assert_eq!(desk.screen.layout_waits(), None);
+            desk.screen.put_layout_back().unwrap();
+            assert_eq!(desk.disk().as_deref(), Some(&*file));
+            assert_eq!(desk.words(), ["Put back the layout."]);
+            assert_eq!(desk.step(false).as_deref(), Some("Put back the layout."));
+            assert_eq!(layout(&desk), layouts[end]);
+        }
         for at in (0..end).rev() {
             desk.step(false).expect("a step back");
             assert_eq!(layout(&desk), layouts[at], "back to {at}");
         }
         assert_eq!(desk.step(false), None, "nothing before the start");
-        assert_eq!(desk.disk().as_deref(), Some(LAYOUT), "the DM's own bytes");
+        assert_eq!(desk.disk().as_deref(), Some(&*file), "the DM's own bytes");
         for (at, then) in layouts.iter().enumerate().skip(1) {
             desk.step(true).expect("a step forward");
             assert_eq!(layout(&desk), *then, "forward to {at}");
         }
     }
-    assert_eq!(desk.screen.layout_waits(), None);
-    desk.screen.put_layout_back().unwrap();
-    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
-    assert_eq!(desk.words(), ["Put back the layout."]);
-    assert_eq!(desk.step(false).as_deref(), Some("Put back the layout."));
-    assert_eq!(layout(&desk), layouts[end]);
-    desk.step(true).unwrap();
-    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    assert_eq!(desk.step(true).as_deref(), Some("Put back the layout."));
+    assert_eq!(desk.disk().as_deref(), Some(&*file));
 }
 
 #[test]
@@ -284,12 +305,7 @@ fn a_change_from_another_path_stops_the_way_back() {
 #[test]
 fn removed_grids_go_back_to_their_places() {
     for (removed, undone) in [("abc", "acb"), ("cba", "bca"), ("bac", "abc")] {
-        let mut file: Value = serde_json::from_str(LAYOUT).unwrap();
-        for id in ["a", "b", "c", "d"] {
-            let grid = json!({ "id": id, "name": id, "tiles": [] });
-            file["grids"].as_array_mut().unwrap().push(grid);
-        }
-        let file = file.to_string();
+        let file = with_grids(&["a", "b", "c", "d"]);
         let mut desk = Desk::new(Some(&file));
         for id in removed.chars() {
             desk.screen.remove_grid(&id.to_string()).unwrap();
@@ -302,6 +318,15 @@ fn removed_grids_go_back_to_their_places() {
         assert_eq!(order, "abcd", "removed {removed}, undone {undone}");
         assert_eq!(desk.disk(), Some(file));
     }
+
+    // The move goes back while the other grid is away.
+    let file = with_grids(&["a", "b", "c"]);
+    let mut desk = Desk::new(Some(&file));
+    desk.screen.move_grid("a", true).unwrap();
+    desk.screen.remove_grid("b").unwrap();
+    assert_eq!(desk.undo("Moved grid “a”."), None);
+    assert_eq!(desk.undo("Removed grid “b”."), None);
+    assert_eq!(desk.disk(), Some(file));
 
     // Two of one name: each result keeps the number that its grid had at the act.
     let mut desk = Desk::new(Some(&LAYOUT.replace("Table", "Grid 2")));
