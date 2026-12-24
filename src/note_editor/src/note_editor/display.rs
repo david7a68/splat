@@ -5,7 +5,7 @@ use super::projection::Projection;
 use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
-    common, floor_boundary, line_end, line_start, normalise_line_endings, owner, segments_with,
+    common, line_end, line_start, normalise_line_endings, normalised_at, owner, segments_with,
     slice,
 };
 use std::{ops::Range, sync::Arc};
@@ -39,12 +39,6 @@ impl<'a> CopiedNote<'a> {
             .copied()
             .is_some_and(|(text, markdown)| self.text == Some(&text) && self.markdown == markdown);
         NotePaste::Words(self.text.filter(|_| same).unwrap_or(self.markdown))
-    }
-}
-
-impl Projection {
-    fn displayed(&self, selection: ViewSelection) -> ViewSelection {
-        selection.map(|at| self.shown(at))
     }
 }
 
@@ -83,7 +77,7 @@ impl NoteModel {
             } else {
                 Projection::in_note(context, start..context.len())
             };
-            (!map.gaps.is_empty()).then(|| Arc::new(map))
+            (map.has_gaps()).then(|| Arc::new(map))
         };
         self.projection.get_or_init(make).as_ref()
     }
@@ -229,7 +223,7 @@ impl NoteModel {
             let last = slice(text, 0..selection.range().end).chars().next_back();
             // A space or a full stop ends the word before it, and the word after it is whole.
             let deletes = text.len() + gone == shown;
-            let word = deletes || last.is_some_and(crate::spelling::in_word);
+            let word = deletes || last.is_some_and(splat_content_ui::spelling::in_word);
             let taken = self.take_display(text, selection, replaced);
             self.typing |= word && matches!(taken, Taken::Edited(_));
             taken
@@ -366,7 +360,7 @@ impl NoteModel {
         let view = self.view()?;
         Some(self.projection().map_or(view, |map| View {
             text: map.text(),
-            selection: map.displayed(view.selection),
+            selection: view.selection.map(|at| map.shown(at)),
         }))
     }
 
@@ -436,7 +430,7 @@ impl NoteModel {
             let caret;
             if selected == (0..view.text.len())
                 && !selected.is_empty()
-                && map.comments.is_empty()
+                && !map.has_comments()
                 && range == (0..shown.text.len())
             {
                 if added == shown.text {
@@ -570,12 +564,6 @@ fn opens_mark(line: &str) -> bool {
     } else {
         line.trim_matches(['-', '*', '+', '#', ' ']).is_empty()
     }
-}
-
-pub(crate) fn normalised_at(text: &str, at: usize) -> usize {
-    let (before, after) = text.split_at(floor_boundary(text, at));
-    let split = before.ends_with('\r') && after.starts_with('\n');
-    before.len() - before.matches("\r\n").count() - usize::from(split)
 }
 
 /// The edit that made `new` from `old`: the reported one, else the selected words replaced,

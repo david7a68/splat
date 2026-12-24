@@ -58,7 +58,7 @@ use splat_content_ui::note_draft::headings::LinkHeading;
 use splat_content_ui::note_editor::Managed;
 use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
-use splat_content_ui::note_editor::table::Cell;
+use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

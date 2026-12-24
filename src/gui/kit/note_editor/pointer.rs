@@ -6,7 +6,7 @@ use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{App, Bounds, Context, MouseDownEvent, Pixels, Point, point, px, size};
 use gpui_base::input::{SelectionUnitKind as Unit, line_range_at, word_range_at};
 use gpui_component::input::TextareaState;
-use splat_content_ui::note_editor::{NoteByte, NoteModel, Selection, Stamped, Toward};
+use splat_note_editor::{NoteByte, NoteModel, Selection, Stamped, Toward};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 

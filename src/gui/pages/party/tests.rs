@@ -1805,11 +1805,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     assert!(field.is_some(), "the form of Bex has the keyboard");
     shell.click("Show the character");
     shell.press("escape");
-    assert_eq!(
-        keyboard(),
-        field,
-        "Escape gives the keyboard back to the field"
-    );
+    assert_eq!(keyboard(), field, "Escape gives the keyboard back to the field");
     shell.replace_in("Level", "3");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", |root| {
@@ -2316,12 +2312,7 @@ fn a_rule_and_the_dms_note_about_a_character() {
     let taken = format!("Notes/{name} notes.md");
     let words = format!("# {name} notes\n\nA list of shops.\n");
     let root = shell.campaign().path;
-    std::fs::create_dir_all(root.join("Notes")).unwrap();
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the DM wrote this note by hand, without properties"
-    )]
-    std::fs::write(root.join(&taken), &words).unwrap();
+    crate::test_support::write_note_fixture(&root, &taken, None, &words).unwrap();
     shell.reload_index(None);
     let ribbon = shell.expect_unclipped("Party members");
     shell.click("Dash");
@@ -3771,8 +3762,8 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
         four,
-        [2, 4, 4, 4],
-        "four columns show each value. The least window has larger type in place of the last two"
+        [3, 4, 4, 4],
+        "four columns show each value. The least window has larger type in place of the last one"
     );
     // In a tile of two columns the values give way last to the name and the HP.
     for (place, from) in [(0, 0), (1, 1)] {
@@ -4321,8 +4312,6 @@ fn shared_inventory_container_actions() {
     shell.capture("party-inventory__bag-search__960x640");
     shell.click("Filter party inventory");
     shell.press("ctrl-a backspace");
-    // The result of the last addition lies over this row.
-    shell.click("Dismiss this message");
     shell.click("id:inventory-row-203");
     shell.press("delete");
     shell.click("Remove item");

@@ -16,11 +16,11 @@ use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
 use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
-use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
-use splat_content_ui::note_editor::{
+use splat_content_ui::npc_generator::{Generated, OpenCard};
+use splat_note_editor::markdown_keys::MarkdownKey;
+use splat_note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
-use splat_content_ui::npc_generator::{Generated, OpenCard};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;

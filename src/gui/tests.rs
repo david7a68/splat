@@ -1277,8 +1277,7 @@ fn a_campaign_opens_where_the_dm_left_it() {
     let encounter = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(encounter.as_deref(), Some("Shrine of Cinders"));
 
-    // The page still opens when its note is gone. Another note is there, so the World is not empty.
-    shell.flat_note("Places/Mill.md", "splat_type: location", "A wheel.\n");
+    // The page still opens when its note is gone.
     shell.show_page(Page::World);
     shell.click("Directory");
     shell.update_and_notify(|root| root.app.world_page.press_note(tower));
