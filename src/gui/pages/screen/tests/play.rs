@@ -464,8 +464,21 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         page < line && line < px(0.),
         "a page, then a line: {page:?} {line:?}"
     );
+    // The tile goes to another grid and back, and stays on its line.
+    let other = shell.update_app(|app| app.screen.add_grid("Grid 2").unwrap());
+    for (from, to) in [("table", &*other), (&*other, "table")] {
+        let key = crate::screen::TileKey {
+            grid: from.into(),
+            tile: "book".into(),
+        };
+        shell.update_app(|app| app.screen.send_tile(&key, to).unwrap());
+        shell.settle();
+    }
+    assert_eq!(offset(&mut shell), line, "the reading place goes with it");
     shell.click_through(&["Prep", "Return to play"]);
     assert_eq!(offset(&mut shell), line, "the page change keeps the place");
+    let file = shell.screen_file();
+    let held = file.read().unwrap();
     shell.click("Sections");
     shell.press("down enter");
     shell.expect_tile_text("book", "Cross at dusk.", "the next section");
@@ -475,8 +488,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
         "a new section starts at its top"
     );
     shell.expect_tile_text("pin", "A brass key.", "a pin does not follow");
-    let file = shell.screen_file();
-    file.expect_bytes(LAYOUT.as_bytes(), "the choice writes nothing");
+    file.expect_bytes(&held, "the choice writes nothing");
 
     // Three tiles that fill the window: one gives two of its rows, and the others keep their size.
     let mut shell = at("screen-scene-three", crate::gui::WINDOW_SIZE);
@@ -967,6 +979,12 @@ fn the_starter_grid_is_ready_to_write() {
         "back from the reader",
     );
     shell.capture("screen-starter__lookup-return__960x640");
+    // Another tile takes the keyboard. The way back to the first one ends.
+    shell.press("ctrl-k alt-1");
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("escape escape");
+    shell.expect_tile_focus("lookup", "the DM left What happened");
+    shell.press("alt-3 enter ctrl-end");
     assert!(!shell.notes_open(), "with no docked panel");
     // A field on the page usually gives Escape to the Notes panel after it loses focus.
     // The Lookup tile must first finish the search and return to What happened.
@@ -1000,6 +1018,29 @@ fn a_wrong_file_stops_only_the_page() {
     let size = crate::gui::WINDOW_MIN_SIZE;
     let mut shell = playing_screen("screen-unreadable", size, placement::TALL);
     shell.press("alt-4");
+    let tile = focused_tile(&mut shell).unwrap();
+    for (width, height) in [(1920., 1080.), (960., 640.)] {
+        shell.resize(width, height);
+        let at = tile_box(&mut shell, &tile);
+        assert!(at.top() >= px(0.) && at.bottom() <= px(height), "{at:?}");
+    }
+    // The same beside Notes, after the DM went to another tile there, and when Notes closes.
+    shell.resize(1920., 640.);
+    shell.update_app(|app| app.sessions.notes_open = true);
+    shell.press("alt-1 alt-4");
+    assert!(side_panel(&mut shell));
+    for close in [false, true] {
+        if close {
+            shell.click("Close Notes");
+        } else {
+            shell.resize(1200., 640.);
+        }
+        let at = tile_box(&mut shell, &tile);
+        assert!(
+            at.top() >= px(0.) && at.bottom() <= px(640.),
+            "{close}: {at:?}"
+        );
+    }
     write_screen(&mut shell, BROKEN);
     shell.expect_painted(
         "Splat cannot read line 3 of DM screen.json.",

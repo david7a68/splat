@@ -14,6 +14,7 @@ pub(super) struct GridState {
     pub(super) gesture: kit::scroll::Gesture,
     pub(super) reveal: Option<String>,
     pub(super) active: Option<String>,
+    width: Option<Pixels>,
     panel: Option<(Pixels, Option<Bookmark>)>,
     pub(super) visit: Option<Visit>,
 }
@@ -66,7 +67,13 @@ impl GridState {
             self.navigated();
         }
         self.active = focused.or(self.active.take());
-        let back = match self.panel.take() {
+        let resized = self.width.replace(width).is_some_and(|old| old != width);
+        let panel = self.panel.take();
+        // The tiles have new places, and there is no way back: show the one that the DM uses.
+        if resized && !matches!(panel, Some((_, Some(_)))) && self.reveal.is_none() {
+            self.reveal.clone_from(&self.active);
+        }
+        let back = match panel {
             None if !open => return None,
             None => (now, Rc::new(Cell::new(now))),
             Some((_, back)) if !open => {

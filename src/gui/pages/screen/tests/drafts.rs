@@ -44,6 +44,20 @@ fn a_draft_names_its_tab_and_outlives_it() {
             (section(""), section("A new tile")),
         );
     });
+    // The tile goes to another grid and back. Its drafts go with it.
+    for (from, to) in [("table", "other"), ("other", "table")] {
+        let key = crate::screen::TileKey {
+            grid: from.into(),
+            tile: "right".into(),
+        };
+        shell.update_app(|app| app.screen.send_tile(&key, to).unwrap());
+        shell.settle();
+        let drafts = shell.update(|root, _, _| {
+            let edits = &root.pages.screen.loaded.as_ref().unwrap().edits;
+            edits.keys().filter(|field| field.grid() == to).count()
+        });
+        assert_eq!(drafts, if to == "table" { 3 } else { 2 });
+    }
     let mut shell = shell.reopen(name);
     shell.expect_index();
     let menu = "id:rail-saved-drafts-trigger";

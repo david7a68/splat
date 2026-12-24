@@ -44,6 +44,14 @@ pub(super) fn choose(
 ) -> bool {
     let shown = show(root, key, window, cx);
     if shown {
+        let lookup = root
+            .app
+            .screen
+            .tab(key)
+            .is_some_and(|tab| tab.kind == Kind::Lookup);
+        if !lookup {
+            root.pages.screen.lookup_trip = super::LookupTrip::Idle;
+        }
         focus(root, &key.tile, window, cx);
     }
     shown

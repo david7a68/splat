@@ -66,6 +66,22 @@ pub(crate) struct Loaded {
     resume: Option<settings::Field>,
 }
 
+impl Loaded {
+    /// A tile that went to another grid keeps its reading place and its unsaved settings.
+    fn rekey(&mut self, from: &TileKey, to: &TileKey) {
+        if let Some(tile) = self.tiles.remove(from) {
+            self.tiles.insert(to.clone(), tile);
+        }
+        let tabs = self.tabs.extract_if(|key, _| key.tile == *from);
+        let tabs: Vec<_> = tabs.map(|(key, tab)| (to.with(&key.tab), tab)).collect();
+        self.tabs.extend(tabs);
+        let edits = std::mem::take(&mut self.edits).into_iter();
+        self.edits = edits
+            .map(|(field, edit)| (field.moved(from, to), edit))
+            .collect();
+    }
+}
+
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
     /// The words of an act that changed no tile, and where its button leads.
@@ -78,6 +94,14 @@ enum Leads {
     Tab(TabKey),
     /// `Play session` starts the play of this session, which the page shows.
     Play(uuid::Uuid),
+}
+
+/// The entry in Lookup and its visit, and if Trackers opened it to show a history.
+type LookupVisit = ((uuid::Uuid, u64), bool);
+
+fn lookup_visit(root: &SplatRoot) -> Option<LookupVisit> {
+    let lookup = &root.app.lookup;
+    Some((lookup.entry_visit()?, lookup.reading_tracker_history()))
 }
 
 #[derive(Default)]
@@ -102,7 +126,7 @@ pub struct State {
     returns: Option<(FocusHandle, kit::pane_step::Origin)>,
     lookup_trip: LookupTrip,
     /// The tab and its row that opened an entry in the Lookup tab of their tile, and the visit.
-    lookup_return: Option<(TabKey, Option<String>, (uuid::Uuid, u64))>,
+    lookup_return: Option<(TabKey, Option<String>, LookupVisit)>,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -229,6 +253,9 @@ fn follow(root: &mut SplatRoot) {
     let loaded = state.loaded();
     if loaded.seen.replace(revision) == Some(revision) {
         return;
+    }
+    for (from, to) in std::mem::take(&mut root.app.screen.moved) {
+        loaded.rekey(&from, &to);
     }
     let screen = &root.app.screen;
     if let Ok(screen) = screen.screen() {
@@ -623,7 +650,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let active = root.app.screen.tab(&current_tab(root, &key.tile)?)?;
     let here = root.app.page == crate::Page::Screen
         && active.kind == Kind::Lookup
-        && root.app.lookup.entry_visit() == Some(*at);
+        && lookup_visit(root) == Some(*at);
     here.then_some(key)
 }
 
@@ -659,7 +686,7 @@ fn lookup_for_link(
     open(root);
     show_link(root);
     if switched {
-        let visit = root.app.lookup.entry_visit();
+        let visit = lookup_visit(root);
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), row, visit));
         if let Some(focus) = super::lookup::shown_focus(root) {
             window.focus(&focus, cx);
@@ -1185,6 +1212,9 @@ fn grid(
     if let Some((key, _)) = focused.filter(|(key, _)| root.pages.screen.last.as_ref() != Some(key))
     {
         root.pages.screen.last = Some(key.clone());
+        if shown.lookup_tab().is_none_or(|lookup| lookup.tile != *key) {
+            root.pages.screen.lookup_trip = LookupTrip::Idle;
+        }
     }
     let focused = focused.map(|(_, tile)| tile.id.clone());
     let panel_open = root.side_width(window, cx).is_some();

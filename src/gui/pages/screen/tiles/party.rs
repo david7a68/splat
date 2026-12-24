@@ -363,11 +363,15 @@ impl Layout {
                 return live(stats, words, form, false);
             }
         }
+        // The name of a condition comes before passive Perception, the last score to go.
         let short = names.last().unwrap_or(full);
-        let least = shown.min(1);
-        match by_scores(short, least, 0.7) {
-            true => live(least, words, short, false),
-            false => {
+        let least = [shown.min(1), 0];
+        match least
+            .into_iter()
+            .find(|stats| by_scores(short, *stats, 0.7))
+        {
+            Some(least) => live(least, words, short, false),
+            None => {
                 let name = row.first.unwrap_or_default() + XS_F + self.scale.condition;
                 let scores = if self.lines == 2 {
                     stats_width(&row.stats, shown)

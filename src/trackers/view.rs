@@ -58,14 +58,17 @@ impl Asking {
         if self.asked.owner(rules) != Some(self.note) {
             return false;
         }
-        // The tile keeps its own action slot even if the rule changes.
-        match (&self.from, &self.asked) {
-            (AskedIn::Trackers, Asked::Amount(action)) => rules
-                .def(&action.tracker)
-                .and_then(|def| super::find_quick(def, action))
-                .is_some(),
-            _ => true,
-        }
+        let Asked::Amount(action) = &self.asked else {
+            return true;
+        };
+        // A tile keeps its action while the rule has one of that name, also when it does another
+        // thing now.
+        let tile = self.from != AskedIn::Trackers;
+        let quick = rules.def(&action.tracker).map(|def| &def.quick);
+        quick
+            .into_iter()
+            .flatten()
+            .any(|quick| quick.label == action.label && (tile || quick.does == action.does))
     }
 }
 

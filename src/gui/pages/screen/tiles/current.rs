@@ -67,12 +67,20 @@ pub(super) fn view(room: &mut Room) -> View {
             return View::empty(issue.words(), way);
         }
     };
+    let label = section.outline.label(section.at);
+    let blank = section.words[section.body.clone()].trim().is_empty();
+    let nothing = blank.then(|| {
+        let words = format!("Nothing under “{label}” yet.");
+        kit::text(theme::Type::Body, colors().muted, words).into_any_element()
+    });
     if room.arranging {
+        if let Some(nothing) = nothing {
+            return View::body(Body::Content(nothing));
+        }
         let prose = kit::TileProse::new(room.id("still"), section.words, room.prose_size());
         return View::body(Body::Content(prose.still(section.body, false)));
     }
     let actions = actions(room, &section);
-    let label = section.outline.label(section.at);
     let log = section.outline.inside(section.at, WHAT_HAPPENED);
     let log = log.filter(|log| !section.words[log.clone()].trim().is_empty());
     let log = log.filter(|_| section::log_in_sight(room.root));
@@ -84,9 +92,8 @@ pub(super) fn view(room: &mut Room) -> View {
         reminder,
         ..
     } = section;
-    let content = if words[body.clone()].trim().is_empty() {
-        let nothing = format!("Nothing under “{label}” yet.");
-        kit::text(theme::Type::Body, colors().muted, nothing).into_any_element()
+    let content = if let Some(nothing) = nothing {
+        nothing
     } else {
         let session = scene.session;
         let mut prose = kit::TileProse::new(

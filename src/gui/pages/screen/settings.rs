@@ -75,6 +75,18 @@ impl Field {
         })
     }
 
+    pub(super) fn moved(self, from: &TileKey, to: &TileKey) -> Self {
+        if self.tile().as_ref() != Some(from) {
+            return self;
+        }
+        let TileKey { grid, tile } = to.clone();
+        match self {
+            Self::AddSection(..) => Self::AddSection(grid, tile),
+            Self::Tab(_, _, tab, kind) => Self::Tab(grid, tile, tab, kind),
+            other => other,
+        }
+    }
+
     fn tab_key(&self) -> Option<TabKey> {
         match self {
             Self::Tab(_, _, tab, _) => Some(self.tile()?.with(tab)),

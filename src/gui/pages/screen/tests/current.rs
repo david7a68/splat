@@ -169,6 +169,10 @@ fn each_way_to_a_section_gives_one_answer() {
         shell.press(STEPS[0].1);
         shell.press("enter");
         expect_section(shell, "The crossing", "also after a step by its key");
+        take(shell, "slim", "Open threads");
+        shell.click("Arrange");
+        shell.expect_tile_text("wide", "Nothing under “Open threads” yet.", "in Arrange");
+        shell.click("Done");
     }
 
     // A sync puts two sections before the marked row of an open list. The row takes nothing else.
