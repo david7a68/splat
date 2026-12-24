@@ -7,7 +7,7 @@ use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
-use gpui::{Modifiers, Window};
+use gpui::{Modifiers, Window, px};
 use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
 use std::fs;
@@ -784,7 +784,7 @@ fn unsent_words_stay_with_their_row() {
     });
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.expect_contains("could not save this fight’s draft");
-    shell.expect_contains(&format!("DM note for {HERO}"));
+    shell.expect_contains(&format!("note for {HERO}"));
     shell.expect_unclipped("Pause and lose changes");
     shell.capture("run-pause-draft__01-draft-not-saved__1200x800");
     shell.click("Back to fight");
@@ -797,6 +797,13 @@ fn unsent_words_stay_with_their_row() {
     shell.press("enter");
     assert!(row(&mut shell, HERO).notes.ends_with("Hold here please"));
     assert_eq!(typed(&mut shell, HERO, Field::Note), None);
+    // The note shows on the row and in the head of the card, and a press opens its field.
+    shell.click_through(&["Close Edit", CASTER, HERO]);
+    let note = shell.target_starting(&*format!("Note on {HERO}: "));
+    shell.expect_unclipped(&*note);
+    shell.capture("run-pause-draft__02-note-on-the-row__1200x800");
+    shell.click(&format!("Read the note on {HERO}"));
+    assert_eq!(panel(&mut shell), Panel::Record);
     shell.click_through(&["Fight menu", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
@@ -830,11 +837,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(hp(&mut shell, CASTER), 15);
     shell.press("ctrl-z");
     assert_eq!(hp(&mut shell, CASTER), 9, "the words and the press are one");
-    shell.replace_in("Tag for Ember Cultist", "Green");
+    shell.replace_in("Short note for Ember Cultist", "Green");
     shell.press("escape");
-    let empty = "Hint for Tag for Ember Cultist: Red base";
+    let empty = "Hint for Short note for Ember Cultist: Red base";
     shell.expect_target(empty, "Escape clears it");
-    enter(&mut shell, "Tag for Ember Cultist", "Blue");
+    enter(&mut shell, "Short note for Ember Cultist", "Blue");
     whole(
         &mut shell,
         &[
@@ -875,7 +882,7 @@ fn correct_makes_one_step_of_one_typed_value() {
     // With a second target the counts say whose they are.
     enter(&mut shell, SABLE, "=0");
     shell.click(PLAYER);
-    shell.expect_words("Death saves");
+    shell.expect_unclipped("Roll a death save");
     ctrl_click(&mut shell, SABLE);
     whole(&mut shell, &["Selected: 2 targets"]);
     shell.scroll_into_view("Increase Successes");
@@ -967,11 +974,11 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     enter(&mut shell, &heal, "20");
     assert_eq!(hp(&mut shell, PLAYER), max);
     shell.click(&menu);
-    enter(&mut shell, "Tag", "Red base");
-    shell.expect_words("Tag: Red base");
-    let undo = format!("Undo: tag on {PLAYER}");
+    enter(&mut shell, "Short note", "Red base");
+    shell.expect_words("Note: Red base");
+    let undo = format!("Undo: short note on {PLAYER}");
     shell.click(&undo);
-    shell.expect_unclipped(&format!("Redo: tag on {PLAYER}"));
+    shell.expect_unclipped(&format!("Redo: short note on {PLAYER}"));
     shell.capture("encounter-run__13b-setup-undo-redo__1200x800");
     let (npc, score, dice) = shell.read_run(|run| {
         let p = run.rows().iter().find(|p| p.npc).unwrap();
@@ -1478,7 +1485,7 @@ fn a_linked_player_plays_from_the_sheet() {
     });
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
 
-    // The death saves are the fight's. At 0 HP they show once, above the sheet.
+    // The death saves are the fight's. At 0 HP they show once, in the head, and move no tab.
     shell.click("Close Edit");
     on_run(&mut shell, |run| {
         let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
@@ -1494,12 +1501,15 @@ fn a_linked_player_plays_from_the_sheet() {
     };
     assert_eq!(saves(&mut shell), [""; 0], "the fight has none marked");
     play(&mut shell, Command::DeathSaves(row, 1, 2));
+    let tab = shell.expect_unclipped("id:run-sheet-pages-Actions");
     let marked = "Death saves: Successes 1 · Failures 2";
     assert_eq!(saves(&mut shell), [marked]);
     let max = Some(row_max(&mut shell));
     play(&mut shell, Command::Health(row, Some(0), max));
-    assert_eq!(saves(&mut shell), ["Death saves"]);
+    assert_eq!(saves(&mut shell), [""; 0]);
     shell.expect_unclipped("Increase Successes");
+    shell.expect_unclipped("Roll a death save");
+    assert_eq!(shell.expect_unclipped("id:run-sheet-pages-Actions"), tab);
     play(&mut shell, Command::Health(row, Some(before - 1), max));
     assert_eq!(saves(&mut shell), [""; 0], "HP above 0 ends them");
 
@@ -1589,7 +1599,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.press("escape");
     let (first, second) = ("Goblin Wave", "Rival Team");
     for name in [first, second] {
-        shell.type_in("Find a group", name);
+        shell.type_in("Find a creature or a group", name);
         shell.press("enter");
     }
     assert!(names().iter().any(|name| name.contains("Fight after: ")));
@@ -1654,7 +1664,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.click("Add to fight");
     shell.press("escape");
     for _ in 0..2 {
-        shell.type_in("Find a group", "goblin wave");
+        shell.type_in("Find a creature or a group", "goblin wave");
         shell.press("down enter");
         shell.type_text("7");
     }
@@ -1669,7 +1679,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
         words, 2,
         "a group found again takes the keyboard in its one row"
     );
-    shell.type_in("Find a group", "goblin wave");
+    shell.type_in("Find a creature or a group", "goblin wave");
     shell.press("enter");
     for folder in ["Encounter Groups", "Encounter Groups/North"] {
         shell.expect_unclipped(&format!("Initiative total for {first} · {folder}"));
@@ -1677,7 +1687,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.capture("run-arrivals__03-find-a-group__1200x800");
 
     // A group that cannot join leads to its repairs, and a new name to its editor.
-    shell.type_in("Find a group", "Lost Patrol");
+    shell.type_in("Find a creature or a group", "Lost Patrol");
     shell.press("enter");
     shell.click("id:run-arrival-fault-0-0");
     assert_eq!(shell.page(), Page::Campaign);
@@ -1685,8 +1695,9 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.click("id:run-arrival-fault-0-1");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Lost Patrol"));
     shell.show_page(Page::Run);
-    shell.type_in("Find a group", "Ash Pack");
-    shell.press("enter");
+    shell.click("Find a creature or a group");
+    shell.type_text("Ash Pack");
+    shell.click("Make a group with this name");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
 }
 
@@ -1709,10 +1720,13 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
 
 #[test]
 fn a_creature_is_found_or_made_up_and_joins() {
-    const FIELD: &str = "Find or name a creature";
+    const FIELD: &str = "Find a creature or a group";
     let mut shell = Shell::new("run-add-creature", Seed::Groups);
     open_saved(&mut shell, RUN);
+    // Before the DM types, the search shows this encounter's groups and who fights now.
     shell.press("ctrl-g");
+    assert!(shell.has_text(|words| words.contains("Another Cinder Wolf")));
+    shell.capture("run-add-creature__01-before-a-word__1200x800");
     shell.type_text("Ghost of the Mill");
     shell.click("Make up “Ghost of the Mill”");
     shell.expect_contains("Type its HP");
@@ -1730,12 +1744,14 @@ fn a_creature_is_found_or_made_up_and_joins() {
     assert_eq!(count(&mut shell), before);
     shell.press("backspace");
     shell.click("Add Ghost of the Mill");
-    shell.expect_contains("Ghost of the Mill joins. ");
+    shell.expect_contains("Ghost of the Mill joins at 9.");
     let ghost = row(&mut shell, "Ghost of the Mill");
     assert_eq!(
         (ghost.hp(), ghost.armor_class, ghost.initiative),
         (Some(22), Some(14), Some(9))
     );
+    // The new row has a still mark.
+    shell.expect_unclipped("New in the fight: Ghost of the Mill");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.
@@ -1876,12 +1892,53 @@ fn effects_and_counters_act_on_their_own_row() {
     shell.click(HERO);
     shell.expect_contains(&format!("goes down at the end of {CASTER}’s turn"));
 
-    // A rule opens beside the fight and gives the hit back; Cast marks the caster.
+    // A rule is a card at the row: the hit stays in Amount, and the next key goes on.
     give(&mut shell, WOLF, "Blinded");
     shell.type_in(HERO, "9");
     let held = aim(&mut shell);
+    let still = ["Amount", HERO].map(|name| shell.expect_unclipped(name));
     shell.click("Rule: Blinded");
+    let card = shell.expect_unclipped("Link card");
+    let rule = "Attacks Affected. Attack rolls against you have Advantage, and your attack rolls have Disadvantage.";
+    let rule = shell.text_bounds(|words| words == rule).unwrap();
+    assert!(rule.size.height >= px(30.0) && card.contains(&rule.bottom_right()));
+    let data = |words: String| {
+        ["Original layout", "mechanic"]
+            .iter()
+            .any(|it| words.contains(it))
+    };
+    assert!(
+        !shell.visible_words().any(data),
+        "only the words of the rule"
+    );
+    shell.capture("run-effects__05-rule-card__1200x800");
+    assert_eq!(
+        still,
+        ["Amount", HERO].map(|name| shell.expect_unclipped(name))
+    );
+    shell.press("escape");
+    shell.expect_no_target("Link card", "Escape ends the card");
+    assert!(!shell.lookup_open() && aim(&mut shell) == held);
+    shell.click("Rule: Blinded");
+    shell.press("a");
+    shell.expect_no_target("Link card", "any key ends the card");
+    // Lookup itself has the head of the card above it, with Amount in its place.
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Read Blinded"));
     assert!(shell.lookup_open());
+    let beside = shell.expect_unclipped("Amount");
+    let (x, y) = (
+        beside.left() - still[0].left(),
+        beside.top() - still[0].top(),
+    );
+    assert!(
+        x.abs() <= gpui::px(12.0) && y.abs() <= gpui::px(4.0),
+        "{x:?} {y:?}"
+    );
+    assert_eq!(
+        shell.expect_unclipped(HERO).size.height,
+        still[1].size.height
+    );
     shell.press("escape");
     assert!(!shell.lookup_open() && aim(&mut shell) == held);
     shell.press("ctrl-a backspace");

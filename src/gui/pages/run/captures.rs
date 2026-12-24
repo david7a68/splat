@@ -662,7 +662,7 @@ fn fight_layouts() {
         open_saved(shell, RUN);
         shell.click("Add to fight");
         shell.press("escape");
-        shell.type_in("Find a group", "Goblin Wave");
+        shell.type_in("Find a creature or a group", "Goblin Wave");
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");
         whole(shell, &["Initiative total for Goblin Wave"]);

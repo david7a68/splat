@@ -318,12 +318,14 @@ impl Run {
                 };
                 let label = format!("add {times}{}", group.name);
                 let line = if by_hand && count == 1 {
+                    let row = &next.participants[first];
+                    let at = display(row.initiative);
                     // The words for a group name the row again.
-                    let own = initiative.strip_prefix(&format!("{added}: "));
+                    let own = initiative.strip_prefix(&format!("{}: ", row.shown_name()));
                     match (own, initiative.strip_prefix("Joins ")) {
-                        (Some(roll), _) => format!("{added} joins. Initiative {roll}."),
+                        (Some(roll), _) => format!("{added} joins at {at} ({}).", sum(roll)),
                         (_, Some(side)) => format!("{added} joins {side}."),
-                        _ => format!("{added} joins. {initiative}."),
+                        _ => format!("{added} joins at {at}."),
                     }
                 } else {
                     let who = if by_hand { "" } else { "Encounter group " };
@@ -505,14 +507,14 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
         C::Tag(_, typed) => {
             let tag = start::tag_words(&typed)?;
             if tag == p.tag {
-                return Err("The row already has this tag.".into());
+                return Err("The row already has this short note.".into());
             }
             p.tag = tag;
             let tag = match p.tag.as_str() {
                 "" => " removed".into(),
                 tag => format!(": “{tag}”"),
             };
-            (StepWords::on("tag", format!(" on {}", p.name)), tag)
+            (StepWords::on("short note", format!(" on {}", p.name)), tag)
         }
         C::Health(_, hp, max) => {
             p.set_health(hp, max).map_err(|reason| match max {
@@ -697,6 +699,16 @@ fn give_total(state: &mut State, rows: &[usize], total: i64) {
         let p = &mut state.participants[row];
         (p.initiative, p.shared_roll) = (Some(total), Some(key.clone()));
     }
+}
+
+/// `7 +2 = 9` as `7 + 2`, for a line that has the total. A score has no die.
+fn sum(roll: &str) -> String {
+    let parts = roll.rsplit_once(" = ").and_then(|(sum, _)| {
+        let (die, bonus) = sum.rsplit_once(' ')?;
+        let sign = bonus.chars().next()?;
+        Some(format!("{die} {sign} {}", &bonus[sign.len_utf8()..]))
+    });
+    parts.unwrap_or_else(|| "score".into())
 }
 
 /// Rows that share an initiative get one total, rolled or from their score.

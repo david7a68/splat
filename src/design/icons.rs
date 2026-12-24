@@ -49,6 +49,7 @@ pub const SPELL: &str = "\u{E6B6}"; // MAGIC_WAND
 pub const SEARCH: &str = "\u{E30C}"; // MAGNIFYING_GLASS
 pub const SUBTRACT: &str = "\u{E32A}"; // MINUS
 pub const ZERO_HP: &str = "\u{E32C}"; // MINUS_CIRCLE
+pub const NOTE: &str = "\u{E348}"; // NOTE
 pub const SESSIONS: &str = "\u{E34E}"; // NOTEBOOK
 pub const TIMELINE: &str = "\u{E39C}"; // PATH
 pub const CHANGED: &str = "\u{E3B2}"; // PENCIL_LINE

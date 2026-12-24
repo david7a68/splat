@@ -12,6 +12,9 @@ use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_millis(500);
 
+/// Two hints wide: a condition's rule is a few short paragraphs.
+const RULE_WIDTH: Pixels = gpui::px(420.0);
+
 /// What a card describes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subject {
@@ -20,6 +23,12 @@ pub enum Subject {
         name: String,
         display: std::sync::Arc<crate::library::reader::SpellDisplay>,
         preview: super::spell::Preview,
+    },
+    Rule {
+        name: String,
+        text: String,
+        /// Where the DM reads more.
+        more: String,
     },
 }
 
@@ -37,6 +46,8 @@ struct Preview {
     by_key: bool,
     /// The boxes of the link and the card that the pointer is in.
     under: Vec<ElementId>,
+    /// A press opened it. It stays until the next key or press.
+    pinned: bool,
     phase: Phase,
 }
 
@@ -69,6 +80,10 @@ impl Preview {
             Subject::Spell { name, display, .. } => Some(Card::Object(
                 crate::lookup::card::Facts::for_spell(name.clone(), (**display).clone()),
             )),
+            Subject::Rule { name, .. } => {
+                let facts = crate::lookup::card::Facts::for_rule(name.clone());
+                Some(Card::Object(facts))
+            }
         }
     }
 }
@@ -80,7 +95,8 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     if blocked || !drawn {
         cards.active = None;
     }
-    cards.active.take_if(|p| !p.by_key && p.under.is_empty());
+    let left = |p: &mut Preview| !p.by_key && !p.pinned && p.under.is_empty();
+    cards.active.take_if(left);
 }
 
 #[cfg(test)]
@@ -108,6 +124,12 @@ fn enter(
         }
         return;
     }
+    if let Some(p) = &cards.active
+        && p.pinned
+        && p.shown().is_some()
+    {
+        return;
+    }
     if cards.active.take().is_some_and(|p| p.shown().is_some()) {
         window.refresh();
     }
@@ -129,8 +151,43 @@ fn enter(
         to: to.clone(),
         by_key: at.is_none(),
         under: at.into_iter().cloned().collect(),
+        pinned: false,
         phase: Phase::Waiting { _timer: timer },
     });
+}
+
+/// Shows a card at the control `link` at once, until the next key or press. The keyboard stays where
+/// it is. The control draws the card with `pinned`.
+pub fn pin(link: ElementId, to: Subject, window: &mut Window, cx: &mut App) {
+    let cards = &mut layer::of(window, cx).cards;
+    cards.link_now = true;
+    cards.active = Some(Preview {
+        link,
+        to,
+        by_key: false,
+        under: Vec::new(),
+        pinned: true,
+        phase: Phase::Shown(ScrollHandle::new()),
+    });
+    window.refresh();
+}
+
+/// The card that a press opened at this control.
+pub fn pinned(link: &ElementId, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let own = |p: &Preview| p.pinned && p.link == *link;
+    let cards = &mut layer::of(window, cx).cards;
+    let p = cards.active.as_ref().filter(|p| own(p))?;
+    let to = p.to.clone();
+    let shown = prepare(link, &to, false, window, cx)?;
+    Some(layer(shown, None, false))
+}
+
+/// Any key ends a card that a press opened, and goes on to its own work.
+pub fn key_pressed(window: &mut Window, cx: &mut App) {
+    let active = &layer::of(window, cx).cards.active;
+    if active.as_ref().is_some_and(|p| p.pinned) {
+        escape(window, cx);
+    }
 }
 
 /// Hides the card until the pointer or the keyboard comes back. Returns whether one was shown.
@@ -284,10 +341,18 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
     };
     let name = super::text(Type::Strong, c.text, facts.name.clone());
     let kind = super::secondary_text(facts.kind.clone());
+    if let Subject::Rule { text, more, .. } = &shown.to {
+        let words = super::markdown::Markdown::new("rule-card-text", text.clone()).in_card();
+        return short
+            .max_w(RULE_WIDTH.min(widest))
+            .child(name)
+            .child(words)
+            .child(super::secondary_text(more.clone()));
+    }
     if let Some(spell) = &facts.spell {
         let preview = match &shown.to {
             Subject::Spell { preview, .. } => preview.clone(),
-            Subject::Link(_) => super::spell::Preview::read(None),
+            _ => super::spell::Preview::read(None),
         };
         let hint = Some(preview.hint).filter(|hint| !hint.is_empty());
         let above = super::v_flex()
