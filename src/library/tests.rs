@@ -1325,7 +1325,17 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             &format!("## Packages\n\n- [x] [[{name}]]\n"),
         )
     };
-    for (name, uses) in [("Test", true), ("Test pieces", false)] {
+    let twin = create_module(&bench.dir.path().join("twin"), "Test", "twin").unwrap();
+    for (name, uses, label) in [
+        ("Test", true, "Test"),
+        ("Test pieces", false, "Test"),
+        ("Test", false, "Test · package"),
+    ] {
+        if label != "Test" {
+            // Two packages have the name, so the campaign uses neither. One of them is away.
+            bench.campaigns.register_module(twin.clone()).unwrap();
+            fs::rename(&twin.path, bench.dir.path().join("away")).unwrap();
+        }
         fs::write(&file, named(name)).unwrap();
         let module = bench.module.clone();
         bench
@@ -1333,7 +1343,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             .unregister(&module, Default::default(), &mut bench.campaigns);
         let words = &bench.library.acts.newest_first().next().unwrap().words;
         assert_eq!(words.contains("Marches chose it"), uses, "{words}");
-        assert_eq!(bench.undo("Undo remove Test"), None);
+        assert_eq!(bench.undo(&format!("Undo remove {label}")), None);
     }
 }
 

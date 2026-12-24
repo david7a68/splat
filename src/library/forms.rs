@@ -1,8 +1,7 @@
 //! The form of a new entry, and the form of the packages.
 use super::{entry::ARMOR_CLASS, *};
 use crate::content_workspace::{
-    CampaignDocument, Catalogue, ChoiceWrite, ContentEdits, EntryUse, OpenAt, PackageCopy,
-    PackageSelection,
+    CampaignDocument, ChoiceWrite, ContentEdits, EntryUse, OpenAt, PackageCopy,
 };
 use splat_content_ui::file_act::save_entry;
 use std::{cell::RefCell, rc::Rc};
@@ -144,17 +143,14 @@ impl Copied {
     }
 }
 
-/// The campaigns that chose the package, by its id, its key or its name.
+/// The campaigns that chose the package, by its id or by a name that no other package has.
 fn campaigns_that_choose(package: &Module, campaigns: &Campaigns) -> Vec<(Uuid, String)> {
-    let catalogue = Catalogue::load(std::slice::from_ref(package), None).ok();
-    let chooses = |selection: &PackageSelection| match &catalogue {
-        Some(catalogue) => catalogue.resolve_ref(&selection.package) == Ok(package.id),
-        None => selection.package.id == Some(package.id),
-    };
+    let names = campaigns.package_names();
     let documents = campaigns.labeled_campaigns();
     let documents = documents.filter_map(|(campaign, label)| {
         let document = CampaignDocument::load(campaign).ok()?;
-        let chosen = document.selections.iter().any(chooses);
+        let mut choices = document.choices(&names).into_iter();
+        let chosen = choices.any(|choice| choice.package.id == Some(package.id));
         chosen.then_some((campaign.id, label))
     });
     documents.collect()

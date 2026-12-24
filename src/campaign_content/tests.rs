@@ -503,15 +503,15 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                 if when != "as it was" {
                     read_files(&mut content, &active, &modules);
                 }
-                // An entry that the page does not show as chosen has nothing to clear. The page
-                // shows no choice for a name that two packages have.
+                // An entry that the page does not show as chosen has nothing to clear. At first two
+                // packages have the name. When one of them goes, only its name in Settings is
+                // known: with the name “Guide” the page still shows no choice.
                 let scout = note(&mut content, "Ash Scout");
                 let chosen = content.entry_row(scout).unwrap().checked;
-                let nothing = act.starts_with("clear") && !chosen;
-                assert!(
-                    !nothing || when == "as it was" || kind == "two files",
-                    "{case}"
-                );
+                let clears = act.starts_with("clear");
+                let nothing = clears && !chosen;
+                let unclear = when == "as it was" || other == "Guide";
+                assert_eq!(nothing, clears && unclear, "{case}");
                 if when != "mended" {
                     if !nothing {
                         let why = press(&mut content, act).expect(&case);
