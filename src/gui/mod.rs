@@ -699,10 +699,16 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if kit::field::has_own_escape(window)
-            || (left.is_none() && self.page_field_beside_panel(window, cx))
-            || pages::canvas::takes_escape(self, window, cx)
-        {
+        if kit::field::has_own_escape(window) || pages::canvas::takes_escape(self, window, cx) {
+            return false;
+        }
+        // A search in the Lookup tile is also a field on the page beside Notes.
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        if in_lookup && self.escape_in_lookup(true, window, cx) {
+            cx.notify();
+            return true;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -714,10 +720,9 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let close_notes =
             self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
-        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
+        if !in_lookup && !close_notes && self.escape_in_lookup(false, window, cx) {
             cx.notify();
             return true;
         }
