@@ -281,6 +281,12 @@ impl Renames<'_> {
         (renamed.count > 0).then_some(renamed.text)
     }
 
+    /// Whether the words have a link that changes, or one that must change and stays.
+    pub(crate) fn concerns(self, path: &str, words: &str) -> bool {
+        let renamed = renamed_in(words, path, self);
+        renamed.count > 0 || !renamed.asked.stays.is_empty()
+    }
+
     /// The edits of Markdown words that have no properties.
     pub(crate) fn in_body(self, path: &str, words: &str, asked: &mut Asked) -> Vec<Edit> {
         if !words.contains('[') {
