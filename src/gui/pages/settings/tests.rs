@@ -590,8 +590,10 @@ fn recording_tab() {
     shell.type_in("Second pass: check and summarize", " Short.");
     let mine = prompt(&mut shell, Prompt::Clean);
     assert!(mine.contains("Keep the bard’s rhymes."));
+    // At the end of the page the first result lies over the second button until it closes.
     shell.click_through(&[
         "Use Splat’s own instructions: First pass: clean and mark",
+        "Dismiss this message",
         "Use Splat’s own instructions: Second pass: check and summarize",
     ]);
     assert_eq!(prompt(&mut shell, Prompt::Clean), defaults.0);
