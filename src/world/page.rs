@@ -301,6 +301,8 @@ pub struct ListRow {
     pub kept: String,
     /// The NPC is dead, missing or not there for another reason.
     pub away: bool,
+    /// What the DM has to know of its state. An NPC who is alive says nothing.
+    pub status: String,
 }
 
 #[derive(Default)]
@@ -784,8 +786,12 @@ impl WorldPage {
     pub fn place_for_new(
         &self,
         index: &ContentIndex,
+        kind: &WorldType,
         source: Option<Uuid>,
     ) -> Option<SuggestedPlace> {
+        if !SuggestedPlace::suits(kind) {
+            return None;
+        }
         let id = match self.at.layout {
             Layout::Directory(Some(scope)) => scope.place,
             _ => source?,
@@ -800,7 +806,8 @@ impl WorldPage {
             }
             return;
         }
-        let place = index.and_then(|index| self.place_for_new(index, self.at.note));
+        let of = WorldType::from_words(kind);
+        let place = index.and_then(|index| self.place_for_new(index, &of, self.at.note));
         let name = index.and_then(|index| self.search_name(index).map(str::to_owned));
         self.begin_form(kind, &name.unwrap_or_default(), place);
     }
@@ -958,7 +965,9 @@ impl WorldPage {
             Ok(npc) => {
                 let card = GeneratedCard {
                     campaign: self.campaign.unwrap_or_default(),
-                    place: self.place_for_new(index, self.at.note).map(Arc::new),
+                    place: self
+                        .place_for_new(index, &WorldType::NPC, self.at.note)
+                        .map(Arc::new),
                     npc,
                     problems: tables.problems,
                     sources: tables.sources,
@@ -1658,6 +1667,7 @@ impl WorldPage {
             let target = index.stories.targets(position).next();
             let target = || target.map(|at| index.shown_name(at));
             row.detail = next.or_else(target).unwrap_or_default();
+            row.status.clear();
         }
         if self.at.layout == Layout::Places
             && !self.tree_shown()
@@ -1685,12 +1695,8 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let name = if duplicate { file } else { &entry.name }.to_owned();
     // Only what is unusual stands out: an NPC is alive.
     let npc = world::world_type(entry) == WorldType::NPC;
-    let status = world::status_words(entry);
-    let status = if npc && status == "Alive" {
-        ""
-    } else {
-        &*status
-    };
+    let status = Some(world::status_words(entry)).filter(|status| !npc || status != "Alive");
+    let status = status.unwrap_or_default();
     let away = npc && !status.is_empty();
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
@@ -1699,22 +1705,23 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             detail: words.clone(),
             kept: words,
             away,
+            status: String::new(),
         };
     }
     if index.shared_folder(position).is_some() {
         return ListRow {
             name,
-            detail: joined([&*entry.path, status]),
+            detail: entry.path.clone(),
             kept: entry.path.clone(),
             away,
+            status,
         };
     }
     let detail = if world::stories::is_story(item) {
         let target = index.stories.targets(position).next();
-        let target = target.map(|at| index.shown_name(at));
-        joined([status, target.as_deref().unwrap_or_default()])
+        target.map(|at| index.shown_name(at)).unwrap_or_default()
     } else if entry.kind == "world" {
-        joined([&*world::date_words(entry).unwrap_or_default(), status])
+        world::date_words(entry).unwrap_or_default()
     } else {
         String::new()
     };
@@ -1723,6 +1730,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
         detail,
         kept: String::new(),
         away,
+        status,
     }
 }
 

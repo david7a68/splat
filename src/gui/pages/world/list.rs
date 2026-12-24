@@ -948,6 +948,20 @@ fn note_kind(item: &crate::lookup::Item) -> String {
     }
 }
 
+/// The picture of a note at the start of its row, else the icon of its type.
+fn face(index: &ContentIndex, item: &crate::lookup::Item) -> gpui::AnyElement {
+    if let Some((_, path)) = index.picture(item) {
+        return kit::portrait(Some(path), &item.entry.name, theme::ICON_SLOT).into_any_element();
+    }
+    let icon = crate::world::type_icon(&crate::world::world_type(&item.entry));
+    let icon = kit::icon(icon, theme::Type::Body, theme::colors().muted);
+    let slot = kit::h_flex()
+        .flex_none()
+        .w(theme::ICON_SLOT)
+        .justify_center();
+    slot.child(icon).into_any_element()
+}
+
 fn note_row(
     root: &SplatRoot,
     index: &ContentIndex,
@@ -963,7 +977,12 @@ fn note_row(
     let found = rows.excerpt(at, index, &words).map(|(line, _)| line);
     let second = found.unwrap_or(words.detail);
     let selected = root.app.world_page.row_selected(id);
-    let name = format!("{} · {second}", words.name);
+    let said = match (&*second, &*words.status) {
+        ("", status) => status.to_owned(),
+        (second, "") => second.to_owned(),
+        (second, status) => format!("{second} · {status}"),
+    };
+    let name = format!("{} · {said}", words.name);
     // The fill marks the open note. Bold words would be wider, and cut the name.
     let title = kit::list::title(words.name.clone(), false, terms)
         .when(words.away, |title| title.text_color(theme::colors().muted));
@@ -979,7 +998,16 @@ fn note_row(
         .drags(index.entry_file(at).map(|file| {
             let ghost = kit::drag::Ghost::new(icons::WORLD, words.name.clone());
             (file, ghost)
-        }));
+        }))
+        .child(face(index, item));
+    let status = Some(words.status).filter(|status| !status.is_empty());
+    let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
+    let room = room - theme::ICON_SLOT - theme::S;
+    let room = room
+        - status
+            .as_deref()
+            .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
+    let status = status.map(|words| kit::secondary_text(words).flex_none());
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
         let place = index.place_of(id);
@@ -991,22 +1019,25 @@ fn note_row(
             second
         };
         let facts = kit::secondary_text(facts).truncate();
-        return row.grows().child(
-            kit::list::two_lines(title, facts)
-                .py(theme::XS)
-                .children((!detail.is_empty()).then(|| line(&detail))),
-        );
+        return row
+            .grows()
+            .child(
+                kit::list::two_lines(title, facts)
+                    .py(theme::XS)
+                    .children((!detail.is_empty()).then(|| line(&detail))),
+            )
+            .children(status);
     }
-    let short = kit::measure::width(window, theme::Type::Body, &words.name)
-        + kit::measure::width(window, theme::Type::Small, &second)
-        <= room;
+    let short = kit::measure::width(window, theme::Type::Body, &words.name) + wide(&second) <= room;
     if second.is_empty() || plain && short {
         let detail = (!second.is_empty()).then(|| line(&second));
         row.height(theme::Density::Read.row())
             .child(title)
             .children(detail)
+            .children(status.map(|status| status.ml_auto()))
     } else {
         row.height(px(40.0))
             .child(kit::list::two_lines(title, line(&second)))
+            .children(status)
     }
 }

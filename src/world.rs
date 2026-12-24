@@ -557,6 +557,11 @@ pub fn first_image(body: &str) -> Option<String> {
     })
 }
 
+/// `first_image` of a note of the campaign. Most notes have none, and they cost no parse.
+pub(crate) fn first_picture(body: &str) -> Option<String> {
+    body.contains("![").then(|| first_image(body)).flatten()
+}
+
 pub fn links_in(body: &str) -> Vec<String> {
     if !body.contains("[[") {
         return Vec::new();
@@ -1039,6 +1044,19 @@ pub fn type_label(kind: &WorldType) -> String {
         "npc" => "NPC".to_owned(),
         "" => "World note".to_owned(),
         other => style::human_label(other),
+    }
+}
+
+/// The icon of a type, where a note has no picture.
+pub fn type_icon(kind: &WorldType) -> &'static str {
+    use crate::design::icons;
+    match kind.as_str() {
+        "npc" => icons::PERSON,
+        "location" => icons::PLACE,
+        "event" => icons::TIMELINE,
+        "storyline" => icons::CAMPAIGN,
+        _ if is_group(kind) => icons::GROUP,
+        _ => icons::DOCUMENT,
     }
 }
 
@@ -1586,6 +1604,12 @@ pub struct SuggestedPlace {
 }
 
 impl SuggestedPlace {
+    /// Whether a new note of this type starts in the place where the DM is. A storyline and a group
+    /// have more than one place, so the DM chooses it.
+    pub fn suits(kind: &WorldType) -> bool {
+        *kind != WorldType::STORYLINE && !is_group(kind)
+    }
+
     pub fn available(index: &ContentIndex) -> bool {
         index.type_folder(&WorldType::LOCATION).is_some()
     }

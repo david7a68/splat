@@ -1,7 +1,7 @@
 //! The full-size view of an image, over the whole window.
 use crate::gui::icons;
 use crate::gui::kit::{self, Button, OnAct, flex_row, v_flex};
-use crate::gui::theme::{Density, S, Type, TypeFace, XXL, colors};
+use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeFace, XXL, colors};
 use gpui::{
     App, ClickEvent, ElementId, FocusHandle, Img, IntoElement, MouseButton, ObjectFit,
     ParentElement, Pixels, Point, RenderOnce, SharedString, Size, Styled, StyledImage, Window,
@@ -265,26 +265,58 @@ pub(super) fn viewer(
     deferred(over).with_priority(2)
 }
 
-pub fn image_preview(id: ElementId, path: PathBuf, name: String, size: Pixels) -> impl IntoElement {
-    Preview(id, path, name, Some(size))
+/// How a picture stands in its place. A press on it opens it at full size.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PictureForm {
+    /// Whole, in a square of this side.
+    Whole(Pixels),
+    /// A round portrait of this width.
+    Portrait(Pixels),
+    /// Cut to the full width at this height.
+    Banner(Pixels),
+    Framed,
+}
+
+pub fn image_preview(
+    id: ElementId,
+    path: PathBuf,
+    name: String,
+    form: PictureForm,
+) -> impl IntoElement {
+    Preview(id, path, name, form)
 }
 
 /// A picture whose frame, including its aspect ratio, comes from the document.
 pub(crate) fn framed_image(id: ElementId, path: PathBuf, name: String) -> impl IntoElement {
-    Preview(id, path, name, None)
+    Preview(id, path, name, PictureForm::Framed)
 }
 
 #[derive(IntoElement)]
-struct Preview(ElementId, PathBuf, String, Option<Pixels>);
+struct Preview(ElementId, PathBuf, String, PictureForm);
 
 impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self(id, path, name, size) = self;
+        let Self(id, path, name, form) = self;
         let focus = kit::focus::own_stop(&id, window, cx);
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing>);
-        let (frame, fit) = match size {
-            Some(side) => (div().size(side).max_w_full(), ObjectFit::ScaleDown),
-            None => (div().size_full(), ObjectFit::Contain),
+        let shown = |fit| picture(path.clone(), fit).into_any_element();
+        let (frame, shown) = match form {
+            PictureForm::Whole(side) => {
+                (div().size(side).max_w_full(), shown(ObjectFit::ScaleDown))
+            }
+            PictureForm::Portrait(side) => (
+                div().size(side).rounded_full(),
+                kit::portrait(Some(&path), &name, side).into_any_element(),
+            ),
+            PictureForm::Banner(tall) => (
+                div()
+                    .w_full()
+                    .h(tall)
+                    .rounded(RADIUS_CONTROL)
+                    .overflow_hidden(),
+                shown(ObjectFit::Cover),
+            ),
+            PictureForm::Framed => (div().size_full(), shown(ObjectFit::Contain)),
         };
         let preview = frame
             .id(id.clone())
@@ -292,7 +324,7 @@ impl RenderOnce for Preview {
             .cursor_pointer()
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(format!("{name}, open full size")))
-            .child(picture(path.clone(), fit));
+            .child(shown);
         let open = kept.read(cx).clone();
         let open = open.filter(|open| open.path == path && open.has_focus(window, cx));
         if open.is_none() {

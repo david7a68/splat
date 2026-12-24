@@ -10,6 +10,8 @@ use gpui::{
 };
 use std::time::Duration;
 
+const FACE: Pixels = gpui::px(32.0);
+
 pub const WAIT: Duration = Duration::from_millis(500);
 
 /// Two hints wide: a condition's rule is a few short paragraphs.
@@ -408,9 +410,11 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
     };
     let lines = lines.into_iter().filter(|line| !line.is_empty());
     let last = super::text::one_line(Type::Small, c.text, facts.line.clone());
+    let head = super::v_flex().min_w_0().child(name).child(kind);
+    let face = facts.picture.as_deref();
+    let face = face.map(|path| super::portrait(Some(path), &facts.name, FACE));
     short
-        .child(name)
-        .child(kind)
+        .child(super::h_flex().gap(S).children(face).child(head))
         .children(lines.map(small))
         .children((!facts.line.is_empty()).then_some(last))
 }
