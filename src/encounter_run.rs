@@ -610,7 +610,8 @@ impl Run {
         let mut rows = Vec::new();
         let (saved, mut read) = (self.carried.saved, false);
         for row in &mut self.carried.rows {
-            if !self.state.has(row.index) || self.syncs.contains_key(&row.index) {
+            let live = self.syncs.get(&row.index).is_some_and(|sync| sync.enabled);
+            if live || !self.state.has(row.index) {
                 continue;
             }
             let p = &self.state.participants[row.index];
@@ -651,7 +652,7 @@ impl Run {
             let players = self.rows().iter().enumerate();
             let players = players.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
             let row = |(index, p): (usize, &Participant)| CarriedRow {
-                mark: carry.old_mark(p.definition.id, p.health(), p.max_hp, rest),
+                mark: carry.old_mark(p.definition.id, p.max_hp, rest),
                 ..self.carried_row(index, CarryHp::Both)
             };
             self.carried.rows = players.map(row).collect();
@@ -4604,6 +4605,41 @@ mod tests {
         assert_eq!(health(&run, 0), given);
         run.follow_party(&rest);
         assert_eq!(health(&run, 0), (Some(41), 0));
+    }
+
+    /// Neither an Undo nor a sync that stopped leaves a number of the DM in a setup.
+    #[test]
+    fn a_setup_follows_party_after_an_undo_and_after_a_sync() {
+        let id = Uuid::new_v4();
+        let (last_fight, rest) = (carry(0, id), carry(1, id));
+        let mut run = Run::new(
+            Uuid::new_v4(),
+            "Next".into(),
+            rows_of([hero(id), creature()]),
+            String::new(),
+        )
+        .unwrap();
+        run.starting_hp(vec![(0, CarryHp::Both)], &last_fight);
+        run.play(Command::Damage(0, 5));
+        run.follow_party(&last_fight);
+        run.undo();
+        run.follow_party(&last_fight);
+        assert_eq!(health(&run, 0), (Some(7), 2));
+        let sheet = Sheet {
+            max: Some(41),
+            hp: Some(30),
+            temp: 0,
+        };
+        let party = std::iter::once((id, sheet, [None; 2]));
+        run.follow_party(&told(&[], true).carry(party));
+        assert_eq!(health(&run, 0), (Some(30), 0), "another session");
+        linked(&mut run, 0, "11");
+        first_sync(&mut run, 41, 20);
+        run.follow_party(&rest);
+        assert_eq!(health(&run, 0), (Some(21), 0), "a live sheet gives the HP");
+        run.syncs.get_mut(&0).unwrap().stop();
+        run.follow_party(&rest);
+        assert_eq!(health(&run, 0), (Some(41), 0), "the sync stopped");
     }
 
     /// Without HP the hero cannot fight. The row comes back absent, so that Edit can set it.

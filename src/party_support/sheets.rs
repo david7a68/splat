@@ -1463,7 +1463,10 @@ mod sheet_now_tests {
 mod tests {
     use super::*;
     use serde_json::json;
-    use splat_campaign::party_hp::fixture::{Told, told};
+    use splat_campaign::party_hp::{
+        Mark,
+        fixture::{Told, told},
+    };
 
     const WHOLE: Sheet = Sheet {
         max: Some(30),
@@ -1500,9 +1503,25 @@ mod tests {
         let after = [(mira, (5, 0)), (ash, (9, 0))];
         let mut tonight = vec![Told::fight(10, 1, "Bridge", &after)];
         let mut party = Party::default();
+        party.set_story(told(&tonight, true));
+        let mut mark = Mark::new([None; 2], WHOLE.max, [true; 2]);
+        let mut in_setup = |party: &Party, sheet: Sheet, now| {
+            let carry = party
+                .story()
+                .carry(std::iter::once((mira, sheet, [None; 2])));
+            let given = carry.follow(mira, sheet.max, [Some(now), Some(0)], &mut mark);
+            given.unwrap().shown[0]
+        };
+        assert_eq!(in_setup(&party, WHOLE, 5), Some(5));
+        assert_eq!(in_setup(&party, WHOLE, 20), Some(20), "the DM's number");
         // Mira took a long rest on her sheet after the bridge fight.
         party.rested.insert(mira, Uuid::from_u128(10));
         party.set_story(told(&tonight, true));
+        assert_eq!(in_setup(&party, WHOLE, 20), Some(30), "the rest is newer");
+        assert_eq!(in_setup(&party, WHOLE, 20), Some(20));
+        let (max, hp) = (Some(35), Some(35));
+        let level = Sheet { max, hp, temp: 0 };
+        assert_eq!(in_setup(&party, level, 20), Some(20), "a new maximum");
         let from = |party: &Party, id, max| {
             let (hp, temp) = (None, 0);
             let now = party.current_hp(&BTreeMap::new(), id, Sheet { max, hp, temp });

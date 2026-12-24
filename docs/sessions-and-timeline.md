@@ -181,9 +181,10 @@ sheets’ HP** to use sheet values instead.
 
 Until the fight starts, Setup has the HP that Party shows: after a rest, a
 fight, a change on Party or a switch to another session. This also applies to
-a saved Setup that you open again. Live sync takes the HP from the sheet
-instead. Setup keeps HP you set or corrected until a newer rest or fight, or
-a newer number on Party. Undo restores the earlier values.
+a saved Setup that you open again. While live sync is on, the HP comes from
+the sheet instead. Setup keeps HP you set or corrected until a newer rest or
+fight, or a newer number on Party, also one from the sheet. Undo restores the
+earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 

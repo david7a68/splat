@@ -2722,8 +2722,28 @@ fn a_setup_follows_party_until_the_dm_sets_its_hp() {
     set_party_hp(&mut shell, nim, 13);
     open_setup(&mut shell, Some(&saved));
     seen.push(("a newer number on Party", 13, hp(&mut shell)));
-    rests(&mut shell, page);
+    let rest = rests(&mut shell, page);
     seen.push(("a rest beside the open setup", 41, hp(&mut shell)));
+    // The Undo brings back the number of Party, which is none of the DM's.
+    let (row, _) = in_setup(&mut shell, "Nim Tansy");
+    let in_run = |shell: &mut Shell, act: fn(&mut crate::encounter_run::Run, usize)| {
+        shell.update_app(|app| act(app.encounters.run_mut().unwrap(), row));
+        shell.settle();
+    };
+    in_run(&mut shell, |run, row| {
+        run.apply(Command::Damage(row, 1)).unwrap();
+    });
+    in_run(&mut shell, |run, _| run.undo());
+    let counts = |shell: &mut Shell, counts: bool| {
+        shell.update_app(|app| {
+            let to_come = app.sessions.is_to_come(Some(page), &app.timeline);
+            app.timeline.set_restores(&rest, counts, to_come);
+        });
+        shell.settle();
+    };
+    counts(&mut shell, false);
+    seen.push(("the rest does not count, after an Undo", 13, hp(&mut shell)));
+    counts(&mut shell, true);
     close_setup(&mut shell);
     open_setup(&mut shell, Some(&saved));
     seen.push(("that setup opens again", 41, hp(&mut shell)));
@@ -2739,15 +2759,33 @@ fn a_setup_follows_party_until_the_dm_sets_its_hp() {
     shell.settle();
     close_setup(&mut shell);
     // The rest waits, so a number of another member gives it a later order.
-    let other = shell.read_app(|app| {
-        let mut all = app.party.reader.members.iter();
-        let sheet = all.find_map(|member| app.party.sheet(&member.id));
-        sheet.unwrap().definition.splat_id
+    let [(_, other, _), (sheet, _, name)] = shell.read_app(|app| {
+        let all = app.party.reader.members.iter();
+        let mut sheets = all.filter_map(|member| {
+            let sheet = app.party.sheet(&member.id)?.definition.clone();
+            Some((member.id.clone(), sheet.splat_id, member.name.clone()))
+        });
+        std::array::from_fn(|_| sheets.next().unwrap())
     });
     set_party_hp(&mut shell, other, 3);
     open_setup(&mut shell, Some(&saved));
     seen.push(("the DM's number in the setup", 20, hp(&mut shell)));
     shell.capture("party-setup-follows__saved");
+    // Party shows the number of a sheet when nothing in Splat gives one.
+    counts(&mut shell, false);
+    let (row, _) = in_setup(&mut shell, &name);
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let max = run.rows()[row].max_hp;
+        run.apply(Command::Health(row, Some(20), max)).unwrap();
+    });
+    shell.settle();
+    close_setup(&mut shell);
+    shell.read_changed(&sheet, |sheet| sheet.initial.hp = 18);
+    shell.settle();
+    open_setup(&mut shell, Some(&saved));
+    let now = in_setup(&mut shell, &name).1.unwrap();
+    seen.push(("a newer number of the sheet", 18, now));
     let wrong: Vec<_> = seen.iter().filter(|(_, want, has)| want != has).collect();
     assert_eq!(
         wrong,
