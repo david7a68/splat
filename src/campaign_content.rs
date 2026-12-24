@@ -473,7 +473,7 @@ impl Snapshot {
 
     /// The file has this text now, after one act.
     fn wrote(&mut self, text: &str, tick: Option<(Uuid, bool)>) -> Result<(), String> {
-        self.file.wrote(text, self.catalogue.links())?;
+        self.file.wrote(text, &self.catalogue)?;
         match tick {
             Some((id, checked)) => self.tick(id, checked),
             None => self.read_choices(),
