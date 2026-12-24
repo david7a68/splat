@@ -714,7 +714,7 @@ impl Sessions {
                 color: colors().document.clean,
                 ..SaveWord::Saved.status()
             },
-            DraftState::Unsaved => SaveWord::Saving.status(),
+            DraftState::Unsaved => SaveWord::Edited.status(),
             DraftState::Conflict { .. } => SaveWord::ChangedOnDisk.status(),
             DraftState::Missing { .. } | DraftState::Failed(_) => SaveWord::NotSaved.status(),
         }
