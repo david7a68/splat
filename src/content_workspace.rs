@@ -11,7 +11,7 @@ use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
-use splat::content::list_formats::{Take, Taken, swap_package_row, take_package};
+use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference};
 use std::{
@@ -653,9 +653,9 @@ impl Campaigns {
         let folder = content::read_folder(&module.path)?;
         // A name in the file can be the name of any registered package.
         let others = self.modules().iter().filter(|other| other.id != package);
-        let (others, away) = manifests(read_modules(others));
+        let others = manifests(others.flat_map(|other| content::read_folder(&other.path)));
         let entries = content::formats::Readable::new(folder.entries.iter().chain(&others));
-        let entries = entries.with_away(away);
+        let entries = entries.with_registered(registered(self.modules()));
         let take = entry.map_or(Take::All, Take::Also);
         document.take((Some(module.id), &module.name), take, &entries)
     }
@@ -672,26 +672,22 @@ pub fn builtin_manifest() -> Entry {
         .clone()
 }
 
-type ReadModule<'a> = (&'a Module, Option<Arc<content::Folder>>);
-
-fn read_modules<'a>(
-    modules: impl Iterator<Item = &'a Module>,
-) -> impl Iterator<Item = ReadModule<'a>> {
-    modules.map(|module| (module, content::read_folder(&module.path).ok()))
+/// The manifests of these folders, and of the built-in package.
+fn manifests(folders: impl Iterator<Item = Arc<content::Folder>>) -> Vec<Entry> {
+    let manifests = folders.filter_map(|folder| {
+        let mut entries = folder.entries.iter();
+        entries.find(|entry| entry.kind == "package").cloned()
+    });
+    std::iter::once(builtin_manifest())
+        .chain(manifests)
+        .collect()
 }
 
-/// The manifests of these packages and of the built-in package, and the registered names of the
-/// packages whose manifest Splat cannot read.
-fn manifests<'a>(packages: impl Iterator<Item = ReadModule<'a>>) -> (Vec<Entry>, Vec<&'a str>) {
-    let (mut manifests, mut away) = (vec![builtin_manifest()], Vec::new());
-    for (module, folder) in packages {
-        let mut entries = folder.iter().flat_map(|folder| &folder.entries);
-        match entries.find(|entry| entry.kind == "package" && entry.id == module.id) {
-            Some(manifest) => manifests.push(manifest.clone()),
-            None => away.push(module.name.as_str()),
-        }
-    }
-    (manifests, away)
+fn registered(modules: &[Module]) -> Vec<content::formats::Registered> {
+    let modules = modules.iter().cloned();
+    let registered =
+        modules.map(|Module { id, name, path }| content::formats::Registered { id, name, path });
+    registered.collect()
 }
 
 pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destinations {
@@ -1226,8 +1222,7 @@ impl Catalogue {
         let mut document = CampaignDocument::from_folder(campaign, &own)?;
         let packages = modules.iter().map(|m| content::read_folder(&m.path));
         let mut folders: Vec<_> = packages.collect();
-        let read = folders.iter().map(|folder| folder.as_ref().ok().cloned());
-        document.resolve_packages(modules.iter().zip(read));
+        document.resolve_packages(folders.iter().flatten().cloned());
         folders.push(Ok(own));
         let catalogue = Self::from_folders(modules, Some(campaign), folders)?;
         Ok((document, catalogue))
@@ -1307,10 +1302,7 @@ impl Catalogue {
             result.campaign_files = Some(folder);
         }
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
-        let away = modules
-            .iter()
-            .filter(|m| !result.entries.contains_key(&m.id));
-        let readable = readable.with_away(away.map(|module| module.name.as_str()));
+        let readable = readable.with_registered(registered(modules));
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
             let source = result.files.get(&entry.id);
             let source = source.map_or("", |(_, source)| source.as_ref());
@@ -2027,17 +2019,17 @@ impl CampaignDocument {
             text,
             row,
         };
-        let now = self.checked(package, &write.text, entries)?;
-        let wrong = match take {
-            Take::Nothing => now.is_some(),
-            Take::Only { entries: [], .. } => false,
-            Take::All => now != Some(Selection::All),
-            Take::Also(_) | Take::Only { .. } => now.is_none(),
-        };
-        if wrong {
-            return Err(cannot_choose(package.1));
-        }
         if write.changed() {
+            let now = self.checked(package, &write.text, entries)?;
+            let wrong = match take {
+                Take::Nothing => now.is_some(),
+                Take::Only { entries: [], .. } => false,
+                Take::All => now != Some(Selection::All),
+                Take::Also(_) | Take::Only { .. } => now.is_none(),
+            };
+            if wrong {
+                return Err(cannot_choose(package.1));
+            }
             let (root, path) = (write.campaign.path.clone(), write.path.clone());
             let (before, after) = (self.text.clone(), write.text.clone());
             ContentEdits::write(vec![(root, path, before, after)])?;
@@ -2096,7 +2088,16 @@ impl CampaignDocument {
         Ok(now)
     }
 
-    /// The words of the task of one package.
+    /// The words of every task that can be the one of a package.
+    pub fn words(
+        &self,
+        package: (Option<Uuid>, &str),
+        links: &content::formats::Readable,
+    ) -> String {
+        package_words(&self.text, package, links)
+    }
+
+    /// The words of the task of one package, for an act on it.
     pub fn task(
         &self,
         package: (Option<Uuid>, &str),
@@ -2154,15 +2155,15 @@ impl CampaignDocument {
 
     pub fn load_with_modules(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let mut document = Self::load(campaign)?;
-        document.resolve_packages(read_modules(modules.iter()));
+        let folders = modules.iter().map(|m| content::read_folder(&m.path));
+        document.resolve_packages(folders.flatten());
         Ok(document)
     }
-    fn resolve_packages<'a>(&mut self, mut packages: impl Iterator<Item = ReadModule<'a>>) {
+    fn resolve_packages(&mut self, mut packages: impl Iterator<Item = Arc<content::Folder>>) {
         let mut known = None;
         self.name_packages(|raw| {
             let known = known.get_or_insert_with(|| {
-                let (manifests, away) = manifests(packages.by_ref());
-                content::formats::Readable::new(&manifests).with_away(away)
+                content::formats::Readable::new(&manifests(packages.by_ref()))
             });
             known.package(raw)
         });
@@ -2905,7 +2906,6 @@ pub struct ChoiceWrite {
     campaign: Campaign,
     path: String,
     package: (Option<Uuid>, String),
-    /// The names of the packages at the act.
     packages: content::formats::Readable,
     /// The file as the act left it.
     pub text: String,
@@ -2919,15 +2919,20 @@ impl ChoiceWrite {
 
     /// Put the task of this one package back. Everything else in the file stays as it is now.
     pub fn undone(&self) -> Result<FileEdit, String> {
-        self.undone_in(CampaignDocument::read(&self.campaign, &self.path)?)
+        let now = CampaignDocument::read(&self.campaign, &self.path)?;
+        self.undone_in(now, &self.packages)
     }
 
-    fn undone_in(&self, now: CampaignDocument) -> Result<FileEdit, String> {
+    fn undone_in(
+        &self,
+        now: CampaignDocument,
+        packages: &content::formats::Readable,
+    ) -> Result<FileEdit, String> {
         let [before, after] = &self.row;
         let package = (self.package.0, self.package.1.as_str());
-        let text = swap_package_row(&now.text, package, [after, before], &self.packages)?
+        let text = swap_package_row(&now.text, package, [after, before], packages)?
             .ok_or_else(|| choice_changed(package.1))?;
-        now.checked(package, &text, &self.packages)?;
+        now.checked(package, &text, packages)?;
         Ok((self.campaign.path.clone(), now.path, now.text, text))
     }
 
@@ -2936,8 +2941,12 @@ impl ChoiceWrite {
     }
 
     /// Undo the act in the file as read now, or make it again after its Undo.
-    pub fn swap(&mut self, now: CampaignDocument) -> Result<(), String> {
-        let edit = self.undone_in(now)?;
+    pub fn swap(
+        &mut self,
+        now: CampaignDocument,
+        packages: &content::formats::Readable,
+    ) -> Result<(), String> {
+        let edit = self.undone_in(now, packages)?;
         self.text.clone_from(&edit.3);
         ContentEdits::write(vec![edit])?;
         self.row.swap(0, 1);
@@ -3795,7 +3804,7 @@ mod tests {
         campaigns.open_for_test(&campaign);
         let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
         for first in ["here", "broken", "away"] {
-            // The other package keeps its name while Splat cannot read it.
+            // While Splat cannot read the other package, the task has no known owner.
             match first {
                 "broken" => fs::write(
                     modules[0].path.join("Package.md"),
@@ -3805,9 +3814,14 @@ mod tests {
                 _ => Ok(()),
             }
             .unwrap();
-            let act = campaigns
-                .choose_in_campaign(campaign.id, modules[1].id, None)
-                .unwrap();
+            let act = campaigns.choose_in_campaign(campaign.id, modules[1].id, None);
+            if first != "here" {
+                let why = act.unwrap_err();
+                assert!(why.contains("Splat cannot read “Guide”"), "{why}");
+                assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
+                continue;
+            }
+            let act = act.unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), after, "{first}");
             act.undo().unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
@@ -3820,46 +3834,6 @@ mod tests {
                 .unwrap();
             assert_eq!(act.text, after, "{first}");
             act.undo().unwrap();
-        }
-
-        // The other package has the name as an alias. Splat cannot see that while it is away.
-        let folder = folders.path().join("northern");
-        let id = Uuid::from_u128(0xabc4);
-        write_package(&folder, "northern", "Northern Guide", "dnd2024:package", id);
-        let manifest = folder.join("Package.md");
-        let text = fs::read_to_string(&manifest).unwrap();
-        fs::write(
-            &manifest,
-            text.replacen("---\n", "---\naliases: [Guide]\n", 1),
-        )
-        .unwrap();
-        let northern = crate::library::local_module(&folder).unwrap();
-        campaigns.unregister_module(&modules[0]).unwrap();
-        campaigns.register_module(northern.clone()).unwrap();
-        let modules = [northern, modules[1].clone()];
-        let named = "- [x] Guide\n  - Only: [[North Ranger|Mira's scout]]\n";
-        let before = format!("{head}## Packages\n\n{named}");
-        let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
-        fs::write(&path, &before).unwrap();
-        for northern in ["here", "away"] {
-            if northern == "away" {
-                fs::rename(&folder, folders.path().join("gone")).unwrap();
-            }
-            let act = campaigns
-                .choose_in_campaign(campaign.id, modules[1].id, None)
-                .unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{northern}");
-            act.undo().unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{northern}");
-            // The Packages page.
-            let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
-            let package = (Some(modules[1].id), "Guide");
-            let act = document
-                .take(package, Take::All, catalogue.links())
-                .unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{northern}");
-            act.undo().unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{northern}");
         }
     }
 

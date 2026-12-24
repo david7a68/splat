@@ -207,7 +207,7 @@ impl OldDraft {
 /// A package with an Undo history, and the words of its task that Splat last read or wrote.
 struct Past {
     package: (Option<Uuid>, String),
-    words: Result<String, String>,
+    words: String,
 }
 
 impl Past {
@@ -215,8 +215,8 @@ impl Past {
         package: &(Option<Uuid>, String),
         file: &CampaignDocument,
         links: &Readable,
-    ) -> Result<String, String> {
-        file.task((package.0, &package.1), links)
+    ) -> String {
+        file.words((package.0, &package.1), links)
     }
 
     /// The name of its acts.
@@ -921,7 +921,10 @@ impl CampaignContent {
             self.pasts.push(Past { package, words });
         }
         self.acts.swap(object, words, undo, move |page| {
-            let swapped = page.read_again().and_then(|now| write.swap(now));
+            let swapped = page.read_again().and_then(|now| {
+                let packages = Arc::clone(&page.current()?.catalogue);
+                write.swap(now, packages.links())
+            });
             match &swapped {
                 Ok(()) => page.wrote(&write.text, None),
                 Err(_) => page.refresh_pending = true,

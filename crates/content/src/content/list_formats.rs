@@ -1804,29 +1804,65 @@ impl PackageTask {
     }
 }
 
-/// The one task of a package. Two of them are for the DM to sort out. When Splat is not sure of
-/// a name, a task with the ID comes before the one with the name.
-fn task_of(
+/// The tasks that have the ID of the package, or no ID and a name that can mean it.
+fn tasks_of(
     text: &str,
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
-) -> Result<Option<PackageTask>, String> {
-    let named = |label: &str| match id {
-        Some(_) => entries.package(label) == id,
-        None => label == name,
-    };
+) -> Vec<PackageTask> {
     let mut tasks = package_tasks(text);
-    tasks.retain(|task| match task.id.as_str() {
-        "" => named(&task.name),
-        known => id.is_some() && Uuid::parse_str(known).ok() == id,
+    tasks.retain(|task| match (task.id.as_str(), id) {
+        ("", Some(id)) => entries.can_mean(&task.name, (id, name)),
+        ("", None) => task.name == name,
+        (known, id) => id.is_some() && Uuid::parse_str(known).ok() == id,
     });
-    if entries.unsure() && tasks.iter().any(|task| !task.id.is_empty()) {
-        tasks.retain(|task| !task.id.is_empty());
+    tasks
+}
+
+/// The one task of a package, for an act on it. Two of them are for the DM to sort out. A task
+/// without an ID has no known owner while Splat cannot read a registered package.
+fn task_of(
+    text: &str,
+    package: (Option<Uuid>, &str),
+    entries: &formats::Readable,
+) -> Result<Option<PackageTask>, String> {
+    let mut tasks = tasks_of(text, package, entries);
+    let named = |task: &PackageTask| task.id.is_empty();
+    if let Some(task) = tasks.iter().find(|&task| named(task))
+        && let Some(unread) = entries.unread()
+    {
+        return Err(no_owner(&task.name, unread));
     }
+    tasks.retain(|task| {
+        !named(task) || package.0.is_none() || entries.package(&task.name) == package.0
+    });
     match tasks.len() {
         0 | 1 => Ok(tasks.pop()),
-        _ => Err(two_tasks(name)),
+        _ => Err(two_tasks(package.1)),
     }
+}
+
+fn no_owner(task: &str, unread: &formats::Registered) -> String {
+    let repair = match unread.path.is_dir() {
+        true => "Repair its Package.md",
+        false => "Bring the folder back",
+    };
+    format!(
+        "Splat cannot read “{}”, so it does not know which package “{}” in Campaign.md means. {repair}, or add the ID in Campaign.md.",
+        unread.name,
+        formats::Readable::bare(task),
+    )
+}
+
+/// The words of every task that can be the one of a package.
+pub fn package_words(
+    text: &str,
+    package: (Option<Uuid>, &str),
+    entries: &formats::Readable,
+) -> String {
+    let text = whole_lines(text);
+    let tasks = tasks_of(&text, package, entries);
+    tasks.iter().map(|task| &text[task.span()]).collect()
 }
 
 /// Change the task of one package and no other word. `name` has the words of a task without
@@ -1838,16 +1874,7 @@ pub fn take_package(
     entries: &formats::Readable,
 ) -> Result<Taken, String> {
     let text = whole_lines(text);
-    // The task can be the one of a package that Splat cannot read now. An act that would change
-    // the DM's lines under it adds a task with the ID.
-    let task = task_of(&text, (id, name), entries)?.filter(|task| {
-        let changes = match take {
-            Take::Nothing | Take::Only { entries: [], .. } => false,
-            Take::Also(_) => !task.enabled,
-            Take::All | Take::Only { .. } => true,
-        };
-        !(changes && task.id.is_empty() && task.lines.len() > 1 && entries.unsure())
-    });
+    let task = task_of(&text, (id, name), entries)?;
     let link = |id: &Uuid| {
         let reference = map([("id", id.to_string().into())]);
         match entries.entry(*id) {

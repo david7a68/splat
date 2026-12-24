@@ -1910,11 +1910,11 @@ changes the task of its own package and no other word: every label, link and lin
 that task changed in the file since the page read it, the act or its Undo stops and says `The choice for “X”
 changed in Campaign.md.` When Splat reads other words in the task of a package than it last read or wrote, the
 history of that package ends. Two tasks for one package stop every act on it, with `Campaign.md has two tasks for
-“X”. Keep one.` A task without an ID counts for a package only when no other registered package has that name,
-also one that Splat cannot read now. Else the task stays, and the act adds a task with the ID. While Splat cannot
-read a registered package, it does not know all its names. An act that would change the DM’s lines under a task
-without an ID then also adds a task with the ID. While a campaign note cannot be read, no act and no Undo takes
-an entry away, because the note can need it. Splat reads the folder again for this check.
+“X”. Keep one.` A task without an ID counts for a package only when no other registered package has that name.
+Else the task stays, and the act adds a task with the ID. While Splat cannot read a registered package, a task
+without an ID has no known owner: an act, Undo or Redo for a package that the name can mean stops, changes
+nothing and names the package that Splat cannot read. While a campaign note cannot be read, no act and no Undo
+takes an entry away, because the note can need it. Splat reads the folder again for this check.
 
 **Choices from an old draft.** An earlier version kept choices as a draft until a save. A message names their
 packages, with `Use them` and `Discard`. It says when the choice in the file changed since then, before

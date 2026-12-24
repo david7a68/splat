@@ -608,8 +608,15 @@ pub struct Readable {
     by_key: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
-    /// The names of the registered packages that Splat cannot read now.
-    away: Vec<String>,
+    registered: Vec<Registered>,
+}
+
+/// A package in the settings.
+#[derive(Clone, Debug)]
+pub struct Registered {
+    pub id: Uuid,
+    pub name: String,
+    pub path: std::path::PathBuf,
 }
 
 impl Readable {
@@ -667,33 +674,42 @@ impl Readable {
     pub fn packages(&self) -> Self {
         let packages = self.entries.iter().filter(|entry| entry.kind == "package");
         Self {
-            away: self.away.clone(),
+            registered: self.registered.clone(),
             ..Self::new(packages)
         }
     }
 
-    pub fn with_away<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
-        self.away = names.into_iter().map(fold).collect();
+    pub fn with_registered(mut self, packages: Vec<Registered>) -> Self {
+        self.registered = packages;
         self
     }
 
-    /// Splat cannot read a registered package now, so it does not know all names of that package.
-    /// A name can belong to it.
-    pub fn unsure(&self) -> bool {
-        !self.away.is_empty()
+    /// The one package that has this name, as far as Splat can read the packages.
+    pub fn package(&self, raw: &str) -> Option<Uuid> {
+        self.resolve(raw, |entry| entry.kind == "package").ok()
     }
 
-    /// The one package that a task without an ID can mean. A package that Splat cannot read now
-    /// still has its name.
-    pub fn package(&self, raw: &str) -> Option<Uuid> {
-        let mut name = raw;
-        while let Some(target) = Self::link_target(name) {
-            name = target;
+    /// This package has the name. Another one can have it too.
+    pub fn can_mean(&self, raw: &str, (id, name): (Uuid, &str)) -> bool {
+        let own = |entry: &Entry| entry.kind == "package" && entry.id == id;
+        self.resolve(raw, own).is_ok() || fold(Self::bare(raw)) == fold(name)
+    }
+
+    /// The words of a link, or the name itself.
+    pub fn bare(mut raw: &str) -> &str {
+        while let Some(target) = Self::link_target(raw) {
+            raw = target;
         }
-        if self.away.contains(&fold(name)) {
-            return None;
-        }
-        self.resolve(raw, |entry| entry.kind == "package").ok()
+        raw
+    }
+
+    /// A registered package whose manifest Splat cannot read now. Its names are not known.
+    pub fn unread(&self) -> Option<&Registered> {
+        self.registered.iter().find(|package| {
+            let folder = super::read_folder(&package.path).ok();
+            let mut entries = folder.iter().flat_map(|folder| &folder.entries);
+            !entries.any(|entry| entry.kind == "package" && entry.id == package.id)
+        })
     }
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {
