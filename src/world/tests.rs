@@ -2069,6 +2069,103 @@ fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
     assert!(matches!(relative("./10.md"), RelativeLink::Missing(words, _) if words == "./10"));
 }
 
+/// Text after `[key]:`, the same text after the note has the name Old Hob, and whether Delete asks.
+/// To the parser each of these lines is the definition of a link.
+const DEFINITIONS: [(&str, &str, bool); 16] = [
+    // A link in the text is a link, also when `[^1]` or `[Owner]` stands in the note.
+    ("[Owner]: [[Hob]]", "[Owner]: [[Old Hob]]", true),
+    (
+        "Met.[^1]\n\n[^1]: [[Hob]]",
+        "Met.[^1]\n\n[^1]: [[Old Hob]]",
+        true,
+    ),
+    (
+        "[^1]: [Hob](NPCs/Hob.md)",
+        "[^1]: [Old Hob](NPCs/Old%20Hob.md)",
+        true,
+    ),
+    (
+        "Met.[^1]\n\n[^1]: [him](NPCs/Hob.md)",
+        "Met.[^1]\n\n[^1]: [him](NPCs/Old%20Hob.md)",
+        true,
+    ),
+    (
+        "[Owner]: [him](NPCs/Hob.md#Log)",
+        "[Owner]: [him](NPCs/Old%20Hob.md#Log)",
+        true,
+    ),
+    (
+        "[Owner] is out.\n\n[Owner]: **[him](Hob)**",
+        "[Owner] is out.\n\n[Owner]: **[him](Old%20Hob)**",
+        true,
+    ),
+    ("[^1]: `[[Hob]]`", "[^1]: `[[Hob]]`", false),
+    // A name alone is text.
+    ("[Owner]: Hob", "[Owner]: Hob", false),
+    (
+        "[Owner] is out.\n\n[Owner]: Hob",
+        "[Owner] is out.\n\n[Owner]: Hob",
+        false,
+    ),
+    ("Met.[^1]\n\n[^1]: Hob", "Met.[^1]\n\n[^1]: Hob", false),
+    // A path, and a name that a link with its own words uses, are destinations.
+    (
+        "Ask [him][h].\n\n[h]: Hob",
+        "Ask [him][h].\n\n[h]: Old%20Hob",
+        true,
+    ),
+    (
+        "Ask [him].\n\n[him]: <Hob>",
+        "Ask [him].\n\n[him]: <Old Hob>",
+        true,
+    ),
+    (
+        "Ask [him].\n\n[him]: NPCs/Hob",
+        "Ask [him].\n\n[him]: NPCs/Old%20Hob",
+        true,
+    ),
+    (
+        "Ask [him].\n\n[him]: Hob.md",
+        "Ask [him].\n\n[him]: Old%20Hob.md",
+        true,
+    ),
+    (
+        "Ask [him].\n\n[him]: <Hob.md#About [[Hob]]>",
+        "Ask [him].\n\n[him]: <Old Hob.md#About [[Hob]]>",
+        true,
+    ),
+    ("[h]: NPCs/Hob.md", "[h]: NPCs/Old%20Hob.md", false),
+];
+
+#[test]
+fn a_definition_is_a_destination_or_text_with_links() {
+    let found = DEFINITIONS.map(|(words, ..)| {
+        let mut desk = Desk::hob(&[("Text.md", words)]);
+        desk.rename(HOB, "Old Hob", false).unwrap();
+        let after = desk.read("Text.md");
+        desk.undo_file().unwrap();
+        assert_eq!(desk.read("Text.md"), words, "the Undo");
+        desk.load();
+        desk.files.delete(&desk.note(HOB), false);
+        let asks = desk.exists(HOB);
+        if asks {
+            assert_eq!(desk.file_error(), "Text.md links to Hob.");
+        }
+        (words, after, asks)
+    });
+    let wanted = DEFINITIONS.map(|(words, after, asks)| (words, after.to_owned(), asks));
+    assert_eq!(found, wanted);
+    // The name of the file of a canvas is a destination too.
+    let map = "See [map] and [Owner].\n\n[map]: Map.canvas\n[Owner]: Map\n";
+    let mut desk = Desk::hob(&[("Text.md", map), ("Canvases/Map.canvas", "{}")]);
+    let names = ["Canvases/Map.canvas", "Canvases/Quay.canvas"];
+    desk.files.move_canvas(names, None, || Ok(())).unwrap();
+    assert_eq!(
+        desk.read("Text.md"),
+        map.replace("Map.canvas", "Quay.canvas")
+    );
+}
+
 /// The path counts from the folder of the session note, which is not in the campaign.
 #[test]
 fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {

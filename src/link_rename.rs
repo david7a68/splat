@@ -1232,6 +1232,11 @@ mod tests {
                 "`[[Old]]` \\[[Old]] <!-- [[Old]] -->",
                 "`[[Old]]` \\[[Old]] <!-- Old -->",
             ),
+            // The text of a footnote.
+            (
+                "Met.[^1]\n\n[^1]: [the](Old.md),[[Old]]",
+                "Met.[^1]\n\n[^1]: the,Old",
+            ),
             // No `]]` ends the first link, so its words are text.
             (
                 "[[Old#Log] has the key. Ask [[New]] or [[Old|the inn [[Old]].",
