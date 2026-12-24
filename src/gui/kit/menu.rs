@@ -539,7 +539,7 @@ pub(super) fn open_fitting<E: IntoElement>(
             .when(bar, |frame| {
                 let handle = super::scroll::Bar::new(&scroll);
                 // The space under the last row.
-                handle.empty.set(XS);
+                handle.state.empty.set(XS);
                 let bar = div().absolute().inset_0().right(HAIRLINE_WIDTH);
                 let bar = super::scroll::barred(bar, &layer, &handle, gpui::Axis::Vertical);
                 div().id("scroll-frame").relative().child(frame).child(bar)

@@ -42,8 +42,21 @@ pub(super) struct Results {
     /// Where a pane shows its messages in this frame.
     messages: Vec<Bounds<Pixels>>,
     place: Option<Place>,
-    /// Where the pointer pressed a menu row. The row went with its menu.
-    menu_press: Option<Point<Pixels>>,
+    /// Where the pointer pressed a thing over the page: a menu row, which goes with its menu, or the
+    /// bar.
+    over_page: Option<Point<Pixels>>,
+    /// The DM turned the wheel after the last press or key.
+    wheel: bool,
+    /// How many results the last frame had, and whether this frame has fewer.
+    count: usize,
+    fewer: bool,
+}
+
+/// What the DM did last in the window.
+pub(crate) enum Input {
+    Key,
+    Press(Point<Pixels>),
+    Wheel,
 }
 
 struct Shown {
@@ -105,9 +118,24 @@ pub(super) fn hide(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+pub(crate) fn input(input: Input, window: &Window, cx: &mut App) {
+    let results = &mut layer::of(window, cx).results;
+    results.wheel = matches!(input, Input::Wheel);
+    if let Input::Press(at) = input {
+        let on_bar = results.place.as_ref().is_some_and(|p| p.bar.contains(&at));
+        results.over_page = on_bar.then_some(at);
+    }
+}
+
 /// A row of a menu acts, and the menu closes: the bar has nothing there to stay clear of.
 pub(super) fn menu_pressed(window: &Window, cx: &mut App) {
-    layer::of(window, cx).results.menu_press = Some(window.mouse_position());
+    layer::of(window, cx).results.over_page = Some(window.mouse_position());
+}
+
+/// The pointer is still where it pressed a menu row or the bar, so the DM pressed nothing below it.
+pub(super) fn pressed_over_page(window: &Window, cx: &App) -> bool {
+    let at = layer::get(window, cx).and_then(|layers| layers.results.over_page);
+    at == Some(window.mouse_position())
 }
 
 /// How much of the end of `column` the bar stands over, once the frame is laid out.
@@ -134,8 +162,7 @@ where
 {
     pub(super) id: ElementId,
     pub(super) scrolled: S,
-    /// Holds the room for the scroll bar.
-    pub(super) empty: Rc<Cell<Pixels>>,
+    pub(super) bar: Rc<super::scroll::BarState>,
     pub(super) list: L,
 }
 
@@ -146,7 +173,7 @@ where
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let room = room(&self.id, (self.scrolled)(), window, cx);
-        self.empty.set(room);
+        self.bar.follow(&self.id, room, window, cx);
         (self.list)(room)
     }
 }
@@ -227,19 +254,25 @@ pub(super) fn caret_at(at: Bounds<Pixels>, selected: Range<usize>, window: &Wind
     }
 }
 
+/// Whether the DM presses a button of the bar. Ask before the act: it can take the keyboard to
+/// another place.
+pub(super) fn pressed_in_bar(window: &Window, cx: &App) -> bool {
+    let results = layer::get(window, cx).map(|layers| &layers.results);
+    let Some((shown, place)) = results.and_then(|r| r.shown.as_ref().zip(r.place.as_ref())) else {
+        return false;
+    };
+    match window.last_input_was_keyboard() {
+        true => shown.focus.contains_focused(window, cx),
+        false => place.bar.contains(&window.mouse_position()),
+    }
+}
+
 /// An Undo in the bar takes one result away, and the next older one can have an Undo too. Or it
 /// gives its reason in the pane, and the bar goes above that. An Undo on the page does neither.
 pub(super) fn undone(window: &Window, cx: &mut App) {
     let at = window.mouse_position();
-    let results = &layer::of(window, cx).results;
-    let focus = results.shown.as_ref().map(|shown| shown.focus.clone());
-    let bar = results.place.as_ref().map(|place| place.bar);
-    let inside = match window.last_input_was_keyboard() {
-        true => focus.is_some_and(|focus| focus.contains_focused(window, cx)),
-        false => focus.is_some() && bar.is_some_and(|bar| bar.contains(&at)),
-    };
     let results = &mut layer::of(window, cx).results;
-    if let Some(place) = results.place.as_mut().filter(|_| inside) {
+    if let Some(place) = results.place.as_mut() {
         results.undone = true;
         place.came = Some(Came { at, pressed: false });
     }
@@ -368,6 +401,13 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
     }
 }
 
+/// The thing lies under the bar or in the gap below it. The gap is one pixel less than `S`, so a bar
+/// just above a thing is clear of it.
+fn meets(thing: &Bounds<Pixels>, bar: &Bounds<Pixels>) -> bool {
+    let gap = size(bar.size.width, bar.size.height + S - px(1.));
+    thing.intersects(&Bounds::new(bar.origin, gap))
+}
+
 /// The place of the bar. It stays where the last one stood, else it goes to its usual place at
 /// the foot, and above each thing in `clear` with room for it there.
 fn place(
@@ -379,11 +419,6 @@ fn place(
     let at = |bottom| Bounds::new(point(area.left() + M, bottom - bar.height), bar);
     let fits = |bar: &Bounds<Pixels>| bar.top() >= area.top();
     let usual = area.bottom() - Density::Read.row() - S * 3. - SCROLL_BAR_WIDTH;
-    // The bar with the gap under it. One pixel less, so a bar just above a thing is clear of it.
-    let meets = |thing: &Bounds<Pixels>, bar: &Bounds<Pixels>| {
-        let gap = size(bar.size.width, bar.size.height + S - px(1.));
-        thing.intersects(&Bounds::new(bar.origin, gap))
-    };
     let stays = |bar: &Bounds<Pixels>| {
         bar.bottom() <= usual && fits(bar) && !clear.iter().any(|thing| meets(thing, bar))
     };
@@ -470,7 +505,7 @@ fn settle(
         .filter(|last| last.page == page && last.foot == area.bottom());
     if let Some(stands) = last.as_mut().filter(|last| last.came.is_some()) {
         let mut messages = results.messages.iter();
-        let covers = messages.any(|messages| messages.intersects(&stands.bar));
+        let covers = messages.any(|messages| meets(messages, &stands.bar));
         if results.refused || covers && results.undone {
             results.undone = false;
             stands.came = Some(Came {
@@ -486,14 +521,17 @@ fn settle(
             return None;
         }
     }
+    // The Undo has its answer. A later message is of another act.
+    results.undone &= !results.fewer;
     let mut clear = std::mem::take(&mut results.clear);
     let open = results.shown.as_ref().is_some_and(|shown| shown.open);
-    let from_menu = results.menu_press.take() == Some(pointer);
+    let over_page = results.over_page == Some(pointer);
     let came = last.as_ref().and_then(|last| last.came);
-    let moved = came.is_some_and(|came| !by_key && came.at != pointer);
+    // What the wheel moves goes past under the bar.
+    let moved = came.is_some_and(|came| results.wheel || !by_key && came.at != pointer);
     let came = came.unwrap_or(Came {
         at: pointer,
-        pressed: !by_key && !from_menu,
+        pressed: !by_key && !over_page,
     });
     if moved {
         // The pointer can be on the bar or on its way to it.
@@ -570,6 +608,8 @@ fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> 
     let asks = results.local.get() > results.told;
     results.told = results.told.max(results.local.get());
     let available = lines.keys().copied().max();
+    results.fewer = lines.len() < results.count;
+    results.count = lines.len();
     // The answer of an Undo can come later. A refused one leaves the results as they are.
     let changed = results.available != available;
     let refused = asks && results.undone && !changed;
@@ -665,5 +705,180 @@ mod tests {
             assert_eq!(place(bar, area, &[close], last).bottom(), close.top() - S);
             assert_eq!(place(bar, area, &[clear], last), usual);
         }
+    }
+
+    /// Things of a page that go past under a bar, and messages that come under it.
+    #[derive(Clone, Copy, Default)]
+    struct Under {
+        tile: Option<Pixels>,
+        message: Option<Pixels>,
+    }
+
+    #[test]
+    fn the_bar_stands_still_until_a_message_comes_under_it() {
+        use crate::fixtures::Seed;
+        use crate::gui::harness::{Shell, pointer};
+        use crate::gui::kit;
+        let under = Rc::new(Cell::new(Under::default()));
+        // Each act, and whether it has an Undo.
+        let acts = Rc::new(RefCell::new(Vec::<(ResultOrder, bool)>::new()));
+        let (now, done) = (under.clone(), acts.clone());
+        let mut shell = Shell::new("result-bar-stands", Seed::Empty);
+        shell.show_preview(Rc::new(move |_, window, cx| {
+            for (order, undo) in done.borrow().iter().copied() {
+                let done = done.clone();
+                addition(window, cx, order, || {
+                    let message = Message::new(crate::design::Tone::Info, "Done.");
+                    let undone = move |_: &mut Window, _: &mut App| {
+                        done.borrow_mut().retain(|(other, _)| *other != order);
+                    };
+                    match undo {
+                        true => {
+                            message.action(kit::undo_button(Button::quiet("undo", "Undo"), undone))
+                        }
+                        false => message,
+                    }
+                });
+            }
+            let done = done.clone();
+            let act = Button::quiet("act", "Act").on_click(move |_, window, _| {
+                done.borrow_mut().push((ResultOrder::issue(), false));
+                window.refresh();
+            });
+            let thing = |top: Pixels| div().absolute().left_0().top(top).w_full().h(px(40.));
+            let Under { tile, message } = now.get();
+            div()
+                .relative()
+                .size_full()
+                .child(act)
+                .children(tile.map(|top| thing(top).child(keep_clear())))
+                .children(message.map(|top| thing(top).child(keep_messages_clear())))
+                .into_any_element()
+        }));
+        let put = |shell: &mut Shell, now| {
+            under.set(now);
+            shell.update_and_notify(|_| {});
+            shell.settle();
+        };
+        let at = |top| Under {
+            tile: Some(top),
+            message: None,
+        };
+        let top = shell.expect_unclipped("Act").top();
+        // The wheel moves the foot of a tile past under the bar.
+        shell.click("Act");
+        let bar = shell.expect_unclipped("Window results");
+        let page = point(px(500.), px(300.));
+        let step = gpui::ScrollDelta::Pixels(point(px(0.), px(-20.)));
+        for up in [30., 0., -30.] {
+            shell.scroll(page, step, Default::default());
+            put(&mut shell, at(bar.top() - top + px(up)));
+            assert_eq!(shell.expect_unclipped("Window results"), bar, "{up}");
+        }
+        // A key can bring a control under it, so then it goes above the tile.
+        put(&mut shell, at(bar.top() - top));
+        shell.press("f15");
+        put(&mut shell, at(bar.top() - top));
+        let above = shell.expect_unclipped("Window results");
+        assert!(above.bottom() <= bar.top(), "{above:?} over {bar:?}");
+        put(&mut shell, Under::default());
+        // The pointer rests on the bar. A message comes close below it, or under it after the Undo
+        // of an older result: the bar closes, and does not go away from the pointer.
+        for older in [false, true] {
+            if older {
+                acts.borrow_mut().push((ResultOrder::issue(), true));
+            }
+            shell.click("Act");
+            shell.expect_unclipped("Window results");
+            if older {
+                shell.click("id:older-results");
+                shell.click("id:undo");
+                assert!(acts.borrow().iter().all(|(_, undo)| !undo), "the Undo");
+            }
+            let bar = shell.expect_unclipped("Window results");
+            shell.pointer_batch(vec![pointer::hover(bar.center())]);
+            let below = if older { px(-10.) } else { px(4.) };
+            let message = Under {
+                tile: None,
+                message: Some(bar.bottom() - top + below),
+            };
+            put(&mut shell, message);
+            shell.expect_no_target("Window results", "a message came under it");
+            put(&mut shell, Under::default());
+        }
+    }
+
+    /// The DM presses a row or a button, and the list shows the row that the act asks for.
+    #[test]
+    fn a_row_that_the_dm_did_not_press_comes_into_view() {
+        use crate::fixtures::Seed;
+        use crate::gui::harness::Shell;
+        use crate::gui::kit;
+        const ROW: f32 = 30.;
+        let handle = gpui::UniformListScrollHandle::new();
+        let height = Rc::new(Cell::new(px(700.)));
+        let asks = Rc::new(Cell::new(None::<usize>));
+        let undo = Rc::new(Cell::new(None::<ResultOrder>));
+        let (list, high, ask, act) = (handle.clone(), height.clone(), asks.clone(), undo.clone());
+        let mut shell = Shell::new("list-row-asked", Seed::Empty);
+        shell.show_preview(Rc::new(move |_, window, cx| {
+            let older = ResultOrder::default();
+            for order in act.get().into_iter().chain([older]) {
+                let (ask, act, list) = (ask.clone(), act.clone(), list.clone());
+                addition(window, cx, order, || {
+                    let message = Message::new(crate::design::Tone::Info, "Done.");
+                    let press = move |_: &mut Window, _: &mut App| {
+                        act.set(None);
+                        let row = ask.get().expect("the row");
+                        list.scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+                    };
+                    let button = Button::quiet("undo", "Undo");
+                    message.action(kit::undo_button(button, press))
+                });
+            }
+            let (rows, high_now) = (list.clone(), high.clone());
+            let rows = move |range: Range<usize>, _: &mut Window, _: &mut App| {
+                let row = |at: usize| {
+                    let (rows, high) = (rows.clone(), high_now.clone());
+                    let press = move |_: &gpui::ClickEvent, window: &mut Window, _: &mut App| {
+                        high.set(px(400.));
+                        rows.scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+                        window.refresh();
+                    };
+                    let row = Button::quiet(("row", at), format!("Row {at}")).on_click(press);
+                    div().h(px(ROW)).child(row)
+                };
+                range.map(row).collect()
+            };
+            let list = kit::virtual_list::uniform_column("rows", &list, 100, rows);
+            div().h(high.get()).child(list).into_any_element()
+        }));
+        let row_of = |at: Pixels| {
+            let offset = handle.0.borrow().base_handle.offset().y;
+            let top = handle.0.borrow().base_handle.bounds().top();
+            (f32::from(at - top - offset) / ROW) as usize
+        };
+        // The row behind the Undo comes clear of the older result that takes its place.
+        undo.set(Some(ResultOrder::issue()));
+        shell.update_and_notify(|_| {});
+        let button = shell.expect_unclipped("id:undo").center();
+        let row = row_of(button.y);
+        asks.set(Some(row));
+        shell.click_at(button);
+        assert_eq!(undo.get(), None, "the Undo");
+        let bar = shell.expect_unclipped("Window results");
+        let shown = shell.expect_unclipped(&format!("Row {row}"));
+        assert!(shown.bottom() <= bar.top(), "{shown:?} behind {bar:?}");
+        // The press makes the list lower than the row.
+        shell.wait(Duration::from_secs(9));
+        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(point(
+            px(700.),
+            px(20.),
+        ))]);
+        shell.wait(Duration::from_secs(9));
+        let row = format!("Row {}", row_of(px(600.)));
+        shell.click(&row);
+        assert_eq!(height.get(), px(400.), "the press");
+        shell.expect_unclipped(&row);
     }
 }

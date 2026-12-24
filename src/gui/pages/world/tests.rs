@@ -1302,9 +1302,31 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click(&undo);
     assert_eq!(
         shell.read_app(|app| app.world_page.held_npc().map(str::to_owned)),
-        Some(name),
+        Some(name.clone()),
         "Undo brings the same NPC back"
     );
+    // The Undo by key takes the keyboard to the NPC, and the next older result still comes.
+    let campaign = shell.campaign().id;
+    shell.update_app(|app| {
+        let acts = &mut app.world_page.acts;
+        acts.say(format!("{campaign}/tide"), "The river rose in the night.");
+    });
+    if !shell.has_target("Save NPC") {
+        shell.click_starting("Unsaved NPC");
+    }
+    shell.click("Discard");
+    let on_undo = |shell: &mut Shell| {
+        let at = shell.expect_unclipped(&undo);
+        probe::focused().is_some_and(|(focus, _)| focus == at)
+    };
+    let reached = (0..60).any(|_| {
+        shell.press("tab");
+        on_undo(&mut shell)
+    });
+    assert!(reached, "Tab reaches the Undo");
+    shell.press("enter");
+    assert!(shell.read_app(|app| app.world_page.held_npc().is_some()));
+    shell.expect_words("The river rose in the night.");
     if !shell.has_target("Save NPC") {
         shell.click_starting("Unsaved NPC");
     }

@@ -99,7 +99,9 @@ pub(crate) fn render(
     };
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
     let limit = if ready { 0.72 } else { 1.0 };
-    let faults = kit::scroll::scroll_column("content-checks", faults.w(room)).fit();
+    let faults = kit::scroll::scroll_column("content-checks", faults.w(room))
+        .fit()
+        .on_page();
     let faults = kit::v_flex()
         .max_h(relative(limit))
         .flex_none()

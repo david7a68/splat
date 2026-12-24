@@ -20,6 +20,7 @@ pub struct ScrollColumn {
     tail: Option<gpui::Div>,
     foot: Pixels,
     fit: bool,
+    on_page: bool,
     ruled: bool,
     area: Option<Area>,
     handle: Option<ScrollHandle>,
@@ -32,6 +33,7 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
         tail: None,
         foot: px(0.),
         fit: false,
+        on_page: false,
         ruled: false,
         area: None,
         handle: None,
@@ -41,6 +43,9 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
 impl ScrollColumn {
     properties! {
         fit,
+        /// A `fit` column that is a part of a page, where a result can stand over its last lines. They
+        /// can scroll clear of it, and the box keeps its height.
+        on_page,
         /// A line at the foot shows that more is below.
         ruled(bool),
         handle(ScrollHandle),
@@ -72,7 +77,7 @@ impl RenderOnce for ScrollColumn {
         let handle = self.handle;
         let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
         let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
-        let room = match self.fit {
+        let room = match self.fit && !self.on_page {
             true => px(0.),
             false => super::results::room(&self.id, super::results::scrolled(&handle), window, cx),
         };
@@ -83,6 +88,8 @@ impl RenderOnce for ScrollColumn {
             .pr(SCROLL_BAR_WIDTH);
         let empty = self.foot.max(room);
         let content = content.pb(empty).child(self.content);
+        // The room is no part of the height that a `fit` column asks for.
+        let content = content.when(self.fit, |content| content.mb(self.foot - empty));
         let column = div()
             .id(self.id.clone())
             .ml(-EDGE_ROOM)
@@ -111,7 +118,7 @@ impl RenderOnce for ScrollColumn {
                 .child(super::layer::room_end())
         };
         let bar = Bar::new(&handle);
-        bar.empty.set(empty);
+        bar.state.follow(&self.id, empty, window, cx);
         frame
             .child(after)
             .when(self.ruled, |frame| frame.child(foot_rule(bar.clone())))
@@ -122,7 +129,7 @@ impl RenderOnce for ScrollColumn {
                     &self.id,
                     &handle,
                     area,
-                    move || bar.has_more(),
+                    move |window, cx| bar.hides_words(window, cx),
                     window,
                     cx,
                 )
@@ -145,7 +152,7 @@ pub(super) fn barred<E: ScrollableElement>(
             let view = bar.viewport_bounds();
             let mut hides = bar.content_size() - view.size;
             // The empty space at the end hides nothing.
-            hides.height -= bar.empty.get();
+            hides.height -= bar.state.empty.get();
             match axis {
                 gpui::Axis::Vertical => hides.width = px(0.),
                 gpui::Axis::Horizontal => hides.height = px(0.),
@@ -170,15 +177,32 @@ const UNSEEN: Pixels = px(2.);
 #[derive(Clone)]
 pub(super) struct Bar<H> {
     handle: H,
-    pub(super) empty: Rc<Cell<Pixels>>,
+    pub(super) state: Rc<BarState>,
     apart: bool,
+}
+
+#[derive(Default)]
+pub(super) struct BarState {
+    pub(super) empty: Cell<Pixels>,
+    /// The DM has the handle of the bar. It is kept from frame to frame.
+    dragged: std::cell::RefCell<Rc<Cell<bool>>>,
+}
+
+impl BarState {
+    pub(super) fn follow(&self, id: &ElementId, empty: Pixels, window: &mut Window, cx: &mut App) {
+        self.empty.set(empty);
+        let kept = window.use_keyed_state((id.clone(), "bar-drag"), cx, |_, _| {
+            Rc::new(Cell::new(false))
+        });
+        self.dragged.replace(kept.read(cx).clone());
+    }
 }
 
 impl<H: ScrollbarHandle + Clone> Bar<H> {
     pub(super) fn new(handle: &H) -> Self {
         Self {
             handle: handle.clone(),
-            empty: Rc::default(),
+            state: Rc::default(),
             apart: false,
         }
     }
@@ -194,7 +218,7 @@ impl<H: ScrollbarHandle> Bar<H> {
     fn whole_size(&self) -> gpui::Size<Pixels> {
         let mut size = self.handle.content_size();
         if self.apart {
-            size.height += self.empty.get();
+            size.height += self.state.empty.get();
         }
         size
     }
@@ -202,7 +226,16 @@ impl<H: ScrollbarHandle> Bar<H> {
     /// The column cannot show all its content at one time.
     fn has_more(&self) -> bool {
         let hides = self.whole_size().height - self.viewport_bounds().size.height;
-        hides > self.empty.get() + UNSEEN
+        hides > self.state.empty.get() + UNSEEN
+    }
+
+    /// Words are out of sight: below the column, above it, or under a result.
+    fn hides_words(&self, window: &Window, cx: &App) -> bool {
+        let view = self.viewport_bounds();
+        let hides = self.whole_size().height - view.size.height;
+        let covered = super::results::over(view, window, cx);
+        -self.offset().y > UNSEEN
+            || hides > px(0.) && hides + covered > self.state.empty.get() + UNSEEN
     }
 }
 
@@ -222,17 +255,23 @@ impl<H: ScrollbarHandle> ScrollbarHandle for Bar<H> {
     fn content_size(&self) -> gpui::Size<Pixels> {
         let mut size = self.whole_size();
         let above = -self.offset().y;
-        if above <= UNSEEN && !self.has_more() {
-            size.height = self.viewport_bounds().size.height;
+        let view = self.viewport_bounds().size.height;
+        if self.state.dragged.borrow().get() {
+            // A bar that goes away does not see the release, and its list stays in the drag.
+            size.height = size.height.max(view + px(1.));
+        } else if above <= UNSEEN && !self.has_more() {
+            size.height = view;
         }
         size
     }
 
     fn start_drag(&self) {
+        self.state.dragged.borrow().set(true);
         self.handle.start_drag();
     }
 
     fn end_drag(&self) {
+        self.state.dragged.borrow().set(false);
         self.handle.end_drag();
     }
 }
@@ -257,7 +296,7 @@ fn keys(
     id: &ElementId,
     handle: &ScrollHandle,
     area: Area,
-    overflows: impl Fn() -> bool + 'static,
+    overflows: impl Fn(&Window, &App) -> bool + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
@@ -266,9 +305,9 @@ fn keys(
         Area::Table => Axis::Horizontal,
         Area::Reading | Area::Results => Axis::Vertical,
     };
-    let needed = overflows();
-    let frame = frame.child(super::on_paint(move |_, window, _| {
-        if needed != overflows() {
+    let needed = overflows(window, cx);
+    let frame = frame.child(super::on_paint(move |_, window, cx| {
+        if needed != overflows(window, cx) {
             super::refresh_next_frame(window);
         }
     }));
@@ -533,9 +572,9 @@ pub(crate) fn key_step(
     true
 }
 
-fn foot_rule(Bar { handle, empty, .. }: Bar<ScrollHandle>) -> gpui::AnyElement {
+fn foot_rule(Bar { handle, state, .. }: Bar<ScrollHandle>) -> gpui::AnyElement {
     super::on_paint(move |bounds, window, _| {
-        if handle.max_offset().y + handle.offset().y > empty.get() + UNSEEN {
+        if handle.max_offset().y + handle.offset().y > state.empty.get() + UNSEEN {
             window.paint_quad(gpui::fill(bounds, colors().hairline));
         }
     })
@@ -578,7 +617,7 @@ impl RenderOnce for Sideways {
             .overflow_x_hidden()
             .map(|frame| {
                 let area = handle.clone();
-                let overflows = move || area.max_offset().x > px(0.5);
+                let overflows = move |_: &Window, _: &App| area.max_offset().x > px(0.5);
                 keys(frame, &self.id, &handle, Area::Table, overflows, window, cx)
             })
             .child(before)
@@ -705,6 +744,11 @@ mod tests {
                 for result in [false, true] {
                     let (bar, _) = look(&mut shell, kind, words, 760., result);
                     assert_eq!(bar, shows, "{words} px in {kind:?}, a result: {result}");
+                    if kind == Kind::Column {
+                        // The words end above the result only when they are much shorter.
+                        let stop = shell.has_target("Reading area");
+                        assert_eq!(stop, shows || result, "Tab: {words} px, {result}");
+                    }
                 }
             }
         }
@@ -712,6 +756,8 @@ mod tests {
             handles.0.max_offset().y > px(20.) + FOOT,
             "the room was there"
         );
+        look(&mut shell, Kind::Column, 400., 760., true);
+        assert!(!shell.has_target("Reading area"), "the DM sees all words");
         // The DM scrolls into the room. The result goes, and the first rows stay out of view.
         for kind in [Kind::Column, Kind::Uniform, Kind::Measured] {
             look(&mut shell, kind, 740., 760., true);
@@ -723,6 +769,22 @@ mod tests {
                 shell.scroll(at, by, gpui::Modifiers::default());
                 let (bar, _) = look(&mut shell, kind, 740., 760., false);
                 assert_eq!(bar, shows, "{kind:?} scrolled down: {down}");
+                if kind == Kind::Column {
+                    let stop = shell.has_target("Reading area");
+                    assert_eq!(stop, shows, "Tab, scrolled down: {down}");
+                }
+                if kind == Kind::Measured && down {
+                    // The handle goes to the top, where nothing is left to scroll. The list sees
+                    // the release.
+                    let place = shell.expect_bounds(PLACE, "the column");
+                    let x = place.right() - SCROLL_BAR_WIDTH / 2.;
+                    let from = gpui::point(x, place.center().y);
+                    shell.hold_and_move(from, from - gpui::point(px(0.), px(300.)));
+                    assert!(handles.2.is_scrollbar_dragging(), "the DM has the handle");
+                    shell.release(from - gpui::point(px(0.), px(300.)));
+                    assert!(!handles.2.is_scrollbar_dragging(), "the release");
+                    assert_eq!(handles.2.scroll_px_offset_for_scrollbar().y, px(0.));
+                }
             }
         }
     }

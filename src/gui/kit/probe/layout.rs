@@ -18,10 +18,24 @@ thread_local! {
     /// The columns whose last row can scroll clear of the result bar.
     static ROOMY: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     /// The raised surfaces, in the order that the frame draws them.
-    static SURFACES: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+    static SURFACES: RefCell<Vec<Surface>> = const { RefCell::new(Vec::new()) };
 }
 
 type Drawn = (String, Bounds<Pixels>);
+
+#[derive(Clone, Copy)]
+struct Surface {
+    whole: Bounds<Pixels>,
+    /// The box that cuts it. A column that holds the surface has this box, or holds it too.
+    view: Bounds<Pixels>,
+}
+
+impl Surface {
+    /// The part that shows. The rest covers nothing.
+    fn seen(&self) -> Bounds<Pixels> {
+        self.whole.intersect(&self.view)
+    }
+}
 
 /// The words of each label that `draw` paints in view, as they are drawn: cut words end with `…`.
 pub(crate) fn drawn_words(draw: impl FnOnce()) -> Vec<Drawn> {
@@ -110,12 +124,18 @@ pub(crate) fn roomy(column: Bounds<Pixels>) {
     ROOMY.with_borrow_mut(|columns| columns.push(column));
 }
 
-pub(super) fn surface(bounds: Bounds<Pixels>) {
-    SURFACES.with_borrow_mut(|surfaces| surfaces.push(bounds));
+pub(super) fn surface(whole: Bounds<Pixels>, view: Bounds<Pixels>) {
+    SURFACES.with_borrow_mut(|surfaces| surfaces.push(Surface { whole, view }));
 }
 
 pub(super) fn surfaces() -> usize {
     SURFACES.with_borrow(Vec::len)
+}
+
+/// Also when both end at the same edge. GPUI leaves the last edge out.
+fn within(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
+    let ends = a.right() <= b.right() && a.bottom() <= b.bottom();
+    ends && a.left() >= b.left() && a.top() >= b.top()
 }
 
 /// A raised surface lies between the two controls and hides the lower one there.
@@ -123,16 +143,16 @@ fn hidden_below(a: &super::Target, b: &super::Target, both: Bounds<Pixels>) -> b
     let between = a.above.min(b.above)..a.above.max(b.above);
     SURFACES.with_borrow(|surfaces| {
         let mut between = surfaces[between].iter();
-        between.any(|surface| both.is_contained_within(surface))
+        between.any(|surface| within(&both, &surface.seen()))
     })
 }
 
 /// The raised surface that a control stands on.
-fn surface_of(part: &super::Target, at: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+fn surface_of(part: &super::Target, at: Bounds<Pixels>) -> Option<Surface> {
     SURFACES.with_borrow(|surfaces| {
         let mut before = surfaces[..part.above].iter().rev();
         before
-            .find(|surface| surface.contains(&at.center()))
+            .find(|surface| surface.seen().contains(&at.center()))
             .copied()
     })
 }
@@ -200,11 +220,13 @@ fn overlaps(parts: &[super::Target]) {
     if let Some(bar) = results {
         ROOMY.with_borrow(|columns| {
             for (part, at) in &controls {
-                // A surface does not move when the column behind it scrolls.
+                // A surface does not move when the column behind it scrolls. One in the column does.
                 let surface = surface_of(part, *at);
                 let clear = columns.iter().any(|column| {
-                    let same = surface.is_none_or(|surface| column.is_contained_within(&surface));
-                    same && column.contains(&at.center())
+                    let moves = surface.is_none_or(|surface| {
+                        within(column, &surface.whole) || within(&surface.view, column)
+                    });
+                    moves && column.contains(&at.center())
                 });
                 if !clear && covers(at.intersect(&bar.bounds)) {
                     note("result", &part.name, *at, *at);
@@ -328,7 +350,7 @@ mod tests {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
     use crate::gui::kit::{self, Message, Tone, results};
-    use crate::gui::theme::{Type, colors};
+    use crate::gui::theme::{S, Type, colors};
     use gpui::{ParentElement as _, Pixels, Styled as _, div, prelude::*, px};
     use std::{cell::Cell, rc::Rc};
 
@@ -384,6 +406,20 @@ mod tests {
             let on_rows = kit::menu::raised().absolute().left(px(10.)).top(px(690.));
             let on_rows = on_rows.w(px(130.)).h(px(60.));
             let on_rows = on_rows.child(button("Mark", px(10.), px(15.)));
+            // A surface with a column of its own, one in a column, and one that its box cuts.
+            let low_box = |top: f32, height: f32| {
+                let place = div().absolute().left_0().top(px(top));
+                place.w(px(150.)).h(px(height))
+            };
+            let mark = div().relative().h(px(150.));
+            let mark = mark.child(button("Mark", px(20.), px(55.)));
+            let own = kit::scroll_column("own-rows", mark);
+            let own = kit::menu::raised().size_full().px(S).child(own);
+            let inner = kit::menu::raised().relative().h(px(150.));
+            let inner = inner.child(button("Mark", px(20.), px(55.)));
+            let inner = kit::scroll_column("inner-rows", inner);
+            let cut = kit::menu::raised().w(px(140.)).h(px(200.));
+            let cut = low_box(600., 40.).overflow_hidden().child(cut);
             let low = if is("result") { px(655.) } else { px(200.) };
             div()
                 .relative()
@@ -397,9 +433,17 @@ mod tests {
                 .child(button("Low", px(20.), low + px(50.)))
                 .child(button("Below", px(380.), px(210.)))
                 .when(raised, |page| page.child(surface))
-                .when(is("a column") || is("over a column"), |page| {
-                    page.child(rows)
+                .when(is("a cut surface"), |page| page.child(cut))
+                .when(is("a surface with a column"), |page| {
+                    page.child(low_box(650., 150.).child(own))
                 })
+                .when(is("a surface in a column"), |page| {
+                    page.child(low_box(650., 150.).child(inner))
+                })
+                .when(
+                    is("a column") || is("over a column") || is("a cut surface"),
+                    |page| page.child(rows),
+                )
                 .when(is("over a column"), |page| page.child(on_rows))
                 .into_any_element()
         }));
@@ -424,6 +468,9 @@ mod tests {
             ("on a surface", "overlap First over Second"),
             ("a column", ""),
             ("over a column", "result Mark"),
+            ("a surface with a column", ""),
+            ("a surface in a column", ""),
+            ("a cut surface", ""),
         ];
         for (name, case) in cases {
             let expected = match case {

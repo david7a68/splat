@@ -595,3 +595,29 @@ fn beyond_rolls_show_in_their_tab_and_on_the_band() {
     rolls(&mut shell, 40..41, "Sable", false);
     assert_eq!((unread(&mut shell), tabs(&mut shell)), (1, still.1));
 }
+
+/// In a low window the question of the plan comes where the results stand.
+#[test]
+fn a_rest_asked_in_a_low_plan_closes_the_result_there() {
+    let mut shell = resting("session-plan-rest-low");
+    shell.show_page(crate::Page::Sessions);
+    shell.resize(1040., 640.);
+    shell.choose_menu("Left panel view", "Editor");
+    shell.press("ctrl-k");
+    shell.update_app(|app| {
+        for gate in ["north", "east", "south", "west"] {
+            app.sessions
+                .acts
+                .say(gate, format!("The {gate} gate is shut."));
+            app.sessions.acts.owned_by(uuid::Uuid::nil());
+        }
+    });
+    shell.click("id:older-results");
+    let bar = shell.expect_unclipped("Window results");
+    shell.click("id:plan-add-rest-button");
+    shell.click_starting("Rest party (long");
+    let ask = shell.expect_unclipped("Take long rest");
+    shell.capture("session-plan-rest-low__1040x640");
+    assert!(ask.intersects(&bar), "{ask:?} is not where {bar:?} was");
+    shell.expect_no_target("Window results", "the question came under it");
+}

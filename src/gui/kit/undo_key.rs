@@ -13,8 +13,11 @@ pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'stat
     let mut button = button
         .icon(crate::gui::icons::UNDO)
         .on_click(move |_, window, cx| {
+            let in_bar = super::results::pressed_in_bar(window, cx);
             press(window, cx);
-            super::results::undone(window, cx);
+            if in_bar {
+                super::results::undone(window, cx);
+            }
         });
     button.undo = true;
     button

@@ -166,7 +166,7 @@ impl RenderOnce for Pane {
                 column = column.tracked(handle).reading();
             }
             column
-                .when(compact, super::scroll::ScrollColumn::fit)
+                .when(compact, |column| column.fit().on_page())
                 .into_any_element()
         };
         let (mut bar, mut reader) = (None, None);
