@@ -530,6 +530,9 @@ impl NoteEditor {
     ) -> Div {
         let editor = state.read(cx);
         let mut context = field::input_context(NOTE_EDITOR, editor.input.read(cx).is_composing());
+        if !self.snapshot.steps && !editor.input.read(cx).is_composing() {
+            context.add(field::UNEDITED);
+        }
         if editor.picker.open.is_some() {
             context.add("LinkPicker");
         } else if editor.escape_armed {

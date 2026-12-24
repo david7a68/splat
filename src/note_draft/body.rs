@@ -67,6 +67,7 @@ impl NoteBody {
             revision: self.revision,
             load: self.load,
             folds: self.folds.clone(),
+            steps: self.steps() != (0, 0),
             log: self.log.clone().into(),
             headings: Default::default(),
         };

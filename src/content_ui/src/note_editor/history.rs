@@ -176,6 +176,8 @@ pub struct Snapshot {
     pub revision: BodyRevision,
     pub load: BodyRevision,
     pub folds: FoldOwner,
+    /// The draft has an edit for Undo or for Redo.
+    pub steps: bool,
     pub(crate) log: Arc<[Logged]>,
     pub(crate) headings: Arc<OnceLock<SharedHeadings>>,
 }

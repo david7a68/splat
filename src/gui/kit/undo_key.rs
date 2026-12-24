@@ -291,11 +291,14 @@ pub(crate) enum Keyboard {
     /// A dialog is open, or a menu over the run page.
     Asked,
     FindBar,
-    /// A note, a document, or a field while an input method composes in it.
+    /// A note with edits of its own, also when they are all taken back, or one beside a running
+    /// fight. A document, or a field while an input method composes in it.
     Editor,
     /// A field of one line with edits of its own. The key takes the last edit or the last act,
     /// whichever is newer: `SplatRoot::edit_is_newer`.
     EditedField,
+    /// A note with no edits of its own. The key never takes an act from here without a question.
+    Note,
     /// A form that takes the place of the page and hides what a step changes.
     Form,
     /// Lookup, Trackers or Notes beside a running fight.
@@ -330,14 +333,21 @@ impl Keyboard {
         }
         let within = |name| super::field::in_context(name, window);
         // A field with no edits has nothing to replay. Amount keeps its number for the fight.
-        let passes = super::field::unedited(window) || within("RunAmount");
-        if !passes && super::field::edited(window) {
+        // An edited field can be in a note with no edits.
+        let edited = super::field::edited(window);
+        let passes = super::field::unedited(window) && !edited || within("RunAmount");
+        if !passes && edited {
             return Self::EditedField;
         }
         if !passes && (super::field::typing(window) || within("Input")) {
             return Self::Editor;
         }
-        Self::around(root, window)
+        match Self::around(root, window) {
+            place if !super::field::in_note(window) => place,
+            // The key takes no step of the fight while the DM writes.
+            Self::BesideFight | Self::Fight => Self::Editor,
+            _ => Self::Note,
+        }
     }
 
     /// The place around a field.
@@ -358,7 +368,7 @@ impl Keyboard {
     fn taker(self) -> Taker {
         match self {
             Self::Asked | Self::FindBar | Self::Editor | Self::EditedField => Taker::Place,
-            Self::Form => Taker::Latest { asks: true },
+            Self::Note | Self::Form => Taker::Latest { asks: true },
             Self::Fight => Taker::Fight,
             Self::BesideFight | Self::Page => Taker::Latest { asks: false },
         }
@@ -380,24 +390,26 @@ impl SplatRoot {
         self.take_key(redo, event.is_held, place.taker(), window, cx);
     }
 
-    /// The binding of a field comes before `undo_key`, so an act after its last edit takes the
-    /// key here.
+    /// The binding of a field or a note comes before `undo_key`, so an act after the last edit of
+    /// the field takes the key here, and so does an act while the note has no edits.
     pub(crate) fn undo_in_field(
         &mut self,
         redo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Keyboard::of(self, window, cx) != Keyboard::EditedField {
-            return;
-        }
-        if self.edit_is_newer(redo, window) {
-            // A held key does not go on from the letters to an act.
-            self.undo.held = true;
-        } else {
-            let around = Keyboard::around(self, window);
-            self.take_key(redo, false, around.taker(), window, cx);
-        }
+        let place = match Keyboard::of(self, window, cx) {
+            Keyboard::EditedField if self.edit_is_newer(redo, window) => {
+                // A held key does not go on from the letters to an act.
+                self.undo.held = true;
+                return;
+            }
+            Keyboard::EditedField => Keyboard::around(self, window),
+            // With nothing to take back the note keeps the key and says nothing.
+            Keyboard::Note if self.newest(redo, false).is_some() => Keyboard::Note,
+            _ => return,
+        };
+        self.take_key(redo, false, place.taker(), window, cx);
     }
 
     fn take_key(

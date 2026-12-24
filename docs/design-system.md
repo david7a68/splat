@@ -1174,8 +1174,11 @@ names it and asks in the same way, also when the page shows it. From a form that
 place of the page (`pane_step::page_form`, or `saved_page_form` for a saved character), the first press
 always names the action and asks. For an inventory count or package Apply, the second press also opens
 the page to show the reply. A plan shows the steps of its own session.
-Other input cancels the choice. Holding the key acts once. A note editor, a document
-and a Find field keep their own keys. A text field of one line shares them: the key takes what the DM did
+Other input cancels the choice. Holding the key acts once. A document and a Find field keep their own
+keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
+edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
+first press always names the action and asks the DM to press again, also when the page shows it. With no action
+left the note says nothing. Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did
 last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). The words and the keyboard
 stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
 An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared
