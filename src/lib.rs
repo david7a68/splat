@@ -1079,8 +1079,7 @@ impl Splat {
             Ask::EncounterRenamed(old, file) => {
                 let moved = match file {
                     Ok(path) => self.sessions.move_links(&old, NewName::File(&path)),
-                    Err(why) if self.sessions.plans_name(&old) => Err(why),
-                    Err(_) => Ok(()),
+                    Err(why) => Err(why),
                 };
                 if let Err(why) = moved {
                     self.encounters.acts.refuse(why);
@@ -1472,6 +1471,7 @@ impl Splat {
         if let Some(index) = self.lookup.index().filter(of_open) {
             self.sessions.follow_evening(&index);
         }
+        self.encounters.plans_read(self.sessions.planned());
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

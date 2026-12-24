@@ -362,9 +362,7 @@ fn answer(root: &mut SplatRoot) {
             let Some(active) = root.app.campaigns.active_campaign() else {
                 return;
             };
-            let planned = root.app.sessions.plans_name(&note.name);
-            let named = (root.app.encounters).rename_note(&note, &words, planned, &active);
-            if let Err(why) = named {
+            if let Err(why) = root.app.encounters.rename_note(&note, &words, &active) {
                 root.pages.encounters.list.asked = Some(Asked::Rename {
                     note,
                     words,

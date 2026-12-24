@@ -816,13 +816,12 @@ impl Encounters {
         Ok(())
     }
 
-    /// A new name in the note of an encounter. The file keeps its path. `planned` says that a plan
-    /// links the old name, and such a link must have one file to go to.
+    /// A new name in the note of an encounter. The file keeps its path. Undo and Redo are new names
+    /// too: each is refused when a plan links the name that goes and the link has no sure place to go.
     pub fn rename_note(
         &mut self,
         shown: &Shown,
         name: &str,
-        planned: bool,
         active: &Campaign,
     ) -> Result<(), String> {
         let name = name.trim();
@@ -841,24 +840,21 @@ impl Encounters {
         }
         name.clone_into(&mut draft.name);
         self.read_now()?;
+        let links = self.links_to_move(active, (shown.id, &shown.path), &shown.name, name)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let file = (shown.id, &*shown.path);
-        let links = old_links(active.id, snapshot, file, &shown.name, name);
-        if let Some(Err(why)) = &links
-            && planned
-        {
-            return Err(format!("Nothing was renamed. {why}"));
-        }
         let mut act = draft.save(active, snapshot)?;
-        if let Some(links) = links {
-            let asked = Ask::EncounterRenamed(shown.name.clone(), links);
-            self.asks.push(asked);
-        }
+        self.asks.extend(links);
         let words = format!("Renamed “{}” to “{name}”.", shown.name);
         let undo = format!("Undo rename {name}");
+        let (id, path) = (shown.id, shown.path.clone());
+        let mut names = [name.to_owned(), shown.name.clone()];
         self.acts
-            .swap(format!("note:{}", shown.id), words, undo, move |world| {
+            .swap(format!("note:{id}"), words, undo, move |world| {
+                let (campaign, _) = world.read_now()?;
+                let links = world.links_to_move(&campaign, (id, &path), &names[0], &names[1])?;
                 act.swap()?;
+                world.asks.extend(links);
+                names.reverse();
                 world.read_after_write();
                 Ok(())
             });

@@ -810,7 +810,39 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(std::fs::read_to_string(&session).unwrap(), moved);
     reload(&mut shell);
     assert!(planned(&mut shell, "Old Mill"));
-    // Two notes have the old name, so the link can mean either of them.
+    // A plain note has the old name too, so a link by that name can mean the place. The dialog and
+    // Undo both keep the name.
+    let place = campaign.path.join("Places/Old Mill.md");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(&place, "The old mill by the river.\n").unwrap();
+    std::fs::write(&session, with("[[Old Mill]]")).unwrap();
+    reload(&mut shell);
+    let old_mill = std::fs::read_to_string(&mill_file).unwrap();
+    let kept = "Nothing was renamed. A session plan links “Old Mill” by its name.";
+    shell.click("Undo rename Old Mill");
+    shell.expect_contains(kept);
+    assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), old_mill);
+    shell.click("Select Old Mill");
+    shell.press("f2");
+    shell.type_text("New Mill");
+    shell.press("enter");
+    shell.expect_contains(kept);
+    shell.press("escape");
+    assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), old_mill);
+    let by_name = std::fs::read_to_string(&session).unwrap();
+    assert_eq!(by_name, with("[[Old Mill]]"));
+    // With one note of that name, Undo moves the link as the rename does.
+    std::fs::remove_file(&place).unwrap();
+    reload(&mut shell);
+    shell.click("Undo rename Old Mill");
+    shell.settle();
+    assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
+    let moved = with("[[Encounters/Mill Raid|Old Mill]]");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), moved);
+    shell.press("ctrl-shift-z");
+    shell.settle();
+    assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), old_mill);
+    // Two encounters have the old name.
     let other = std::fs::read_to_string(shell.note(&note("Watch Post"))).unwrap();
     let other = other.replace("splat_name: Watch Post", "splat_name: Old Mill");
     std::fs::write(shell.note(&note("Watch Post")), other).unwrap();
@@ -820,7 +852,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.press("f2");
     shell.type_text("New Mill");
     shell.press("enter");
-    shell.expect_contains("Nothing was renamed. A session plan links “Old Mill” by its name.");
+    shell.expect_contains(kept);
     assert_eq!(
         std::fs::read_to_string(&session).unwrap(),
         with("[[Old Mill]]")

@@ -2701,7 +2701,8 @@ the row that came back. Delete on a fight in progress asks first.
 
 `Rename…` (F2) asks for the name in a dialog. The file keeps its path. A link in a session note that says the old
 name gets the path, and keeps the words that the DM reads. When more than one note has the old name and a plan
-links it, the rename waits and says why. A new name in the editor does the same, but the save goes on.
+links it, the rename waits and says why. A plain note and an alias count too. Undo and Redo follow the same rule. A
+new name in the editor does the same, but the save goes on.
 `Plan in Session 8` puts a link at the end of the plan of the session in play, or of one of the two next sessions.
 Two sessions with one number also show their files. The
 encounters of the nearest one stand first under `This session` or `Next session`, then `Other encounters` by the
