@@ -852,7 +852,7 @@ impl Draw<'_> {
         };
         match &row.what {
             What::Fight(at, day) => {
-                let shown = planned_fight(row, (*at, day.as_deref()), self.plan);
+                let shown = planned_fight(rows, row, (*at, day.as_deref()), self.plan);
                 self.fight(line, *at, shown, remove, cx)
             }
             What::Group(at) => self.group(line, *at, remove, cx),

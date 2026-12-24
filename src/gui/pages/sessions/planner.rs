@@ -1,6 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
-use super::super::screen::{Paused, placement};
+use super::super::screen::{Paused, placement, resume_part};
 use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
@@ -1092,7 +1092,7 @@ pub(crate) fn play_bar(
     let on = root.app.sessions.on_screen();
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
-        let actions = resume_fight(root, cx).into_iter();
+        let actions = resume_part(root, cx).into_iter();
         let actions = actions.chain([new_session(root, cx).into()]).collect();
         let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
         return play_line(bar.child(at_end(actions)), None, cx);
@@ -1128,7 +1128,7 @@ pub(crate) fn play_bar(
             .selected(root.app.sessions.notes_open)
             .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
         actions.push(notes.into());
-        actions.extend(resume_fight(root, cx));
+        actions.extend(resume_part(root, cx));
     }
     let mut blocked = None;
     if playing {
@@ -1195,14 +1195,6 @@ pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     root.show_page(crate::Page::Sessions, cx);
 }
 
-/// The most of a bar that the name of a fight takes. Its hint has the whole name.
-const FIGHT_WIDTH: Pixels = px(240.);
-
-fn resume_fight(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
-    let button = Paused::of(root)?.button(cx).density(Density::Read);
-    Some(div().max_w(FIGHT_WIDTH).child(button).into())
-}
-
 fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
     let locked = root.app.sessions.gv_locked();
     kit::Button::secondary("screen-new-session", "New session")
@@ -1256,9 +1248,9 @@ fn more_menu(
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
             menu = menu.item(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
         }
-        if let Some(paused) = Paused::of(root) {
-            let item = kit::MenuItem::new(paused.words).blocked(paused.blocked);
-            menu = menu.item(item.on_click(Paused::press(paused.target, cx)));
+        for paused in Paused::all(root) {
+            let words = paused.words();
+            menu = menu.item(paused.item(words, cx));
         }
         let notes = kit::MenuItem::new("Notes").key("Ctrl+J");
         menu = menu.item(notes.on_click(cx.listener(|root, _, window, cx| {

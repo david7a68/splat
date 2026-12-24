@@ -3897,8 +3897,9 @@ one session that every tile reads:
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
-- `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
-  the same checks as the plan and says why it refuses.
+- During play the bar offers only a paused fight of that session. Older ones stay in Encounters. Before play it
+  offers each one. `Resume fight · <name>` is for one. `Paused fights (N)` is a menu with the name, the round and
+  the time of each, and `⋯` has a line for each. Resume runs the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
 - **Play session** on the Session page opens the DM screen. A fight or a recording that starts on another page
   starts play too.
@@ -4265,23 +4266,28 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Encounter tile
 
-- **Fights and groups** lists what is still to come of the plan of the session in play, in the plan's order: the
-  name, then the second line of its **Events** row, with the difficulty before the creatures. A long second line
+- **Fights and groups** lists the paused fights of the session in play, then the last fight that ended, then what
+  is still to come of the plan in its order, then the other fights that ended, muted and without a button. A row
+  has the name, then the second line of its **Events** row, with the difficulty before the creatures. A plan line
+  whose fight is paused in this session can start one more. A long second line
   takes two lines while every row has the room. The row changes no selection on the Session page.
 - A fight's button is the plan's action: `Start fight`, `Resume fight`, `Continue fight` for the last fight that
   may still go on, or the strip's return action. A group's is `Edit group`, or `Add to fight now` during a
   fight, which stays here and gives a result with Undo. A refusal shows in the footer.
 - Enter or a press on the row opens the encounter or group in Lookup. Only the button starts or changes a fight.
+  An encounter reads as the DM needs it at the table: each side against the party in a table with the count, AC
+  and HP after the changes of its line, then the party by name, then the text.
 - A plan line that names two files says `2 files match:` with the paths in hover, has no link, and offers
   `Open Session`.
-- With nothing left, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file
+- With no line at all, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file
   cannot be read, name it.
 
 ### Run tile
 
-- **Fight** gives one line for each side with its count and HP states (`Party 4 · 1 bloodied`), the turn
-  reminders, and who of those that take turns is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
-  opens the Run page. Without a fight, offer `Open Encounters`.
+- **Fight** gives the round and whose turn it is, the turn reminders, then the order of the turns: the name, the
+  conditions, the HP state and the HP. The row of the current turn is marked. When the tile has no room for all of
+  them, the list starts at the current one and ends with `N more`, and with one line it says `Next: …`. Enter or a
+  press opens the Run page. Without a fight, offer `Open Encounters`.
 
 ### Quick-action tile and Due tile
 
