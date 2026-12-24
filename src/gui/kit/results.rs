@@ -39,6 +39,8 @@ struct Shown {
     focus: FocusHandle,
     _timer: Task<()>,
     hovered: bool,
+    /// Where the pointer was when the bar had its place. Nobody aims at a bar before that.
+    pointer: Option<Point<Pixels>>,
     expanded: bool,
     // How far the bar stands above its usual place. Set when it first shows.
     lift: Option<Pixels>,
@@ -91,15 +93,18 @@ pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels 
     line.map_or(px(0.), |line| column.bottom() - line.place.top())
 }
 
-/// Put this on the thing that a result is about, such as a new tile. The bar goes above it, if the
-/// page has the room there.
+/// Put this on the thing that a result is about, such as a new tile, and on the messages at the foot
+/// of a page. The bar goes above it, if the page has the room there.
 pub(crate) fn keep_clear() -> impl IntoElement {
     super::on_prepaint(|thing, window, cx| {
         let by_key = window.last_input_was_keyboard();
         let results = &mut layer::of(window, cx).results;
         let (area, shown) = (results.area, results.shown.as_mut());
-        // The DM can press again under the pointer, so the bar keeps its place there.
-        let held = |bar: &Shown| bar.hovered && !by_key;
+        // The pointer can be on the bar or on its way to it, so the bar moves only while the
+        // pointer rests where it was when the bar had its place.
+        let at = window.mouse_position();
+        let held =
+            |bar: &Shown| !by_key && (bar.hovered || bar.pointer.is_some_and(|from| from != at));
         let Some(shown) = shown.filter(|bar| !held(bar) && bar.place.intersects(&thing)) else {
             return;
         };
@@ -232,6 +237,7 @@ fn start(window: &mut Window, cx: &mut App, expanded: bool) -> Shown {
         focus: cx.focus_handle(),
         _timer: timer,
         hovered: false,
+        pointer: None,
         expanded,
         lift: None,
         place: Bounds::default(),
@@ -411,7 +417,14 @@ impl Overlay {
                     .results(),
             )
             .child(super::on_prepaint(move |place, window, cx| {
+                let pointer = window.mouse_position();
                 if let Some(shown) = &mut layer::of(window, cx).results.shown {
+                    // What the bar can cover was laid out before it. The next frame moves the bar.
+                    if shown.place.is_empty() {
+                        super::refresh_next_frame(window);
+                    } else {
+                        shown.pointer.get_or_insert(pointer);
+                    }
                     // Where the next frame draws it: this one can have moved it.
                     let up = shown.lift.unwrap_or(lift) - lift;
                     shown.place = place - point(px(0.), shown.below + up);

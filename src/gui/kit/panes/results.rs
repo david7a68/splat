@@ -23,6 +23,8 @@ pub(super) fn footer(id: ElementId, lines: Vec<AnyElement>, texts: Option<Div>) 
             .max_h(relative(0.5))
             .border_t(HAIRLINE_WIDTH)
             .border_color(colors().hairline)
+            .relative()
+            .child(kit::results::keep_clear())
             .child(lines.when_some(texts, kit::scroll::ScrollColumn::tail))
     })
 }

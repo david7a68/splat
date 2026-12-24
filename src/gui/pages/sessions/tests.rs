@@ -2720,17 +2720,6 @@ fn the_notes_of_a_vault_become_sessions() {
     shell.click("End play");
     assert_eq!(undo_use(&mut shell, |_| ()), None);
     assert_eq!(read(&folder), before, "Undo after play");
-    // The DM closes the message about the play.
-    shell.update_app(|app| {
-        let acts = &mut app.sessions.acts;
-        let played = acts
-            .newest_first()
-            .find(|act| act.words.starts_with("Play of"))
-            .unwrap()
-            .id;
-        acts.dismiss(played);
-    });
-    shell.settle();
     shell.expect_unclipped(USE);
 
     // A write that fails leaves every note as it was.
@@ -2748,9 +2737,44 @@ fn the_notes_of_a_vault_become_sessions() {
     shell.expect_contains("Session 1 - The Mill.md changed on disk.");
     assert_eq!(std::fs::read_to_string(&mill).unwrap(), outside);
     shell.expect_contains("1 note is now a session.");
+    // The message about the play is there too. The bar stands above both and leaves the button free.
+    let bar = shell.expect_unclipped("Window results");
+    let offer = shell.expect_unclipped("Use the rest as sessions");
+    assert!(bar.bottom() <= offer.top(), "{bar:?} over {offer:?}");
+    shell.capture("vault-sessions__03-offer-at-the-foot__1200x800");
     shell.click("Use the rest as sessions");
     let now = std::fs::read_to_string(&mill).unwrap();
     assert!(now.contains("session_number: 1\n") && now.ends_with(outside));
+
+    // A bar in the place of another one goes above the same messages by itself: no motion and no
+    // input draws it again.
+    let every_page = uuid::Uuid::nil();
+    shell.update_app(|app| {
+        app.sessions.acts.warn("bell", "The bell is cracked.");
+        app.sessions.acts.owned_by(every_page);
+    });
+    let warning = shell.expect_text(Query::from("The bell is cracked."));
+    // Near the pointer the bar comes higher at once.
+    let far = crate::gui::harness::pointer::hover(gpui::point(px(600.), px(300.)));
+    shell.pointer_batch(vec![far]);
+    shell.update_app(|app| {
+        app.sessions.acts.say("gate", "The gate is shut.");
+        app.sessions.acts.owned_by(every_page);
+    });
+    let first = shell.expect_unclipped("Window results");
+    assert!(
+        first.bottom() <= warning.top(),
+        "{first:?} over {warning:?}"
+    );
+    shell.update_unsettled(|root, _, cx| {
+        root.app.sessions.acts.say("wheel", "The wheel turns.");
+        root.app.sessions.acts.owned_by(every_page);
+        cx.notify();
+    });
+    shell.asked_frames();
+    shell.expect_words("The wheel turns.");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(bar.bottom() <= warning.top(), "{bar:?} over {warning:?}");
 
     // Another session has unsaved words, and a sync tool deletes its file. The Undo keeps them.
     let (other, id) = (folder.join("Session 9.md"), uuid::Uuid::from_u128(9));

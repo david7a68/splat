@@ -1134,8 +1134,9 @@ The window shows the newest completed action above the footer and scroll bar, in
 It takes no space from a note, list or grid. When the DM presses a control where the message comes,
 the message stands above the pointer, so the DM can press that control again. A row of a menu goes with its
 menu, so its message comes at the usual place. A thing that the message is about, such as a new tile, has
-`kit::results::keep_clear`: the message goes above it, if the page has the room. When an act adds words to a
-note, they come into view above the message, if the note has the room. Put Undo after the words, then
+`kit::results::keep_clear`: the message goes above it, if the page has the room. The messages at the foot of a
+page have it too, so their buttons stay free. The message moves only until the pointer moves. When an act adds
+words to a note, they come into view above the message, if the note has the room. Put Undo after the words, then
 **N older**, with the close
 button at the right edge. A newer result replaces it. **N older** opens the earlier actions that
 still apply here, with each Undo at one right edge and the other actions on a line below the words. A success
