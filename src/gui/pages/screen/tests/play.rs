@@ -897,8 +897,12 @@ fn starter_grid_layout() {
         "a wider Party tile has the insight of each player"
     );
     assert!(
-        medium[0] < large[0] && medium[1] < large[1],
-        "the rows and the names of the party grow: {medium:?} {large:?}"
+        small[0] < medium[0] && small[1] < medium[1],
+        "the rows and the names of the party grow: {small:?} {medium:?}"
+    );
+    assert!(
+        medium[0] <= large[0] && medium[1] <= large[1],
+        "a wider tile never has smaller words: {medium:?} {large:?}"
     );
     assert_eq!(
         [small[2], medium[2], large[2]],

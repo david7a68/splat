@@ -4727,7 +4727,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   whole players as it can, then passive Perception, the most of each first name, and AC. Then it takes the
   largest type. The largest size waits until every score is in one line. A wider tile never has smaller type,
   but for the step where the party's rests get their line. A small tile has tight rows of 26 px.
-- In a size, one line with every score comes first. It keeps the portraits, and there a condition can take the
+- Larger text comes before the portraits. In a size, one line with every score comes first, with the portraits
+  while there is room for both. The rests in a row come before the portraits. There a condition can take the
   save DC of its own player. Where no size has the room for whole names, the end of a long name goes before
   passive Perception.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
