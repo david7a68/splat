@@ -444,27 +444,6 @@ pub(crate) fn facts_search(entry: &Entry) -> String {
     crate::note_editor::comments::without_comments(&words).into_owned()
 }
 
-/// The counts of an encounter's setup, and how the fight ends.
-pub fn preparation_parts(entry: &Entry) -> (Vec<(String, String)>, Option<String>) {
-    let Some(encounter) = entry.fields.get("splat_encounter") else {
-        return Default::default();
-    };
-    let roster = encounter["roster"].as_sequence();
-    let count = |roster| splat::content::row_count::participants(roster).to_string();
-    let sides = encounter["sides"].as_mapping();
-    let rounds = encounter["limits"].get("rounds");
-    let facts = [
-        ("Participants", roster.map(|roster| count(roster))),
-        ("Sides", sides.map(|sides| sides.len().to_string())),
-        ("Round limit", rounds.map(display_value)),
-    ];
-    let facts = facts
-        .into_iter()
-        .filter_map(|(label, value)| Some((label.to_owned(), value?)));
-    let completion = encounter["completion"].get("mode").map(display_value);
-    (facts.collect(), completion)
-}
-
 pub fn represented_item_source(entry: &Entry, source: &str) -> bool {
     let Some((caption, json)) = source.trim().split_once("\n\n") else {
         return false;
@@ -529,25 +508,6 @@ mod tests {
         let source = "Wondrous Item, Common\\\nCurse: fades at noon";
         let kept = presentation::without_shown(source, &shown_facts(&item));
         assert_eq!(kept, "Curse: fades at noon");
-    }
-
-    #[test]
-    fn an_encounter_counts_the_creatures_its_rows_bring() {
-        let text = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
-                    splat_kind: encounter\n\
-                    splat_name: Bridge\n---\n\n## Roster\n\n\
-                    | Side | Count | Creature | Name | Changes | Note |\n\
-                    | --- | --- | --- | --- | --- | --- |\n\
-                    | party | 2 | [[Guard]] | | | |\n\
-                    | enemies | 3 | [[Wolf]] | | | |\n\
-                    | enemies | | [[Bat]] | | | |\n";
-        let entry = Entry::parse("Encounters/Bridge.md", text).unwrap();
-        let (facts, _) = preparation_parts(&entry);
-        assert_eq!(
-            facts[0],
-            ("Participants".to_owned(), "6".to_owned()),
-            "two allied guards, three wolves and a bat"
-        );
     }
 
     #[test]

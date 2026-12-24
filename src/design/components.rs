@@ -19,9 +19,14 @@ macro_rules! no_matches {
 }
 pub use crate::no_matches;
 
-/// A search with no results, when the next step is to change the words.
+/// A picker with no results, when the next step is to change the words.
 pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
+}
+
+/// A search on a page with no results. `kit::NoMatches` shows it with what the DM can do.
+pub fn none_match(things: &str, words: &str) -> String {
+    format!("No {things} match “{}”.", words.trim())
 }
 
 pub fn temp_hp_text(temp: impl std::fmt::Display) -> String {
@@ -121,6 +126,18 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
     format!("{chosen} of {total}{space}{unit} chosen")
 }
 
+/// The first words of a text that has no name of its own, to name it in a list.
+pub fn short_name(words: &str, unnamed: &str) -> String {
+    const LONGEST: usize = 40;
+    let mut lines = words.lines().map(str::trim);
+    let line = lines.find(|line| !line.is_empty()).unwrap_or(unnamed);
+    let line = line.replace("[[", "").replace("]]", "");
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
+}
+
 /// `1 entry`, `2 entries`, and nothing for none.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     if n == 0 {
@@ -167,7 +184,8 @@ thread_local! {
 }
 
 impl ResultOrder {
-    pub(crate) fn issue() -> Self {
+    /// Order a message without changing the keyboard history.
+    pub fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }

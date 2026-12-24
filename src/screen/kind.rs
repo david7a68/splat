@@ -160,7 +160,7 @@ impl Kind {
                 spec("Fights and groups", about, (3, 2), (4, 4))
             }
             Self::Run => {
-                let about = "The open fight: its round, whose turn, and each side.";
+                let about = "The open fight: its round and the order of the turns, with HP.";
                 spec("Fight", about, (2, 1), (3, 2))
             }
             Self::QuickActions(_) => {
@@ -194,7 +194,7 @@ impl Kind {
                 ..
             } => {
                 let about = "Search notes and entries in the grid.";
-                spec("Lookup", about, (4, 6), (4, 8))
+                spec("Lookup", about, (4, 4), (4, 8))
             }
             Self::Unknown { .. } => spec("Tile", "A tile this Splat cannot show.", (1, 1), (1, 1)),
         }

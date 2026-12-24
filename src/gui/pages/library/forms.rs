@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const FOLDER_HELP: &str =
     "Choose a folder or type a new one. Splat creates it with the entry.";
-const WHOLE: &str = "Uses every entry in this package, including future entries.";
+const WHOLE: &str = "Uses every entry in this package, also the ones that you add later.";
 
 fn named(words: String) -> ElementId {
     ElementId::Name(words.into())
@@ -294,7 +294,9 @@ fn add_folder(
         let chosen = !package.copy_not_used;
         let help = match chosen {
             true => WHOLE,
-            false => "This campaign keeps the original. The copy is registered but not chosen.",
+            false => {
+                "This campaign keeps the original. Splat adds the copy, but does not choose it."
+            }
         };
         let used = campaigns.active_id().is_some().then(|| {
             let toggle = |library: &mut Library| {
@@ -315,18 +317,18 @@ fn add_folder(
             }));
         let cancel = |root: &mut SplatRoot| root.app.library.package.naming = false;
         let cancel = quiet("library-copy-cancel", "Cancel", cancel, cx);
-        let commit = kit::Button::primary("library-register", "Register")
+        let commit = kit::Button::primary("library-register", "Add package")
             .blocked(blocked)
             .on_click(kit::clicked(cx, register));
         form = form
             .child(warning)
-            .child(kit::group_heading("Register a copy", 0, false))
+            .child(kit::group_heading("Add a copy", 0, false))
             .children(used)
             .child(kit::secondary_text("New package name"))
             .child(div().pt(XS).child(name))
             .child(actions(Some(cancel), commit, blocked.map(str::to_owned)));
     } else {
-        let repair = kit::Button::secondary("library-copy-repair", "Register as a new package")
+        let repair = kit::Button::secondary("library-copy-repair", "Add as a new package")
             .density(Density::Read)
             .blocked(locked)
             .on_click(kit::clicked(cx, |root| {
@@ -426,7 +428,7 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         form = new_package(root, focus == Some(PackageFocus::Name), form, cx);
     }
     form = form
-        .child(kit::group_heading("Registered packages", 0, false))
+        .child(kit::group_heading("Your packages", 0, false))
         .child(kit::rule());
     if root.app.campaigns.modules().is_empty() {
         form = form.child(kit::text(Type::Body, c.muted, "None yet."));
@@ -436,11 +438,12 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         let module = module.clone();
         let unregister = move |root: &mut SplatRoot| {
             let app = &mut root.app;
-            app.library.unregister(&module, &mut app.campaigns);
+            let losing = app.encounters.with_creatures_of(module.id);
+            app.library.unregister(&module, losing, &mut app.campaigns);
         };
         let id = named(format!("library-unregister-{id}"));
-        let button = quiet(id, "Unregister", unregister, cx)
-            .name(format!("Unregister {label}"))
+        let button = quiet(id, "Remove from Splat", unregister, cx)
+            .name(format!("Remove {label} from Splat"))
             .blocked(library.page_locked());
         let words = kit::v_flex()
             .flex_1()

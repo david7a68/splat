@@ -133,6 +133,7 @@ pub(super) fn key(
             root.show_page(page, cx);
             true
         }
+        Kind::Entry(pin) if key == "enter" && own => entries::open_key(root, held, pin, window, cx),
         Kind::CurrentScene => current::key(root, key, own, cx),
         Kind::QuickActions(actions) => quick::key(root, held, actions, key),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),

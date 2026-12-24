@@ -21,7 +21,6 @@ pub(super) struct GridState {
 /// The rows that Arrange holds still, and what `Done` gives back.
 pub(super) struct Visit {
     pub(super) rows: u32,
-    pub(super) results: f32,
     /// The tiles that Arrange added, or added a tab to.
     pub(super) added: Vec<String>,
     scroll: Point<Pixels>,
@@ -31,10 +30,9 @@ pub(super) struct Visit {
 type Bookmark = (Point<Pixels>, Rc<Cell<Point<Pixels>>>);
 
 impl GridState {
-    pub(super) fn arrange(&mut self, rows: u32, results: f32) {
+    pub(super) fn arrange(&mut self, rows: u32) {
         self.visit.get_or_insert_with(|| Visit {
             rows,
-            results,
             added: Vec::new(),
             scroll: self.scroll.offset(),
             active: self.active.take(),
@@ -140,7 +138,6 @@ pub(super) struct Room {
     width: f32,
     /// Of the view, with no result under it.
     height: f32,
-    others: f32,
     chosen: Option<RowHeight>,
 }
 
@@ -153,14 +150,10 @@ impl Room {
         });
         let strip = super::super::run::strip_height(root).unwrap_or_default();
         let width = super::room_width(root, window, cx);
-        let mut height = window.viewport_size().height - strip - page;
-        if width < px(screen::MIN_GRID_WIDTH) {
-            height -= theme::SCROLL_BAR_WIDTH;
-        }
+        let height = window.viewport_size().height - strip - page;
         Self {
             width: width.into(),
-            height: height.into(),
-            others: measured.results.get().into(),
+            height: (height - measured.results.get()).into(),
             chosen: root
                 .app
                 .screen_kept
@@ -170,69 +163,38 @@ impl Room {
         }
     }
 
-    /// The height of the results with `lines` of the DM screen's own. The older ones take a second
-    /// line.
-    pub(super) fn results(&self, lines: usize) -> f32 {
-        match own_results(lines) + px(self.others) {
-            none if none <= px(0.) => 0.,
-            lines => (lines + S + theme::HAIRLINE_WIDTH)
-                .min(most_results())
-                .into(),
-        }
-    }
-
-    /// The rows of every layout fit the window, down to the least height. One line of results has
-    /// its room at all times: its coming and going moves no tile.
-    pub(super) fn row(&self, rows: u32, results: f32) -> RowHeight {
-        let one = f32::from(own_results(1) + S + theme::HAIRLINE_WIDTH);
+    /// A completed act floats above the page. Only a question or a fault takes room.
+    pub(super) fn row(&self, rows: u32) -> RowHeight {
         let rows = if rows == 0 {
             screen::STARTER_ROWS
         } else {
             rows
         };
-        let room = self.height - results.max(one) - f32::from(XS * 2.);
+        let room = self.height - f32::from(XS * 2.);
         self.chosen
             .unwrap_or_else(|| RowHeight::fit(room, rows, GAP))
     }
 
-    /// Draw tiles from the scroll `from`, which moves as far as the tile `reveal` needs.
-    fn draw(
-        &self,
-        tiles: &[(&str, Place, Option<&Kind>)],
-        lines: usize,
-        from: Point<Pixels>,
-        reveal: Option<&str>,
-    ) -> Drawn {
-        let (results, column) = (self.results(lines), screen::column_width(self.width, GAP));
-        let rows = tiles.iter().map(|(_, place, _)| place.end_row());
-        let row = self.row(rows.max().unwrap_or(0), results).px();
-        let places = tiles.iter().map(|(id, place, kind)| ((*id, *kind), *place));
-        let (laid, height) = super::tile_layout(places.collect(), px(self.width), row, false);
-        let view = size(px(self.width) + L + XS, px(self.height - results));
-        let wide = px(self.width.max(screen::MIN_GRID_WIDTH)) + L + XS;
-        let most = point(
-            wide - view.width,
-            px(height.max(row)) + XS * 2. - view.height,
-        );
-        let most = most.max(&Point::default());
+    /// Draw tiles in reading order from the scroll `from`, which moves as far as the tile `reveal`
+    /// needs.
+    fn draw(&self, tiles: &[(&str, Place)], from: Point<Pixels>, reveal: Option<&str>) -> Drawn {
+        let column = screen::column_width(self.width, GAP);
+        let rows = tiles.iter().map(|(_, place)| place.end_row());
+        let row = self.row(rows.max().unwrap_or(0)).px();
+        let (laid, height) = super::tile_layout(tiles.to_vec(), px(self.width), row, false);
+        let view = size(px(self.width) + L + XS, px(self.height));
+        let most = (px(height.max(row)) + XS * 2. - view.height).max(px(0.));
         let corner = point(XS, XS);
-        let mut offset = point(from.x.max(-most.x), from.y.max(-most.y));
-        if let Some((_, rect)) = laid.iter().find(|((id, _), _)| Some(*id) == reveal) {
-            let rect = reading_area(*rect, px(self.width), offset.x, None);
+        let mut offset = point(px(0.), from.y.max(-most));
+        if let Some((_, rect)) = laid.iter().find(|(id, _)| Some(*id) == reveal) {
             let tile = size(px(rect.width), px(rect.height));
             let tile = Bounds::new(corner + offset + point(px(rect.x), px(rect.y)), tile);
             let (tile, view) = (tile.dilate(XS), Bounds::new(Point::default(), view));
-            let to =
-                |old, most, axis| kit::reveal::along(tile, view, old, most, Align::Least, axis);
-            offset = point(
-                to(offset.x, most.x, Axis::Horizontal),
-                to(offset.y, most.y, Axis::Vertical),
-            );
+            let (align, axis) = (Align::Least, Axis::Vertical);
+            offset.y = kit::reveal::along(tile, view, offset.y, most, align, axis);
         }
         let at = corner + offset;
-        let tiles = laid.into_iter().map(|((id, kind), rect)| {
-            let least = least_part(kind, column);
-            let mut rect = reading_area(rect, px(self.width), offset.x, least);
+        let tiles = laid.into_iter().map(|(id, mut rect)| {
             rect.x += f32::from(at.x);
             rect.y += f32::from(at.y);
             (id.to_owned(), rect)
@@ -242,6 +204,7 @@ impl Room {
             view: (view.width.into(), view.height.into()),
             column,
             scroll: offset,
+            scrolls: most > px(0.),
         }
     }
 }
@@ -251,15 +214,6 @@ pub(super) fn most_results() -> Pixels {
     (LINE + S) * 4. + S * 2.
 }
 
-/// The DM screen's own results, each line with its gap.
-pub(super) fn own_results(lines: usize) -> Pixels {
-    match lines {
-        0 => px(0.),
-        1 => theme::MIN_TARGET + S,
-        _ => theme::MIN_TARGET + S + LINE + S,
-    }
-}
-
 /// Where the page draws each tile of a grid, from the corner of the view.
 #[derive(Default)]
 pub(super) struct Drawn {
@@ -267,6 +221,7 @@ pub(super) struct Drawn {
     pub(super) view: (f32, f32),
     column: f32,
     pub(super) scroll: Point<Pixels>,
+    pub(super) scrolls: bool,
 }
 
 impl Drawn {
@@ -322,7 +277,6 @@ pub(super) struct Scene<'a> {
     pub(super) now: Drawn,
     fronts: HashMap<&'a str, &'a Tab>,
     room: Room,
-    lines: usize,
     from: Point<Pixels>,
     arranging: bool,
 }
@@ -343,14 +297,13 @@ impl<'a> Scene<'a> {
             now: Drawn::default(),
             fronts: grid.tiles.iter().filter_map(front).collect(),
             room: Room::of(root, window, cx),
-            lines: root.app.screen.acts.newest_first().count(),
             from: state.map_or_else(Default::default, |state| match &state.visit {
                 Some(visit) => visit.scroll,
                 None => state.scroll.offset(),
             }),
             arranging: root.pages.screen.arranging,
         };
-        scene.now = scene.draw(grid, scene.lines, None);
+        scene.now = scene.draw(grid, None);
         scene
     }
 
@@ -358,11 +311,8 @@ impl<'a> Scene<'a> {
         self.fronts.get(&*tile.id).map(|tab| &tab.kind)
     }
 
-    /// The height of a row of `grid` that lasts. The act can add or end a line of results, but that
-    /// line stays for some seconds or until the next act: `Cost` does not count it.
     pub(super) fn row(&self, grid: &Grid) -> f32 {
-        let results = self.room.results(self.lines);
-        self.room.row(grid.end_row(), results).px()
+        self.room.row(grid.end_row()).px()
     }
 
     /// The first row that starts in the view.
@@ -371,18 +321,12 @@ impl<'a> Scene<'a> {
         (above / (self.row(self.grid) + GAP)).ceil() as u32
     }
 
-    /// The page with `grid` on it, moved to show the tile `new` with its last tab in front. After
-    /// Arrange, the view from before it can stay.
-    pub(super) fn draw(&self, grid: &Grid, lines: usize, new: Option<&str>) -> Drawn {
-        let tiles = grid.tiles.iter().map(|tile| {
-            let front = match new {
-                Some(id) if tile.id == id => tile.tabs.last().map(|tab| &tab.kind),
-                _ => self.front(tile),
-            };
-            (&*tile.id, tile.place, front)
-        });
-        let tiles: Vec<_> = tiles.collect();
-        let draw = |reveal| self.room.draw(&tiles, lines, self.from, reveal);
+    /// The page with `grid` on it, moved to show the tile `new`. After Arrange, the view from before
+    /// it can stay.
+    pub(super) fn draw(&self, grid: &Grid, new: Option<&str>) -> Drawn {
+        let tiles = grid.reading_order().into_iter();
+        let tiles: Vec<_> = tiles.map(|tile| (&*tile.id, tile.place)).collect();
+        let draw = |reveal| self.room.draw(&tiles, self.from, reveal);
         if self.arranging {
             let still = draw(None);
             if new.is_none_or(|new| still.stays_for(new, true)) {
@@ -391,29 +335,4 @@ impl<'a> Scene<'a> {
         }
         draw(new)
     }
-}
-
-/// Buttons and notices stay in view while a part of their tile does.
-pub(super) fn least_part(kind: Option<&Kind>, column: f32) -> Option<f32> {
-    let acts = |kind: &&Kind| matches!(kind, Kind::QuickActions(_) | Kind::Due | Kind::Trackers);
-    let kind = kind.filter(acts)?;
-    Some(f32::from(kind.spec().least.cols) * (column + GAP) - GAP)
-}
-
-pub(super) fn reading_area(
-    mut tile: Rect,
-    width: Pixels,
-    offset: Pixels,
-    least: Option<f32>,
-) -> Rect {
-    let (left, width) = (-f32::from(offset), f32::from(width));
-    let cut = left - tile.x;
-    if tile.width > width {
-        tile.x = left.clamp(tile.x, tile.x + tile.width - width);
-        tile.width = width;
-    } else if least.is_some_and(|least| cut > 0. && tile.width - cut >= least) {
-        tile.x = left;
-        tile.width -= cut;
-    }
-    tile
 }

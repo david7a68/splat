@@ -5,7 +5,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use splat_content::recovery;
-use std::{ops::RangeInclusive, sync::Arc, time::Instant};
+use std::{ops::RangeInclusive, time::Instant};
 
 const MAX_COUNT: i64 = 1_000_000;
 const SLOTS: [&str; 9] = [
@@ -38,68 +38,86 @@ pub struct Editor {
     pub sections: Vec<Section>,
 }
 
-/// The values of the last read, for a place that can only show them.
-pub fn as_read(record: Arc<EntitySnapshot>) -> Option<Editor> {
-    let raw = &record.source.raw;
-    let id = raw["id"].as_u64()?;
-    let max_hp = record.stat("max_hp")?;
-    let mut sheet = Remote::from_raw(id, max_hp, raw).ok()?;
-    let (now, saves) = (&record.initial, &record.initial.death_saves);
-    let conditions = CONDITIONS.iter().filter_map(|(id, name)| {
-        let on = now.conditions.iter().find(|on| on["name"] == *name)?;
-        Some((id.to_string(), on["level"].clone()))
-    });
-    // A sheet can leave out the counts that sync writes. The other places show these values.
-    for (key, value) in [
-        (
-            "hp",
-            json!({"removedHitPoints": max_hp - now.hp, "temporaryHitPoints": now.temporary_hp}),
-        ),
-        (
-            "death",
-            json!({"successCount": saves.successes, "failCount": saves.failures}),
-        ),
-        ("conditions", Value::Object(conditions.collect())),
-        ("inspiration", json!({"inspiration": now.inspiration})),
-    ] {
-        sheet.groups.entry(key.into()).or_insert(value);
-    }
-    // A pool of the import can lack the identity that a write needs.
-    for (name, pool) in &record.definition.splat_resources {
-        let Some(left) = now.resources.get(name) else {
-            continue;
-        };
-        let level = |prefix| Some(format!("level{}", name.strip_prefix(prefix)?));
-        let (key, field) = if let Some(level) = level("spell_slots_") {
-            ("slots".to_owned(), level)
-        } else if let Some(level) = level("pact_slots_") {
-            ("pact".to_owned(), level)
-        } else {
-            let id = name.trim_start_matches("feature_");
-            let own = |(key, label): &(&String, &String)| {
-                key.starts_with("limited/")
-                    && key.rsplit('/').next() == Some(id)
-                    && **label == pool.name
-            };
-            let known = sheet.labels.iter().find(own).map(|(key, _)| key.clone());
-            let key = known.unwrap_or_else(|| format!("limited/import/{id}"));
-            sheet.labels.insert(key.clone(), pool.name.clone());
-            (key, "uses".to_owned())
-        };
-        let group = sheet.groups.entry(key).or_insert_with(|| json!({}));
-        let spent = (pool.max - left).max(0);
-        if let Some(group) = group.as_object_mut() {
-            group.entry(field).or_insert(spent.into());
+/// A value of the sheet that the DM changes where the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SheetValue {
+    Life,
+    Conditions,
+    Inspiration,
+    /// Slots or uses, by their key and name in the import.
+    Pool(String, String),
+    /// Slots or uses that the import has no pool for, by their place on the sheet.
+    Uses(String, &'static str),
+    Coins,
+    Item(u64),
+    Companion(u64),
+}
+
+/// One number or tick of a sheet. A condition is 0 when it is off, else 1 or its level.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    Number(Step),
+    Condition(u64, &'static str),
+    Inspiration,
+}
+
+impl Step {
+    /// Such as `1 of 3 left`.
+    pub fn words(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{} {note}", self.value),
+            None => self.value.to_string(),
         }
     }
-    sheet.record = Some(record);
-    let read = CombatSync {
-        desired: sheet.groups.clone(),
-        remote: Some(sheet),
-        fresh: true,
-        ..CombatSync::default()
+}
+
+impl Field {
+    /// The level of Exhaustion is the condition itself, so both controls change one value.
+    pub fn of(step: &Step) -> Self {
+        let exhaustion = CONDITIONS.iter().find(|(id, _)| *id == 4);
+        match exhaustion.filter(|_| step.key == "conditions") {
+            Some((id, name)) => Self::Condition(*id, name),
+            None => Self::Number(step.clone()),
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Number(step) => &step.key,
+            Self::Condition(..) => "conditions",
+            Self::Inspiration => "inspiration",
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Number(step) => &step.name,
+            Self::Condition(_, name) => name,
+            Self::Inspiration => "Inspiration",
+        }
+    }
+
+    /// Its name in the group.
+    pub fn part(&self) -> String {
+        match self {
+            Self::Number(step) => step.field.to_owned(),
+            Self::Condition(id, _) => id.to_string(),
+            Self::Inspiration => "inspiration".to_owned(),
+        }
+    }
+}
+
+/// The item or the companion of the sheet that has this group.
+fn thing<'a>(raw: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+    let (kind, id) = key.split_once('/')?;
+    let list = match kind {
+        "item" => "inventory",
+        "creature" => "creatures",
+        _ => return None,
     };
-    read.editor()
+    let id = id.parse::<u64>().ok()?;
+    let mut things = raw.get_mut(list)?.as_array_mut()?.iter_mut();
+    things.find(|thing| thing["id"] == id)
 }
 
 impl CombatSync {
@@ -162,26 +180,7 @@ impl CombatSync {
             Some(step)
         })
         .collect();
-        let mut slots = Vec::new();
-        for (key, label) in [("slots", "Spell slots"), ("pact", "Pact slots")] {
-            for (level, field) in (1..).zip(SLOTS) {
-                let step = self.left(key, field, &format!("{label}, level {level}"), 99);
-                // The sheet pads every group. A level counts when it has a pool or a spent slot.
-                slots.extend(step.filter(|step| {
-                    sheet.most(key, field).is_some()
-                        || step.value > 0
-                        || self.sheet_value(key).is_some_and(|group| group[field] != 0)
-                }));
-            }
-        }
-        let named = |prefix: &'static str| {
-            let labels = sheet.labels.iter();
-            labels
-                .filter(move |(key, _)| key.starts_with(prefix) && self.desired.contains_key(*key))
-        };
-        let limited = named("limited/")
-            .filter_map(|(key, label)| self.left(key, "uses", label, MAX_COUNT))
-            .collect();
+        let named = |prefix| self.named(sheet, prefix);
         let coins = COINS
             .iter()
             .filter_map(|(field, _, name)| self.plain("currency", field, name, 0..=MAX_COUNT))
@@ -217,8 +216,12 @@ impl CombatSync {
         let one_list = |steps: Vec<Step>| vec![(String::new(), steps)];
         let inventory = format!("Inventory · {} items", items.len());
         let sections = [
-            ("section-slots", "Spell slots", one_list(slots)),
-            ("section-limited", "Limited uses", one_list(limited)),
+            ("section-slots", "Spell slots", one_list(self.slots(sheet))),
+            (
+                "section-limited",
+                "Limited uses",
+                one_list(self.limited(sheet)),
+            ),
             ("section-currency", "Coins", one_list(coins)),
             ("section-inventory", &inventory, items),
             ("section-companions", "Companions and summons", companions),
@@ -258,6 +261,79 @@ impl CombatSync {
         })
     }
 
+    fn slots(&self, sheet: &Remote) -> Vec<Step> {
+        let mut slots = Vec::new();
+        for (key, label) in [("slots", "Spell slots"), ("pact", "Pact slots")] {
+            for (level, field) in (1..).zip(SLOTS) {
+                let step = self.left(key, field, &format!("{label}, level {level}"), 99);
+                // The sheet pads every group. A level counts when it has a pool or a spent slot.
+                slots.extend(step.filter(|step| {
+                    sheet.most(key, field).is_some()
+                        || step.value > 0
+                        || self.sheet_value(key).is_some_and(|group| group[field] != 0)
+                }));
+            }
+        }
+        slots
+    }
+
+    fn named<'a>(
+        &'a self,
+        sheet: &'a Remote,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = (&'a String, &'a String)> {
+        let labels = sheet.labels.iter();
+        labels.filter(move |(key, _)| key.starts_with(prefix) && self.desired.contains_key(*key))
+    }
+
+    fn limited(&self, sheet: &Remote) -> Vec<Step> {
+        let named = self.named(sheet, "limited/");
+        named
+            .filter_map(|(key, label)| self.left(key, "uses", label, MAX_COUNT))
+            .collect()
+    }
+
+    /// The slots and uses that the import has no pool for, such as the slots of a character with
+    /// two casting classes. Before the sync reads the sheet they come from its last import.
+    pub fn other_pools(&self, record: &EntitySnapshot) -> Vec<Step> {
+        if !self.ready() {
+            let read = Remote::pools(&record.source.raw);
+            let read = Self {
+                desired: read.groups.clone(),
+                remote: Some(read),
+                fresh: true,
+                enabled: true,
+                ..Self::default()
+            };
+            let mut steps = read.other_pools(record);
+            for step in &mut steps {
+                if !self.is_sent(&step.key, step.field)
+                    && let Some(unsent) = self.count(&step.key, step.field)
+                {
+                    step.value = unsent.number;
+                }
+            }
+            return steps;
+        }
+        let Some(sheet) = self.sheet() else {
+            return Vec::new();
+        };
+        let pools = record.definition.splat_resources.iter();
+        let pools = pools.filter_map(|(key, pool)| {
+            self.place(&SheetValue::Pool(key.clone(), pool.name.clone()))
+        });
+        let pools: Vec<_> = pools.collect();
+        let mut steps = self.slots(sheet);
+        steps.extend(self.limited(sheet));
+        steps.retain(|step| {
+            let of = |(key, part): &(String, Option<String>)| {
+                *key == step.key && part.as_ref().is_none_or(|part| part == step.field)
+            };
+            !pools.iter().any(of)
+        });
+        steps
+    }
+
     pub fn edit_blocker(&self, key: &str) -> Option<&'static str> {
         let sheet = self.sheet().ok_or(WAIT_FOR_READ);
         sheet.and_then(|sheet| sheet.editable(key)).err()
@@ -295,13 +371,142 @@ impl CombatSync {
         }
     }
 
-    pub fn set_inspiration(&mut self, on: bool) {
-        self.edit("inspiration", "inspiration", Some(on.into()));
+    pub fn value(&self, field: &Field) -> Option<i64> {
+        match field {
+            Field::Number(step) => Some(self.count(&step.key, step.field)?.number),
+            Field::Condition(..) => {
+                let level = self.desired.get(field.key())?.get(field.part());
+                Some(level.map_or(0, |level| level.as_i64().unwrap_or(1)))
+            }
+            Field::Inspiration => {
+                let on = self.desired.get(field.key())?["inspiration"] == true;
+                Some(on.into())
+            }
+        }
     }
 
-    pub fn set_condition(&mut self, id: u64, present: bool) {
-        let level = if id == 4 { 1.into() } else { Value::Null };
-        self.edit("conditions", &id.to_string(), present.then_some(level));
+    /// The limit that a count is left of.
+    pub fn limit(&self, field: &Field) -> Option<i64> {
+        match field {
+            Field::Number(step) => self.count(&step.key, step.field)?.most,
+            _ => None,
+        }
+    }
+
+    pub fn set(&mut self, field: &Field, to: i64) {
+        let (key, part) = (field.key(), field.part());
+        match field {
+            Field::Number(step) => self.step(step, to),
+            Field::Condition(id, _) => {
+                let level = if *id == 4 { to.into() } else { Value::Null };
+                self.edit(key, &part, (to != 0).then_some(level));
+            }
+            Field::Inspiration => self.edit(key, &part, Some((to != 0).into())),
+        }
+    }
+
+    /// D&D Beyond has this value of Splat.
+    pub fn is_sent(&self, key: &str, part: &str) -> bool {
+        let at = |group: Option<&Value>| group.and_then(|group| group.get(part)).cloned();
+        at(self.sheet_value(key)) == at(self.desired.get(key))
+    }
+
+    /// The group that holds a value, and the part of it that is this one pool.
+    pub fn place(&self, value: &SheetValue) -> Option<(String, Option<String>)> {
+        let key = match value {
+            SheetValue::Life => "hp".to_owned(),
+            SheetValue::Conditions => "conditions".to_owned(),
+            SheetValue::Inspiration => "inspiration".to_owned(),
+            SheetValue::Coins => "currency".to_owned(),
+            SheetValue::Item(id) => format!("item/{id}"),
+            SheetValue::Companion(id) => format!("creature/{id}"),
+            SheetValue::Uses(key, part) => return Some((key.clone(), Some((*part).to_owned()))),
+            SheetValue::Pool(pool, name) => {
+                for (prefix, group) in [("spell_slots_", "slots"), ("pact_slots_", "pact")] {
+                    if let Some(level) = pool.strip_prefix(prefix) {
+                        return Some((group.to_owned(), Some(format!("level{level}"))));
+                    }
+                }
+                let id = pool.strip_prefix("feature_")?;
+                let own = |(key, label): &(&String, &String)| {
+                    let uses = key.starts_with("limited/") && key.rsplit('/').next() == Some(id);
+                    uses && *label == name
+                };
+                self.sheet()?.labels.iter().find(own)?.0.clone()
+            }
+        };
+        Some((key, None))
+    }
+
+    pub fn steps(&self, value: &SheetValue) -> Vec<Step> {
+        let (Some(editor), Some((key, part))) = (self.editor(), self.place(value)) else {
+            return Vec::new();
+        };
+        let own =
+            |step: &Step| step.key == key && part.as_ref().is_none_or(|part| part == step.field);
+        let sections = editor.sections.into_iter().flat_map(|part| part.things);
+        let steps = sections.flat_map(|(_, steps)| steps);
+        match value {
+            SheetValue::Life => editor.life,
+            SheetValue::Conditions => editor.exhaustion.into_iter().collect(),
+            _ => steps.filter(own).collect(),
+        }
+    }
+
+    /// The sheet with each change that D&D Beyond has not confirmed.
+    pub fn with_edits(&self, record: &EntitySnapshot) -> EntitySnapshot {
+        let mut sheet = record.clone();
+        let (now, raw) = (&mut sheet.initial, &mut sheet.source.raw);
+        let edited = |key: &str, part: &str| {
+            let to = self.desired.get(key)?.get(part)?;
+            let was = self.sheet_value(key).and_then(|group| group.get(part));
+            (was != Some(to)).then_some(to)
+        };
+        let conditions = self.desired.get("conditions").and_then(Value::as_object);
+        if let Some(on) =
+            conditions.filter(|_| self.sheet_value("conditions") != self.desired.get("conditions"))
+        {
+            let on = CONDITIONS.iter().filter_map(|(id, name)| {
+                let level = on.get(&id.to_string())?;
+                Some(json!({"name": name, "level": level}))
+            });
+            now.conditions = on.collect();
+        }
+        for (key, group) in &self.desired {
+            for part in group.as_object().into_iter().flat_map(|group| group.keys()) {
+                let Some(to) = edited(key, part) else {
+                    continue;
+                };
+                let left = self.count(key, part).map_or(0, |count| count.number);
+                let saves = left.try_into().unwrap_or_default();
+                match (key.as_str(), part.as_str()) {
+                    ("hp", "removedHitPoints") => now.hp = left,
+                    ("hp", _) => now.temporary_hp = left,
+                    ("death", "successCount") => now.death_saves.successes = saves,
+                    ("death", _) => now.death_saves.failures = saves,
+                    ("inspiration", _) => now.inspiration = to == true,
+                    ("currency", _) => raw["currencies"][part] = to.clone(),
+                    _ => {
+                        let thing = thing(raw, key);
+                        thing.into_iter().for_each(|thing| match part.as_str() {
+                            "charges" => thing["limitedUse"]["numberUsed"] = to.clone(),
+                            _ => thing[part] = to.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        for (key, pool) in &record.definition.splat_resources {
+            let value = SheetValue::Pool(key.clone(), pool.name.clone());
+            let place = self.place(&value);
+            let spent = place.and_then(|(group, part)| {
+                edited(&group, part.as_deref().unwrap_or("uses"))?.as_i64()
+            });
+            if let Some(spent) = spent {
+                now.resources.insert(key.clone(), (pool.max - spent).max(0));
+            }
+        }
+        sheet
     }
 
     pub fn hit_dice(&self) -> &[HitDice] {

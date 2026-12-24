@@ -9,7 +9,6 @@ use gpui::{Context, KeyDownEvent, Window};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Tile,
-    WriteNotes,
     Section(Step),
     NextGrid,
     PreviousGrid,
@@ -21,11 +20,6 @@ pub(crate) enum Act {
 }
 
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
-    KeyRow::new(
-        Act::WriteNotes,
-        &[Chord::CtrlShift("j")],
-        "Write at the end of What happened",
-    ),
     KeyRow::new(
         Act::Section(Step::Previous),
         &[Chord::CtrlShift("pageup")],
@@ -44,16 +38,6 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
         Act::Pan,
         &[Chord::Alt("up"), Chord::Alt("down")],
         "Pan the grid up or down, also with Alt+wheel",
-    ),
-    KeyRow::new(
-        Act::Pan,
-        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
-        "Pan the grid left or right, also with Alt+Shift+wheel",
-    ),
-    KeyRow::new(
-        Act::Pan,
-        &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
-        "Pan left or right outside text fields",
     ),
 ];
 
@@ -102,14 +86,28 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
 ];
 
 pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
+        "Pan a narrow grid left or right, also with Alt+Shift+wheel",
+    ),
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
+        "Pan left or right outside text fields",
+    ),
     KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
     KeyRow::new(
         Act::Arrange,
         &[Chord::ShiftArrows],
-        "Change the tile\u{2019}s size",
+        "Change the tile\u{2019}s size, or move its edge",
     ),
-    KeyRow::new(Act::Arrange, &[Chord::Plain("delete")], "Remove the tile"),
+    KeyRow::new(
+        Act::Arrange,
+        &[Chord::Plain("delete")],
+        "Remove the tile, or the tab with the keyboard",
+    ),
     KeyRow::new(Act::Arrange, &[Chord::Plain("enter")], "Done"),
     KeyRow::new(
         Act::Arrange,
@@ -146,9 +144,6 @@ pub(crate) fn key_down(
     let act = find(KEYS).or_else(|| find(ARRANGE_KEYS).filter(|_| arranging));
     let number = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
     let took = match act.filter(|_| !m.function) {
-        Some(Act::WriteNotes) => {
-            !arranging && tiles::section::write_notes(root, &shown, window, cx)
-        }
         Some(Act::Section(step)) => {
             if !arranging {
                 tiles::current::step(root, &shown, step, window, cx);

@@ -40,6 +40,8 @@ impl SettingsKind {
 #[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Field {
     Name(String),
+    /// A grid that is not there yet, from the page of another grid.
+    NewGrid(String),
     NewSection(String),
     NewQuick(String),
     AddSection(String, String),
@@ -55,6 +57,7 @@ impl Field {
     pub(super) fn grid(&self) -> &String {
         match self {
             Self::Name(grid)
+            | Self::NewGrid(grid)
             | Self::NewSection(grid)
             | Self::NewQuick(grid)
             | Self::AddSection(grid, _)
@@ -88,6 +91,7 @@ impl Field {
         let held = screen.screen().ok()?.grid(self.grid())?;
         match self {
             Self::Name(_) => Some(Value::Name(held.name.clone())),
+            Self::NewGrid(_) => Some(Value::Name(screen.new_grid_name())),
             Self::NewQuick(_) => Some(Value::Quick(Vec::new())),
             Self::NewSection(_) => Some(Value::Section(Settings::default())),
             Self::AddSection(_, tile) => {
@@ -134,7 +138,8 @@ pub(crate) struct Form {
     fills: bool,
     refused: Option<Refused>,
     pub(super) focus: bool,
-    pub(super) added: bool,
+    /// The free cell for the new tile.
+    pub(super) at: Option<arrange::FreeCell>,
 }
 
 impl Form {
@@ -182,7 +187,7 @@ pub(super) fn open(
         fills: false,
         refused: None,
         focus: true,
-        added: false,
+        at: None,
         field,
     };
     let edits = &mut root.pages.screen.loaded().edits;
@@ -334,14 +339,10 @@ pub(super) fn dialog(
     let picking = form.pick.is_some();
     let stopped = form.stopped();
     let rest = form.rest().to_vec();
-    let (mut cancel, mut waits, mut missing) = ("Cancel".to_owned(), None, None);
+    let (mut waits, mut missing) = (None, None);
+    let new_grid = matches!(field, Field::NewGrid(_));
     let mut dialog = match &draft {
         Value::Name(words) => {
-            if form.added
-                && let Value::Name(was) = &form.was
-            {
-                cancel = format!("Keep {was}");
-            }
             let input = kit::TextField::new("screen-rename-name", words.clone())
                 .name("Name")
                 .focus_selected(focus)
@@ -351,7 +352,8 @@ pub(super) fn dialog(
                 .on_enter(kit::on_window_act(cx, |root, window, cx| {
                     save(root, None, window, cx);
                 }));
-            let dialog = kit::Dialog::new("screen-rename-grid", "Rename grid");
+            let title = if new_grid { "Add grid" } else { "Rename grid" };
+            let dialog = kit::Dialog::new("screen-rename-grid", title);
             dialog.child(kit::field("Name", None, None, input))
         }
         Value::Quick(actions) => {
@@ -392,7 +394,7 @@ pub(super) fn dialog(
     dialog = dialog.children(form.refused.as_ref().map(|why| refusal(why, thing, cx)));
     if !stopped {
         dialog = dialog.action(
-            kit::Button::secondary("screen-settings-cancel", cancel)
+            kit::Button::secondary("screen-settings-cancel", "Cancel")
                 .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
         );
         dialog = if picking {
@@ -404,7 +406,10 @@ pub(super) fn dialog(
             })))
         } else {
             let button = match &draft {
-                Value::Name(_) => kit::Button::primary("screen-rename-save", "Rename"),
+                Value::Name(_) => {
+                    let words = if new_grid { "Add grid" } else { "Rename" };
+                    kit::Button::primary("screen-rename-save", words)
+                }
                 _ if missing.is_some() => {
                     kit::Button::primary("screen-settings-save", "Save without a matching note")
                 }
@@ -585,6 +590,8 @@ pub(super) fn save(
     let screen = &root.app.screen;
     let now = field.value(screen);
     let changed = now.as_ref() != Some(&was) || field.tab_now(screen) != tab;
+    // A new grid takes nothing from the file.
+    let changed = changed && !(matches!(field, Field::NewGrid(_)) && now.is_some());
     if screen.screen().is_ok() && changed {
         let refused = now.map_or(Refused::Gone, |_| Refused::Changed);
         if let Some(form) = &mut root.pages.screen.form {
@@ -603,6 +610,8 @@ pub(super) fn save(
             }
         }
         Ok(added) => {
+            // A new grid shows at once, and that ended the form of the old one.
+            root.pages.screen.loaded().edits.remove(&field);
             close(root, cx);
             match (added, field) {
                 (Some(tile), _) => arrange::focus(root, &tile, window, cx),
@@ -628,8 +637,17 @@ fn write(
                 screen.rename_grid(grid, name)?;
             }
         }
+        (Field::NewGrid(_), _) => {
+            if let Value::Name(name) = draft {
+                let id = screen.add_grid(name)?;
+                if let Some(campaign) = root.app.campaigns.active_id() {
+                    super::show_grid(root, campaign, &id);
+                }
+            }
+        }
         (Field::NewSection(_) | Field::NewQuick(_), Some(kind)) => {
-            return placement::add(root, field.grid(), Some(kind), window, cx).map(Some);
+            let at = root.pages.screen.form.as_ref().and_then(|form| form.at);
+            return placement::add(root, field.grid(), Some(kind), at, window, cx).map(Some);
         }
         (Field::AddSection(..), Some(kind)) => {
             let new = New::tab(&field.tile().ok_or("No tile.")?.tile, kind);

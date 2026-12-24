@@ -28,8 +28,8 @@ pub fn is_story(item: &Item) -> bool {
 }
 
 pub fn group(item: &Item) -> (u8, String) {
-    let status = super::status(&item.entry).trim();
-    let stage = if status.is_empty() { "Lead" } else { status };
+    let status = super::status_words(&item.entry);
+    let stage = if status.is_empty() { "Lead" } else { &*status };
     STAGES
         .iter()
         .enumerate()

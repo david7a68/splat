@@ -220,6 +220,11 @@ fn copy_from_one_reader() {
         360.,
     );
     assert_eq!(copy(&mut shell), "unchanged", "the words changed");
+    // The selected words are a search of Lookup: their first line.
+    let last = line(&mut shell, "Replacement words.");
+    shell.drag(from, last.center());
+    shell.press("ctrl-shift-k");
+    assert_eq!(shell.lookup_query(), "North");
 
     // Rows that were never drawn are copied too, with their headings and the links' words.
     use super::entry::{EntryView, Source};
@@ -510,7 +515,7 @@ fn a_figure_opens_full_size() {
     shell.press("tab tab shift-tab shift-tab enter");
     shell.expect_no_target(FULL_SIZE, "Close kept the keyboard");
     assert!(
-        shell.read_app(|app| app.rail_preview.is_none()),
+        shell.read_app(|app| app.number_preview().is_none()),
         "no roll under the viewer"
     );
     shell.press("enter");

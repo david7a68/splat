@@ -37,7 +37,8 @@ impl Encounters {
         }
         self.modules = modules.to_vec();
         let basis = Basis::begin(active, modules);
-        let snapshot = Snapshot::load(active, modules, true).expect("a read of the campaign");
+        let first = self.snapshot.is_none();
+        let snapshot = Snapshot::load(active, modules, first).expect("a read of the campaign");
         self.reading = Default::default();
         self.install(snapshot, basis);
         self.read_run_list(active, false);
@@ -146,7 +147,7 @@ impl Encounters {
         runs.read.revise(|_| Changed::Yes);
     }
 
-    /// Many encounters, each with a group of its own, and many fights of them.
+    /// Many encounters, each with a note and a group of its own, and many fights of them.
     pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
         let snapshot = self.read();
         let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
@@ -168,7 +169,20 @@ impl Encounters {
                 encounter_name: Some(name.clone()),
                 ..RunGroup::empty(Uuid::new_v4(), format!("{group}.md"), group)
             }));
-            templates.push(plain(format!("{name}.md"), id, name));
+            let path = format!("{name}.md");
+            let notes = format!("The watch of post {n} holds the gate until the bell rings.");
+            let preview = Preview {
+                file: crate::lookup::NoteFile::new(id, &path),
+                roster: Vec::new(),
+                notes: notes.as_str().into(),
+                loot: Vec::new(),
+                sides: Mapping::new(),
+            };
+            snapshot.previews.insert(path.clone(), preview);
+            templates.push(Template {
+                seen: Some(crate::file_batch::Print::of(notes.as_bytes())),
+                ..plain(path, id, name)
+            });
         }
         let now = crate::hermetic::now();
         let mut ids = Vec::new();
@@ -190,6 +204,8 @@ impl Encounters {
         snapshot.templates = Templates::new(templates);
         snapshot.groups = GroupList::new(groups, &snapshot.catalogue);
         snapshot.revision = Revised::new(()).revision();
+        self.note_words
+            .follow(self.snapshot.as_ref().expect("a read"));
         self.simulate_runs(rows);
         ids
     }
