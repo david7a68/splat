@@ -359,7 +359,7 @@ fn unfinished_work_follows_its_editor() {
     shell.click_through(&["Prep", "Open in Encounters"]);
     assert_eq!(shell.page(), Page::Encounters);
     shell.click("Back to encounters");
-    shell.expect_unclipped("Resume Ashfall Crossing");
+    shell.expect_unclipped("Show Ashfall Crossing");
 }
 
 /// The words of a row, the field that shows its work, and the DM's words in it.
