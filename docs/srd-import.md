@@ -97,10 +97,10 @@ font metadata; `--check` reports those differences instead of accepting them.
 ```sh
 cargo build --locked --bin format-notes
 python3 scripts/import_srd.py
-python3 scripts/import_srd.py --pdf builtin/srd-5.2.1.pdf --check
+python3 scripts/import_srd.py --check
 ```
 
-The importer verifies the official PDF before extraction:
+The importer reads `builtin/srd-5.2.1.pdf` and verifies it before extraction:
 
 ```text
 SHA-256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87

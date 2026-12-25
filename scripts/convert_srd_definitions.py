@@ -7,7 +7,6 @@ No third-party defaults, formulas or executable scripts are imported.
 """
 import argparse
 import collections
-import hashlib
 import json
 import re
 import subprocess
@@ -16,18 +15,16 @@ import uuid
 from pathlib import Path
 
 import yaml
-from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION
+from import_srd import digest, positioned_lines, render, slug, PDF_SHA256, SOURCE_PDF, ATTRIBUTION
 from srd_contracts import read_research, merge_fields, fingerprint
 from markdown_content import render_note
 from markdown_table import render_table
-from mapped_tables import plan as table_plan
 from schema2_notes import read
 
 SOURCE = Path('builtin/srd-5.2.1')
 OUTPUT = Path('builtin/dnd2024-definitions')
 NAMESPACE = uuid.UUID('71871979-b5d2-59a8-81c8-2081b92bb2fe')
 ABILITIES = {'Str':'strength','Dex':'dexterity','Con':'constitution','Int':'intelligence','Wis':'wisdom','Cha':'charisma'}
-LOAD = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 HABITATS = Path('scripts/srd_inputs/habitats.yaml')
 MONSTER_MANUAL = 'Monster Manual (2024)'
 SCHOOLS = 'Abjuration Conjuration Divination Enchantment Evocation Illusion Necromancy Transmutation'.split()
@@ -36,15 +33,7 @@ CLASSES = 'Barbarian Bard Cleric Druid Fighter Monk Paladin Ranger Rogue Sorcere
 
 def load_note(path):
     text=path.read_text()
-    _,front,body=text.split('---',2)
-    if yaml.load(front,Loader=LOAD).get('splat_schema') == 2:
-        if path.is_relative_to(SOURCE):
-            body=body.split('\n> [!note]- Splat data')[0]
-        return read(text,path)['fields'],body
-    return yaml.load(front,Loader=LOAD),body
-
-
-def slug(name):return re.sub('[^a-z0-9]+','_',name.lower()).strip('_')
+    return read(text,path)['fields'],text.split('---',2)[2].split('\n> [!note]- Splat data')[0]
 
 
 def clean(body):
@@ -53,14 +42,6 @@ def clean(body):
     body=body.replace('\\\n',' ').replace('−','-')
     body=re.sub(r'([a-z])-\s+([a-z])',r'\1\2',body)
     return re.sub(r'\s+',' ',body).strip()
-
-
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def prose(body):
-    return clean(body).removeprefix('# ').strip()
 
 
 def spell_definition(body):
@@ -415,13 +396,13 @@ def generate(lines):
                 entry['body'] = entry['body'].replace('# '+old+'\n', '# '+new+'\n', 1)
     for entry in sources:
         category=entry['category']
-        folder={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
+        folder=entry['folder']={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
         key='dnd2024:'+folder+'/'+entry['slug']
         names[key]=entry['name']
         names['__path__'+key]=folder+'/'+entry['slug']+'.md'
     for source in sources:
         category=source['category'];name=source['name'];s=source['slug'];origin=source['source']
-        folder={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
+        folder=source['folder']
         key='dnd2024:'+folder+'/'+s
         ident=str(uuid.uuid5(NAMESPACE,'mechanics/'+folder+'/'+s))
         if key in keys or ident in ids:raise ValueError('Duplicate definition '+key)

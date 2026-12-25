@@ -7,11 +7,11 @@ if ! git diff --quiet -I '^ *source_sha256: [0-9a-f]{64}$' -- scripts/srd_inputs
     exit 1
 fi
 cargo build --locked --bin format-notes
-python3 scripts/import_srd.py --pdf builtin/srd-5.2.1.pdf
+python3 scripts/import_srd.py
 # The pins of the last run go back to the committed notes, which the next step compares.
 git checkout -- scripts/srd_inputs
 python3 scripts/repin_srd_sources.py HEAD
 python3 scripts/convert_srd_definitions.py > /dev/null
-python3 scripts/import_srd.py --pdf builtin/srd-5.2.1.pdf --check > /dev/null
+python3 scripts/import_srd.py --check > /dev/null
 python3 scripts/convert_srd_definitions.py --check > /dev/null
 echo regenerated
