@@ -149,8 +149,9 @@ This reference describes how Splat behaves across pages. The
   key says what a recording needs. The recording's row
   keeps a failure or a stop.
 - **Continue processing** goes on from the parts that are done. **Process again…** needs a
-  complete transcript and asks before it replaces the result. Neither sends audio again when the
-  transcript is complete.
+  complete transcript and asks before it replaces the result. If that run stops while the old
+  summary is still there, **Continue processing** asks the same and makes both passes again.
+  Neither sends audio again when the transcript is complete.
 - **Recording saved**, **Processed** and any warning leave the sidebar once their row is on screen.
 - **Delete…** asks first. It moves the recording and the files made from it to
   the system Trash, and the result names each file that is gone and each that stays, with the
