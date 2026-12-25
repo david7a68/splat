@@ -81,9 +81,13 @@ impl Keyboard {
         if self.page.replace(shown) != Some(shown) {
             self.trail.clear();
         }
-        let arrived =
-            self.trail.last().is_none_or(|last| last.focus != now) && landed != Some("back");
-        if let Err(place) = self.in_view(key.as_deref(), arrived, here, window, cx) {
+        // The page of a session opens at the caret that the DM left, and its view stays.
+        let in_place = landed == Some("in place");
+        let arrived = self.trail.last().is_none_or(|last| last.focus != now)
+            && landed != Some("back")
+            && !in_place;
+        let moved = (arrived, in_place);
+        if let Err(place) = self.in_view(key.as_deref(), moved, here, window, cx) {
             panic!(
                 "After {key:?} on {shown:?} the DM does not see the keyboard on {names:?}: {place}"
             );
@@ -133,14 +137,14 @@ impl Keyboard {
     fn in_view(
         &mut self,
         key: Option<&str>,
-        arrived: bool,
+        (arrived, in_place): (bool, bool),
         control: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
         window: &Window,
         cx: &App,
     ) -> Result<(), String> {
         let caret = probe::caret();
         let inside = caret.map(|(at, field, _)| at.origin - field.origin);
-        let typed = std::mem::replace(&mut self.caret, inside) != inside;
+        let typed = std::mem::replace(&mut self.caret, inside) != inside && !in_place;
         let Some(key) = key.filter(|key| !VIEW_KEYS.contains(key)) else {
             return Ok(());
         };

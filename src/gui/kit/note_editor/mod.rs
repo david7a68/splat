@@ -352,6 +352,13 @@ impl NoteEditor {
                 },
             )
             .child(textarea)
+            .children(editor.view_stays.then(|| {
+                let state = state.clone();
+                super::on_prepaint(move |_, window, cx| {
+                    window.take_autoscroll();
+                    state.update(cx, |state, _| state.view_stays = false);
+                })
+            }))
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
@@ -484,7 +491,7 @@ impl NoteEditor {
         if let Some(line) = frame.writing {
             reader = reader.writing(line);
         }
-        if model.fresh_line().is_some() {
+        if model.has_fresh_room() {
             reader = reader.fresh();
         }
         if let Some(landing) = &self.landing {

@@ -199,7 +199,11 @@ enum Since {
     Edit,
     Move,
     TypingPosition,
-    FreshLine(FreshLine),
+    /// `room`: the line has the height that its first word will have.
+    FreshLine {
+        line: FreshLine,
+        room: bool,
+    },
     /// The DM broke the line: the words typed next go on in the same block.
     LineBreak,
     /// Tab on an empty item that Markdown cannot hold one level deeper before it has words. It is
@@ -372,6 +376,21 @@ impl NoteModel {
             .map_or(from, |at| self.byte(at))
     }
 
+    /// A paragraph, an item or a quote: a letter at its start changes no heading, table or mark. The
+    /// mark of a callout is words of its first line, so a callout is none.
+    pub fn is_prose(&self, at: usize) -> bool {
+        let owner = self.owner(at);
+        let boxed = || callout::callout(slice(&self.source, owner.text.clone())).is_some();
+        matches!(owner.kind, BlockKind::Paragraph | BlockKind::Item) && !boxed()
+    }
+
+    /// A line in front of words that are there takes letters only in prose.
+    pub fn takes_words(&self, line: FreshLine) -> bool {
+        let there = line.before.is_empty() && line.then.is_empty();
+        let blank = self.owner(line.at).kind == BlockKind::Blank;
+        !there || blank || self.source.is_empty() || self.is_prose(line.at)
+    }
+
     pub fn seat_kind(&self) -> Option<BlockKind> {
         let seat = self.seat()?;
         let segment = self.owner(seat.start.0);
@@ -504,9 +523,10 @@ impl NoteModel {
         self.typing = false;
         self.since = match self.since {
             Since::LineBreak | Since::Nested | Since::Bracket(_) => Since::Move,
-            since @ (Since::Edit | Since::Move | Since::TypingPosition | Since::FreshLine(_)) => {
-                since
-            }
+            since @ (Since::Edit
+            | Since::Move
+            | Since::TypingPosition
+            | Since::FreshLine { .. }) => since,
         };
     }
 
@@ -848,6 +868,16 @@ impl NoteModel {
     }
 
     pub fn open_line(&mut self, line: FreshLine) {
+        self.wait_on(line, true);
+    }
+
+    /// As [`Self::open_line`], but the caret stands in the space between the blocks, so that
+    /// nothing moves before the first letter. The end of a note has room.
+    pub fn open_line_in_space(&mut self, line: FreshLine) {
+        self.wait_on(line, line.then.is_empty());
+    }
+
+    fn wait_on(&mut self, line: FreshLine, room: bool) {
         let caret = self.caret(line.at);
         if caret.head.0 != line.at {
             self.set_selection(caret);
@@ -859,22 +889,27 @@ impl NoteModel {
             self.jump_to(line.at);
         } else {
             self.moved();
-            self.since = Since::FreshLine(line);
+            self.since = Since::FreshLine { line, room };
             self.go(caret);
         }
     }
 
     pub fn fresh_line(&self) -> Option<FreshLine> {
         match self.since {
-            Since::FreshLine(line) => Some(line),
+            Since::FreshLine { line, .. } => Some(line),
             _ => None,
         }
+    }
+
+    pub fn has_fresh_room(&self) -> bool {
+        matches!(self.since, Since::FreshLine { room: true, .. })
     }
 
     /// The empty lines above and below the fresh line that its first letter brings into the note.
     /// The space of a heading above needs none.
     pub fn fresh_gaps(&self) -> (bool, bool) {
-        let Some(FreshLine { at, before, then }) = self.fresh_line() else {
+        let line = self.fresh_line().filter(|_| self.has_fresh_room());
+        let Some(FreshLine { at, before, then }) = line else {
             return (false, false);
         };
         if self.source_view {

@@ -106,6 +106,8 @@ pub struct NoteState {
     prose: Type,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
+    /// The text area asks for its caret when it gets the keyboard. Its next frame drops that.
+    pub(super) view_stays: bool,
     /// The text ends a page that this column scrolls (`NoteEditor::above`).
     pub(super) page: Option<super::page::Page>,
     pub(super) edits: Vec<Edit>,
@@ -256,6 +258,7 @@ impl NoteState {
             prose: Type::Prose,
             words: SharedString::default(),
             reveal: None,
+            view_stays: false,
             page: None,
             edits: Vec::new(),
             host: Host::default(),
@@ -482,11 +485,18 @@ impl NoteState {
         kept: impl Fn(Range<usize>) -> Range<usize>,
         cx: &App,
     ) -> Option<(usize, Pixels)> {
+        let below_top = self.origin.y < self.scroll.bounds().top();
+        below_top.then(|| self.first_line(kept, cx)).flatten()
+    }
+
+    /// As [`Self::line_in_view`], also in a note at its top.
+    pub(super) fn first_line(
+        &self,
+        kept: impl Fn(Range<usize>) -> Range<usize>,
+        cx: &App,
+    ) -> Option<(usize, Pixels)> {
         let (column, source) = (self.scroll.bounds(), self.model.source());
         let (input, open) = (self.input.read(cx), self.open_heights(cx));
-        if self.origin.y >= column.top() {
-            return None;
-        }
         let rows = (0..).map(|row| column.top() + self.size.line(Type::Prose) * row as f32);
         let mut rows = rows.take_while(|y| *y < column.bottom());
         rows.find_map(|y| {
@@ -1029,7 +1039,7 @@ impl Ed<'_, '_> {
         let last = self.s.painted.replace(now);
         let same = last.is_some_and(|last| self.model.read(&last).is_some());
         let (hole, (ty, size, line)) = (self.hole(), self.seat_type());
-        let fresh = hole.as_ref().filter(|_| self.model.fresh_line().is_some());
+        let fresh = hole.as_ref().filter(|_| self.model.has_fresh_room());
         let writing = fresh.map_or(writing, |hole| Some(hole.start));
         // The drawn block does not indent the rows of a wrapped line. It draws code in a list
         // without the indent of the item, so in open code these blanks hang at the left.

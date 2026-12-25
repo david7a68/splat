@@ -21,6 +21,8 @@ enum At {
     /// In the text that the page makes anew each time it opens the place: see `focus_text`.
     Text,
     Control(kit::pane_step::Origin),
+    /// On a control of the canvas beside a session.
+    Canvas(kit::pane_step::Origin),
 }
 
 #[derive(Default)]
@@ -29,14 +31,23 @@ pub(super) struct Keyboard {
     recent: Vec<(Visit, At)>,
 }
 
+impl Keyboard {
+    /// The DM asked for the page, also when it shows already.
+    pub(super) fn opens_again(&mut self) {
+        self.last = None;
+    }
+}
+
 fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> bool {
     match root.app.page {
         Page::World => root.pages.world.jump.writing(window, cx).is_some(),
-        // The name of a new template is a field, and not the text.
+        Page::Sessions if root.app.sessions.gv_templates_shown() => {
+            // The name of a new template is a field, and not the text.
+            root.app.sessions.gv_new_template_name().is_none() && kit::field::typing(window)
+        }
         Page::Sessions => {
-            let sessions = &root.app.sessions;
-            let text = sessions.gv_templates_shown() && sessions.gv_new_template_name().is_none();
-            text && kit::field::typing(window)
+            let note = pages::sessions::note::page_editor(root);
+            note.is_some_and(|note| note.focused(window, cx))
         }
         _ => false,
     }
@@ -45,14 +56,17 @@ fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>)
 fn focus_text(root: &mut SplatRoot) {
     match root.app.page {
         Page::World => root.pages.world.jump.resume_text = root.app.world_page.selected(),
-        Page::Sessions => root.pages.sessions.focus_template = true,
+        // Else `sessions::note::opens` places it.
+        Page::Sessions if root.app.sessions.gv_templates_shown() => {
+            root.pages.sessions.focus_template = true;
+        }
         _ => {}
     }
 }
 
 /// Who has the keyboard after a move. Only a page change, a history step or a way out of Templates
-/// gives it back to where it was in a visit. Out of Templates, a visit with no such place gives it
-/// to the open form, else to the note.
+/// gives it back to where it was in a visit. A session has a rule of its own: see
+/// `sessions::note::opens`.
 pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let here = root.app.place().map(Visit);
     let keyboard = &mut root.keyboard;
@@ -60,17 +74,27 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let Some(visit) = here else {
         return;
     };
-    let templates = last.as_ref().is_some_and(|last| last.0.is_templates());
-    let left_templates = templates && !visit.0.is_templates() && root.app.page == Page::Sessions;
-    if left_templates {
+    let session = root.app.page == Page::Sessions && !visit.0.is_templates();
+    if session && last.as_ref().is_some_and(|last| last.0.is_templates()) {
         window.focus(&root.focus, cx);
     }
     let on_page = root.focus.is_focused(window);
     if last.as_ref() != Some(&visit) {
         let mut recent = keyboard.recent.iter();
+        if session {
+            use pages::sessions::note::{Was, opens_from};
+            // A button of another page that leads here keeps the keyboard for the Undo of its act.
+            let was = match recent.find(|(key, _)| *key == visit && on_page) {
+                Some((_, At::Text)) => Was::InNote,
+                Some((_, At::Canvas(origin))) => Was::At(origin.clone()),
+                Some((_, At::Control(origin))) if origin.writing() => Was::At(origin.clone()),
+                _ => Was::Elsewhere,
+            };
+            return opens_from(root, was, window, cx);
+        }
         match recent.find(|(key, _)| *key == visit && on_page) {
             Some((_, At::Text)) => focus_text(root),
-            Some((_, At::Control(origin))) if !left_templates || origin.writing() => {
+            Some((_, At::Control(origin) | At::Canvas(origin))) => {
                 // The control can be gone, as the field of an amount is. Its tile is the next best.
                 let origin = origin.clone();
                 let tile = super::pages::screen::last_tile(root);
@@ -86,10 +110,6 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
             }
             _ => {}
         }
-        if left_templates {
-            let words = kit::on_act(cx, |root| root.app.sessions.gv_focus_words());
-            kit::pane_step::home_action(words, window, cx);
-        }
         return;
     }
     // A menu may lead to another visit. Keep the place from before it opened.
@@ -99,7 +119,10 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let target = if text_has_keyboard(root, window, cx) {
         Some(At::Text)
     } else if root.ctx.get(super::PRESSED).is_none() || kit::field::typing(window) {
-        kit::pane_step::Origin::here(window, cx).map(At::Control)
+        let board = pages::canvas::board_focus(root);
+        let card = board.is_some_and(|b| !b.is_focused(window) && b.contains_focused(window, cx));
+        let at = if card { At::Canvas } else { At::Control };
+        kit::pane_step::Origin::here(window, cx).map(at)
     } else {
         // A pointer can press another row before its click leaves this page.
         None

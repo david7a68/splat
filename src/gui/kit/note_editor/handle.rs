@@ -2,8 +2,10 @@
 use super::link_source::NamePlace;
 use super::state::{Ed, NoteState, Reveal, edit, event, host, target};
 use super::{NoteHandle, NoteRead};
-use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
+use crate::gui::theme::Type;
+use gpui::{App, AppContext as _, Bounds, Focusable as _, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
+use splat_content_ui::note_editor::fresh_line_at;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use splat_note_editor::{FreshLine, NoteModel, PartRule, Toward};
 use std::ops::Range;
@@ -37,6 +39,11 @@ impl NoteHandle {
 
     pub(crate) fn search(&self, cx: &App) -> crate::gui::kit::FindHandle {
         self.0.read(cx).search.clone()
+    }
+
+    /// Opens the bar as from the note, so that its Escape goes to the match there.
+    pub(crate) fn find(&self, replace: bool, window: &mut Window, cx: &mut App) {
+        self.search(cx).in_editor(self, replace, window, cx);
     }
 
     pub(crate) fn has_results(&self, window: &Window, cx: &App) -> bool {
@@ -250,6 +257,54 @@ impl NoteHandle {
         host(&self.0, window, cx, |ed| {
             ed.program(NoteModel::open);
             ed.keyboard_to_note();
+        });
+    }
+
+    /// The caret of a page that opens: where the DM left it, at the end of the words that they
+    /// selected. A note with no caret yet gets it on the line for its first words. With that line
+    /// out of view, the first prose in view comes before it. The view stays.
+    pub(crate) fn focus_in_place(
+        &self,
+        first: Option<(BodyRevision, FreshLine)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        host(&self.0, window, cx, |ed| {
+            let left = ed.model.selection().map(|left| left.range());
+            let (column, row) = (ed.scroll.bounds(), ed.size.line(Type::Prose));
+            let first = first.filter(|(revision, _)| ed.read().revision == Some(*revision));
+            let source = ed.model.source();
+            let first = first
+                .map(|(_, line)| line)
+                .filter(|line| ed.model.takes_words(*line));
+            let first = first.unwrap_or_else(|| fresh_line_at(source, source.len()));
+            let shows = |at| {
+                let top = ed.top_of(at, ed.cx);
+                top.is_some_and(|top| top >= column.top() && top + row <= column.bottom())
+            };
+            let prose = |line: Range<usize>| match ed.model.is_prose(line.start) {
+                true if shows(line.start) => line,
+                _ => 0..0,
+            };
+            let prose = ed.first_line(prose, ed.cx).filter(|_| !shows(first.at));
+            let view = ed.line_in_view(|line| line, ed.cx);
+            let reveal = ed.reveal.take();
+            let rests = left.is_none();
+            ed.program(|model| match (left, prose) {
+                (Some(left), _) if left.is_empty() => model.open(),
+                (Some(left), _) => model.set_selection(model.caret(left.end)),
+                (None, Some((at, _))) => model.set_selection(model.caret(at)),
+                (None, None) => model.open_line_in_space(first),
+            });
+            ed.reveal = reveal.or(view.map(|(at, top)| Reveal::Keep(at, top)));
+            ed.view_stays = true;
+            ed.keyboard_to_note();
+            if !rests {
+                let area = ed.input.read(ed.cx).focus_handle(ed.cx);
+                crate::gui::kit::focus::restored(&area, ed.window, ed.cx);
+                #[cfg(test)]
+                crate::gui::kit::probe::note_landed("in place");
+            }
         });
     }
 
