@@ -2095,7 +2095,7 @@ impl Reader {
                 next.unwrap_or_else(|| "Remove the session and day".to_owned()),
             )
         });
-        let log = item.lines.iter().rev().filter(|line| line.in_log());
+        let log = item.lines.iter().rev().filter(|line| line.log);
         let log = log.filter(|line| line.kind != lines::Kind::Heading);
         let from = crate::lookup::NoteFile::of(&item.entry);
         let words = |line: &lines::Line| line.words_in(index, &from);

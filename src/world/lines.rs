@@ -143,16 +143,16 @@ pub struct Line {
     pub heading: Option<String>,
     pub label: Option<String>,
     pub text: String,
-    lower: String,
-    links: Vec<String>,
-    targets: Vec<String>,
+    pub(crate) lower: String,
+    pub(crate) links: Vec<String>,
+    pub(crate) targets: Vec<String>,
     pub(super) markdown_paths: Box<[String]>,
     pub bare: bool,
     pub task: Option<bool>,
     /// The task or the question of a list item, and the line of the note that it is on.
     pub open_box: Option<Box<(usize, Task)>>,
     pub(super) reminder: Option<Box<str>>,
-    log: bool,
+    pub(crate) log: bool,
 }
 
 impl Line {
@@ -162,18 +162,6 @@ impl Line {
 
     pub fn names(&self, lower_name: &str) -> bool {
         crate::matching::names_lower_word(&self.lower, lower_name)
-    }
-
-    pub(crate) fn lower(&self) -> &str {
-        &self.lower
-    }
-
-    pub(crate) fn links(&self) -> &[String] {
-        &self.links
-    }
-
-    pub fn link_targets(&self) -> &[String] {
-        &self.targets
     }
 
     pub fn resolved_targets<'a>(
@@ -223,10 +211,6 @@ impl Line {
         }
         close(&mut sentence);
         found
-    }
-
-    pub fn in_log(&self) -> bool {
-        self.log
     }
 
     pub fn words(&self) -> String {
@@ -840,7 +824,7 @@ mod tests {
         assert_eq!(found[4].heading.as_deref(), Some("Ties"));
         assert!(found[4].links_to(&["the ledger".into()]));
         assert!(found[5].bare && found[3].bare && !found[1].bare);
-        assert!(found[7].in_log() && !found[5].in_log());
+        assert!(found[7].log && !found[5].log);
         assert_eq!(found[8].task, Some(false));
         assert_eq!(found[7].task, None);
         let (at, task) = *found[8].open_box.clone().expect("the open question's box");
@@ -849,7 +833,7 @@ mod tests {
         assert_eq!(ZAREL.lines().nth(at), Some(line.as_str()));
         assert!(line.starts_with("- [ ] Does Zarel know"));
         assert_eq!(found[7].open_box, None);
-        assert_eq!(found[5].link_targets(), ["Tournament", "Undercroft"]);
+        assert_eq!(found[5].targets, ["Tournament", "Undercroft"]);
         let (_, editor) = crate::world::edit::split_text(ZAREL, "Zarel Second").unwrap();
         let snapshot = crate::note_draft::NoteBody::new(editor).snapshot();
         let (_, marked) = look.search_excerpt(&["horn rings".into()]).unwrap();
@@ -869,14 +853,14 @@ mod tests {
         assert_eq!(&repeated[span], "A bell rings.");
         let examples = lines("Ask [[Ira]] %% [[Spy]] %% or `[[Esen]]`.", "");
         assert_eq!(
-            examples[0].link_targets(),
+            examples[0].targets,
             ["Ira"],
             "only visible links connect notes"
         );
         let id = "00000000-0000-0000-0000-000000000007";
         let only = lines(&format!("[[{id}]]\n\nA smith.\n\n- [ ] [[{id}]]"), "");
         for line in [&only[0], &only[2]] {
-            assert_eq!(line.link_targets(), [id], "a link with no words");
+            assert_eq!(line.targets, [id], "a link with no words");
         }
         assert_eq!(summary(&only), "A smith.");
         assert_eq!(plain_lines("| 3 | x ^2 |\nRain. ^r-1"), "3 · x ^2\nRain.");
@@ -885,8 +869,8 @@ mod tests {
         let body = format!("%% Private\n\n- [ ] Ask [[Spy]].\n\n## Log\n%%\n\n{task}\n");
         let visible = lines(&body, "");
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].link_targets(), ["Ira"]);
-        assert!(!visible[0].in_log());
+        assert_eq!(visible[0].targets, ["Ira"]);
+        assert!(!visible[0].log);
         let (at, found) = visible[0].open_box.as_deref().unwrap();
         assert_eq!((*at, &*found.words), (7, task));
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);
@@ -926,7 +910,7 @@ mod tests {
         assert_eq!(summary(&found), "The capital of Kaun.");
         let logged: Vec<_> = found
             .iter()
-            .filter(|line| line.in_log())
+            .filter(|line| line.log)
             .map(Line::words)
             .collect();
         assert_eq!(logged, ["Log", "Day 2", "Burned."]);
@@ -981,13 +965,7 @@ mod tests {
             "# Hob\n\n## Log\n\n- One.\n\n```\n## Log\n```\n- Two.\n\n## Notes\n\nKeep.\n"
         );
         let found = lines(&second, "Hob");
-        assert!(
-            found
-                .iter()
-                .filter(|line| line.in_log() && !line.bare)
-                .count()
-                == 2
-        );
+        assert!(found.iter().filter(|line| line.log && !line.bare).count() == 2);
         assert_eq!(
             add_log("# Hob\r\n", "One.").unwrap(),
             "# Hob\n\n## Log\n\n- One.\n"

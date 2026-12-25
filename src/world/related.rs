@@ -280,7 +280,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
         let (mut linked, mut seen) = (Vec::new(), std::collections::HashSet::new());
-        for target in item.lines.iter().flat_map(Line::link_targets) {
+        for target in item.lines.iter().flat_map(|line| &line.targets) {
             if let super::Go::Item(at, _) = index.follow(target, item)
                 && index.items[at].entry.id != item.entry.id
                 && super::is_world(&index.items[at])
@@ -442,13 +442,13 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
         let from = &index.items[source];
         let line = &from.lines[at];
         let session = from.note_role() == Some(Role::Session);
-        if line.bare || line.task.is_some() || !(session || line.in_log()) {
+        if line.bare || line.task.is_some() || !(session || line.log) {
             return;
         }
         let label = if session {
             Some(index.name_of(from))
         } else {
-            line.links()
+            line.links
                 .iter()
                 .find_map(|link| index.session_names.get(link).map(String::as_str))
         };

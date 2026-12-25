@@ -271,7 +271,7 @@ impl MentionMatcher {
             return page;
         }
         for (number, line) in from.lines.iter().enumerate() {
-            let mut here = self.named(index, line.lower(), line.links(), source);
+            let mut here = self.named(index, &line.lower, &line.links, source);
             here.retain(|at| page.contains_key(at));
             let linked = linked.iter().filter(|(row, _)| *row == number);
             here.extend(linked.map(|(_, at)| *at).filter(|&at| at != source));
@@ -1866,7 +1866,7 @@ impl ContentIndex {
             .iter()
             .filter_map(|mention| {
                 let line = &self.items[mention.source].lines[mention.line?];
-                (self.items[mention.source].entry.kind == "world" && line.in_log())
+                (self.items[mention.source].entry.kind == "world" && line.log)
                     .then_some((mention.source, line))
             })
             .collect()
