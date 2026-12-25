@@ -3282,10 +3282,14 @@ is armed the column says `HIT` and gives the chance to hit.
 - **What gives way in a narrow row**, from the first to the last: the words of the note and
   the facts at the end, the conditions after the first (they go into the count), the result of a roll, the mark of the
   note, the first condition, the end of the name, what waits for the DM, and the HP with its change. `Plan::new` gives the HP, what waits and the name their room, and
-  `States::fitted` does the rest. The count always has its room, and the menu of the row has what waits. The hint has
-  what went. An action that recharges shows `spent` alone when the name of its action has no room.
+  `States::fitted` does the rest. What waits in one row takes only its own width from the names. The other
+  states take the room that the HP of their row leaves, and give way to a change of that HP. A row with states that
+  do not show always has their count, except beside what waits (a save, `No initiative` or both) in the one step in which its HP change shows. Where wide HP leaves too
+  little room for the count, the names give it the missing part. The menu of the row has what waits. The hint has what went. An action that recharges shows
+  `spent` alone when the name of its action has no room.
 - The HP column has room for the largest change that a creature can get. In one line, a change that is wider takes
-  its room from the states of its own row, so no change moves a column.
+  its room from the states of its own row, so that change moves no column. A hit that takes the last temporary HP can give
+  the names more room.
 - States below a name stand close under it. Their links start under the middle of the row, because a click on
   the middle chooses the creature. A name keeps its line with no state too, so a state that comes moves nothing.
 - Each row of a running fight keeps the room of its menu button, so the button covers no number and no link. When
@@ -3433,9 +3437,11 @@ words do not fit. The steps last until the run closes, at most 100.
   came or went (`Undo: target Cinder Wolf 2`), each ruling on a save (`Undo: ruling on Cinder Wolf 2`), then the
   action itself, as Stop does (`Undo: choose Fireball`). This writes nothing, and it has no Redo. The next Undo takes
   back a step of the fight. All of this is one list (`Dock::chosen`), and an act on the targets goes through
-  `Run::choose_targets`. A step of the fight takes the list with it, and its Undo gives the list back. `Resume` gives
-  it back too. A key that leaves the targets ends the entries for them. The roll of the damage, an outside change of
-  the fight file, or a creature that leaves ends the entries from before it.
+  `Run::choose_targets`. A step of the fight takes the list with it, and its Undo gives the list back. When that Undo
+  brings back an action, the entries for the present action go. `Resume` gives the list back too. A key that leaves
+  the targets ends the entries for them. The roll of the damage or an outside change of the fight file ends the
+  entries from before it. A creature that leaves ends only the entries that name it,
+  and each entry of targets made after it became a target.
 - Undo writes the file first, and only while the file holds the bytes that the run wrote or read. Else nothing
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
@@ -3689,8 +3695,9 @@ numbers, `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`. Typin
 **Questions.** When a part of the damage has a condition that Splat cannot answer, a menu at the target asks
 `Which applies?`, with the dice of each answer and `Cancel`. An attack asks only after a hit. The menu
 has the keyboard, and Amount gets it back. `None applies` is the first answer, because Enter takes the first one.
-After an answer with no dice for an attack, Undo asks again (`Undo: answer for Cinder Wolf 2`). It does so only
-until Enter, a typed number, a miss or the next turn.
+After an answer with no dice for an attack, Undo asks again (`Undo: answer for Cinder Wolf 2`). A typed
+number or a miss blocks that, until the DM clears the number or changes the miss to a hit. Enter, `Stop attack`,
+another action, a key that leaves the target and the next turn end it.
 
 **Concentration.** Arming a spell changes nothing. The first roll, or a recorded hit, miss or save, starts
 concentration and ends the earlier spell. `Cast` does it for a spell that rolls nothing (Alt+S).

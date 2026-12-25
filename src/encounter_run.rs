@@ -5802,6 +5802,17 @@ mod tests {
         }
         run.play(Command::End("Won".into()));
         assert!(!run.takes_arrivals() && run.add_group(guard_group("Late", 1), Some(1)).is_err());
+
+        // The menu of `Average HP` does not call a typed maximum one of the encounter.
+        let mut run = started();
+        run.play(Command::Health(1, Some(5), Some(35)));
+        run.fixture_state().random = Random::controlled([3]);
+        run.add_one_more(1);
+        let last = run.rows().len() - 1;
+        let why = start::creature_hp_refusal(run.state(), last, start::HpBy::Average);
+        let name = &run.row(last).name;
+        let set = format!("{name} has a maximum HP that was set by hand.");
+        assert_eq!(why, Some(set));
     }
 
     #[test]

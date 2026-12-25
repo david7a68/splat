@@ -483,10 +483,19 @@ impl Run {
                 self.returned = self.field_now();
             }
         }
-        // The choices from before the step are the older ones.
-        step.chosen.extend(chosen);
-        if !forward && self.armed().is_some() {
-            self.dock.chosen = std::mem::take(&mut step.chosen);
+        if let Some(cast) = &step.cast {
+            // The step keeps the choices for its own action. The present ones are for another one.
+            let waits = self.armed().filter(|_| !forward).map(|armed| armed.id);
+            if let Some(id) = waits {
+                let own = cast.is_of(id);
+                self.dock.chosen = if own { step.chosen.clone() } else { chosen };
+            }
+        } else {
+            // The choices from before the step are the older ones.
+            step.chosen.extend(chosen);
+            if !forward && self.armed().is_some() {
+                self.dock.chosen = std::mem::take(&mut step.chosen);
+            }
         }
         let starts_turn = step.starts_turn && self.state.phase == Phase::Running;
         if !forward && step.words == END_STEP {

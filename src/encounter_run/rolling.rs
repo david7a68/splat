@@ -3612,6 +3612,7 @@ mod tests {
             );
             let tail = "Tail (Costs 5 Actions). The dragon casts Fly.";
             let choices = format!("{title}. The dragon picks one:");
+            let [sleep, dread] = ["Sleep. It sleeps.", "Dread. The dragon casts Fear."];
             for (list, line) in [
                 (gaze.clone(), 1),
                 (format!("{gaze}\n{tail}"), 1),
@@ -3624,12 +3625,11 @@ mod tests {
                     format!("Tail (Costs 5 Actions). The dragon turns\\\n{gaze}"),
                     2,
                 ),
-                (
-                    format!("{choices}\n- Dread. The dragon casts Fear.\n- Sleep. It sleeps."),
-                    1,
-                ),
-                (format!("- {choices}\n  - Dread. The dragon casts Fear."), 1),
-                (format!("{choices}\nDread. The dragon casts Fear."), 1),
+                (format!("{choices}\n- {sleep}\n- {dread}\n- {sleep}"), 2),
+                (format!("{choices}\n1. {sleep}\n2. {dread}"), 2),
+                (format!("{choices}\n  {sleep}\n  {dread}"), 2),
+                (format!("- {choices}\n  - {sleep}\n  - {dread}"), 2),
+                (format!("{choices}\n{dread}"), 1),
             ] {
                 assert_eq!(printed_cost(&item_at(&list, line)), cost, "{list}");
             }
@@ -3759,6 +3759,25 @@ mod tests {
             assert_eq!(undone(&mut run).0, "Undo: choose Fire Breath", "{aside}");
             assert!(run.armed().is_none(), "{aside}");
         }
+
+        // Undo of the damage brings the breath back with its own choices, not with those of the
+        // attack that the DM chose since. Redo keeps them for the next Undo.
+        let mut run = aimed();
+        run.edit_amount("7".into());
+        run.use_amount(None);
+        for again in [false, true] {
+            if again {
+                run.redo();
+            }
+            assert!(run.armed().is_none(), "the breath is done: {again}");
+            run.use_link(spear());
+            run.target(1, None);
+            run.edit_amount("3".into());
+            run.undo();
+            assert_eq!(run.armed().map(|it| it.link.clone()), Some(breath()));
+        }
+        run.edit_amount(String::new());
+        assert_eq!(undone(&mut run), (took("target", 2), vec![1]));
 
         // F on the wrong row: the save is open again, and the keyboard is on its row.
         let mut run = started();

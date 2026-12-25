@@ -223,21 +223,26 @@ impl Plan {
             false => TOOLS,
         };
         let free = free - end;
-        let name = if narrow {
+        let name = if beside {
             let (mut waits, mut states) = (0.0, STATES);
             for &index in order {
                 let widths = States::new(run, index).widths(scale, window);
-                waits = f32::max(waits, f32::from(widths.0));
-                states = f32::max(states, f32::from(widths.1));
+                waits = f32::max(waits, f32::from(widths.waits));
+                // Wide HP leaves too little room for the count. The last change of HP is not in it, so
+                // a hit moves names only when it takes temporary HP.
+                if widths.counted > px(0.0) {
+                    let rest = Reading::at_rest(&people[index]).column(scale, window);
+                    waits = waits.max(f32::from(widths.counted) + rest - hp);
+                }
+                states = f32::max(states, f32::from(widths.all));
             }
-            let usual = usual.min(free - waits);
-            need.min((free - states).max(usual)).max(72.0)
-        } else if beside {
-            (free * 0.55)
-                .min(free - 176.0)
-                .max(need)
-                .min(limit)
-                .min(free - 128.0)
+            let name = if narrow {
+                need.min((free - states).max(usual))
+            } else {
+                let name = (free * 0.55).min(free - 176.0).max(need);
+                name.min(limit).min(free - 128.0)
+            };
+            name.min(free - waits.ceil()).max(72.0)
         } else {
             free.min(limit)
         };
@@ -262,6 +267,20 @@ impl Plan {
 
     fn slot(&self) -> f32 {
         self.scale.name * 0.7 + self.picture
+    }
+
+    /// What the HP of this row takes from its states, or leaves to them, and the room of its states.
+    fn room(&self, run: &Run, index: usize, window: &Window) -> (f32, f32) {
+        if !self.beside {
+            let tools = if self.low { TOOLS } else { 0.0 };
+            let room = self.name + self.ac + self.perception + self.hp - tools;
+            return (0.0, room);
+        }
+        let hp = Reading::of(run, index).column(self.scale, window);
+        let own = States::new(run, index).widths(self.scale, window).own;
+        let least = (self.states - f32::from(own)).min(0.0);
+        let more = (hp - self.hp).clamp(least, self.states);
+        (more, self.states - more)
     }
 
     pub(super) fn labels(&self, count: usize) -> gpui::Div {
@@ -474,6 +493,20 @@ impl Reading {
         }
     }
 
+    /// The widest numbers between two changes.
+    fn at_rest(p: &Participant) -> Self {
+        Self {
+            change: None,
+            ..Self::most(p)
+        }
+    }
+
+    /// The column that the numbers and their bar need, with the space after them.
+    fn column(&self, scale: RunScale, window: &Window) -> f32 {
+        let reading = f32::from(self.width(scale, true, window) + theme::S);
+        reading.max(scale.hp * HP_BAR + f32::from(theme::XS))
+    }
+
     fn width(&self, scale: RunScale, short: bool, window: &Window) -> Pixels {
         let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
         let temp = (self.temp > 0).then(|| {
@@ -489,6 +522,9 @@ impl Reading {
             + change.unwrap_or_default()
     }
 }
+
+/// The width of the bar for each px of the current HP's type.
+const HP_BAR: f32 = 3.1;
 
 /// In a column of a set width, the temporary HP gives up its word before the last change goes.
 pub(super) fn life(
@@ -511,7 +547,7 @@ pub(super) fn life(
     } else {
         (Type::Numeral, kit::hp::current_color(state))
     };
-    let bar = px(scale.hp * 3.1);
+    let bar = px(scale.hp * HP_BAR);
     let bar = kit::hp::bar_moving(p.hp(), p.max_hp, p.temporary_hp, bar, moving);
     let mut reading = Reading::of(run, index);
     let fits = |reading: &Reading, short| {
@@ -647,6 +683,19 @@ impl Part {
     }
 }
 
+/// The room for the states of a row in a narrow roster.
+struct Widths {
+    /// What waits for the DM.
+    waits: Pixels,
+    /// The same with a count of the rest.
+    counted: Pixels,
+    /// All the short words, without the HP word. What does not wait has 92 px at most, and the note
+    /// its icon.
+    all: Pixels,
+    /// The same, and some words of the note. It takes the free room beside the HP of its own row.
+    own: Pixels,
+}
+
 /// The states that always show, the conditions, the DM's note, whose icon has its room after them, one
 /// condition and the count, and the facts that show when there is room.
 pub(super) struct States {
@@ -656,6 +705,8 @@ pub(super) struct States {
     last: Vec<Part>,
     /// A press on the row makes it a target.
     aimed: bool,
+    /// The row shows the last change of its HP.
+    struck: bool,
 }
 
 impl States {
@@ -843,6 +894,7 @@ impl States {
             note,
             last,
             aimed: run.aims(index),
+            struck: run.hp_change(index).is_some(),
         };
         // While an action waits for its target, these words are a part of the target.
         if states.aimed {
@@ -865,6 +917,7 @@ impl States {
             note: None,
             last: Vec::new(),
             aimed: false,
+            struck: false,
         };
         conc.into_iter().chain(only.colored()).collect()
     }
@@ -887,9 +940,17 @@ impl States {
         words.chain(self.last.into_iter().map(one))
     }
 
-    /// The room of what waits for the DM, with a count of the rest, and the room of all the short
-    /// words, without the HP word. What does not wait has 92 px at most, and the note its icon.
-    fn widths(mut self, scale: RunScale, window: &Window) -> (Pixels, Pixels) {
+    /// The widest number that the count of what does not show can have.
+    fn most_hidden(&self) -> usize {
+        match self.first.len() + self.conditions.len() {
+            0..=9 => 9,
+            _ => 99,
+        }
+    }
+
+    fn widths(mut self, scale: RunScale, window: &Window) -> Widths {
+        // `fitted` counts what the numbers say too.
+        let count = format!("+{}", self.most_hidden());
         self.first.retain(|part| !part.said);
         self.first.iter_mut().for_each(Part::shorten);
         let conditions = self.conditions.iter_mut().flatten();
@@ -899,20 +960,31 @@ impl States {
         let waits = waits.fold(px(0.0), sum);
         let parts = self.first.iter().chain(self.conditions.iter().flatten());
         let all = parts.fold(-dot(scale, window), sum);
-        let held = match waits > px(0.0) {
-            true => all.min(waits + theme::MIN_TARGET),
-            false => px(0.0),
-        };
+        let count = measure::width_at(window, Type::Body, px(scale.condition), &count);
+        let counted = all.min(waits + count.max(theme::MIN_TARGET).ceil());
         let note = self.note.iter().map(|note| note.icon_width(scale, window));
-        let all = note.fold(all.min(held.max(px(92.0))), |all, note| all + note);
-        (held, all)
+        let all = note.fold(all.min(counted.max(px(92.0))), |all, note| all + note);
+        let own = match self.note {
+            Some(_) => all.max(px(92.0)),
+            None => all,
+        };
+        // Alone it has no dot after it.
+        let waits = (waits - dot(scale, window)).max(px(0.0));
+        Widths {
+            waits,
+            counted,
+            all,
+            own,
+        }
     }
 
     /// What gives way in a row with little room, the first one first: the facts at the end and the
     /// words of the note, the conditions after the first (they go into a count), the result of a
     /// roll ([`row`] takes it out), the mark of the note, the first condition, what waits for the DM
-    /// (it goes into the count too). [`Plan`] gives the HP its room before all of them, and cuts the
-    /// end of a name only for what waits.
+    /// (it goes into the count too). A row always has the count of what does not show. Only
+    /// while it shows a change of its HP does the one thing that waits stand without the count.
+    /// [`Plan`] gives the HP its room before all of them, and cuts the end of a name only for what
+    /// waits. The other states take the room that the HP of its own row leaves.
     ///
     /// Returns the parts that fit, whether they are all of the words, and how many of these have no
     /// room: something that waits, the first condition, the count, the mark of the note. A part of
@@ -925,6 +997,9 @@ impl States {
         window: &Window,
     ) -> (Vec<Part>, bool, usize) {
         let aimed = self.aimed;
+        // The count of what waits is a target also in a row that is one.
+        let most = self.most_hidden();
+        let asks = self.first.iter().any(|part| part.press.is_some());
         let sum = |parts: &[Part]| {
             let parts = parts.iter().map(|part| part.width(scale, window));
             parts.fold(px(0.0), |sum, part| sum + part)
@@ -970,7 +1045,7 @@ impl States {
         let least = least.map_or(px(0.0), |group| sum(group).min(px(120.0)));
         let others = |tight| match self.conditions.len() {
             0 | 1 => px(0.0),
-            _ => more(9, tight, false).width(scale, window),
+            _ => more(most, tight, asks).width(scale, window),
         };
         let wants = |first: &[Part], tight| sum(first) + least + others(tight) > end;
         let mut whole = true;
@@ -1010,7 +1085,7 @@ impl States {
             let always = groups[..cuts].iter().map(|group| sum(group));
             let always = always.fold(px(0.0), |a, b| a + b);
             let rest = match count - cuts > 1 {
-                true => more(9, tight, false).width(scale, window),
+                true => more(most, tight, asks).width(scale, window),
                 false => px(0.0),
             };
             // A condition that is whole without the icon is not cut for it.
@@ -1038,11 +1113,12 @@ impl States {
             // Each group that shows leaves the room of the count of those that do not.
             let counts = counted && (hidden > 0 || at + 1 < count);
             let after = match counts {
-                true => more(9, tight, false).width(scale, window),
+                true => more(most, tight, asks).width(scale, window),
                 false => px(0.0),
             };
             let after = if waits { after } else { after + held };
-            let fits = need + after <= free;
+            let alone = self.struck && waits && waiting == 0 && held <= px(0.0);
+            let fits = need + after <= free || (alone && need <= free);
             let cut = at == cuts && need - spare(&group) + after <= free;
             if (waits || (hidden == 0 && !cut_one)) && (fits || cut) {
                 whole &= fits;
@@ -1566,11 +1642,7 @@ fn row(
     } else {
         cell(plan.perception, number(perception(p)))
     };
-    let more = match plan.beside {
-        true => f32::from(Reading::of(run, index).width(scale, true, window) + theme::S) - plan.hp,
-        false => 0.0,
-    };
-    let more = more.clamp(0.0, plan.states);
+    let (more, room) = plan.room(run, index, window);
     let hp = px(plan.hp + more);
     let moving = live.then(|| {
         let id = format!("run-row-{}-hp", p.key);
@@ -1595,12 +1667,6 @@ fn row(
 
     let mut result = row_result(run, index);
     let stacked = plan.stacked;
-    let room = if plan.beside {
-        plan.states - more
-    } else {
-        let tools = if plan.low { TOOLS } else { 0.0 };
-        plan.name + plan.ac + plan.perception + plan.hp - tools
-    };
     let room = px(room);
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
@@ -1842,4 +1908,149 @@ fn row_menu(
     }
     menu = menu.item(remove_item().on_click(on_row(Run::remove_by_menu)));
     Some(menu.on_row().into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{index, index_in, on_run, play};
+    use super::super::tests_open::open_saved;
+    use super::*;
+    use crate::fixtures::{RUN_20, Seed};
+    use crate::gui::harness::Shell;
+
+    /// The widest numbers and the most states of one row, in lists of some widths.
+    #[test]
+    fn a_row_counts_each_state_that_does_not_show() {
+        let mut shell = Shell::small("run-roster-counts", Seed::LargeRosters);
+        open_saved(&mut shell, RUN_20);
+        // A hero can have the open save of an attack too.
+        for (name, attacked) in [("Cinder Wolf 1", false), ("Sable Harrowgate", true)] {
+            let row = index(&mut shell, name);
+            on_run(&mut shell, |run| {
+                run.fixture_state().participants[row].mark_concentration(true);
+            });
+            // The save is open, and the row shows no change.
+            play(&mut shell, Command::Damage(row, 1));
+            play(&mut shell, Command::Note(row + 1, format!("After {name}")));
+            if attacked {
+                on_run(&mut shell, |run| {
+                    run.select(index_in(run, "Ember Cultist 1"));
+                    run.arm_by_number(2);
+                    run.row_click(row, None);
+                    assert!(run.save_open(row));
+                });
+            }
+            // One update, because each one draws the page.
+            let (hidden, wrong) = shell.update(|root, window, _| {
+                counts(
+                    root.app.encounters.run_mut().unwrap(),
+                    row,
+                    attacked,
+                    window,
+                )
+            });
+            assert!(hidden > 500, "{hidden} rows of {name} hide a state");
+            let count = wrong.len();
+            assert!(
+                wrong.is_empty(),
+                "{name}, {count} wrong:\n{}",
+                wrong.join("\n")
+            );
+        }
+    }
+
+    /// How many rows hide a state, and those that do not say so.
+    fn counts(run: &mut Run, row: usize, attacked: bool, window: &Window) -> (usize, Vec<String>) {
+        let names = ["Prone", "Blinded", "Poisoned", "Restrained"];
+        let saved = run.rows()[row].clone();
+        // A list without the column for passive Perception, and one with it.
+        let others = run.state().listed().into_iter().filter(|at| *at != row);
+        let others = others.partition(|at| perception(&run.rows()[*at]).is_none());
+        let (unknown, known): (Vec<_>, Vec<_>) = others;
+        let orders = [unknown, known].map(|rows| {
+            let rows = rows.into_iter().take(5).chain([row]);
+            Vec::from_iter(rows)
+        });
+        let plans = |run: &Run| {
+            let plans = orders.iter().flat_map(|order| {
+                let widths = [430.0, 441.0, 500.0, 560.0, 620.0, 900.0].into_iter();
+                widths.map(|width| (width, Plan::new(run, order, width, 540.0, window)))
+            });
+            Vec::from_iter(plans)
+        };
+        let (mut hidden, mut wrong) = (0, Vec::new());
+        for step in 0..3 * 3 * 2 * 2 * 2 * 6 {
+            let mut at = step;
+            let mut pick = |count: usize| {
+                let picked = at % count;
+                at /= count;
+                picked
+            };
+            let hp = [22, 128, 1000][pick(3)];
+            let temp = [0, 12, 120][pick(3)];
+            let (save, total, note) = (pick(2) == 0, pick(2) == 0, pick(2) == 0);
+            let conditions = [0, 1, 2, 4, 8, 13][pick(6)];
+            let p = &mut run.fixture_state().participants[row];
+            *p = saved.clone();
+            p.set_health(Some(hp - 1), Some(hp)).unwrap();
+            p.temporary_hp = temp;
+            p.initiative = p.initiative.filter(|_| total);
+            p.notes = if note { "Holds the bridge" } else { "" }.into();
+            if !save {
+                p.mark_concentration(false);
+            }
+            let given = (0..conditions).map(|at| match names.get(at) {
+                Some(name) => Condition::read(name),
+                None => Condition::read(&format!("Mark {at}")),
+            });
+            p.conditions = given.collect();
+            let before = plans(run);
+            for (width, plan) in &before {
+                let (_, room) = plan.room(run, row, window);
+                let states = States::new(run, row);
+                let first = states.first.iter().filter(|part| !part.said).count();
+                let want = first + conditions;
+                let (parts, ..) = states.fitted(&run.rows()[row], px(room), plan.scale, window);
+                let words = Vec::from_iter(parts.iter().map(|part| part.words.as_str()));
+                let count = words.iter().find_map(|words| {
+                    let count = words.strip_prefix('+').or(words.strip_suffix(" more"));
+                    count?.parse::<usize>().ok()
+                });
+                let waits = |words: &&str| {
+                    let waits = ["DC ", "Save DC ", "No initiative", "Failed", "Saved"];
+                    waits.iter().any(|start| words.starts_with(start))
+                };
+                let is_state = |words: &&&str| {
+                    waits(words) || words.starts_with("Mark ") || names.contains(words)
+                };
+                let shown = words.iter().filter(is_state).count();
+                hidden += usize::from(shown < want);
+                // An answer can stand in one group with the word before it.
+                let told = match attacked {
+                    true => shown == want || count.is_some(),
+                    false => shown + count.unwrap_or(0) == want,
+                };
+                // What waits stands beside the count, until the names have no more room to give.
+                let waiting = words.iter().filter(|words| waits(words)).count();
+                if !told || (plan.name > 72.0 && !attacked && waiting < first) {
+                    let (pp, name) = (plan.perception, plan.name);
+                    wrong.push(format!(
+                        "{width} px, PP {pp}, {hp} HP, +{temp}, {want} states: {words:?} in {room}, name {name}"
+                    ));
+                }
+            }
+            // The change that a hit shows moves no name.
+            if temp == 0 {
+                run.run_command(Command::Damage(row, 1));
+                assert!(run.hp_change(row).is_some());
+                for ((width, was), (_, now)) in before.iter().zip(plans(run)) {
+                    if was.name != now.name {
+                        wrong.push(format!("{width} px, {hp} HP: a hit moves the names"));
+                    }
+                }
+                run.run_command(Command::Note(row + 1, format!("After {step}")));
+            }
+        }
+        (hidden, wrong)
+    }
 }
