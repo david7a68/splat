@@ -77,15 +77,12 @@ pub const TAG_LIMIT: usize = 16;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<String>,
     pub npc: bool,
     pub initiative_group: Option<String>,
     pub initiative_mode: i8,
     pub name: String,
     pub side: String,
     pub definition: Arc<Entry>,
-    pub initial: Mapping,
     pub max_hp: Option<i64>,
     /// Only `set_hp` changes it.
     hp: Option<i64>,
@@ -378,12 +375,10 @@ impl Participant {
                 overrides: overrides.clone(),
             }),
             added_from: None,
-            slot: None,
             tag: String::new(),
             initiative_by: InitiativeBy::Roll,
             hp_by: HpBy::Average,
             definition: Arc::new(entry),
-            initial,
         })
     }
     /// `take`: the values that Party gives.
@@ -1109,9 +1104,6 @@ pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
 }
 
 impl Participant {
-    pub fn row_key(&self) -> &str {
-        self.slot.as_deref().unwrap_or(&self.key)
-    }
     pub fn loot_lines(&self) -> Vec<String> {
         self.changes
             .as_ref()

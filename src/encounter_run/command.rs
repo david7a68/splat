@@ -981,7 +981,6 @@ pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> 
                 .chain((2..).map(|again: u64| format!("{first}_{again}")));
             let key = keys.find(|key| taken.insert(key.clone()));
             let mut copy = one.clone();
-            copy.slot = Some(one.key.clone());
             copy.key = key.unwrap_or(first);
             made.push(copy);
         }

@@ -42,7 +42,7 @@ fn empty_encounter(shell: &mut Shell, path: &str) -> uuid::Uuid {
 /// The fighter of this roster row.
 fn fighter<'a>(run: &'a Run, key: &str) -> &'a Participant {
     let mut rows = run.state().participants.iter();
-    rows.find(|p| p.row_key() == key).unwrap()
+    rows.find(|p| p.key == key).unwrap()
 }
 
 /// The page after its campaign is read.
@@ -5468,18 +5468,13 @@ fn unfinished_roster_numbers_wait_for_correction() {
         run.state()
             .participants
             .iter()
-            .filter(|p| p.row_key() == "actor_cultist_2")
-            .map(|p| {
-                (
-                    p.hp(),
-                    p.initial.get("temporary_hp").and_then(|v| v.as_i64()),
-                )
-            })
+            .filter(|p| p.key.starts_with("actor_cultist_2"))
+            .map(|p| (p.hp(), p.temporary_hp))
             .collect::<Vec<_>>()
     });
     assert_eq!(
         rivals,
-        vec![(Some(7), Some(0)); 10],
+        vec![(Some(7), 0); 10],
         "a fresh fight reads the corrected roster"
     );
 }
@@ -5504,7 +5499,7 @@ fn allied_creatures_keep_their_count_in_a_saved_fight() {
         run.state()
             .participants
             .iter()
-            .filter(|p| p.row_key() == "actor_cultist_2" && p.side == "party")
+            .filter(|p| p.key.starts_with("actor_cultist_2") && p.side == "party")
             .count()
     });
     assert_eq!(allies, 4, "the fight has all four allies");
