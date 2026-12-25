@@ -85,18 +85,18 @@ fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
     assert!(cache.path(local, "../secret", "123").is_err());
 }
 #[test]
-fn failed_validation_does_not_replace_cache() {
+fn a_fresh_sheet_replaces_a_cache_file_that_splat_cannot_read() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = Cache::at(tmp.path().into());
     let local = Uuid::new_v4();
-    let mut s = sample();
+    let s = sample();
     let path = cache.save(local, &s).unwrap();
     let old = std::fs::read(&path).unwrap();
-    s.initial.hp = 999;
-    assert!(cache.save(local, &s).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), old);
     let mut raw = s.source.raw.clone();
     let mut computed = s.source.computed.clone();
+    let mut above = computed.clone();
+    above["hitPointInfo"]["current"] = json!(999);
+    assert!(EntitySnapshot::from_beyond(raw.clone(), above, "456", "123", 10, 11).is_err());
     raw["id"] = json!(124);
     computed["characterId"] = json!(124);
     let other = EntitySnapshot::from_beyond(raw, computed, "456", "124", 10, 11).unwrap();

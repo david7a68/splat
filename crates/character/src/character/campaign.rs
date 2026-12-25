@@ -9,7 +9,6 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-const ATTEMPTS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CampaignCopyError {
@@ -131,19 +130,10 @@ impl EntitySnapshot {
         }
         match paths.len() {
             0 => {
-                let remembered = self.path_record(campaign);
-                if let Ok(relative) = fs::read_to_string(&remembered) {
-                    let relative = Path::new(relative.trim());
-                    if relative
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)))
-                    {
-                        let path = campaign.join(relative);
-                        if path.exists() {
-                            return Ok(path);
-                        }
-                    } else {
-                        return Err("Character path record needs repair.".into());
+                if let Ok(relative) = fs::read_to_string(self.path_record(campaign).path()) {
+                    let path = campaign.join(relative.trim());
+                    if path.exists() {
+                        return Ok(path);
                     }
                 }
                 let named = self.campaign_path(campaign);
@@ -173,14 +163,7 @@ impl EntitySnapshot {
             .into()),
         }
     }
-    fn path_record(&self, campaign: &Path) -> PathBuf {
-        self.path_record_file(campaign).path()
-    }
-
-    fn path_record_file<'a>(
-        &self,
-        campaign: &'a Path,
-    ) -> splat_campaign::file_batch::owned::Owned<'a> {
+    fn path_record<'a>(&self, campaign: &'a Path) -> splat_campaign::file_batch::owned::Owned<'a> {
         splat_campaign::file_batch::owned::Owned::PathRecord {
             campaign,
             sheet: self.definition.splat_id,
@@ -209,46 +192,35 @@ impl EntitySnapshot {
         shared: Option<&BTreeSet<PathBuf>>,
     ) -> Result<(PathBuf, Vec<PathBuf>), CampaignCopyError> {
         let mut archived = vec![];
-        'retry: for _ in 0..ATTEMPTS {
-            let manifest = campaign_package::Manifest::read(saving, campaign)?;
-            let plan = self.plan(campaign, destinations, overwrite, manifest)?;
-            let character_path = plan.last().unwrap().path.clone();
-            for n in plan {
-                if matches!(n.mode, Mode::Package(_))
-                    && shared.is_some_and(|paths| !paths.contains(&n.path))
-                {
+        let manifest = campaign_package::Manifest::read(saving, campaign)?;
+        let plan = self.plan(campaign, destinations, overwrite, manifest)?;
+        let character_path = plan.last().unwrap().path.clone();
+        for n in plan {
+            if matches!(n.mode, Mode::Package(_))
+                && shared.is_some_and(|paths| !paths.contains(&n.path))
+            {
+                continue;
+            }
+            if let Mode::Generated(edited) = n.mode
+                && let Some(previous) = &n.previous
+            {
+                if same_but_read_time(previous, &n.text) {
                     continue;
                 }
-                if let Mode::Generated(edited) = n.mode
-                    && let Some(previous) = &n.previous
-                {
-                    if fs::read_to_string(&n.path).as_ref().ok() != Some(previous) {
-                        continue 'retry;
-                    }
-                    if same_but_read_time(previous, &n.text) {
-                        continue;
-                    }
-                    if edited {
-                        let archive = archive_copy(saving, &n.path, previous)?;
-                        if !archived.contains(&archive) {
-                            archived.push(archive)
-                        }
-                    }
-                }
-                if !answer(&n.path, n.publish(saving)?)? {
-                    continue 'retry;
+                if edited {
+                    archived.push(archive_copy(saving, &n.path, previous)?);
                 }
             }
-            let relative = character_path
-                .strip_prefix(campaign)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy();
-            saving
-                .owned(self.path_record_file(campaign), relative.as_bytes())
-                .map_err(|e| e.to_string())?;
-            return Ok((character_path, archived));
+            n.publish(saving)?.map_err(|why| why.words(&n.path))?;
         }
-        Err("A campaign character copy kept changing during the save. The next refresh tries again.".into())
+        let relative = character_path
+            .strip_prefix(campaign)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy();
+        saving
+            .owned(self.path_record(campaign), relative.as_bytes())
+            .map_err(|e| e.to_string())?;
+        Ok((character_path, archived))
     }
     pub(super) fn plan(
         &self,
@@ -257,25 +229,8 @@ impl EntitySnapshot {
         overwrite: bool,
         manifest: campaign_package::Manifest,
     ) -> Result<Vec<Note>, CampaignCopyError> {
-        self.source.validate()?;
-        self.check_identity()?;
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
-        }
-
-        let path = self.path_record(campaign);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if !metadata.is_file() => {
-                return Err(format!(
-                    "{} must be a file. Move it aside and try again.",
-                    path.display()
-                )
-                .into());
-            }
-            Err(e) if e.kind() != ErrorKind::NotFound => {
-                return Err(splat_content::file_fault::on_read(&path)(e).into());
-            }
-            _ => {}
         }
         let routed =
             campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
@@ -338,17 +293,6 @@ fn same_but_read_time(previous: &str, next: &str) -> bool {
         (copy.intact, lines, copy.notes.to_owned())
     };
     previous == next || facts(previous) == facts(next)
-}
-fn answer(
-    path: &Path,
-    written: splat_campaign::file_batch::Written,
-) -> Result<bool, CampaignCopyError> {
-    use splat_campaign::file_batch::Refusal;
-    match written {
-        Ok(()) => Ok(true),
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
-        Err(why) => Err(why.words(path).into()),
-    }
 }
 pub(super) fn archive_copy(
     saving: &mut Saving,

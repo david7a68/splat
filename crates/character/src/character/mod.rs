@@ -583,7 +583,7 @@ impl EntitySnapshot {
             source,
             coverage,
         };
-        record.check_identity()?;
+        record.check_health()?;
         record.entry()?;
         Ok(record)
     }
@@ -595,16 +595,8 @@ impl EntitySnapshot {
     pub fn stat(&self, key: &str) -> Option<i64> {
         self.definition.splat_stats.get(key).map(|s| s.value)
     }
-    pub fn validate(&self) -> Result<(), String> {
-        self.source.validate()?;
-        self.check_identity()?;
-        self.entry().map(|_| ())
-    }
 
-    fn check_identity(&self) -> Result<(), String> {
-        if self.definition.splat_kind != "creature" {
-            return Err("Invalid imported creature.".into());
-        }
+    fn check_health(&self) -> Result<(), String> {
         if self.initial.hp < 0
             || self.initial.temporary_hp < 0
             || self
@@ -612,11 +604,6 @@ impl EntitySnapshot {
                 .is_none_or(|hp| hp < 0 || self.initial.hp > hp)
         {
             return Err("Invalid character health state.".into());
-        }
-        if self.definition.splat_id
-            != stable_id(&format!("dndbeyond:character:{}", self.source.character_id))
-        {
-            return Err("Cached character identity is inconsistent.".into());
         }
         Ok(())
     }
