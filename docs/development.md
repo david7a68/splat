@@ -57,6 +57,9 @@ devenv shell -- cargo test --locked -p splat-content
 ```
 
 `devenv shell -- check` runs formatting and Clippy for the workspace.
+In the Linux shell, `cargo fmt` at the root with only `--all` or `--check` runs `scripts/fast_fmt.py`. It gives
+rustfmt each file on its own and skips the files that already passed (`.devenv/formatted.json`). Other options
+and folders run Cargo's formatter. Test the script with `devenv shell -- python3 scripts/test_fast_fmt.py`.
 The design lint reads Rust sources across packages, including GUI tests.
 For a focused check of those rules, run `devenv shell -- cargo test --locked -p splat-design --lib`.
 When checks overlap, run the widest one you need. An unfiltered
