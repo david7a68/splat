@@ -2392,6 +2392,7 @@ mod tests {
             ("\n  ```\n  Look here.\n", true),
             ("  ```\n  Look here.\n", true),
             ("\t- Place: Ford\n", true),
+            ("    Look here.\n\n  ```\n  And here.\n", true),
             ("\n    ```\n    Look here.\n", false),
         ] {
             let file = format!(
@@ -2400,13 +2401,21 @@ mod tests {
             let campaign = Campaign::new(Some(&file));
             let mut book = campaign.book();
             let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
-            for (notes, again) in [("N", false), ("Ne", true), ("New.\n\nMore.", false)] {
+            // The code hides the last line of Notes, so only the draft knows the words before it.
+            for (notes, restarts) in [
+                ("N", 0),
+                ("Ne", 1),
+                ("New.\n```\nMore.", 2),
+                ("", 0),
+                ("New.\n\nMore.", 0),
+            ] {
                 assert!(book.edit_event("t-ferry", |event| event.notes = notes.into()));
+                assert!(!notes.is_empty() || book.text() == file, "{}", book.text());
                 let words = book.story.words("t-ferry").unwrap();
-                assert_eq!(words.matches("- Notes:").count(), 1, "{words}");
-                let own = below.trim_end();
-                assert!(words.contains(own), "{words}");
-                if again {
+                let lines = words.matches("- Notes:").count();
+                assert_eq!(lines, usize::from(!notes.is_empty()), "{words}");
+                assert!(below.lines().all(|own| words.contains(own)), "{words}");
+                for _ in 0..restarts {
                     let text = book.text();
                     campaign.locked(|| book.save());
                     restart(&campaign, &mut book, &mut drafts);
@@ -2573,12 +2582,14 @@ mod tests {
             "\n    <!-- @\n    @\n",
             "\n%% @ %%\n\n    @\n",
         ];
-        const EVENTS: [&str; 5] = [
+        const EVENTS: [&str; 7] = [
             "## Day 0: Day\n%% splat id=t-? %%\n",
             "- Event: **Stop** ^t-?\n",
-            "- Event: **Stop** ^t-?\n  - Notes: Old.\n    More.\n",
+            "- Event: **Stop** ^t-?\n  - notes: Old.\n    More.\n",
             "- Travel: **Road** ^t-?\n  - Duration: 3h\n  %% splat order=1 %%\n",
             "- Long rest: **Camp** ^t-?\n  - weather: Rain.\n",
+            "- Event: **Stop** ^t-?\n  - notes: @\n    @\n  - Place: @\n  - notes: @\n",
+            "- Travel: **Road** ^t-?\n  - Place: @\n  - notes: Old.\n  - Place: @\n  - Mood: @\n  - Mood: @\n",
         ];
         let words = |text: &str| {
             let word = |word: &&str| word.starts_with('g') && word[1..].parse::<u32>().is_ok();
@@ -2602,15 +2613,18 @@ mod tests {
             // In some files only blank lines stand between the events, so deletes stand side by side.
             let blocks = [1, 3, 3][roll(3)];
             for id in 0..1 + roll(blocks + 2) {
-                for _ in 0..roll(blocks) {
-                    file += ["", "\n"][roll(2)];
-                    for part in BLOCKS[roll(BLOCKS.len())].split_inclusive('@') {
+                let mut write = |words: &str| {
+                    for part in words.split_inclusive('@') {
                         file += &part.replace('@', &format!("g{count}"));
                         count += 1;
                     }
+                };
+                for _ in 0..roll(blocks) {
+                    write(["", "\n"][roll(2)]);
+                    write(BLOCKS[roll(BLOCKS.len())]);
                 }
-                file += ["", "\n", "\n\n"][roll(3)];
-                file += &EVENTS[roll(EVENTS.len())].replace('?', &id.to_string());
+                write(["", "\n", "\n\n"][roll(3)]);
+                write(&EVENTS[roll(EVENTS.len())].replace('?', &id.to_string()));
             }
             let campaign = Campaign::new(Some(&file));
             let mut book = campaign.book();
@@ -2691,7 +2705,9 @@ mod tests {
                         log += &format!("notes of {id}\n");
                         let notes =
                             ["", "New.", "New.\n\nMore.\n\nMore.\n\nEnd.", "```\nNew."][roll(4)];
-                        let old = words(&get(&book, id).notes);
+                        // The DM changes the words that the fields show, and no other ones.
+                        let event = get(&book, id);
+                        let old = words(&format!("{} {}", event.notes, event.place));
                         if get(&book, id).notes.is_empty() {
                             let text = book.text();
                             for key in ["N", "Ne", notes, ""] {
@@ -2700,6 +2716,8 @@ mod tests {
                             assert_eq!(book.text(), text, "typed and cleared: {log}");
                         }
                         book.edit_event(id, |event| event.notes = notes.into());
+                        let place = ["", "Ford"][notes.len() % 2];
+                        book.edit_event(id, |event| event.place = place.into());
                         let left = words(&book.text());
                         let kept = |word: &String| left.contains(word) || old.contains(word);
                         assert!(gone.iter().all(kept), "{log}\n{}", book.text());
@@ -2755,6 +2773,7 @@ mod tests {
                     }
                 }
                 for piece in &book.story.pieces {
+                    // The lines of the DM say "notes".
                     let notes = piece.words.matches("- Notes:").count();
                     assert!(notes < 2, "{log}\n{piece:?}");
                     // A delete names the words that no field shows.
