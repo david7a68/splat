@@ -388,6 +388,7 @@ fn change(
     };
     state.chosen = Some(state.outline(id, &note).scene(at));
     state.outline.reset();
+    root.pages.sessions.note.letters_first();
     let range = headings.as_slice()[at].text.clone();
     if let Some(editor) = super::note::page_editor(root) {
         editor.follow(&note, window, cx);
@@ -971,10 +972,26 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
     action(id, "End play")
         .hint("End play of the session and open its note")
         .blocked(root.app.sessions.play_lock())
-        .on_click(cx.listener(|root, _, _, cx| end_play(root, cx)))
+        .on_click(cx.listener(|root, _, window, cx| end_play(root, window, cx)))
 }
 
-fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+/// `Prep` and `End play` lead to the note of `meant`, or to the form that is open. Until the first
+/// edit, Ctrl+Z takes back an act and not the words. Another note can stay open, while it waits for a
+/// choice. It does not get the keyboard: the next letters are not for it.
+fn to_note(
+    root: &mut SplatRoot,
+    meant: Option<Uuid>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if root.app.sessions.gv_selected() == meant {
+        root.keyboard.opens_by_act();
+        window.focus(&root.focus, cx);
+    }
+    root.show_page(crate::Page::Sessions, cx);
+}
+
+fn end_play(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let app = &mut root.app;
     let ended = app.sessions.in_play();
     if app.sessions.gv_end_play() {
@@ -986,7 +1003,7 @@ fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         if let Some(run) = app.encounters.run() {
             app.sessions.say_open_fight(&run.name);
         }
-        root.show_page(crate::Page::Sessions, cx);
+        to_note(root, ended, window, cx);
     }
 }
 
@@ -1190,14 +1207,16 @@ pub(crate) fn play_bar(
     }
     let prep = action("play-prep", "Prep")
         .icon(icons::HISTORY_BACK)
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(cx.listener(move |root, _, window, cx| {
             let sessions = &mut root.app.sessions;
             let prep = root.pages.sessions.planner.prep.filter(|_| playing);
             let prep = prep.or((!playing).then_some(id));
             if let Some(prep) = prep.filter(|prep| sessions.gv_note_of(*prep).is_some()) {
                 sessions.select(Some(prep));
+                sessions.gv_show_notes();
             }
-            root.show_page(crate::Page::Sessions, cx);
+            let meant = prep.or(root.app.sessions.gv_selected());
+            to_note(root, meant, window, cx);
         }));
     let mut bar = kit::button::flush_toolbar(prep);
     let words = kit::text::one_line(Type::Strong, colors().text, label);
@@ -1314,7 +1333,7 @@ fn more_menu(
     if compact {
         if root.app.sessions.resume_offer().is_some() {
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
-            items.push(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
+            items.push(end.on_click(cx.listener(|root, _, window, cx| end_play(root, window, cx))));
         }
         for paused in Paused::all(root) {
             let words = paused.words();

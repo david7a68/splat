@@ -333,6 +333,7 @@ pub(crate) enum Keyboard {
     BesideFight,
     /// The roster, the dock and Amount of a running fight.
     Fight,
+    /// The page, and the note after `Prep` and `End play` until its first edit.
     Page,
 }
 
@@ -358,6 +359,10 @@ impl Keyboard {
         }
         if super::find::bar_has_keyboard(window) {
             return Self::FindBar;
+        }
+        let act_first = pages::sessions::note::act_first(root, window, cx);
+        if act_first && !super::field::composing(window) {
+            return Self::around(root, window);
         }
         let within = |name| super::field::in_context(name, window);
         // A field with no edits has nothing to replay. Amount keeps its number for the fight.
@@ -457,6 +462,7 @@ impl SplatRoot {
             Keyboard::EditedField => Keyboard::around(self, window),
             // With nothing to take back the note keeps the key and says nothing.
             Keyboard::Note if self.newest(redo, false).is_some() => Keyboard::Note,
+            Keyboard::Page if super::field::in_note(window) => Keyboard::Page,
             _ => return,
         };
         self.take_key(redo, false, place.taker(), window, cx);

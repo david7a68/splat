@@ -23,11 +23,15 @@ enum At {
     Control(kit::pane_step::Origin),
     /// On a control of the canvas beside a session.
     Canvas(kit::pane_step::Origin),
+    /// In the left editor of a session's note.
+    LeftNote,
 }
 
 #[derive(Default)]
 pub(super) struct Keyboard {
     last: Option<Visit>,
+    /// A button that acts opens the page: see `sessions::note::State::act_first`.
+    by_act: bool,
     recent: Vec<(Visit, At)>,
 }
 
@@ -35,6 +39,11 @@ impl Keyboard {
     /// The DM asked for the page, also when it shows already.
     pub(super) fn opens_again(&mut self) {
         self.last = None;
+    }
+
+    pub(super) fn opens_by_act(&mut self) {
+        self.opens_again();
+        self.by_act = true;
     }
 }
 
@@ -71,6 +80,7 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let here = root.app.place().map(Visit);
     let keyboard = &mut root.keyboard;
     let last = std::mem::replace(&mut keyboard.last, here.clone());
+    let by_act = std::mem::take(&mut keyboard.by_act);
     let Some(visit) = here else {
         return;
     };
@@ -84,13 +94,16 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
         if session {
             use pages::sessions::note::{Was, opens_from};
             // A button of another page that leads here keeps the keyboard for the Undo of its act.
+            // `Prep` and `End play` give it to the note, and to no other text of the page.
             let was = match recent.find(|(key, _)| *key == visit && on_page) {
                 Some((_, At::Text)) => Was::InNote,
+                Some((_, At::LeftNote)) => Was::InLeft,
+                _ if by_act => Was::Elsewhere,
                 Some((_, At::Canvas(origin))) => Was::At(origin.clone()),
                 Some((_, At::Control(origin))) if origin.writing() => Was::At(origin.clone()),
                 _ => Was::Elsewhere,
             };
-            return opens_from(root, was, window, cx);
+            return opens_from(root, was, by_act, window, cx);
         }
         match recent.find(|(key, _)| *key == visit && on_page) {
             Some((_, At::Text)) => focus_text(root),
@@ -118,6 +131,8 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     }
     let target = if text_has_keyboard(root, window, cx) {
         Some(At::Text)
+    } else if pages::sessions::note::left_editor(root).is_some_and(|n| n.focused(window, cx)) {
+        Some(At::LeftNote)
     } else if root.ctx.get(super::PRESSED).is_none() || kit::field::typing(window) {
         let board = pages::canvas::board_focus(root);
         let card = board.is_some_and(|b| !b.is_focused(window) && b.contains_focused(window, cx));

@@ -29,6 +29,8 @@ pub(super) enum LeftKeys {
 #[derive(Default)]
 pub(crate) enum Was {
     InNote,
+    /// In the left editor of the note.
+    InLeft,
     /// In a field or a text beside the note, or on a control of the canvas.
     At(kit::pane_step::Origin),
     /// On a button or a row, or nowhere: the first visit, and a new start of Splat.
@@ -39,6 +41,9 @@ pub(crate) enum Was {
 #[derive(Default)]
 pub(crate) struct State {
     was: Was,
+    /// `Prep` or `End play` opened the page. Until the first edit of the note, Ctrl+Z goes on as on
+    /// the page, also when the note has older edits.
+    act_first: bool,
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
     checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
@@ -53,6 +58,11 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// The words of the note changed, so Ctrl+Z is for them.
+    pub(super) fn letters_first(&mut self) {
+        self.act_first = false;
+    }
+
     fn retain_editors(&mut self, campaign: Option<Uuid>, sessions: &mut super::Sessions) {
         let session = sessions.gv_selected();
         let checked = (campaign, session, sessions.gv_notes_revision());
@@ -151,8 +161,15 @@ pub(super) fn go_on_writing(root: &mut SplatRoot) {
 }
 
 /// The page of a session opens in this frame: [`opens`] places the keyboard.
-pub(crate) fn opens_from(root: &mut SplatRoot, was: Was, window: &Window, cx: &mut App) {
-    root.pages.sessions.note.was = was;
+pub(crate) fn opens_from(
+    root: &mut SplatRoot,
+    was: Was,
+    by_act: bool,
+    window: &Window,
+    cx: &mut App,
+) {
+    let state = &mut root.pages.sessions.note;
+    (state.was, state.act_first) = (was, by_act);
     kit::pane_step::opens(window, cx);
 }
 
@@ -161,6 +178,7 @@ pub(crate) fn opens_from(root: &mut SplatRoot, was: Was, window: &Window, cx: &m
 /// | It was | No form | A form is open |
 /// | --- | --- | --- |
 /// | in the note | the note | the note |
+/// | in the left editor of the note | that editor | the title in the form |
 /// | at a field, or on the canvas | the same control | the same control |
 /// | elsewhere, or that control is gone | the note | the title in the form |
 ///
@@ -177,6 +195,7 @@ pub(super) fn opens(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoo
     if let Was::At(origin) = was {
         origin.clone().resume(&root.focus, window, cx);
     }
+    let left = matches!(was, Was::InLeft) && super::beside_draft(sessions) == (Panel::Editor, true);
     let form = form && !(note && matches!(was, Was::InNote));
     if !(form || note) {
         return;
@@ -189,7 +208,9 @@ pub(super) fn opens(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoo
                 cx.notify();
                 return None;
             }
-            Some((page_editor(root)?, root.app.sessions.gv_first_line()))
+            let left = left_editor(root).filter(|_| left);
+            let note = left.or_else(|| page_editor(root))?;
+            Some((note, root.app.sessions.gv_first_line()))
         });
         if let Ok(Some((note, first))) = note {
             note.focus_in_place(first, window, cx);
@@ -198,8 +219,18 @@ pub(super) fn opens(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoo
     kit::pane_step::home_action(caret, window, cx);
 }
 
+/// An editor of the note has the keyboard, and Ctrl+Z is still for the act that opened the page.
+pub(crate) fn act_first(root: &SplatRoot, window: &Window, cx: &App) -> bool {
+    let mut editors = [page_editor(root), left_editor(root)].into_iter().flatten();
+    root.pages.sessions.note.act_first && editors.any(|note| note.focused(window, cx))
+}
+
 pub(crate) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
     handle(root, NoteView::Page)
+}
+
+pub(crate) fn left_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+    handle(root, NoteView::Left)
 }
 
 pub(in crate::gui::pages) fn visible_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
@@ -262,6 +293,7 @@ pub(crate) fn edited(
     base: splat_content_ui::note_editor::history::BodyRevision,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::EditAnswer> {
+    root.pages.sessions.note.letters_first();
     let applied = root.app.sessions.gv_note_edit(base, edit);
     let now = root.app.sessions.gv_note_snapshot()?;
     cx.notify();
