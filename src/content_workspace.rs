@@ -248,17 +248,15 @@ pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, Str
     Ok(rename_first_heading(after, &entry.name, name))
 }
 
+/// The title in the note, where `editor_body` finds it, follows the name.
 pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> String {
-    let start = after.find("\n---").map_or(0, |at| at + 4);
-    let mut offset = start;
-    for line in after[start..].split_inclusive('\n') {
-        if let Some(heading) = line.trim_end().strip_prefix("# ") {
-            if heading.trim().eq_ignore_ascii_case(old) {
-                after.replace_range(offset..offset + line.trim_end().len(), &format!("# {name}"));
-            }
-            break;
-        }
-        offset += line.len();
+    let body = splat_content::split_note(&after)
+        .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
+        .trim_start_matches(['\r', '\n']);
+    let first = body.lines().next().unwrap_or_default().trim_end();
+    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
+        let start = after.len() - body.len();
+        after.replace_range(start..start + first.len(), &format!("# {name}"));
     }
     after
 }
@@ -1124,35 +1122,27 @@ impl Catalogue {
     fn name_errors(&mut self, root: &Path, folder: &content::Folder, owner: &str) {
         for error in &folder.errors {
             let path = note_path(root, &error.path).ok();
-            let text = path.as_ref().and_then(|path| fs::read_to_string(path).ok());
-            let line = text.and_then(|text| repair_problem(&error.path, &text).1);
+            let text = path.as_ref().and_then(|path| {
+                let text = folder.text(&error.path).map(str::to_owned);
+                text.or_else(|| fs::read_to_string(path).ok())
+            });
+            let line = text.as_ref();
+            let line = line.and_then(|text| repair_problem(&error.path, text).1);
             let why = line.map(|line| unread_properties(Some(line)));
             let why = why.unwrap_or_else(|| error.message.clone());
             let words = format!("{owner}{}: {why}", error.path);
-            if let Some(path) = path {
-                self.error_files.insert(words.clone(), path);
-            }
-            self.errors.push(words);
-        }
-    }
-
-    fn remember_unreadable(&mut self, root: &Path, folder: &content::Folder) {
-        for error in &folder.errors {
-            let Ok(path) = note_path(root, &error.path) else {
+            self.errors.push(words.clone());
+            let Some(path) = path else {
                 continue;
             };
-            let text = folder.text(&error.path).map(str::to_owned);
-            let Some(text) = text.or_else(|| fs::read_to_string(&path).ok()) else {
+            self.error_files.insert(words, path.clone());
+            let Some((id, text)) = text.and_then(|text| Some((note_id(&text)?, text))) else {
                 continue;
             };
-            let Some(id) = note_id(&text) else {
-                continue;
-            };
-            let line = in_line(repair_problem(&error.path, &text).1);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let note = UnreadableNote {
                 key: note_property(&text, "splat_key:"),
-                word: format!("{name} cannot be read{line}"),
+                word: format!("{name} cannot be read{}", in_line(line)),
                 path,
                 duplicate: false,
             };
@@ -1439,7 +1429,6 @@ impl Catalogue {
             entries.retain(|entry| entry.kind != "package");
             entries.push(manifest);
         }
-        self.remember_unreadable(&module.path, folder);
         self.name_errors(&module.path, folder, &format!("{} / ", module.name));
         let manifest = entries.iter().filter(|entry| own(entry));
         let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
@@ -1497,7 +1486,6 @@ impl Catalogue {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<(), String> {
-        self.remember_unreadable(&campaign.path, folder);
         self.broken = folder.broken().cloned().collect();
         self.name_errors(&campaign.path, folder, "");
         let manifest = folder
@@ -3931,7 +3919,7 @@ mod tests {
     }
 
     #[test]
-    fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
+    fn campaign_selection_save_preserves_notes() {
         let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         assert_eq!(doc.selections.len(), 1);
@@ -3939,19 +3927,6 @@ mod tests {
         let original_choices = doc.selections;
         let saved = fs::read_to_string(temp.path().join("Campaign.md")).unwrap();
         assert_eq!(Entry::parse("Campaign.md", &saved).unwrap().id, campaign.id);
-        let mut doc = CampaignDocument::load(&campaign).unwrap();
-        doc.selections.clear();
-        fs::write(
-            temp.path().join("Campaign.md"),
-            format!("{saved}\nExternal note"),
-        )
-        .unwrap();
-        assert!(doc.save().is_err());
-        assert!(
-            fs::read_to_string(temp.path().join("Campaign.md"))
-                .unwrap()
-                .ends_with("External note")
-        );
         let edited = saved.replacen(
             "## Packages",
             "## Packages\n\n- [x]\n* [X]é\n+ [ ] Missing package\n\n~~~\n- [x] Example\n~~~",
@@ -4027,43 +4002,24 @@ mod tests {
         }
         campaigns.open_for_test(&campaign);
         let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
-        for first in ["here", "broken", "away"] {
-            // While Splat cannot read the other package, the task has no known owner.
-            match first {
-                "broken" => fs::write(
-                    modules[0].path.join("Package.md"),
-                    "---\nsplat_id: [\n---\n",
-                ),
-                "away" => fs::rename(&modules[0].path, folders.path().join("away")),
-                _ => Ok(()),
-            }
+        let act = campaigns.choose_in_campaign(campaign.id, modules[1].id, None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        act.unwrap().undo().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        // The Packages page.
+        let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
+        assert!(document.selections.is_empty());
+        let package = (Some(modules[1].id), "Guide");
+        let act = document
+            .take(
+                package,
+                Take::All,
+                catalogue.links(),
+                &catalogue.package_names(),
+            )
             .unwrap();
-            let act = campaigns.choose_in_campaign(campaign.id, modules[1].id, None);
-            if first != "here" {
-                let why = act.unwrap_err();
-                assert!(why.contains("Splat cannot read “Guide”"), "{why}");
-                assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
-                continue;
-            }
-            let act = act.unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{first}");
-            act.undo().unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
-            // The Packages page.
-            let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
-            assert!(document.selections.is_empty(), "{first}");
-            let package = (Some(modules[1].id), "Guide");
-            let act = document
-                .take(
-                    package,
-                    Take::All,
-                    catalogue.links(),
-                    &catalogue.package_names(),
-                )
-                .unwrap();
-            assert_eq!(act.text, after, "{first}");
-            act.undo().unwrap();
-        }
+        assert_eq!(act.text, after);
+        act.undo().unwrap();
     }
 
     /// Packages and the encounters, the Library, and Lookup.

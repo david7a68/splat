@@ -129,18 +129,10 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
 
     // The DM gives the task another label. The act and its Undo both stop.
     content.toggle_package(package, false);
-    let name = content.package_rows()[0].name.clone();
     let mine = read().replace("- [ ] ", "- [ ] My ");
     fs::write(&file, &mine).unwrap();
-    let why = choice_changed(
-        &content
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .catalogue
-            .package_name(package),
-    );
-    assert_eq!(undo(&mut content), Some(why.clone()), "{name}");
+    let why = choice_changed(&content.current().unwrap().catalogue.package_name(package));
+    assert_eq!(undo(&mut content), Some(why.clone()));
     assert_eq!(content.acts.refusal(), Some(why.as_str()));
     assert!(content.acts.of(package).is_none());
     content.toggle_package(package, true);
@@ -256,13 +248,9 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     content.toggle_package(package, false);
     let cleared = read();
     // A second task. The act before it has no Undo now.
-    let two = format!("{cleared}- [ ] Mine ^{package}\n");
     let row = cleared.lines().find(|line| line.starts_with("- [ ]"));
     let row = format!("{}\n", row.unwrap());
-    let two = match cleared.ends_with(&row) {
-        true => two,
-        false => cleared.replace(&row, &format!("{row}- [ ] Mine ^{package}\n")),
-    };
+    let two = cleared.replace(&row, &format!("{row}- [ ] Mine ^{package}\n"));
     fs::write(&file, &two).unwrap();
     let undo = |content: &mut CampaignContent| {
         let id = content.acts.next(false).unwrap().id;
@@ -543,23 +531,6 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
-    observe: impl FnOnce(CampaignContent) -> CampaignContent,
-) {
-    let id = Uuid::new_v4();
-    let mut page = CampaignContent::default();
-    let held = page.hold_apply(id);
-    let mut page = observe(page);
-    held.finish();
-    assert!(page.finish_check());
-    assert!(page.refresh_pending);
-    let held = page.hold_apply(id);
-    held.vanish();
-    assert!(!page.finish_check());
-    assert!(page.review.failure.is_some());
-}
-
 #[test]
 fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     let (_temp, active, mut content, _) = one_package();
@@ -576,6 +547,7 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     assert_eq!(line(&content), (words.to_owned(), warning));
     content.acts.warn(LEFT, "Splat skipped 1 change.");
     assert!(content.show_applied(ResultOrder::step(HasUndo::Later), Applied::of_lines(vec![])));
+    assert!(content.refresh_pending);
     assert_eq!(content.acts.refusal(), Some("Nothing was applied."));
     let left = |content: &CampaignContent| content.acts.of(LEFT).is_some();
     assert!(left(&content), "an Apply that wrote nothing leaves it");

@@ -1445,5 +1445,3 @@ fn folder_words(path: &Path) -> String {
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use tests::HeldApply;
-#[cfg(feature = "test-support")]
-pub use tests::applied_changes_reload_the_catalogue_and_failures_are_shown;
