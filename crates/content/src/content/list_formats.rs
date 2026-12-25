@@ -2,7 +2,7 @@
 use super::{
     DataFence, Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind, apply},
-    links::Inside,
+    links::{Inside, with_edits},
     package_names::{PackageNames, Unusable},
     patch_fields,
 };
@@ -1622,14 +1622,9 @@ pub fn prose(entry: &Entry) -> String {
     if !["encounter_group", "encounter"].contains(&entry.kind.as_str()) {
         return entry.body.trim().into();
     }
-    let mut body = entry.body.to_string();
-    for range in owned_ranges(&body, entry.kind == "encounter_group")
-        .into_iter()
-        .rev()
-    {
-        body.replace_range(range, "");
-    }
-    body.trim().into()
+    let owned = owned_ranges(&entry.body, entry.kind == "encounter_group").into_iter();
+    let edits: Vec<_> = owned.map(|range| (range, String::new())).collect();
+    with_edits(&entry.body, &edits).trim().into()
 }
 pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
     let normalized = crate::normalise_line_endings(text);

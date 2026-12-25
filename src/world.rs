@@ -54,6 +54,7 @@ use crate::{
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
+use splat::content::links::with_edits;
 use splat::content::{
     Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
 };
@@ -462,21 +463,6 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
     })
 }
 
-type Written = (std::ops::Range<usize>, bool, String, Option<String>);
-
-/// Copies the text, with other words for each link that `new` changes.
-fn map_links(text: &str, output: &mut String, mut new: impl FnMut(&Written) -> Option<String>) {
-    let mut copied = 0;
-    for link in each_link(text) {
-        if let Some(words) = new(&link) {
-            output.push_str(&text[copied..link.0.start]);
-            output.push_str(&words);
-            copied = link.0.end;
-        }
-    }
-    output.push_str(&text[copied..]);
-}
-
 fn name_and_heading(target: &str) -> (&str, &str) {
     target.split_at(target.find('#').unwrap_or(target.len()))
 }
@@ -572,7 +558,7 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
         let bar = own.unwrap_or_else(|| read.bar(link.at.start));
         Some((link.at, format!("[[{id}{heading}{bar}{words}]]")))
     });
-    splat::content::links::with_edits(text, &edits.collect::<Vec<_>>())
+    with_edits(text, &edits.collect::<Vec<_>>())
 }
 
 pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
@@ -591,12 +577,11 @@ pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
 }
 
 pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    map_links(text, &mut out, |(_, _, target, words)| {
-        let words = words.clone();
-        Some(words.unwrap_or_else(|| link_words(target, names)))
+    let links = each_link(text).into_iter();
+    let edits = links.map(|(range, _, target, words)| {
+        (range, words.unwrap_or_else(|| link_words(&target, names)))
     });
-    out
+    with_edits(text, &edits.collect::<Vec<_>>())
 }
 
 fn before_delimiter_row(body: &str, at: usize) -> bool {
@@ -617,8 +602,7 @@ pub fn with_named_links(
     names: &HashMap<String, String>,
     keep_embeds: bool,
 ) -> String {
-    let mut output = String::with_capacity(body.len());
-    let (mut copied, mut tables) = (0, 0_usize);
+    let (mut edits, mut tables) = (Vec::new(), 0_usize);
     for (event, source) in crate::note_editor::parse(body) {
         let Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) = event else {
             tables += usize::from(matches!(event, Event::Start(Tag::Table(_))));
@@ -638,26 +622,24 @@ pub fn with_named_links(
         if keep_embeds && embed && !is_image(&target) {
             continue;
         }
-        output.push_str(&body[copied..source.start]);
-        copied = source.end;
         if embed && is_image(&target) {
             let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
             let escaped = |c| escape(c).into_iter().chain([c]);
-            output.push_str(&match images.find(&target) {
+            let words = match images.find(&target) {
                 ImageFound::Found(path) => format!("[image](<{FILE_LINK}{}>)", path.display()),
                 found => image_words(&found, &target, |words| {
                     words.chars().flat_map(escaped).collect()
                 }),
-            });
+            };
+            edits.push((source, words));
             continue;
         }
         let words = words.unwrap_or_else(|| link_words(&target, names));
         let shown = words.replace('[', "\\[").replace(']', "\\]");
         let target = target.replace(['<', '>'], "");
-        output.push_str(&format!("[{shown}](<{NOTE_LINK}{target}>)"));
+        edits.push((source, format!("[{shown}](<{NOTE_LINK}{target}>)")));
     }
-    output.push_str(&body[copied..]);
-    output
+    with_edits(body, &edits)
 }
 
 pub fn headings(body: &str) -> Vec<String> {

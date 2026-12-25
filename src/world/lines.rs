@@ -1,6 +1,7 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
+use splat::content::links::with_edits;
 use splat::content::written::{self, Fenced};
 use std::collections::HashMap;
 
@@ -359,19 +360,12 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
 
 fn without_marks(raw: &str, names: &HashMap<String, String>) -> String {
     let text = written::shown(raw);
-    let mut linked = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (range, embed, target, words) in each_link(&text) {
-        linked.push_str(&text[copied..range.start]);
-        copied = range.end;
-        if !embed {
-            linked.push_str(said(
-                &words.unwrap_or_else(|| super::link_words(&target, names)),
-            ));
-        }
-    }
-    linked.push_str(&text[copied..]);
-    let text = link_words(&linked);
+    let links = each_link(&text).into_iter();
+    let edits = links.map(|(range, embed, target, words)| {
+        let words = words.unwrap_or_else(|| super::link_words(&target, names));
+        (range, if embed { "" } else { said(&words) }.to_owned())
+    });
+    let text = link_words(&with_edits(&text, &edits.collect::<Vec<_>>()));
     let chars: Vec<char> = text.chars().collect();
     let mut output = String::with_capacity(text.len());
     for (at, &c) in chars.iter().enumerate() {
@@ -450,18 +444,12 @@ fn split_label(raw: &str) -> (Option<String>, &str) {
 
 fn bare(raw: &str) -> bool {
     let text = written::shown(raw);
-    let links = each_link(&text);
-    if links.is_empty() {
+    let links = each_link(&text).into_iter();
+    let edits: Vec<_> = links.map(|(range, ..)| (range, " ".to_owned())).collect();
+    if edits.is_empty() {
         return false;
     }
-    let mut rest = String::new();
-    let mut copied = 0;
-    for (range, ..) in links {
-        rest.push_str(&text[copied..range.start]);
-        rest.push(' ');
-        copied = range.end;
-    }
-    rest.push_str(&text[copied..]);
+    let rest = with_edits(&text, &edits);
     rest.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .all(|word| {

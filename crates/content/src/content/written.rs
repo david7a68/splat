@@ -1,7 +1,12 @@
 //! The one reader of the links in a note. The parser says what is code, what is a comment and what
 //! is the destination of a link, so that a rename, a check before a delete, a count and the reader
 //! do not disagree about one `[[link]]`.
-use super::{comments, links::Inside, note_events, uses::link_spans};
+use super::{
+    comments,
+    links::{Inside, with_edits},
+    note_events,
+    uses::link_spans,
+};
 use crate::markdown_events::borrowed_range;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
@@ -360,10 +365,7 @@ pub fn shown(body: &str) -> std::borrow::Cow<'_, str> {
     if !body.contains("%%") && !body.contains("<!--") {
         return body.into();
     }
-    let (mut kept, mut at) = (String::with_capacity(body.len()), 0);
-    for comment in Written::of_body(body).comments {
-        kept.push_str(&body[at..comment.start]);
-        at = comment.end;
-    }
-    (kept + &body[at..]).into()
+    let comments = Written::of_body(body).comments.into_iter();
+    let edits = comments.map(|comment| (comment, String::new()));
+    with_edits(body, &edits.collect::<Vec<_>>()).into()
 }
