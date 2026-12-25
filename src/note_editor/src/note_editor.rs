@@ -7,7 +7,7 @@ pub use splat_content_ui::note_editor::{
 use splat_content_ui::note_editor::{
     Segment, Split, callout, comments, common, floor_boundary, fresh_line_at, history, is_block,
     line_end, line_start, normalise_line_endings, normalised_at, projection, replaced_text,
-    segments, segments_with, split, web_link,
+    segments_with, split, web_link,
 };
 use std::{cell::OnceCell, ops::Range, sync::Arc};
 mod display;
@@ -106,10 +106,6 @@ fn derived(segments: &[Segment], selection: Selection) -> Seat {
         start: NoteByte(if on_mark { first.text.start } else { words }),
         end: NoteByte(segments[owner(segments, range.end)].text.end),
     }
-}
-
-pub fn seat(source: &str, selection: Selection) -> Seat {
-    derived(&segments(source), selection.clipped(source))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1198,7 +1194,7 @@ impl NoteModel {
     pub fn in_list_item(&self) -> bool {
         self.fresh_line().is_none()
             && self.selection().is_some_and(|selection| {
-                markdown_keys::in_list_item(&self.source, selection.range())
+                markdown_keys::in_list_item(&self.source, selection.range().start)
             })
     }
 

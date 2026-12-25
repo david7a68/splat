@@ -3,9 +3,7 @@
 use super::history::Edit;
 use super::projection::Marks as Inline;
 use super::reader::{EMPHASIS, STRONG, applied, read, same};
-use super::{
-    Selection, callout::callout, common, floor_boundary, is_block, line_end, line_start, parse,
-};
+use super::{Selection, callout::callout, common, is_block, line_end, line_start, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::iter::successors;
@@ -128,8 +126,7 @@ pub(super) fn propose(
 
 /// `range`, grown to hold both marks of an inline pair or neither, table rows whole, and HTML
 /// blocks and each of `wholes` whole.
-pub fn select_drawn(words: &str, range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
-    let mut range = Selection::of(range, false).clipped(words).range();
+pub fn select_drawn(words: &str, mut range: Range<usize>, wholes: &[Range<usize>]) -> Range<usize> {
     if range.is_empty() {
         return range;
     }
@@ -957,8 +954,7 @@ fn unlist(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
     Some(((lines, text, caret), Declared::ItemGone { restarts: false }))
 }
 
-pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
-    let at = floor_boundary(words, selection.start.min(selection.end));
+pub fn in_list_item(words: &str, at: usize) -> bool {
     Reading::of(words).item_at(at).is_some()
 }
 

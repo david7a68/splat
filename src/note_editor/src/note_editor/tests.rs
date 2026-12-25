@@ -8,7 +8,7 @@ use super::reader::{EMPHASIS, STRONG, Shown, read, same};
 use super::*;
 use proptest::prelude::*;
 use pulldown_cmark::TagEnd;
-use splat_content_ui::note_draft::NoteBody;
+use splat_content_ui::{note_draft::NoteBody, note_editor::segments};
 
 /// The draft and one view of it, joined as the kit joins them.
 pub(super) struct Doc {
@@ -499,7 +499,7 @@ impl Doc {
                 (Declared::ItemGone { .. } | Declared::ItemOut, Some((item, end))) => {
                     item.start..end
                 }
-                (Declared::QuoteLine, _) => seat(self.words.as_str(), edit.before).range(),
+                (Declared::QuoteLine, _) => derived(&segments(&self.words), edit.before).range(),
                 _ => edit.range.clone(),
             };
             let old = self.words.to_string();
