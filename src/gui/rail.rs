@@ -317,7 +317,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoEle
             .problem()
             .unwrap_or("Open Campaigns and account."),
     };
-    let updating = app.party.connected() && app.party.busy();
+    let updating = app.party.connected() && app.party.reader.loading();
     let word = if updating { "Updating" } else { state.word };
     let line = status_link(
         "rail-account",

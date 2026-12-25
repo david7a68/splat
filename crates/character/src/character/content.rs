@@ -86,7 +86,7 @@ pub(super) fn spell_identity(definition: &Value) -> String {
         .unwrap_or_else(|| string(&definition["name"]).to_owned());
     format!("spell:{source}")
 }
-pub(super) fn character_filename(name: &str) -> String {
+pub fn character_filename(name: &str) -> String {
     let safe: String = name
         .chars()
         .filter(|c| !c.is_control() && !"/\\:*?\"<>|#^[]".contains(*c))
@@ -509,11 +509,7 @@ impl EntitySnapshot {
             )?;
         }
         for message in &self.coverage {
-            if !message.starts_with("Computed totals,")
-                && !message.starts_with("Descriptions, choices,")
-            {
-                gap(&mut gaps, "source", message);
-            }
+            gap(&mut gaps, "source", message);
         }
 
         let name = &self.definition.splat_name;

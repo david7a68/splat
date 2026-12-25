@@ -203,10 +203,7 @@ impl Form {
         }
         let number = crate::design::parse_signed(&typed).filter(|n| limits.contains(n));
         number.map(Some).ok_or_else(|| {
-            let low = match *limits.start() {
-                low if low < 0 => crate::design::signed(low),
-                low => low.to_string(),
-            };
+            let low = crate::design::whole(*limits.start());
             let high = crate::design::grouped_number(limits.end().unsigned_abs() as usize);
             let words = format!("{label} must be a whole number from {low} to {high}.");
             (field, words)
@@ -318,13 +315,8 @@ pub fn new_note(form: &Form) -> Result<(String, String), String> {
 }
 
 fn character_path(name: &str) -> String {
-    let allowed = |c: &char| !c.is_control() && !"/\\:*?\"<>|#^[]".contains(*c);
-    let safe: String = name.chars().filter(allowed).collect();
-    let safe = match safe.trim().trim_matches('.') {
-        "" => "Character",
-        safe => safe,
-    };
-    format!("{FOLDER}/{safe}.md")
+    let file = splat_character::character::character_filename(name);
+    format!("{FOLDER}/{file}")
 }
 
 fn classes(entry: &Entry) -> &[Value] {
@@ -453,7 +445,6 @@ pub struct Member {
     /// The file's own bytes: a save replaces the file only while it holds them.
     pub text: String,
     pub facts: Facts,
-    pub guest: bool,
     pub portrait: Option<PathBuf>,
     locked: Option<String>,
 }
@@ -489,7 +480,6 @@ fn read_member(path: &str, text: String) -> Result<Member, String> {
         id: entry.id,
         path: path.to_owned(),
         facts: read_entry(&entry)?,
-        guest: form.guest,
         locked: locked(&entry),
         form,
         text,
@@ -653,7 +643,7 @@ impl ByHand {
                 (None, Some(facts)) => member.path == character_path(&facts.name),
             };
             let written = (self.members().iter().find(is_note))
-                .filter(|m| Some(&m.facts) == facts.as_ref() && m.guest == draft.form.guest);
+                .filter(|m| Some(&m.facts) == facts.as_ref() && m.form.guest == draft.form.guest);
             if let Some(id) = written.map(|member| member.id) {
                 self.open(id);
             } else {

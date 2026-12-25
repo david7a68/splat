@@ -1,7 +1,3 @@
-#![allow(
-    clippy::field_reassign_with_default,
-    reason = "a test sets the few private fields that its case is about"
-)]
 use super::*;
 use reqwest::Method;
 use serde_json::json;
@@ -768,8 +764,7 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
 fn a_restarted_sheet_owns_only_its_new_reply() {
     for late in [false, true] {
         let ctx = StateContext::new();
-        let mut sync = CombatSync::default();
-        sync.keeps_all_unsent = true;
+        let mut sync = CombatSync::for_party();
         sync.start();
         let session = Session::for_test(INTERVAL, INTERVAL);
         let tick = |sync: &mut CombatSync| sync.tick(&ctx, Some(session.clone()), "7", "123");
@@ -892,13 +887,7 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     let sent = sync.desired.clone();
     for (damage, conflict) in [(5, false), (12, true)] {
         read.groups.get_mut("hp").unwrap()["removedHitPoints"] = damage.into();
-        sync.accept(
-            Outcome {
-                remote: read.clone(),
-                ..Outcome::default()
-            },
-            &sent,
-        );
+        sync.accept_read(read.clone());
         assert_eq!(sync.desired, sent);
         assert_eq!(sync.blocked.contains_key("hp"), conflict);
     }

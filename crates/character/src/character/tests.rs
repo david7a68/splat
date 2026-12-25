@@ -57,10 +57,8 @@ fn cache_roundtrip_and_roster_scope_preserve_latest_records() {
             failures: 2
         }
     );
-    assert_eq!(
-        offline.entry_markdown().unwrap(),
-        original.entry_markdown().unwrap()
-    );
+    let markdown = |sheet: &EntitySnapshot| sheet.content_notes().unwrap().pop().unwrap().markdown;
+    assert_eq!(markdown(offline), markdown(&original));
     assert!(cache.load_all(Uuid::new_v4(), "456").unwrap().is_empty());
     let bad = cache.path(local, "456", "124").unwrap();
     std::fs::write(&bad, b"broken").unwrap();

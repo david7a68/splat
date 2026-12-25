@@ -11,7 +11,7 @@ mod rules;
 use crate::content::Entry;
 pub use cache::Cache;
 pub use campaign::CampaignCopyError;
-pub use content::{ContentNote, spell_casting, spell_description};
+pub use content::{ContentNote, character_filename, spell_casting, spell_description};
 pub use presentation::description_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -293,8 +293,7 @@ impl EntitySnapshot {
         if name.is_empty() {
             return Err("D&D Beyond omitted the character name.".into());
         }
-        let mut coverage = vec!["Computed totals, checks, attacks, defenses and casting values are supplied by D&D Beyond; their internal modifier contributions are not exposed.".into(),
-            "Descriptions, choices, inventory and custom fields are retained from character v5. Campaign copies use the shared content schema. Simulation rule conversion is reported separately.".into()];
+        let mut coverage = Vec::new();
         if string(&raw["name"]) != name {
             coverage.push("The two D&D Beyond services returned different names. A later refresh may reconcile them.".into());
         }
@@ -608,12 +607,9 @@ impl EntitySnapshot {
         Ok(())
     }
     pub fn entry(&self) -> Result<Entry, String> {
-        Entry::parse("imported-character.md", &self.entry_markdown()?)
-    }
-    pub fn entry_markdown(&self) -> Result<String, String> {
         self.content_notes()?
             .pop()
-            .map(|n| n.markdown)
+            .map(|note| note.entry)
             .ok_or_else(|| "No creature content generated".into())
     }
 }

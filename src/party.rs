@@ -77,7 +77,7 @@ pub fn class_line(record: &EntitySnapshot) -> String {
 pub fn technical(record: &EntitySnapshot) -> Vec<String> {
     let source = &record.source;
     let mut lines = vec!["D&D Beyond supplies these totals.".to_owned()];
-    lines.extend(record.coverage.iter().skip(2).cloned());
+    lines.extend(record.coverage.iter().cloned());
     if let Ok(entry) = record.entry() {
         let actions = entry.fields.get("splat_actions");
         let actions = actions.and_then(|actions| Some(actions.as_mapping()?.len()));

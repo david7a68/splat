@@ -947,7 +947,8 @@ impl CombatSync {
     }
 
     pub fn request(&mut self, action: SheetAction) -> Result<(), &'static str> {
-        self.queue_action(action)
+        self.form = Some(action);
+        self.take_rest()
     }
 
     pub fn stop_simulating(&mut self) {
