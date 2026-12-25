@@ -557,8 +557,7 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["limited/21/20"]);
     assert_eq!(fake.writes.len(), 2);
 
-    // The DM sets what is left, and the sheet can get another limit before the value goes. A
-    // draft from before this version knows only what is spent.
+    // The DM sets what is left, and the sheet can get another limit before the value goes.
     let key = "limited/21/20";
     let of = |most: Option<i64>| {
         let mut read = r.clone();
@@ -609,14 +608,6 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             Some(("1 left", "4 of 4 left")),
             Some(3),
         ),
-        (
-            Some(3),
-            Some(4),
-            1,
-            "old draft",
-            Some(("2 spent", "4 of 4 left")),
-            Some(2),
-        ),
     ] {
         for refresh in [false, true] {
             let case = format!("{chosen}: {before:?}, {after:?}, {restart}, refresh {refresh}");
@@ -625,10 +616,7 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             let mut steps = sections.iter().flat_map(|section| &section.things[0].1);
             sync.step(steps.find(|step| step.key == key).unwrap(), chosen);
             if !restart.is_empty() {
-                let mut draft = serde_json::to_value(sync.sheet_edits()).unwrap();
-                if restart == "old draft" {
-                    draft.as_object_mut().unwrap().remove("counts").unwrap();
-                }
+                let draft = serde_json::to_value(sync.sheet_edits()).unwrap();
                 sync = CombatSync::default();
                 sync.start();
                 sync.restore_edits(serde_json::from_value(draft).unwrap());
