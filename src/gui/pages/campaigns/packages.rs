@@ -131,11 +131,9 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
         .hint("Opens Manage packages in the Library")
         .on_click(cx.listener(|root, _, _, cx| {
             let library = &mut root.app.library;
-            if library.page_locked().is_none() {
-                library.open_package_form(crate::library::PackageFocus::Folder);
-                root.app.show_form_on(crate::Page::Library);
-                root.show_page(crate::Page::Library, cx);
-            }
+            library.open_package_form(crate::library::PackageFocus::Folder);
+            root.app.show_form_on(crate::Page::Library);
+            root.show_page(crate::Page::Library, cx);
         }))
 }
 
@@ -801,9 +799,7 @@ fn entries(
         let row = root.app.campaign_content.entry_row(entry)?;
         let required = row.needed.is_some();
         let (needed, names) = row.needed.clone().unzip();
-        let parts = [Some(row.subtitle), needed];
-        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
-        let detail = parts.collect::<Vec<_>>().join(" · ");
+        let detail = crate::design::joined([Some(row.subtitle), needed].into_iter().flatten());
         let active = row_keys.active(root) == Some(at);
         let Some(package) = package else {
             let needed = id("content-needed-row", entry);

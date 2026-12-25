@@ -94,9 +94,7 @@ impl AddNames {
 fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
     let rating = difficulty.rating.as_ref();
     let rating = rating.map(|rating| rating.form());
-    let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
-    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    parts.join(" · ")
+    crate::design::joined([state.to_owned(), rating.unwrap_or_default(), summary.text()])
 }
 
 /// The link to the picked file, if a reader of the plan would find that file by it.
@@ -1215,9 +1213,7 @@ impl Sessions {
         let draft = draft.map(|draft| about_fight("Draft", &draft.difficulty, &draft.summary));
         let about = draft.as_ref().unwrap_or(&names.about[list][at]);
         let parts = [planned.then_some("In the plan"), Some(about.as_str())];
-        let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
-        let words = parts.collect::<Vec<_>>().join(" · ");
-        Some((row, words))
+        Some((row, crate::design::joined(parts.into_iter().flatten())))
     }
 
     pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {
