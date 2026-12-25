@@ -230,15 +230,7 @@ pub(super) fn render(
     let body = if root.app.encounters.is_read() {
         body(root, which, (layout, add, reader, picker), window, cx)
     } else {
-        kit::flex_row()
-            .gap(S)
-            .child(small_icon(icons::BUSY, colors().muted))
-            .child(kit::text(
-                Type::Body,
-                colors().muted,
-                "Reading this campaign…",
-            ))
-            .into_any_element()
+        kit::reading("Reading this campaign…").into_any_element()
     };
     root.app.encounters.open.take_focus(EditorFocus::Name);
     let page = &root.app.encounters;

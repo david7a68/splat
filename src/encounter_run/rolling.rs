@@ -2353,7 +2353,7 @@ mod tests {
 
     impl Run {
         fn start(&mut self, link: RollLink, roller: usize, mode: Mode, inspired: bool) {
-            let (intent, entry) = (rolls::Intent::Action, rolls::RollSource::text("Guard"));
+            let (intent, entry) = (rolls::Intent::Action, "Guard".into());
             let roller = Some(roller);
             self.roll_link(Ask {
                 intent,

@@ -10,7 +10,6 @@ use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET,
     READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
-use crate::rolls::RollSource;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,

@@ -697,10 +697,7 @@ impl Encounters {
         let last = last.flatten();
         let label = format!("Undo add {name}");
         let Some(last) = last else {
-            let many = match new.number() {
-                1 => String::new(),
-                many => format!("{many} × "),
-            };
+            let many = times(new.number());
             let words = format!("Added {many}“{name}”{place}.");
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;

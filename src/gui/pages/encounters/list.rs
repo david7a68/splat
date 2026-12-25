@@ -514,11 +514,7 @@ pub(super) fn render(
     let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
     let content = match body {
         Body::Reading => {
-            let text = kit::text(Type::Body, colors().muted, "Reading this campaign…");
-            let reading = kit::h_flex()
-                .gap(S)
-                .child(small_icon(icons::BUSY, colors().muted))
-                .child(text);
+            let reading = kit::reading("Reading this campaign…");
             let list = &mut root.pages.encounters.list.keys;
             list.loading(reading, window, cx).into_any_element()
         }

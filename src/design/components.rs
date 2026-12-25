@@ -102,6 +102,18 @@ pub fn signed(value: i64) -> String {
     }
 }
 
+/// `1st`, `12th`, `21st`.
+pub fn ordinal(value: i64) -> String {
+    let end = match (value % 100, value % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{value}{end}")
+}
+
 /// A value, with a true minus sign: `3`, `−1`.
 pub fn whole(value: i64) -> String {
     match value < 0 {

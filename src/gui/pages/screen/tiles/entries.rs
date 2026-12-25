@@ -218,9 +218,7 @@ pub(super) fn open_key(
 pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     let key = &room.key;
     let Some(index) = room.root.app.lookup.index() else {
-        let busy = kit::icon(icons::BUSY, Type::Body, colors().connection.busy);
-        let words = kit::text(Type::Body, colors().muted, "Reading content…");
-        let row = kit::h_flex().gap(S).child(busy).child(words);
+        let row = kit::reading("Reading content…");
         return View::body(Body::Fills(row.into_any_element()));
     };
     let words = match pin.entry.resolve(&index) {

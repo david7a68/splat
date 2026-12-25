@@ -25,18 +25,6 @@ pub enum Intent {
     Action,
 }
 
-/// Whose roll it is, as the answer names it.
-#[derive(Clone, Debug)]
-pub struct RollSource {
-    name: Arc<str>,
-}
-
-impl RollSource {
-    pub fn text(name: &str) -> Self {
-        Self { name: name.into() }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub intent: Intent,
@@ -44,7 +32,8 @@ pub struct Ask {
     pub occurrence: Option<SpellOccurrence>,
     pub mode: Mode,
     pub roller: Option<usize>,
-    pub entry: RollSource,
+    /// Whose roll it is, as the answer names it.
+    pub entry: Arc<str>,
     pub inspired: bool,
 }
 
@@ -127,7 +116,7 @@ thread_local! {
 impl Ask {
     pub fn action(
         ctx: Option<&StateContext>,
-        entry: &RollSource,
+        entry: &Arc<str>,
         link: RollLink,
         occurrence: Option<SpellOccurrence>,
     ) -> Self {
@@ -869,7 +858,7 @@ pub struct NumberPreview {
 }
 
 fn answer_name(ask: &Ask) -> String {
-    let own = |label: &str| *label == *ask.entry.name;
+    let own = |label: &str| *label == *ask.entry;
     let name = match &ask.link {
         RollLink::D20 {
             what: D20::Attack,
@@ -910,13 +899,13 @@ pub fn preview_faces(ctx: &StateContext, faces: &[u32]) {
 pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
-    let outcome = make(&entry.name, &ask.link, ask.mode, (0, 0), &mut random);
+    let outcome = make(entry, &ask.link, ask.mode, (0, 0), &mut random);
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
     let totals: Vec<_> = outcome.rolls().map(Rolled::answer).collect();
     (!totals.is_empty()).then(|| NumberPreview {
         place: ctx.get(PLACE),
-        entry: entry.name.to_string(),
+        entry: entry.to_string(),
         name: answer_name(ask),
         totals,
         natural: Natural::of(outcome.first.as_ref()),
@@ -1264,7 +1253,7 @@ mod tests {
     fn an_answer_names_its_entry_and_its_roll() {
         let ctx = StateContext::new();
         let said = |entry: &str, link: RollLink, mode| {
-            let entry = RollSource::text(entry);
+            let entry = entry.into();
             let ask = Ask {
                 mode,
                 ..Ask::action(Some(&ctx), &entry, link, None)

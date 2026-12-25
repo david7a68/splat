@@ -36,6 +36,14 @@ use std::{
 };
 use uuid::Uuid;
 
+/// The number of creatures in a result, when it is more than one.
+pub fn times(count: u64) -> String {
+    match count {
+        1 => String::new(),
+        count => format!("{count} × "),
+    }
+}
+
 mod add_to;
 mod changes;
 mod check;

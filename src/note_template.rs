@@ -195,21 +195,15 @@ fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<S
             continue;
         };
         rest = &rest[token.len()..];
+        if *token == "Do" {
+            out.push_str(&crate::design::ordinal(day?.0.day().into()));
+            continue;
+        }
         let of = match letter {
             'Y' | 'M' | 'D' | 'd' => BrokenDownTime::from(day?.0),
             _ => BrokenDownTime::from(time?),
         };
         out.push_str(&of.to_string(code).ok()?);
-        if *token == "Do" {
-            let n = day?.0.day();
-            out.push_str(match (n % 10, n) {
-                (_, 11..=13) => "th",
-                (1, _) => "st",
-                (2, _) => "nd",
-                (3, _) => "rd",
-                _ => "th",
-            });
-        }
     }
     Some(out)
 }

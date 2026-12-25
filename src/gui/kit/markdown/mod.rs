@@ -44,7 +44,6 @@ use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, NoteFile};
 pub use crate::markdown_view::LinkTarget;
 use crate::roll_table::TableAct;
-use crate::rolls::RollSource;
 use crate::state_context::StateContext;
 use draw::Draw;
 use gpui::{
@@ -170,7 +169,7 @@ pub struct Options {
     landing: Option<Landing>,
     entry: Option<SharedString>,
     rules: Option<Rules>,
-    roll_source: Option<(RollSource, Option<usize>)>,
+    roll_source: Option<(Arc<str>, Option<usize>)>,
     managed: Option<Managed>,
     find: Option<FindHandle>,
     find_input: Option<found::Input>,
@@ -518,7 +517,7 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn roll_source(mut self, source: RollSource, roller: Option<usize>) -> Self {
+    pub(crate) fn roll_source(mut self, source: Arc<str>, roller: Option<usize>) -> Self {
         self.roll_source = Some((source, roller));
         self
     }

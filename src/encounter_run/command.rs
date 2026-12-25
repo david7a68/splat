@@ -309,11 +309,7 @@ impl Run {
                 let count = added.len();
                 let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
                 let added = names.join(", ");
-                let times = if by_hand && count > 1 {
-                    format!("{count} × ")
-                } else {
-                    String::new()
-                };
+                let times = crate::encounters::times(if by_hand { count as u64 } else { 1 });
                 let label = format!("add {times}{}", group.name);
                 let line = if by_hand && count == 1 {
                     let row = &next.participants[first];

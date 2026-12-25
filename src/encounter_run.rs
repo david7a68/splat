@@ -2523,7 +2523,7 @@ mod tests {
                 occurrence: None,
                 mode: crate::rolls::Mode::Normal,
                 roller: Some(0),
-                entry: crate::rolls::RollSource::text("Guard"),
+                entry: "Guard".into(),
                 inspired: false,
             });
         };

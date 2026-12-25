@@ -7,6 +7,7 @@ use kit::{RowIds as _, WithTooltip as _};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::lookup::card::Destination;
+use splat_encounters_ui::encounter_run::loot::plain_roll;
 use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Roll, Search};
 use std::ops::Range;
 use std::sync::Arc;
@@ -659,10 +660,7 @@ fn suggestions(
         let table = &catalogue.sources.tables[table];
         let key = table.key.clone();
         let detail = format!("{} · {}", table.dice, table.path);
-        let title = match times {
-            1 => key.clone(),
-            _ => format!("{times} × {key}"),
-        };
+        let title = plain_roll(times, &key);
         rows.push(Suggestion {
             id: format!("table:{}:{key}", list.key),
             line: Loot::Roll { times, key }.line(),
