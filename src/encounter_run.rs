@@ -6145,6 +6145,10 @@ mod tests {
             let rows = overrides.rows(base);
             let row = rows.iter().find(|row| row.label == "Starting conditions");
             assert_eq!(row.unwrap().changed, "Exhaustion 4, Poisoned, Prone");
+            let mut pressed = overrides.clone();
+            pressed.conditions = vec!["Exhaustion".into()];
+            let starts = pressed.starting_conditions(base);
+            assert_eq!(starts, ["Exhaustion (2)", "Poisoned"], "it names no level");
             assert_eq!((base.max_hp, base.side.as_str()), (Some(20), "enemies"));
             let bonuses = overrides.table_bonuses(base);
             assert_eq!(bonuses, ["Attack +1", "Damage +1", "Speed 40 ft"]);

@@ -487,11 +487,15 @@ impl Overrides {
     }
 
     /// The conditions with the changes. A changed level of Exhaustion replaces the one before it.
+    /// The name alone, as a press in the grid gives it, says no level and keeps it.
     pub fn starting_conditions(&self, base: &Base) -> Vec<String> {
         let mut all = base.conditions.clone();
         for condition in &self.conditions {
             match all.iter_mut().find(|c| one_condition(c, condition)) {
-                Some(there) => there.clone_from(condition),
+                Some(there) if !same_condition(condition, "Exhaustion") => {
+                    there.clone_from(condition);
+                }
+                Some(_) => {}
                 None => all.push(condition.clone()),
             }
         }
