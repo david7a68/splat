@@ -618,7 +618,7 @@ fn pairs_of_acts_in_one_area_go_back() {
     let counts = check(&near, 8);
     // One more here is an Undo that the DM lost, or one that now waits for another act.
     let few = [InOrder, Stays, Ended, Waits].map(|done| counts[&done]);
-    assert_eq!(few, [49, 14, 2, 13], "in order, stays, ended, waits");
+    assert_eq!(few, [48, 14, 2, 13], "in order, stays, ended, waits");
 }
 
 #[test]

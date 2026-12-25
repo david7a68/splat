@@ -435,7 +435,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
 
 /// `Choose Hit Dice…` goes to a sheet whose editor has not started. The dice open after its first
 /// read, but not after the DM has left the sheet or turned Combat sync off. A rest that a restart brings
-/// back keeps its amounts.
+/// back keeps its amounts. The reason of a sheet that refused a rest stays until the sheet gets one.
 #[test]
 fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
     let name = "screen-rest-dice";
@@ -506,6 +506,25 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
     shell.capture("screen-rest-dice__02-sync-off__1920x1080");
     shell.click("Choose Hit Dice…");
     assert_eq!(shell.page(), Page::Screen);
+
+    // A sheet that refused a rest keeps its reason until it gets one.
+    shell.click("Cancel");
+    shell.update_app(|app| app.party.request_combat_sync(true));
+    let (id, who) = party[1].clone();
+    let row = row_press(&mut shell, "table", "narrow", 1);
+    shell.right_click(&row);
+    shell.click_through(&[&format!("Long rest for {who}…"), "Take long rest"]);
+    shell.update_app(move |app| app.simulate_rest_answer(&id, Err(REFUSED.to_owned())));
+    shell.wait(std::time::Duration::from_millis(50));
+    ask(&mut shell, 1);
+    shell.click("Choose Hit Dice…");
+    read(&mut shell, 1);
+    shell.click_through(&["Cancel", "DM screen"]);
+    let fault = format!("{who}’s sheet did not take the long rest: {REFUSED}");
+    shell.expect_painted(&fault, "the sheet got no rest");
+    shell.click_through(&["Party", "id:party-sheet-sync", "Short rest…"]);
+    shell.click_through(&["Take short rest", "DM screen"]);
+    shell.expect_absent(&fault, "the sheet got a rest");
 }
 
 /// Rolls that arrive as the live stream sends them.

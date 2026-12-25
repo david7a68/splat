@@ -7,6 +7,7 @@ use crate::content::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     sync::Arc,
@@ -505,7 +506,11 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
         duplicates,
         pieces: Vec::new(),
         gaps: vec![text[..starts.next().unwrap_or(text.len())].to_owned()],
+        holes: Vec::new(),
+        last_hole: 0,
         saved: HashMap::new(),
+        placed: HashSet::new(),
+        moved: HashSet::new(),
     };
     let starts: Vec<_> = starts.chain([text.len()]).collect();
     for (row, next) in rows.iter().zip(starts) {
@@ -566,24 +571,85 @@ impl Piece {
 }
 
 /// The file as pieces and the words between them, which Splat never writes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Story {
     pub pieces: Vec<Piece>,
     /// A second event with this id remains in the gaps.
     duplicates: HashSet<String>,
+    /// The words before the first piece and after each one. Where a deleted event stood, they stay
+    /// in two parts, so its Undo gives back the file in any order of the Undos.
     gaps: Vec<String>,
-    saved: HashMap<String, Arc<str>>,
+    /// The places that moved and deleted events left, and the places where moved events stand.
+    holes: Vec<Hole>,
+    last_hole: u64,
+    /// The place and the words of each event in the file.
+    saved: HashMap<String, (usize, Arc<str>)>,
+    /// The events that the DM put at another place since the last save.
+    pub placed: HashSet<String>,
+    /// Those of them that are not in the order of the file now.
+    moved: HashSet<String>,
 }
 
-/// A removed event, with what its Undo needs to put the file back.
-#[derive(Clone, Debug)]
-pub struct Removed {
-    pub piece: Piece,
-    /// The events before it, the nearest first, and the one after it.
-    before: Vec<String>,
-    next: Option<String>,
-    around: [String; 2],
-    joined: String,
+#[derive(Clone, Debug, PartialEq)]
+struct Hole {
+    id: u64,
+    /// The event before it. The holes after one event stand in their order in the file.
+    after: Option<String>,
+    of: Of,
+}
+
+/// What a hole is the place of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Of {
+    /// An event that moved. Its words went with it, and the words between the events stay.
+    Move,
+    /// A deleted event, between two parts of the words.
+    Delete,
+    /// An event that Splat added, and its Undo took. The blank line at it is always its own.
+    Add,
+}
+
+/// The words between two events from their parts, and where each part but the last one ends in
+/// them. A deleted event takes one blank line with it. `last`: no event comes after them.
+fn joined(parts: &[String], gone: &[Of], last: bool) -> (String, Vec<usize>) {
+    let (mut words, mut ends) = (parts[0].clone(), Vec::new());
+    for (of, at) in gone.iter().zip(1..) {
+        let next = parts[at..].iter().find(|part| !part.is_empty());
+        let blank = words == "\n" || words.ends_with("\n\n");
+        let own = *of == Of::Add || next.map_or(last, |next| next.starts_with('\n'));
+        if blank && own {
+            words.pop();
+        }
+        ends.push(words.len());
+        words.push_str(&parts[at]);
+    }
+    (words, ends)
+}
+
+/// The parts of `words`, which another program can have written in place of the joined `parts`: at
+/// most one part changed. The parts give exactly `words` again.
+fn parts_of(
+    words: &str,
+    (parts, was_last): (&[String], bool),
+    gone: &[Of],
+    last: bool,
+) -> Option<Vec<String>> {
+    let (was, ends) = joined(parts, gone, was_last);
+    let fits = |parts: &[String]| joined(parts, gone, last).0 == words;
+    if fits(parts) {
+        return Some(parts.to_vec());
+    }
+    (0..parts.len()).find_map(|at| {
+        let from = at.checked_sub(1).map_or(0, |before| ends[before]);
+        let to = ends.get(at).copied().unwrap_or(was.len());
+        let own = words.strip_prefix(&was[..from])?.strip_suffix(&was[to..])?;
+        let own = Some(own).filter(|own| own.is_empty() || own.ends_with('\n'))?;
+        ["", "\n"].iter().find_map(|blank| {
+            let mut parts = parts.to_vec();
+            parts[at] = format!("{own}{blank}");
+            fits(&parts).then_some(parts)
+        })
+    })
 }
 
 impl Default for Story {
@@ -594,7 +660,11 @@ impl Default for Story {
             gaps: vec![format!(
                 "---\ntimeline_version: {VERSION}\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n"
             )],
+            holes: Vec::new(),
+            last_hole: 0,
             saved: HashMap::new(),
+            placed: HashSet::new(),
+            moved: HashSet::new(),
         }
     }
 }
@@ -606,7 +676,7 @@ impl Story {
         let wanted: HashSet<&str> = events.iter().map(|event| event.id.as_str()).collect();
         for at in (0..self.pieces.len()).rev() {
             if !wanted.contains(self.pieces[at].event.id.as_str()) {
-                changed.push(self.remove(at, false).piece.event.id);
+                changed.push(self.remove(at, false).0.event.id);
             }
         }
         for (at, event) in events.iter().enumerate() {
@@ -681,9 +751,143 @@ impl Story {
         true
     }
 
+    /// A new event stands directly after the event before it, or in the hole there.
     pub fn insert(&mut self, at: usize, piece: Piece) {
         self.pieces.insert(at, piece);
-        self.gaps.insert(at.max(1), "\n".into());
+        let gone = self.holes.iter().filter(|hole| hole.of != Of::Move);
+        let before = gone.filter(|hole| self.slot(hole.after.as_deref()) <= Some(at));
+        let part = at.max(1) + before.count();
+        self.gaps.insert(part, "\n".into());
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.pieces.iter().position(|piece| piece.event.id == id)
+    }
+
+    /// The place directly after an event.
+    fn slot(&self, after: Option<&str>) -> Option<usize> {
+        after.map_or(Some(0), |id| Some(self.position(id)? + 1))
+    }
+
+    fn before(&self, at: usize) -> Option<String> {
+        Some(self.pieces[at.checked_sub(1)?].event.id.clone())
+    }
+
+    /// The parts of the words before the first event and after each one, with the holes there.
+    fn slots(&self) -> impl Iterator<Item = (Option<&str>, &[String], Vec<&Hole>)> {
+        let mut holes: HashMap<_, Vec<_>> = HashMap::new();
+        for hole in &self.holes {
+            holes.entry(hole.after.as_deref()).or_default().push(hole);
+        }
+        let ids = self.pieces.iter().map(|piece| Some(&*piece.event.id));
+        let mut parts = &self.gaps[..];
+        std::iter::once(None).chain(ids).map(move |id| {
+            let holes = holes.remove(&id).unwrap_or_default();
+            let gone = holes.iter().filter(|hole| hole.of != Of::Move).count();
+            let (own, rest) = parts.split_at(gone + 1);
+            parts = rest;
+            (id, own, holes)
+        })
+    }
+
+    /// Event `at` goes away. Its hole comes before the holes after it.
+    fn leave(&mut self, at: usize, of: Of) -> u64 {
+        let before = self.before(at);
+        let id = Some(&self.pieces[at].event.id);
+        let after = self.holes.extract_if(.., |hole| hole.after.as_ref() == id);
+        let after: Vec<_> = after.collect();
+        let hole = self.stand(at, of);
+        let after = after.into_iter().map(|hole| Hole {
+            after: before.clone(),
+            ..hole
+        });
+        self.holes.extend(after);
+        hole
+    }
+
+    fn stand(&mut self, at: usize, of: Of) -> u64 {
+        self.last_hole += 1;
+        let (id, after) = (self.last_hole, self.before(at));
+        self.holes.push(Hole { id, after, of });
+        id
+    }
+
+    /// The place where event `id` goes into a hole.
+    fn fill(&mut self, hole: u64, id: &str) -> Option<(usize, Of)> {
+        let n = self.holes.iter().position(|of| of.id == hole)?;
+        let Hole { after, of, .. } = self.holes.remove(n);
+        for hole in &mut self.holes[n..] {
+            if hole.after == after {
+                hole.after = Some(id.to_owned());
+            }
+        }
+        Some((self.slot(after.as_deref())?, of))
+    }
+
+    /// A mark at the place where event `at` was put. It follows the Undos of its neighbours.
+    pub fn mark(&mut self, at: usize) -> u64 {
+        self.stand(at, Of::Move)
+    }
+
+    /// The event before a mark now. `None` when the mark is gone.
+    pub fn marked(&self, mark: u64) -> Option<Option<&str>> {
+        let hole = self.holes.iter().find(|hole| hole.id == mark)?;
+        Some(hole.after.as_deref())
+    }
+
+    pub fn end_mark(&mut self, mark: u64) {
+        self.holes.retain(|hole| hole.id != mark);
+    }
+
+    /// Take the holes of `old`, which this story replaces. The words that another program wrote stay
+    /// as they are. An event whose place is not sure in them comes back after the event before it.
+    pub fn carry(&mut self, old: &Self) {
+        self.last_hole = self.last_hole.max(old.last_hole);
+        let own: HashSet<u64> = self.holes.iter().map(|hole| hole.id).collect();
+        if old.holes.iter().all(|hole| own.contains(&hole.id)) {
+            return;
+        }
+        let ids = self.pieces.iter().map(|piece| piece.event.id.clone());
+        let ids: HashSet<String> = ids.collect();
+        let mut after = None;
+        for (id, parts, holes) in old.slots() {
+            let here = id.is_none_or(|id| ids.contains(id));
+            if here {
+                after = id.map(str::to_owned);
+            }
+            let holes = holes.into_iter().filter(|hole| !own.contains(&hole.id));
+            let mut holes: Vec<Hole> = holes.cloned().collect();
+            if holes.is_empty() {
+                continue;
+            }
+            let gone = holes.iter().map(|hole| hole.of);
+            let gone: Vec<Of> = gone.filter(|of| *of != Of::Move).collect();
+            let slot = self.slot(after.as_deref()).unwrap_or(0);
+            let split = |hole: &&Hole| hole.of != Of::Move;
+            let now = self.slots().nth(slot);
+            let now =
+                now.filter(|(_, own, _)| here && own.len() == 1 && parts.len() == gone.len() + 1);
+            let last = (
+                id == old.pieces.last().map(|piece| &*piece.event.id),
+                slot == self.pieces.len(),
+            );
+            let parts =
+                now.and_then(|(_, own, _)| parts_of(&own[0], (parts, last.0), &gone, last.1));
+            match parts {
+                Some(parts) => {
+                    let before = self.holes.iter().filter(split);
+                    let before =
+                        before.filter(|hole| self.slot(hole.after.as_deref()) < Some(slot));
+                    let at = slot + before.count();
+                    self.gaps.splice(at..=at, parts);
+                }
+                None => holes.iter_mut().for_each(|hole| hole.of = Of::Move),
+            }
+            for hole in &mut holes {
+                hole.after.clone_from(&after);
+            }
+            self.holes.extend(holes);
+        }
     }
 
     pub fn duplicate_id(&self, id: &str) -> Option<&'static str> {
@@ -692,108 +896,75 @@ impl Story {
             .then_some("Two events in Timeline.md have this id. Nothing changed.")
     }
 
-    pub fn place(&mut self, from: usize, to: usize) -> Result<(), &'static str> {
+    /// Move event `at` after another one, or `into` the hole that an Undo goes back to. Answers the
+    /// new place, and the hole at the old one.
+    pub fn place(
+        &mut self,
+        at: usize,
+        after: Option<&str>,
+        into: Option<u64>,
+    ) -> Result<(usize, u64), &'static str> {
+        let id = self.pieces[at].event.id.clone();
+        let holes = (self.holes.clone(), self.last_hole);
+        let hole = self.leave(at, Of::Move);
+        let into = into.and_then(|into| self.fill(into, &id));
+        let to = into.map(|(slot, _)| slot).or_else(|| self.slot(after));
+        let to = to.map(|slot| slot - usize::from(at < slot));
         // Copies stay in their gaps. Check every row that moves, so the
         // reverse move is safe over the same span.
-        if !self.duplicates.is_empty()
-            && let Some(why) = self.pieces[from.min(to)..=from.max(to)]
+        let why = match to {
+            None => Some("That event is no longer in the timeline. Nothing changed."),
+            Some(_) if self.duplicates.is_empty() => None,
+            Some(to) => self.pieces[at.min(to)..=at.max(to)]
                 .iter()
-                .find_map(|piece| self.duplicate_id(&piece.event.id))
-        {
-            return Err(why);
-        }
-        let piece = self.pieces.remove(from);
-        self.pieces.insert(to, piece);
-        Ok(())
-    }
-
-    /// Take out event `at` and one blank line with it. The words around it join. `added`: this
-    /// undoes an `insert`, so the blank line is always its own.
-    pub fn remove(&mut self, at: usize, added: bool) -> Removed {
-        let id = |piece: &Piece| piece.event.id.clone();
-        let before = self.pieces[..at].iter().rev().map(id).take(100).collect();
-        let next = self.pieces.get(at + 1).map(id);
+                .find_map(|piece| self.duplicate_id(&piece.event.id)),
+        };
+        let to = match (to, why) {
+            (Some(to), None) => to,
+            (_, why) => {
+                (self.holes, self.last_hole) = holes;
+                return Err(why.unwrap_or_default());
+            }
+        };
         let piece = self.pieces.remove(at);
-        let after = self.gaps.remove(at + 1);
-        let gap = &mut self.gaps[at];
-        let around = [gap.clone(), after.clone()];
-        let blank = gap == "\n" || gap.ends_with("\n\n");
-        let last = after.is_empty() && at == self.pieces.len();
-        if blank && (added || last || after.starts_with('\n')) {
-            gap.pop();
-        }
-        gap.push_str(&after);
-        Removed {
-            piece,
-            before,
-            next,
-            around,
-            joined: gap.clone(),
-        }
+        self.pieces.insert(to, piece);
+        self.placed.insert(id);
+        self.find_moved();
+        Ok((to, hole))
     }
 
-    /// Put a removed event back after the nearest event that stood before it, and answer the
-    /// place.
-    pub fn put_back(&mut self, removed: &Removed) -> usize {
-        let find = |id: &String| self.pieces.iter().position(|piece| piece.event.id == *id);
-        let before = removed.before.iter().find_map(find).map(|at| at + 1);
-        let places = [before, removed.next.as_ref().and_then(find)];
-        let mut places = places.into_iter().flatten().peekable();
-        let first = places.peek().copied().unwrap_or(0);
-        let exact = |at: &usize| self.gaps[*at] == removed.joined;
-        let at = places.find(exact).unwrap_or(first);
-        self.put_back_at(removed, at)
+    /// Take out event `at`, and answer it with its hole. `added`: this undoes an `insert`.
+    pub fn remove(&mut self, at: usize, added: bool) -> (Piece, u64) {
+        let hole = self.leave(at, if added { Of::Add } else { Of::Delete });
+        (self.pieces.remove(at), hole)
     }
 
-    pub fn put_back_at(&mut self, removed: &Removed, at: usize) -> usize {
-        let [before, after] = removed.around.clone();
-        // An event that was added here since stands before the words that the delete joined.
-        let end = match &removed.next {
-            Some(next) => self.pieces.iter().position(|piece| piece.event.id == *next),
-            None => Some(self.pieces.len()),
-        };
-        // An event that stood after it can stand before it now. The words between them split where
-        // the delete joined them, so the words after both stay after both.
-        if let Some(end) = end.filter(|end| *end < at)
-            && self.gaps[end] == removed.joined
-        {
-            self.gaps[end] = before;
-            self.gaps.insert(end + 1, after);
-            self.pieces.insert(at, removed.piece.clone());
-            return at;
+    /// Put a removed event back into its hole, and answer the place.
+    pub fn put_back(&mut self, piece: Piece, hole: u64) -> usize {
+        match self.fill(hole, &piece.event.id) {
+            Some((at, Of::Delete | Of::Add)) => {
+                self.pieces.insert(at, piece);
+                at
+            }
+            place => {
+                let at = place.map_or(self.pieces.len(), |(at, _)| at);
+                self.insert(at, piece);
+                at
+            }
         }
-        if let Some(end) = end.filter(|end| *end > at)
-            && self.gaps[at] == "\n"
-            && removed.joined != "\n"
-            && self.gaps[end] == removed.joined
-        {
-            self.gaps[end] = after;
-            self.gaps.insert(at, before);
-            self.pieces.insert(at, removed.piece.clone());
-            return at;
-        }
-        let before = if self.gaps[at] == removed.joined {
-            Some(before)
-        } else {
-            // The DM changed the words before it: they stay before it.
-            let outside = self.gaps[at].strip_suffix(&*after);
-            outside
-                .filter(|words| words.ends_with('\n'))
-                .map(str::to_owned)
-        };
-        if let Some(before) = before {
-            self.pieces.insert(at, removed.piece.clone());
-            self.gaps[at] = before;
-            self.gaps.insert(at + 1, after);
-        } else {
-            self.insert(at, removed.piece.clone());
-        }
-        at
     }
 
     pub fn text(&self, days: &[u64]) -> String {
-        let mut text = self.gaps[0].clone();
-        for ((piece, gap), day) in self.pieces.iter().zip(&self.gaps[1..]).zip(days) {
+        let mut slots = self.slots().zip(0..).map(|((_, parts, holes), at)| {
+            let gone = holes.iter().map(|hole| hole.of);
+            let gone: Vec<Of> = gone.filter(|of| *of != Of::Move).collect();
+            match gone.is_empty() {
+                true => Cow::Borrowed(&*parts[0]),
+                false => joined(parts, &gone, at == self.pieces.len()).0.into(),
+            }
+        });
+        let mut text = slots.next().unwrap_or_default().into_owned();
+        for ((piece, gap), day) in self.pieces.iter().zip(slots).zip(days) {
             let mut rest = &*piece.words;
             if let Some((_, digits)) = written_day(rest.lines().next().unwrap_or_default()) {
                 let width = digits.len();
@@ -802,7 +973,7 @@ impl Story {
                 rest = &rest[digits.end..];
             }
             text.push_str(rest);
-            text.push_str(gap);
+            text.push_str(&gap);
         }
         text
     }
@@ -814,17 +985,47 @@ impl Story {
 
     pub fn unsaved(&self, at: usize) -> bool {
         let piece = &self.pieces[at];
-        self.saved.get(&piece.event.id) != Some(&piece.words)
+        let saved = self.saved.get(&piece.event.id);
+        saved.is_none_or(|(_, words)| *words != piece.words) || self.moved.contains(&piece.event.id)
+    }
+
+    /// An event that the DM put at another place has moved, unless it stands between the same events
+    /// as in the file. The events that they did not touch have not moved.
+    fn find_moved(&mut self) {
+        let place = |piece: &Piece| Some(self.saved.get(&piece.event.id)?.0);
+        let stays = |piece: &Piece| !self.placed.contains(&piece.event.id);
+        let mut next = usize::MAX;
+        let mut ends = vec![next; self.pieces.len()];
+        for (piece, end) in self.pieces.iter().zip(&mut ends).rev() {
+            *end = next;
+            if let Some(place) = place(piece).filter(|_| stays(piece)) {
+                next = next.min(place);
+            }
+        }
+        let (mut before, mut moved) = (None, HashSet::new());
+        for (piece, end) in self.pieces.iter().zip(ends) {
+            let Some(at) = place(piece) else { continue };
+            if stays(piece) || (before < Some(at) && at < end) {
+                before = before.max(Some(at));
+            } else {
+                moved.insert(piece.event.id.clone());
+            }
+        }
+        self.moved = moved;
     }
 
     /// The pieces are the file's now.
     pub fn saved(&mut self) {
-        let words = |piece: &Piece| (piece.event.id.clone(), piece.words.clone());
-        self.saved = self.pieces.iter().map(words).collect();
+        let pieces = self.pieces.iter().enumerate();
+        let saved = pieces.map(|(at, piece)| (piece.event.id.clone(), (at, piece.words.clone())));
+        self.saved = saved.collect();
+        self.placed.clear();
+        self.moved.clear();
     }
 
     pub fn compare(&mut self, file: &Self) {
         self.saved.clone_from(&file.saved);
+        self.find_moved();
     }
 }
 
@@ -1029,30 +1230,34 @@ mod tests {
             let mut events: Vec<_> = story.pieces.iter().map(|p| p.event.clone()).collect();
             events.insert(2, added);
             story.follow(&events, &none());
-            story.put_back(&removed[first]);
+            let [one, two] = [first, 1 - first].map(|n| removed[n].clone());
+            story.put_back(one.0, one.1);
             let torch = at(&story, "t-torch").unwrap();
             story.remove(torch, true);
-            story.put_back(&removed[1 - first]);
+            story.put_back(two.0, two.1);
             assert_eq!(words(&story), text);
         }
         // An event that came into the hole is still there when the delete goes back.
         for id in ["t-rest", "t-gate"] {
             let mut story = read(text, None).story;
             let hole = at(&story, id).unwrap();
-            let removed = story.remove(hole, false);
+            let (piece, left) = story.remove(hole, false);
             let mut events: Vec<_> = story.pieces.iter().map(|p| p.event.clone()).collect();
             events.insert(hole, event(Kind::Event, "t-torch", "Torch"));
             story.follow(&events, &none());
-            story.put_back_at(&removed, hole);
+            story.put_back(piece, left);
             let torch = at(&story, "t-torch").unwrap();
             story.remove(torch, true);
             assert_eq!(words(&story), text, "{id}");
         }
         let mut story = read(text, None).story;
-        let rest = story.remove(at(&story, "t-rest").unwrap(), false);
+        let (rest, hole) = story.remove(at(&story, "t-rest").unwrap(), false);
         let outside = words(&story).replace("A paragraph from the DM.", "New words.");
-        let mut story = read(&outside, None).story;
-        story.put_back(&rest);
+        let mut now = read(&outside, None).story;
+        now.carry(&story);
+        assert_eq!(words(&now), outside, "the words of the other program stay");
+        now.put_back(rest, hole);
+        let story = now;
         assert!(words(&story).contains("New words.\n- Long rest ^t-rest\n"));
     }
 
@@ -1071,9 +1276,18 @@ mod tests {
         ] {
             let mut story = read(text, None).story;
             let road = |piece: &Piece| piece.event.id == "t-road";
-            let removed = story.remove(story.pieces.iter().position(road).unwrap(), false);
+            let at = story.pieces.iter().position(road).unwrap();
+            let (piece, hole) = story.remove(at, false);
             assert_eq!(story.text(&[1; 2]), left);
-            story.put_back(&removed);
+            let outside = left.replace("Prose.\n", "Prose.\nMore.\n") + "\nNew words.\n";
+            let mut now = read(&outside, None).story;
+            now.carry(&story);
+            assert_eq!(
+                now.text(&[1; 2]),
+                outside,
+                "an outside change stays as it is"
+            );
+            story.put_back(piece, hole);
             assert_eq!(story.text(&[1; 2]), text);
         }
     }
