@@ -176,7 +176,7 @@ dnd2024:items/wand_of_fireballs:
       category: wand
       rarity: rare
       stackable: false
-      equipment: {allowed: [carried, wielded], attunement: required, attunement_requirement: spellcaster}
+      equipment: {allowed: [carried, wielded], attunement: required, attunement_requirement_text: a Spellcaster}
     splat_resources:
       charges:
         name: Charges

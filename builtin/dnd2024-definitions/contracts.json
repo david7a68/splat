@@ -366418,7 +366418,7 @@
         "SRD 5.2.1 pp. 250, 251; builtin/srd-5.2.1/magic_item/wand_of_fireballs.md"
       ],
       "implemented": false,
-      "specification_sha256": "6dd8a630cb8d6b31ec4fa11b04fdee0bab190ebd7c3ce5592f22fc43054bebfa",
+      "specification_sha256": "a7061ff17e62b49a06835f98f1f1b7b697f2b0ba192c59b233e8d66c52ef17b5",
       "schema": {
         "type": "object",
         "properties": {
@@ -366448,7 +366448,7 @@
                   "attunement": {
                     "type": "string"
                   },
-                  "attunement_requirement": {
+                  "attunement_requirement_text": {
                     "type": "string"
                   }
                 }
