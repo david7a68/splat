@@ -442,9 +442,11 @@ fn choose(
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
-    if let Some(definition) = inv.definition(at).filter(|_| free) {
-        let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
-        inv.confirm(Change::Add(definition.clone(), 1, bag.cloned()));
+    if inv.adding() {
+        if let Some(definition) = inv.definition(at).filter(|_| free) {
+            let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
+            inv.confirm(Change::Add(definition.clone(), 1, bag.cloned()));
+        }
     } else if let Some(item) = inv.stack(at).cloned()
         && (window.last_input_was_keyboard() || !(item.can_store || item.can_adjust()))
     {

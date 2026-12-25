@@ -5418,3 +5418,29 @@ fn shared_inventory_container_actions() {
     shell.type_in("Filter party inventory", "absent");
     shell.expect_words("No items match “absent”.");
 }
+
+/// While the inventory cannot change, Enter in the catalog opens no other item.
+#[test]
+fn a_blocked_catalog_opens_no_other_stack() {
+    let mut shell = Shell::new("slop-bug-blocked-catalog", Seed::Campaign);
+    shared_inventory(&mut shell);
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "scroll 7");
+    shell.press("down down");
+    let fail = shell.update_app(|app| app.party.reader.inventory.hold_refresh());
+    fail();
+    shell.settle();
+    shell.expect_contains("Lost connection.");
+    shell.expect_unclipped("Back to inventory");
+    shell.press("enter");
+    let opened = shell.read_app(|app| {
+        let question = app.party.reader.inventory.question();
+        question.map(|review| review.change.name().to_owned())
+    });
+    assert!(
+        opened
+            .as_deref()
+            .is_none_or(|name| name == "Spell scroll 70"),
+        "the DM chose Spell scroll 70, so no other item opens: {opened:?}"
+    );
+}
