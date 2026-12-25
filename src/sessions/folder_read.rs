@@ -39,6 +39,8 @@ pub fn files_parsed() -> usize {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Unreadable {
     pub path: PathBuf,
+    /// Its path in the session folder.
+    pub name: String,
     pub line: Option<usize>,
 }
 
@@ -342,9 +344,13 @@ impl SessionFolder {
                 Some(note) => notes.push(note.clone()),
                 None => kept.extend(file.found.note.clone()),
             }
-            if file.found.broken && path.parent() == Some(folder) {
-                let (path, line) = (path.clone(), file.found.broken_line);
-                self.unreadable.push(Unreadable { path, line });
+            if file.found.broken {
+                let name = path.strip_prefix(folder).unwrap_or(path);
+                self.unreadable.push(Unreadable {
+                    path: path.clone(),
+                    name: name.display().to_string(),
+                    line: file.found.broken_line,
+                });
             }
         }
         self.unreadable.sort();

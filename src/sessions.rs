@@ -201,21 +201,21 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         }
         Ok(())
     }
-    let mut out: Vec<_> = list_notes(folder)
-        .into_iter()
-        .flat_map(|note| std::iter::once(note.path).chain(note.also))
-        .collect();
     let own = ["Timeline.md", NOTE_PATHS].map(|name| folder.join(name));
-    out.extend(own.into_iter().filter(|path| path.exists()));
-    for file in fs::read_dir(folder).map_err(|error| scan_fault(folder, &error))? {
-        let path = file.map_err(|error| scan_fault(folder, &error))?.path();
-        if splat::content::is_note_file(&path) && !out.contains(&path) {
-            let text = fs::read_to_string(&path).map_err(|error| scan_fault(&path, &error))?;
-            if text.lines().any(|line| {
-                line.starts_with("session_id:") || line.starts_with("timeline_version:")
-            }) {
-                out.push(path);
-            }
+    let mut out = Vec::from(own.clone());
+    out.retain(|path| path.exists());
+    let mut paths = Vec::new();
+    each_note_path(folder, &mut |found| paths.push(found));
+    for path in paths {
+        let path = path.map_err(|(folder, error)| scan_fault(&folder, &error))?;
+        if own.contains(&path) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).map_err(|error| scan_fault(&path, &error))?;
+        let ours =
+            |line: &str| line.starts_with("session_id:") || line.starts_with("timeline_version:");
+        if parse_note(&path, &text).is_some() || text.lines().any(ours) {
+            out.push(path);
         }
     }
     files(&folder.join(TEMPLATES), &mut out)?;
@@ -2230,10 +2230,13 @@ mod tests {
         create_note(dir.path(), &new_note(1, "", "Fine")).unwrap();
         write("Broken.md", "---\nsession_id: [\n---\nWords");
         write("Plain.md", "Mentions session_id in passing");
+        fs::create_dir(dir.path().join("Archive")).unwrap();
+        write("Archive/Session 2.md", "---\nsession_id: [\n---\nWords");
+        write("Archive/Plain.md", "No session");
         let mut folder = scanned(dir.path());
         let files = folder.unreadable().iter();
-        let names: Vec<_> = files.map(|file| file.path.file_name().unwrap()).collect();
-        assert_eq!(names, ["Broken.md"]);
+        let names: Vec<_> = files.map(|file| &*file.name).collect();
+        assert_eq!(names, ["Archive/Session 2.md", "Broken.md"]);
         // Two copies: the plainer name is the row. The other breaks and the row's file goes: the
         // older words do not come back.
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
@@ -3082,6 +3085,11 @@ mod tests {
             fs::write(old.join(path), path).unwrap();
             files.push((path.into(), path.into()));
         }
+        // A note that Splat cannot read moves too, also from a subfolder.
+        let broken = "---\nsession_id: [\n---\nOlder words.";
+        fs::create_dir(old.join("Archive")).unwrap();
+        fs::write(old.join("Archive/Session 2.md"), broken).unwrap();
+        files.push(("Archive/Session 2.md".into(), broken.into()));
         let all_in = |place: &Path| {
             let mut files = files.iter();
             folder(&campaign).unwrap() == place
