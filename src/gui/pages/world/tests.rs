@@ -1209,6 +1209,54 @@ fn world_missing_link_repair() {
     shell.expect_unclipped("Choose existing");
 }
 
+/// A note can be in two lists of Things to check. Each list keeps its own place.
+#[test]
+fn things_to_check_keep_the_place_in_the_second_list() {
+    let mut shell = world("world-checks-place", default_size());
+    for n in 1..=240 {
+        let path = format!("Loners/Loner {n:03}.md");
+        shell.flat_note(&path, "splat_type: lore", "- One line.\n");
+    }
+    shell.reload_index(None);
+    shell.click_starting("Things to check · ");
+    let size = shell.size();
+    let pane = gpui::point(size.width * 0.75, size.height * 0.6);
+    let down = |shell: &mut Shell, rows: f32| {
+        let by = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-rows)));
+        shell.scroll(pane, by, Default::default());
+    };
+    let head = |shell: &mut Shell| shell.text_bounds(|text| text == "Nothing points here");
+    let second = shell.poll_until(80, |shell| {
+        down(shell, 200.);
+        head(shell).is_some()
+    });
+    assert!(second, "the second list comes into view");
+    let gone = shell.poll_until(20, |shell| {
+        down(shell, 100.);
+        head(shell).is_none()
+    });
+    assert!(gone, "the names of the second list fill the view");
+    let names = |shell: &mut Shell| {
+        let names = shell.texts().into_iter();
+        let names =
+            names.filter(|(words, at)| words.starts_with("Loner ") && at.left() > size.width / 2.);
+        names
+            .map(|(words, at)| (words, at.top()))
+            .collect::<Vec<_>>()
+    };
+    let before = names(&mut shell);
+    assert!(before.len() > 6, "{before:?}");
+    shell.flat_note("Zed.md", "splat_type: lore", "Ask at [[Lost Pier]].\n");
+    shell.reload_index(None);
+    assert_eq!(names(&mut shell), before, "a new note keeps the place");
+    // The first list has the same names, so the head above them says which list this is.
+    down(&mut shell, -100.);
+    assert!(
+        head(&mut shell).is_some(),
+        "the view is still in the second list"
+    );
+}
+
 #[test]
 fn world_facts_questions_tick_and_undo() {
     let mut shell = world("world-facts", default_size());
