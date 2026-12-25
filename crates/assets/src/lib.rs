@@ -1,7 +1,7 @@
 //! The files that the app carries, apart from the code that reads them.
 use include_dir::{Dir, include_dir};
 
-// The built-in folders, without the files the app never reads (`APP_FOLDERS` in build.rs).
+// The built-in folders, without the files the app never reads (`FOLDERS` in build.rs).
 pub static SRD: Dir<'_> = include_dir!("$OUT_DIR/srd-5.2.1");
 pub static DEFINITIONS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-definitions");
 

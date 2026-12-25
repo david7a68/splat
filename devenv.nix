@@ -130,7 +130,6 @@ in {
     export VK_DRIVER_FILES="''${drivers:-${lavapipe}}"
   '';
 
-  scripts.dev-run.exec = "cargo run --locked";
   # Test targets unify test-support features from dev dependencies. Lint the normal
   # build on its own so it also covers the live recording and credentials paths.
   scripts.check.exec = "cargo fmt --check && cargo clippy --locked --workspace --lib --bins -- -D warnings && cargo clippy --locked --all-targets -- -D warnings";
