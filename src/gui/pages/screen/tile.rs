@@ -321,7 +321,7 @@ pub(super) fn render(
     } else if searching {
         view.actions.clear();
     } else if temporary {
-    } else if let Some((tab, _)) = &active {
+    } else if let Some(tab) = &active {
         let (menu, hides_tabs) =
             tabs::tab_actions(root, tab, (tile, tab_line.as_ref()), compact, window, cx);
         quiet.extend(settings);

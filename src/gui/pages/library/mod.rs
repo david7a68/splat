@@ -152,13 +152,13 @@ fn add_to_draft(
     (id, name): (Uuid, &str),
     place: &str,
     count: u64,
-) -> bool {
+) {
     let encounters = &mut root.app.encounters;
     let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
-        return false;
+        return;
     };
     let Some(row) = encounters.add_copy_to_draft(id, name, count) else {
-        return false;
+        return;
     };
     let state = &mut root.pages.library;
     state.added.clear();
@@ -175,7 +175,6 @@ fn add_to_draft(
         root.app.page = Page::Encounters;
         root.app.encounters.resume_open();
     });
-    true
 }
 
 /// The results of the page, under the reader and under a form.

@@ -94,11 +94,7 @@ impl State {
 
     pub(crate) fn recover(&mut self, drafts: &mut recovery::Drafts) {
         let campaign = drafts.campaign();
-        let Some(loaded) = self
-            .loaded
-            .as_mut()
-            .filter(|loaded| loaded.campaign == campaign)
-        else {
+        let Some(loaded) = campaign.and_then(|campaign| self.loaded_for(campaign)) else {
             return;
         };
         let kind = recovery::Kind::SCREEN_SETTINGS;

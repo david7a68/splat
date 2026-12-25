@@ -7,12 +7,12 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub use crate::design::resolved;
 pub use file::{STARTER_ROWS, Screen};
-pub use kind::{ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Spec, Target, Why};
+pub use kind::{ENTRY, Kind, QUICK_FULL, QUICK_MOST, Section, Spec, Target, Why};
 pub use pins::{Found, Pin, resolve, resolve_at};
 use serde_json::{Map, Value};
 pub use settings::{Kept, RowHeight};
-pub use splat_sessions_ui::resolved;
 use std::ops::Range;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
@@ -20,6 +20,8 @@ pub(crate) use store::Follow;
 pub use store::{By, DmScreen, FILE, New, ShownGrid, TabKey, TileKey, Turned, Unreadable, View};
 
 pub const MIN_GRID_WIDTH: f32 = 720.0;
+/// Between two tiles.
+pub const GAP: f32 = 16.0;
 pub const COLUMNS: u16 = 12;
 const LAST_ROW: u32 = 9_999;
 const MOST_ROWS: u32 = 99;
@@ -271,10 +273,6 @@ impl Grid {
         tiles
     }
 
-    pub fn has_lookup(&self) -> bool {
-        self.tiles.iter().any(Tile::has_lookup)
-    }
-
     /// Whether a tab of the kind of `kind` is on this grid, with any settings.
     pub fn has(&self, kind: &Kind) -> bool {
         let kind = std::mem::discriminant(kind);
@@ -466,38 +464,33 @@ pub struct Rect {
     pub height: f32,
 }
 
-pub fn lay<T>(
-    tiles: Vec<(T, Place)>,
-    width: f32,
-    row_height: f32,
-    gap: f32,
-) -> (Vec<(T, Rect)>, f32) {
-    let column = column_width(width, gap);
+pub fn lay<T>(tiles: Vec<(T, Place)>, width: f32, row_height: f32) -> (Vec<(T, Rect)>, f32) {
+    let column = column_width(width);
     let laid: Vec<_> = tiles
         .into_iter()
-        .map(|(name, place)| (name, place_rect(place, column, row_height, gap)))
+        .map(|(name, place)| (name, place_rect(place, column, row_height)))
         .collect();
     let bottom = laid.iter().map(|(_, rect)| rect.y + rect.height);
     let bottom = bottom.fold(0.0, f32::max);
     (laid, bottom)
 }
 
-pub fn column_width(width: f32, gap: f32) -> f32 {
-    ((width.max(MIN_GRID_WIDTH) - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
+pub fn column_width(width: f32) -> f32 {
+    ((width.max(MIN_GRID_WIDTH) - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32).max(0.0)
 }
 
-pub fn place_rect(place: Place, column: f32, row_height: f32, gap: f32) -> Rect {
+pub fn place_rect(place: Place, column: f32, row_height: f32) -> Rect {
     let Span { cols, rows } = place.span;
     Rect {
-        x: place.col as f32 * (column + gap),
-        y: place.row as f32 * (row_height + gap),
-        width: cols as f32 * column + (cols - 1) as f32 * gap,
-        height: rows as f32 * row_height + (rows - 1) as f32 * gap,
+        x: place.col as f32 * (column + GAP),
+        y: place.row as f32 * (row_height + GAP),
+        width: cols as f32 * column + (cols - 1) as f32 * GAP,
+        height: rows as f32 * row_height + (rows - 1) as f32 * GAP,
     }
 }
 
-pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, u32) {
-    let col = (x / (column + gap)).floor();
-    let row = (y / (row_height + gap)).floor().max(0.0);
+pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32) -> (u16, u32) {
+    let col = (x / (column + GAP)).floor();
+    let row = (y / (row_height + GAP)).floor().max(0.0);
     (col.clamp(0.0, (COLUMNS - 1) as f32) as u16, row as u32)
 }

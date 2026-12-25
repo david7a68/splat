@@ -119,7 +119,7 @@ impl State {
         let (origin, offset) = self.drawn.get();
         let at = at - origin - (self.scroll.offset() - offset);
         let (x, y) = (f32::from(at.x), f32::from(at.y));
-        let (col, row) = screen::cell_at(x, y, gauge.column, gauge.row, GAP);
+        let (col, row) = screen::cell_at(x, y, gauge.column, gauge.row);
         Some((col.into(), row.into()))
     }
 
@@ -887,19 +887,17 @@ fn drag_to(root: &mut SplatRoot, at: Point<Pixels>, cx: &mut Context<SplatRoot>)
         }
         Some(Drag::Tile(drag)) => drag,
     };
-    let screen = root.app.screen.displayed().ok();
-    let grid = screen.and_then(|screen| screen.grid(&drag.key.grid));
-    let Some((grid, tile)) = grid.and_then(|grid| Some((grid, grid.tile(&drag.key.tile)?))) else {
+    let Some(tile) = drag.grid.tile(&drag.key.tile) else {
         return;
     };
     let from = drag.from;
     drag.to = if drag.resize {
         let (left, top) = (i64::from(from.col), i64::from(from.row));
         let (cols, rows) = (col - left + 1, row - top + 1);
-        let to = grid.reach(tile, cols, rows);
+        let to = drag.grid.reach(tile, cols, rows);
         let cols = cols.min(i64::from(screen::COLUMNS) - left);
         let asked = Place::inside(left, top, cols, rows, tile.least());
-        let stops = in_the_way(grid, &tile.id, asked).map(|other| other.id.clone());
+        let stops = in_the_way(&drag.grid, &tile.id, asked).map(|other| other.id.clone());
         drag.stops = stops.collect();
         to
     } else {
@@ -916,7 +914,7 @@ fn release(
     cx: &mut Context<SplatRoot>,
 ) {
     // A panel can open after the last frame: its cells are not where the pointer is.
-    let column = screen::column_width(super::room_width(root, window, cx).into(), GAP);
+    let column = screen::column_width(super::room_width(root, window, cx).into());
     let gauge = root.pages.screen.arrange.gauge;
     if gauge.is_some_and(|gauge| gauge.column == column) {
         drag_to(root, at, cx);
@@ -988,11 +986,6 @@ fn hover(root: &mut SplatRoot, at: Point<Pixels>, window: &Window, cx: &mut Cont
     let inside = state.scroll.bounds().contains(&at);
     let cell = state.cell(at).filter(|_| inside);
     let cell = cell.and_then(|(col, row)| Some((col.try_into().ok()?, row.try_into().ok()?)));
-    let cell = cell.filter(|(col, row)| {
-        let shown = root.app.screen.displayed().ok();
-        let place = Place::new(*col, *row, Span { cols: 1, rows: 1 });
-        shown.is_some() && place.is_some()
-    });
     if state.over != cell {
         state.over = cell;
         cx.notify();
@@ -1180,7 +1173,7 @@ pub(super) fn tile_actions(
         for (to, name) in shown.grids.iter().filter(|(to, _)| *to != key.grid) {
             let there = tile.has_lookup().then(|| root.app.screen.screen().ok());
             let there = there.flatten().and_then(|screen| screen.grid(to));
-            let why = there.is_some_and(|grid| grid.has_lookup());
+            let why = there.is_some_and(|grid| grid.has(&Kind::Lookup));
             let (sent, to) = (key.clone(), to.clone());
             let item = kit::MenuItem::keyed(format!("grid {to}"), format!("Move to grid “{name}”"))
                 .blocked(why.then_some("That grid already has Lookup."));

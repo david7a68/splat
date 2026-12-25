@@ -130,7 +130,6 @@ const fn span((cols, rows): (u16, u32)) -> Span {
 
 const ENTRY_ABOUT: &str = "An entry you pin, to read in the tile.";
 pub const ENTRY: Spec = spec("Entry", ENTRY_ABOUT, (3, 2), (4, 6));
-pub const ENTRY_LEAST: Span = ENTRY.least;
 
 const PLAIN: [(&str, Kind); 8] = [
     ("party", Kind::Party),

@@ -3,10 +3,12 @@ use crate::encounter_run::{RunTarget, SavedRunInfo};
 use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit, kit::title::Action};
+use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
-use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
+use crate::screen::{
+    self, GAP, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey,
+};
 use crate::screen::{View, resolved::Resolved};
 use crate::sessions::page::play::OnScreen;
 use crate::world::StartFight;
@@ -589,8 +591,6 @@ struct Gauge {
     row: f32,
 }
 
-const GAP: f32 = 16.0;
-
 fn boxed(rect: Rect) -> gpui::Div {
     let place = div().absolute().left(px(rect.x)).top(px(rect.y));
     place.w(px(rect.width)).h(px(rect.height))
@@ -598,7 +598,7 @@ fn boxed(rect: Rect) -> gpui::Div {
 
 impl Gauge {
     fn rect(self, place: Place) -> Rect {
-        screen::place_rect(place, self.column, self.row, GAP)
+        screen::place_rect(place, self.column, self.row)
     }
 }
 
@@ -913,11 +913,11 @@ impl Paused {
 const FIGHT_WIDTH: Pixels = px(240.);
 
 /// One paused fight as a button, and more of them as a menu.
-pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
+pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
     let mut paused = Paused::all(root);
     if paused.len() < 2 {
         let button = paused.pop()?.button(cx).density(Density::Read);
-        return Some(div().max_w(FIGHT_WIDTH).child(button).into());
+        return Some(div().max_w(FIGHT_WIDTH).child(button).into_any_element());
     }
     let words = format!("Paused fights {}", paused.len());
     let button = kit::Button::secondary("play-paused", words).icon(icons::RUN);
@@ -926,7 +926,7 @@ pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<A
         let name = fight.name.clone();
         fight.item(name, cx)
     });
-    Some(items.fold(menu, kit::MenuButton::item).into())
+    Some(items.fold(menu, kit::MenuButton::item).into_any_element())
 }
 
 fn resume(
@@ -1009,11 +1009,7 @@ fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     )
 }
 
-pub(crate) fn pin_footer(
-    root: &mut SplatRoot,
-    _: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+pub(crate) fn pin_footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let now = (root.app.page, root.app.screen.revision());
     let next = match root.app.sessions.on_screen() {
         OnScreen::Next(session) => Some(session),
@@ -1115,7 +1111,7 @@ fn tile_layout<T>(
     row_height: f32,
     arranging: bool,
 ) -> (Vec<(T, Rect)>, f32) {
-    let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height, GAP);
+    let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height);
     if stacks(width, arranging) {
         height = 0.;
         for (_, rect) in &mut laid {
@@ -1182,7 +1178,7 @@ fn grid(
     let places = order.iter().map(|(key, tile)| ((key, *tile), tile.place));
     let (laid, height) = tile_layout(places.collect(), width, row_height, arranging);
     let gauge = Gauge {
-        column: screen::column_width(f32::from(width), GAP),
+        column: screen::column_width(f32::from(width)),
         row: row_height,
     };
     if root.pages.screen.arrange.gauge.replace(gauge) != Some(gauge) {
@@ -1251,13 +1247,10 @@ fn grid(
         let words = "This grid has no tiles. Choose Arrange to add one.";
         let words = kit::text(Type::Body, colors().muted, words);
         let words = kit::v_flex().items_start().gap(S).pt(S).child(words);
-        let start = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-            arrange::set(root, true, window, cx);
-        };
         let start = kit::Button::secondary("screen-empty-arrange", "Arrange this grid")
             .blocked(root.app.screen.temporary().then_some(ARRANGE_WAITS))
             .density(Density::Read)
-            .on_click(cx.listener(move |root, _, window, cx| start(root, window, cx)));
+            .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
         words.child(start).into_any_element()
     } else {
         let tiles = div().relative().w_full().h(px(height)).children(tiles);

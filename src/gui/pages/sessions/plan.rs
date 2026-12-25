@@ -1,6 +1,6 @@
 //! What the session's note cannot do in its own lines: the Add strip, the session's events, then
 //! the fights and groups of its plan, in the order of the note.
-use super::with_plan;
+use super::{id, with_plan};
 use crate::encounter_run::{SavedRunInfo, Standing};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
@@ -13,8 +13,8 @@ use crate::sessions::page::{
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels,
-    ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 use uuid::Uuid;
@@ -48,10 +48,6 @@ impl Drawn {
         let column = kit::v_flex().size_full().child(self.head);
         column.child(rows.tracked(scroll))
     }
-}
-
-fn id(words: impl std::fmt::Display) -> ElementId {
-    ElementId::Name(SharedString::from(words.to_string()))
 }
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -1264,11 +1260,8 @@ fn fight_block(
         .on_toggle(kit::on_edit(cx, |root: &mut SplatRoot, open: &bool| {
             root.app.sessions.plan_view().show_log = *open;
         }));
-    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run");
-    let whole = match path {
-        Some(path) => whole.on_click(go(cx, PlanAct::WholeRun(path))),
-        None => whole,
-    };
+    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run")
+        .on_click(go(cx, PlanAct::WholeRun(path?)));
     let line = kit::Link::new(id(format!("plan-fight-timeline-{key}")), "Timeline")
         .on_click(go(cx, PlanAct::OpenEventOnTimeline(key.to_owned())));
     let links = [log.into_any_element(), whole.into_any_element()];

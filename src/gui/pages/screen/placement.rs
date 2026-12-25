@@ -800,14 +800,12 @@ fn map(
                 target.child(kit::reveal::reveal(kit::reveal::Align::Least))
             })
             .hover(move |style| style.border_color(c.accent))
-            .on_click(press)
-            .role(gpui::Role::Button)
-            .aria_label(label.clone());
+            .on_click(press);
         let place = rect(tile.map_or(zone.place, |tile| tile.place));
-        let target = div().relative().size_full().child(kit::target_as(
+        let target = div().relative().size_full().child(kit::named_target(
             target,
+            gpui::Role::Button,
             label,
-            Some(gpui::Role::Button),
         ));
         map = map.child(place.child(target));
     }

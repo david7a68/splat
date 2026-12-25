@@ -3,7 +3,7 @@ use super::settings::{self, Field, SettingsKind};
 use super::{acts_on, on_grid, taken, tiles::entries};
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{ENTRY, ENTRY_LEAST, Grid, Kind, New, Span, Tab, TabKey, Tile, TileKey};
+use crate::screen::{ENTRY, Grid, Kind, New, Span, Tab, TabKey, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle, Window, div,
     prelude::*, px,
@@ -190,15 +190,13 @@ pub(super) fn remove_item(
 
 pub(super) fn tab_actions(
     root: &mut SplatRoot,
-    key: &TabKey,
+    (key, kind): &(TabKey, Kind),
     (tile, line): (&Tile, Option<&Line>),
     compact: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, bool) {
-    let kind = tile.tab(&key.tab).map(|tab| tab.kind.clone());
-    let kind = kind.unwrap_or(Kind::Party);
-    let name = super::shown_name(root, &kind);
+    let name = super::shown_name(root, kind);
     let label = format!("Tab actions for {name}");
     let line = line.filter(|line| !line.fits);
     let state = root
@@ -240,23 +238,23 @@ pub(super) fn tab_actions(
     };
     if tile.tabs.len() > 1 {
         if compact
-            && let Kind::Entry(pin) = &kind
+            && let Kind::Entry(pin) = kind
             && let Some((words, open)) = entries::open_out(root, key, pin, cx)
         {
             menu = menu.item(kit::MenuItem::new(words).on_click(open));
         }
         menu = move_items(menu, key, tile, false, cx);
     }
-    if kind == Kind::Party {
+    if *kind == Kind::Party {
         menu = super::tiles::party::rest_menu(menu, root, key, window, cx);
     }
-    if let Some(settings) = SettingsKind::of(&kind) {
+    if let Some(settings) = SettingsKind::of(kind) {
         let open = settings::on_settings(key, settings, cx);
         menu = menu.item(kit::MenuItem::new(settings.action()).on_click(open));
     }
     let mut remove = remove_item(key, false, cx);
     if matches!(kind, Kind::Section(_))
-        && let Some(source) = super::source_name(root, &kind)
+        && let Some(source) = super::source_name(root, kind)
     {
         remove = remove.detail(format!("{name} · {source}"));
     }
@@ -309,14 +307,14 @@ pub(super) fn catalog(
         dest => super::grid_search::open(root, dest.clone(), window, cx),
     });
     let item = kit::MenuItem::new(ENTRY.title).detail(ENTRY.about);
-    menu = menu.item(item.blocked(small(None, ENTRY_LEAST)).on_click(find));
+    menu = menu.item(item.blocked(small(None, ENTRY.least)).on_click(find));
     let mut kinds = super::arrange::addable();
     // A second Party shows the same numbers. A second Section shows other words.
     kinds.sort_by_key(|kind| !matches!(kind, Kind::Section(_)) && grid.has(kind));
     for kind in kinds {
         let spec = kind.spec();
         let blocked = match &dest {
-            _ if kind != Kind::Lookup || !grid.has_lookup() => small(Some(&kind), spec.least),
+            _ if kind != Kind::Lookup || !grid.has(&Kind::Lookup) => small(Some(&kind), spec.least),
             Destination::Tile(..) => Some("This grid has the Lookup tab.".to_owned()),
             Destination::NewTile(..) => Some("This grid has the Lookup tile.".to_owned()),
         };

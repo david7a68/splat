@@ -1307,7 +1307,7 @@ impl Render for SplatRoot {
             .children(strip)
             .child(row.child(page).children(side).child(results))
             .children(party_bar)
-            .children(pages::screen::pin_footer(self, window, cx))
+            .children(pages::screen::pin_footer(self, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self, window, cx);
