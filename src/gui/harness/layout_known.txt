@@ -1,6 +1,5 @@
 # `capture kind name`: the cases of the layout check that are right as they are, each group with its
-# reason. One group is a fault that waits for its repair, and says so. See `The layout check` in
-# docs/development.md. The list can only get shorter.
+# reason. See `The layout check` in docs/development.md. The list can only get shorter.
 
 # The title of a card gives no hint while the DM moves the card.
 session-canvas__narrow-fit__1200x800 cut Mara Venn
@@ -38,10 +37,8 @@ run-spells__10-recharge-spent__1200x800 bar run-roster
 # The empty end of the page is partly below the view, and the DM can write there.
 note-results__01-added__1200x800 bar session-note-0bc8171d-4f3f-b096-2fa7-b327a1c3868d-page-column
 
-# A fault to repair: the end of a plain note in Lookup has empty space that needs no bar.
-roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-9887256020660903412-body
-
 # The last line of the note is empty, and the DM can type there.
+roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-9887256020660903412-body
 session-namesakes__layout__960x640 bar session-note-467f99ee-4857-8d35-e3ff-cb593f81d762-page-column
 session-notebook__actions__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
 session-notebook__All sessions__960x640 bar session-note-ee65d2fd-6cf7-5698-1cc6-929622f21c9c-page-column
