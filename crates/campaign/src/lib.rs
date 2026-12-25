@@ -18,3 +18,13 @@ pub fn and_list<S: std::borrow::Borrow<str>>(words: &[S]) -> String {
         _ => words.concat(),
     }
 }
+
+/// The names that a list says before it gives a count.
+pub const LISTED_NAMES: usize = 3;
+
+pub fn name_list<S: std::borrow::Borrow<str>>(names: &[S]) -> String {
+    match names.len().checked_sub(LISTED_NAMES) {
+        Some(more @ 1..) => format!("{} and {more} more", names[..LISTED_NAMES].join(", ")),
+        _ => and_list(names),
+    }
+}

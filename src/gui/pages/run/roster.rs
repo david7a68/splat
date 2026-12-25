@@ -1342,25 +1342,6 @@ fn show_rule(
     kit::link_card::pin(at, rule, window, cx);
 }
 
-fn read_rule(
-    root: &mut SplatRoot,
-    index: usize,
-    name: &str,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if let Some(run) = root.app.encounters.run_mut() {
-        if let Some(rule) = condition_rule(run, name) {
-            let _ = root.app.open_entry_file(&rule);
-            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
-                window.focus(&handle, cx);
-            }
-        } else {
-            run.conditions_for(index);
-        }
-    }
-}
-
 fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
     let content = run.content.as_deref()?;
     content.entry_file(content.condition_rule(name)?)
@@ -1888,13 +1869,16 @@ fn row_menu(
                 .on_click(on_row(Run::toggle_turns)),
         );
     for condition in &p.conditions {
-        let name = condition.name().to_owned();
-        if condition_rule(run, &name).is_none() {
+        let name = condition.name();
+        let Some(rule) = condition_rule(run, name) else {
             continue;
-        }
+        };
         let item = kit::MenuItem::new(format!("Read {name}"));
-        let read = super::on_row(cx, p, move |root, index, window, cx| {
-            read_rule(root, index, &name, window, cx);
+        let read = super::on_row(cx, p, move |root, _, window, cx| {
+            let _ = root.app.open_entry_file(&rule);
+            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
+                window.focus(&handle, cx);
+            }
         });
         menu = menu.item(item.on_click(read));
     }

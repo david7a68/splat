@@ -117,9 +117,7 @@ impl Page {
         let mut act = act.filter(|act| act.words.contains(words) && act.undo.is_some());
         let id = act.next().unwrap_or_else(|| panic!("no Undo: {words}")).id;
         drop(act);
-        acts::undo(&mut self.it, |page| &mut page.acts, id);
-        let mut left = self.it.acts.newest_first();
-        left.find(|act| act.id == id)?.refused.clone()
+        acts::undo(&mut self.it, |page| &mut page.acts, id)
     }
 
     fn refusal(&self) -> &str {

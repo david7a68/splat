@@ -173,12 +173,9 @@ impl Bench {
         let act = acts.find(|act| act.undo.as_deref() == Some(label));
         let id = act.unwrap_or_else(|| panic!("no {label} in {undos}")).id;
         drop(acts);
-        design::acts::undo(self as &mut World, |desk| &mut desk.library().0.acts, id);
-        let mut acts = self.library.acts.newest_first();
-        let refused = acts.find(|act| act.id == id).map(|act| act.refused.clone());
-        drop(acts);
+        let refused = design::acts::undo(self as &mut World, |desk| &mut desk.library().0.acts, id);
         self.frame();
-        refused.map(|why| why.expect("an Undo that did nothing says why"))
+        refused
     }
 
     fn press_offer(&mut self) {

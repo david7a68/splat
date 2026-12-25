@@ -386,9 +386,8 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
         let names: Vec<_> = rows
             .map(|row| next.participants[row].shown_name())
             .collect();
-        let names: Vec<_> = names.iter().map(String::as_str).collect();
         let act = if names.len() == 1 { "acts" } else { "act" };
-        let who = splat_combat::encounter_run::some_names(&names);
+        let who = splat_campaign::name_list(&names);
         (!names.is_empty()).then(|| format!(" {who} {act} {when}."))
     };
     let turns = [words(true, "again this round"), words(false, "next round")];

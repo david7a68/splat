@@ -120,18 +120,14 @@ fn undo(
 ) -> Option<String> {
     let holds = |act: &&acts::Act<Trackers>| act.undo.as_ref().is_some_and(|u| u.contains(label));
     let id = store(t).newest_first().find(holds).expect("an Undo").id;
-    acts::undo(t, store, id);
-    let refused = store(t).newest_first().find(|act| act.id == id);
-    refused.and_then(|act| act.refused.clone())
+    acts::undo(t, store, id)
 }
 
 /// Press the Undo of the oldest act whose label holds `label`.
 fn undo_oldest(t: &mut Trackers, label: &str) -> Option<String> {
     let holds = |act: &&acts::Act<Trackers>| act.undo.as_ref().is_some_and(|u| u.contains(label));
     let id = t.acts.newest_first().filter(holds).last().unwrap().id;
-    acts::undo(t, |t| &mut t.acts, id);
-    let refused = t.acts.newest_first().find(|act| act.id == id);
-    refused.and_then(|act| act.refused.clone())
+    acts::undo(t, |t| &mut t.acts, id)
 }
 
 /// Press the button `label` of a result. False: no result has it.

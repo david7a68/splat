@@ -481,19 +481,6 @@ impl Participant {
     }
 }
 
-pub fn some_names(names: &[&str]) -> String {
-    const SHOWN: usize = 3;
-    if names.len() > SHOWN {
-        format!(
-            "{} and {} more",
-            names[..SHOWN].join(", "),
-            names.len() - SHOWN
-        )
-    } else {
-        splat_campaign::and_list(names)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     pub value: i64,
@@ -613,7 +600,7 @@ impl State {
         let rows = self.participants.iter().filter(|p| lacks(p));
         let names: Vec<&str> = rows.map(|p| p.name.as_str()).collect();
         let verb = if names.len() == 1 { "needs" } else { "need" };
-        (!names.is_empty()).then(|| format!("{} {verb} {what}.", some_names(&names)))
+        (!names.is_empty()).then(|| format!("{} {verb} {what}.", splat_campaign::name_list(&names)))
     }
 
     pub fn unfit_for_combat(&self) -> Option<String> {

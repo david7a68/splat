@@ -377,8 +377,7 @@ fn shown(party: &ByHand) -> Option<Uuid> {
 
 fn undo(party: &mut ByHand, object: impl ToString) -> Option<String> {
     let id = party.acts.of(object.to_string()).unwrap().id;
-    crate::design::acts::undo(party, |party| &mut party.acts, id);
-    party.acts.of(object)?.refused.clone()
+    crate::design::acts::undo(party, |party| &mut party.acts, id)
 }
 
 fn typed(party: &ByHand, field: Field) -> String {

@@ -125,20 +125,7 @@ impl Owner {
     }
 }
 
-/// The names that a list says before it gives a count.
-pub const LISTED_NAMES: usize = 3;
-
-pub fn name_list(names: &[String]) -> String {
-    let shown = &names[..names.len().min(LISTED_NAMES)];
-    if names.len() > LISTED_NAMES {
-        return format!(
-            "{} and {} more",
-            shown.join(", "),
-            names.len() - LISTED_NAMES
-        );
-    }
-    splat_campaign::and_list(shown)
-}
+pub use splat_campaign::{LISTED_NAMES, name_list};
 
 /// For each file, the shortest end of its folder that no other file here has: `East/`, or
 /// `…/East/Old/`. Two files of one folder have their file names.

@@ -5,6 +5,7 @@
 )]
 use crate::Page;
 use crate::design::Tone;
+use crate::encounter_run::{Participant, Run};
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use gpui::{px, size};
@@ -13,6 +14,36 @@ use splat_encounters_ui::encounters::{
     CreatureFields, DiskView, Ledger, Roster, RowLine, STATS, Table,
 };
 use std::sync::Arc;
+
+/// The place, the id and the name of the active row of the encounter list.
+fn active_row(shell: &mut Shell) -> Option<(usize, String, String)> {
+    shell.settle();
+    shell.read(|root| {
+        let list = &root.pages.encounters.list;
+        let column = list.column.as_ref()?;
+        let at = list.keys.active(column.lines.len())?;
+        let row = column.row(at)?;
+        Some((at, row.id.clone(), row.name.clone()))
+    })
+}
+
+fn empty_encounter(shell: &mut Shell, path: &str) -> uuid::Uuid {
+    let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
+    let name = std::path::Path::new(path).file_stem().unwrap().display();
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+    );
+    let text = splat::content::formats::fixture(path, &fields, "").unwrap();
+    let folder = shell.campaign().path;
+    crate::test_support::write_note_fixture(&folder, path, None, &text).unwrap();
+    id
+}
+
+/// The fighter of this roster row.
+fn fighter<'a>(run: &'a Run, key: &str) -> &'a Participant {
+    let mut rows = run.state().participants.iter();
+    rows.find(|p| p.row_key() == key).unwrap()
+}
 
 /// The page after its campaign is read.
 pub(crate) fn ready(shell: &mut Shell) {
@@ -212,14 +243,7 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     // Enter can do nothing on that fight. Its row still has the keyboard, and Delete is for it.
     let encounters = shell.read_app(|app| app.encounters.saved_names());
     shell.press("home down");
-    let active = |shell: &mut Shell| {
-        shell.read(|root| {
-            let list = &root.pages.encounters.list;
-            let column = list.column.as_ref().unwrap();
-            let at = list.keys.active(column.lines.len()).unwrap();
-            column.row(at).unwrap().id.clone()
-        })
-    };
+    let active = |shell: &mut Shell| active_row(shell).unwrap().1;
     let fight = active(&mut shell);
     assert!(fight.starts_with("run:"), "{fight}");
     shell.press("enter");
@@ -443,14 +467,7 @@ fn encounter_list() {
     assert_eq!(rows(), last);
     // Down and Up walk the rows from the search, and the active row stays in view.
     let height = shell.size().height;
-    let active = |shell: &mut Shell| {
-        shell.read(|root| {
-            let list = &root.pages.encounters.list;
-            let column = list.column.as_ref()?;
-            let at = list.keys.active(column.lines.len())?;
-            Some((at, column.row(at)?.name.clone()))
-        })
-    };
+    let active = |shell: &mut Shell| active_row(shell).map(|(at, _, name)| (at, name));
     shell.click("Search encounters, groups and fights by name");
     for _ in 0..12 {
         shell.press("pageup");
@@ -835,27 +852,10 @@ fn a_row_is_deleted_renamed_and_planned() {
     let campaign = shell.campaign();
     let note = |name: &str| format!("Encounters/{name}.md");
     for name in ["Mill Raid", "Watch Post"] {
-        let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
-        let fields = format!(
-            "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
-        );
-        let text = splat::content::formats::fixture(&note(name), &fields, "").unwrap();
-        crate::test_support::write_note_fixture(&campaign.path, &note(name), None, &text).unwrap();
+        empty_encounter(&mut shell, &note(name));
     }
     ready(&mut shell);
-    let active = |shell: &mut Shell| {
-        shell.settle();
-        shell.read(|root| {
-            let list = &root.pages.encounters.list;
-            let column = list.column.as_ref()?;
-            Some(
-                column
-                    .row(list.keys.active(column.lines.len())?)?
-                    .name
-                    .clone(),
-            )
-        })
-    };
+    let active = |shell: &mut Shell| active_row(shell).map(|(.., name)| name);
     let runs =
         |shell: &mut Shell| shell.read_app(|app| app.encounters.saved_files().iter().count());
     let saved = runs(&mut shell);
@@ -1174,22 +1174,14 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.press("escape alt-left");
     assert_eq!(active(&mut shell).as_deref(), Some("Shrine of Cinders"));
     // The list and the Add menu of the plan refuse the same link, with the same reason.
-    for (path, kind) in [
-        (
-            "Ash.md",
-            "encounter:\n  roster: []\n  sides: {}\n  assumptions: []\n  completion: {mode: manual}\n  limits: {rounds: 1, resolution_events: 1}\n",
-        ),
-        (
-            "Encounters/Ash.md",
-            "encounter_group:\n  side: enemies\n  members:\n  - creature: {key: 'dnd2024:creatures/goblin_warrior'}\n",
-        ),
-    ] {
-        let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
-        let (key, _) = kind.split_once(':').unwrap();
-        let fields = format!("splat_id: {id}\nsplat_kind: {key}\nsplat_name: Ash\nsplat_{kind}");
-        let text = splat::content::formats::fixture(path, &fields, "").unwrap();
-        crate::test_support::write_note_fixture(&campaign.path, path, None, &text).unwrap();
-    }
+    empty_encounter(&mut shell, "Ash.md");
+    let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: encounter_group\nsplat_name: Ash\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n"
+    );
+    let path = "Encounters/Ash.md";
+    let text = splat::content::formats::fixture(path, &fields, "").unwrap();
+    crate::test_support::write_note_fixture(&campaign.path, path, None, &text).unwrap();
     reload(&mut shell);
     shell.click("Select Ash");
     shell.press("shift-f10");
@@ -2845,19 +2837,9 @@ fn a_members_changes_and_its_replacement() {
     shell.click(Query::menu("Party"));
     shell.click("id:encounter-start");
     shell.read_run(|run| {
-        let member = run
-            .state()
-            .participants
-            .iter()
-            .find(|p| p.row_key() == captain.key)
-            .unwrap();
+        let member = fighter(run, &captain.key);
         assert_eq!(member.side, "Watch");
-        let ally = run
-            .state()
-            .participants
-            .iter()
-            .find(|p| p.row_key() == other.key)
-            .unwrap();
+        let ally = fighter(run, &other.key);
         assert_eq!(ally.side, "party");
     });
     ready(&mut shell);
@@ -3062,12 +3044,7 @@ fn starting_hp_and_temp_hp_each_override_party() {
     shell.update_app(|app| app.encounters.start(false, &campaign));
     shell.read_run(|run| {
         for (row, (_, _, (hp, temp))) in party.iter().zip(cases) {
-            let player = run
-                .state()
-                .participants
-                .iter()
-                .find(|p| p.row_key() == row.key)
-                .unwrap();
+            let player = fighter(run, &row.key);
             assert_eq!(
                 (player.hp(), player.temporary_hp),
                 (Some(hp), temp),
@@ -3093,12 +3070,7 @@ fn starting_hp_and_temp_hp_each_override_party() {
     shell.expect_contains("Kestrel Dunmoor at 11/41 with 5 temporary HP");
     shell.click("Use the starting HP");
     shell.read_run(|run| {
-        let player = run
-            .state()
-            .participants
-            .iter()
-            .find(|p| p.row_key() == party[2].key)
-            .unwrap();
+        let player = fighter(run, &party[2].key);
         assert_eq!((player.hp(), player.temporary_hp), (Some(11), 5));
     });
 }
@@ -3210,12 +3182,7 @@ fn an_encounters_own_groups() {
     shell.click_through(&["id:encounter-sync", "Start fight"]);
     assert_eq!(shell.page(), Page::Run);
     shell.read_run(|run| {
-        let player = run
-            .state()
-            .participants
-            .iter()
-            .find(|p| p.row_key() == hero)
-            .unwrap();
+        let player = fighter(run, &hero);
         assert_eq!((player.hp(), player.temporary_hp), (Some(58), 5));
     });
 
@@ -3297,20 +3264,8 @@ fn an_encounters_own_groups() {
     // The groups end the roster's column: a tall window shows them whole, so its presses land.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 1200.0, 1800.0);
     // Two encounters of one name in two folders, for Move to.
-    let (north, south) = shell.update(|root, _, _| {
-        let campaign = root.app.campaigns.active_campaign().unwrap();
-        let write = |folder: &str| {
-            let id = crate::hermetic::new_uuid();
-            let path = format!("Encounters/{folder}/Watch Post.md");
-            let fields = format!(
-                "splat_id: {id}\nsplat_kind: encounter\nsplat_name: Watch Post\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
-            );
-            let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
-            crate::test_support::write_note_fixture(&campaign.path, &path, None, &text).unwrap();
-            id
-        };
-        (write("North"), write("South"))
-    });
+    let [north, south] = ["North", "South"]
+        .map(|folder| empty_encounter(&mut shell, &format!("Encounters/{folder}/Watch Post.md")));
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);

@@ -194,10 +194,7 @@ impl Desk {
             let found = acts.find(|act| act.undo.as_deref() == Some(label));
             if let Some(id) = found.map(|act| act.id) {
                 drop(acts);
-                acts::undo(&mut self.page, store, id);
-                let mut left = store(&mut self.page).newest_first();
-                let left = left.find(|act| act.id == id);
-                return left.map(|act| act.refused.clone().expect("a kept Undo says why"));
+                return acts::undo(&mut self.page, store, id);
             }
         }
         let all = self.page.open.row_acts.newest_first();
@@ -2220,24 +2217,7 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     // The encounter’s file changes while Splat is closed.
     let outside = saved.replace("splat_schema:", TAGGED);
     desk.write(ARENA, &outside);
-    // An older cache had no file print. Its rolls can go, the draft must open.
-    let previous = splat_content::recovery::Editor::default();
-    let (cache, _) = drafts
-        .claim::<serde_json::Value>(&previous, splat_content::recovery::Kind::ENCOUNTER_ROLLS);
-    cache.update(
-        &mut drafts,
-        serde_json::json!({(desk.draft().id.to_string()): [[[1, desk.guard], "coins"]]}),
-    );
-    desk.page.recover(&mut drafts);
-    let bytes = drafts.writer()().0.unwrap();
-    drafts = serde_json::from_slice(&bytes).unwrap();
-    desk.page = Encounters::default();
-    desk.read();
-    desk.page.recover(&mut drafts);
-    assert!(
-        drafts.unread_forms().is_empty() && desk.page.typed(&guard, ROLL).is_none(),
-        "old roll positions expire silently"
-    );
+    desk.restart(&mut drafts);
     assert_eq!(desk.page.creature_form().unwrap().fields.hp, "2d");
     assert_eq!(desk.group().notes.as_str(), "Arrive on turn two");
     assert_eq!(desk.draft().notes.as_str(), "Open with the owl");

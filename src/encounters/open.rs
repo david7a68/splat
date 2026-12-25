@@ -726,12 +726,8 @@ impl Encounters {
         if Some(active.id) != drafts.campaign() {
             return;
         }
-        // Unreadable rolls can be rolled again. Their loss must not set aside a draft.
-        let (waiting, rolls) =
-            drafts.claim::<serde_json::Value>(&self.draft_editor, Kind::ENCOUNTER_ROLLS);
-        if let Some(rolls) = rolls.and_then(|value| serde_json::from_value::<Rolls>(value).ok()) {
-            self.rolls.extend(rolls);
-        }
+        let (waiting, rolls) = drafts.claim::<Rolls>(&self.draft_editor, Kind::ENCOUNTER_ROLLS);
+        self.rolls.extend(rolls.into_iter().flatten());
         type Kept = Backup<Open, BTreeMap<Uuid, Open>>;
         let (handle, kept) = drafts.claim::<Kept>(&self.draft_editor, Kind::ENCOUNTERS);
         if let Some(mut kept) = kept {
