@@ -253,7 +253,7 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
     let mut offset = start;
     for line in after[start..].split_inclusive('\n') {
         if let Some(heading) = line.trim_end().strip_prefix("# ") {
-            if heading.trim() == old {
+            if heading.trim().eq_ignore_ascii_case(old) {
                 after.replace_range(offset..offset + line.trim_end().len(), &format!("# {name}"));
             }
             break;
