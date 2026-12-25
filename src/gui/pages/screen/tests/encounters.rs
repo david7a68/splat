@@ -304,7 +304,7 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
     let logs = crate::gui::harness::layouts("screen-log-after-fight", Seed::Groups, |shell| {
         shell.click("Session");
         crate::gui::pages::sessions::tests::new_session(shell, "Ash on the Road");
-        load_session(shell, "## What happened\n\nThe ropes were cut.\n");
+        load_note(shell, "## What happened\n\nThe ropes were cut.\n");
         add_to_plan(shell, &[SHRINE]);
         shell.click("DM screen");
         let tiles = ["party", TILE, "current-scene", "what-happened", "lookup"];
@@ -322,7 +322,7 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         assert!(!shell.notes_open(), "the grid has the log");
         shell.expect_tile_focus("what-happened", "the caret goes on in the log");
         shell.type_text("It turns.");
-        let now = session_words(shell);
+        let now = note_words(shell);
         let words = crate::sessions::section_text(&now, "What happened").unwrap();
         let lines: Vec<_> = words.split_whitespace().collect();
         let all = "The ropes were cut. The key is brass. It turns.";
@@ -702,15 +702,9 @@ fn the_encounter_tile_names_files_that_conflict() {
         &format!("splat_name: {RUN}\n"),
         &format!("splat_name: {RUN} at the ford\n"),
     );
-    shell.outside_change_of(&copy, renamed.as_bytes(), {
-        let copy = copy.clone();
-        move |root| {
-            root.app
-                .encounters
-                .plan_fights()
-                .iter()
-                .any(|fight| fight.path == copy)
-        }
+    shell.outside_change_of(&copy, renamed.as_bytes(), |root| {
+        let fights = root.app.encounters.plan_fights();
+        fights.iter().any(|fight| fight.path == copy)
     });
     let shown = rows(&mut shell);
     assert!(
@@ -729,12 +723,8 @@ fn the_encounter_tile_names_files_that_conflict() {
          session_date: 2025-12-01\n---\n\nNotes.\n"
     );
     fs::write(tonight.with_file_name("Session 0.md"), note).unwrap();
-    let rescan = |shell: &mut Shell| {
-        shell.update_and_notify(|root| {
-            root.app.sessions.scan_folder_now();
-            root.app.sessions.check_files();
-        });
-    };
+    let rescan =
+        |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.check_files());
     rescan(&mut shell);
     shell.click("Session");
     shell.choose_menu("Left panel view", "All sessions");

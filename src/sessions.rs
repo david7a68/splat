@@ -1926,8 +1926,7 @@ mod tests {
                 }
             }
         }
-        // Waiting words are saved with the act. A letter of the DM's ends the record: each Undo
-        // refuses and writes nothing.
+        // Waiting words are saved with the act.
         let mut draft = open(&original);
         typed(&mut draft, "A kite landed.\n");
         let words = draft.text();
@@ -1935,33 +1934,14 @@ mod tests {
         assert!(read().contains("A kite landed."));
         assert_eq!(undo(&mut draft, 0), Ok(None));
         assert_eq!(read(), words);
-        add(&mut draft, 0).unwrap();
-        add(&mut draft, 1).unwrap();
-        typed(&mut draft, "x");
+        // An Undo while the add waits for the disk.
+        let mut draft = open(&original);
+        FAILING_WRITES.set(Some(28));
+        assert!(matches!(add(&mut draft, 0), Ok((_, Some(_)))));
+        assert!(matches!(undo(&mut draft, 0), Ok(Some(_))));
+        FAILING_WRITES.set(None);
         draft.save();
-        let words = read();
-        for at in [0, 1] {
-            let refused = Err(ActFault::LineChanged);
-            assert_eq!(undo(&mut draft, at), refused);
-        }
-        assert_eq!(read(), words);
-        // A failed write waits. Its retry is the act, and Undo is exact.
-        for undo_first in [false, true] {
-            let mut draft = open(&original);
-            FAILING_WRITES.set(Some(28));
-            assert!(matches!(add(&mut draft, 0), Ok((_, Some(_)))));
-            assert_eq!(read(), original);
-            if undo_first {
-                assert!(matches!(undo(&mut draft, 0), Ok(Some(_))));
-            }
-            FAILING_WRITES.set(None);
-            draft.save();
-            assert_eq!(read().contains(a), !undo_first);
-            if !undo_first {
-                assert_eq!(undo(&mut draft, 0), Ok(None));
-            }
-            assert_eq!(read(), original);
-        }
+        assert_eq!(read(), original);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::Page;
 use crate::encounter_run::Run;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::pages::timeline::tests::events as timeline_events;
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use crate::sessions::page::Sessions;
@@ -48,6 +49,15 @@ impl Shell {
         self.update_app(|app| app.sessions.gv_explicit_play())
     }
 
+    #[track_caller]
+    pub(crate) fn play_shown(&mut self, id: uuid::Uuid) {
+        let mut played = Ok(());
+        self.update_and_notify(|root| {
+            played = root.app.sessions.play_shown(id, &root.app.timeline);
+        });
+        assert_eq!(played, Ok(()));
+    }
+
     fn event_count(&mut self) -> usize {
         self.read_app(|app| app.timeline.events().len())
     }
@@ -82,7 +92,7 @@ impl Shell {
     }
 
     #[track_caller]
-    fn expect_note(&mut self, expected: &str, reason: &str) {
+    pub(crate) fn expect_note(&mut self, expected: &str, reason: &str) {
         assert_eq!(note_words(self), expected, "{reason}");
     }
 
@@ -107,23 +117,6 @@ impl Shell {
         let words = self.texts().into_iter();
         let words = words.filter(|(_, at)| title.contains(&at.center()));
         words.map(|(words, _)| words).collect()
-    }
-
-    #[track_caller]
-    fn expect_note_end(&mut self, end: &str, reason: &str) {
-        let note = note_words(self);
-        assert!(note.ends_with(end), "{reason}: {end:?} ends {note:?}");
-    }
-
-    // At minimum width, exercise keyboard access for the same action.
-    #[track_caller]
-    fn play_action(&mut self, width: u32, target: &str) {
-        if width == 960 {
-            tab_to(self, target);
-            self.press("enter");
-        } else {
-            self.click(target);
-        }
     }
 }
 
@@ -237,20 +230,13 @@ pub(crate) fn change_note_outside(
 }
 
 /// Replace the saved body by an outside edit, keeping the rest of the file.
-pub(crate) fn load_note_from_disk(
-    shell: &mut Shell,
-    words: &str,
-    read_words: fn(&mut Shell) -> String,
-) {
+#[track_caller]
+pub(crate) fn load_note(shell: &mut Shell, words: &str) {
     change_note_outside(shell, |shell, file| {
-        let body = read_words(shell);
+        let body = note_words(shell);
         let prefix = file.strip_suffix(body.as_str());
         format!("{}{words}", prefix.expect("the file holds the saved words"))
     });
-}
-
-fn load_note(shell: &mut Shell, words: &str) {
-    load_note_from_disk(shell, words, note_words);
     shell.expect_note(words, "the disk check loaded the words");
 }
 
@@ -776,16 +762,6 @@ fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
     let beside = picker.left() >= room.left() && picker.right() <= right;
     assert!(beside, "{picker:?} over the side of {room:?}");
     picker.size
-}
-
-fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
-    let mut events = root.app.timeline.events().iter();
-    let event = events.find(|event| event.id == id).cloned();
-    event.expect("the event")
-}
-
-fn timeline_events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
-    shell.read_app(|app| app.timeline.events().to_vec())
 }
 
 /// The NPC card and the command menu in a split draft; a discarded NPC and its Undo.
@@ -3568,7 +3544,8 @@ fn templates_keep_their_words() {
     shell.click("Try again");
     shell.expect_contains("In the market");
     shell.type_in("Create session", "Light the lamps.");
-    shell.expect_note_end("## In the market\n\nLight the lamps.", "the first prompt");
+    let note = note_words(&mut shell);
+    assert!(note.ends_with("## In the market\n\nLight the lamps."));
 }
 
 /// The text of the open template has the keyboard.
@@ -4144,7 +4121,7 @@ fn a_live_recording_survives_outside_changes() {
     std::fs::remove_file(&file).unwrap();
     shell.update_and_notify(|root| {
         root.app.sessions.flush();
-        root.app.sessions.scan_folder_now();
+        root.app.sessions.check_files();
     });
     shell.click("Stop recording");
     assert!(!is_recording(&mut shell));

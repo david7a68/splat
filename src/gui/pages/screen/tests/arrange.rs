@@ -495,7 +495,7 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     let mut shell = at("screen-arrange-band", SIZES[1]);
     playing(&mut shell);
     new_session(&mut shell);
-    load_session(&mut shell, "## What happened\n\nWolves.\n");
+    load_note(&mut shell, "## What happened\n\nWolves.\n");
     shell.expect_index();
     shell.click("Arrange");
     let file = shell.screen_file();
@@ -845,12 +845,12 @@ fn section_in_each_state(
     shell.reload_index(None);
     // At a larger text size a line can end between two pixels of the screen.
     let one_line = |height: Pixels| (height - line).abs() < px(1.);
-    load_session(&mut shell, "## What happened\n\n![[Toll]]\n");
+    load_note(&mut shell, "## What happened\n\n![[Toll]]\n");
     let embedded = shell.text_bounds(|text| text == inside);
     let embedded = embedded.expect("a note inside this one").size.height;
     assert!(one_line(embedded), "{embedded:?} for {line:?}");
     let note = format!("## The north wall\n\n{lines}## What happened\n\n{lines}");
-    load_session(&mut shell, &note);
+    load_note(&mut shell, &note);
     let name = "The north wall";
     // The file has other sections now, so the tile asks for one.
     shell.choose_menu("Choose section", name);

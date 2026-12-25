@@ -972,10 +972,6 @@ impl Sessions {
         Some(words[start..].to_owned())
     }
 
-    pub fn scan_folder_now(&mut self) {
-        self.last_scan = None;
-    }
-
     pub fn simulate_disk_change(&mut self) {
         let draft = self.draft.as_ref().expect("an open note");
         let text = fs::read_to_string(&draft.path).expect("the note");

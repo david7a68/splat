@@ -1,6 +1,7 @@
 //! The plan of a session, through the window.
 use super::*;
 use crate::gui::kit::probe;
+use crate::gui::pages::timeline::tests::event;
 use crate::sessions::page::RowId;
 use gpui::Pixels;
 use std::fs;
@@ -650,13 +651,8 @@ fn the_closed_strip_adds_and_a_planned_rest_is_a_row() {
     );
     // A rest of the party in play is taken at once, and Events has its result.
     shell.click("Events");
-    shell.update_and_notify(|root| {
-        let id = root.app.sessions.gv_selected().unwrap();
-        root.app
-            .sessions
-            .play_shown(id, &root.app.timeline)
-            .unwrap();
-    });
+    let id = shell.selected_session().unwrap();
+    shell.play_shown(id);
     assert!(!open(shell));
     let before = shell.event_count();
     shell.click_through(&["Rest", "Rest party (long, full HP)"]);
@@ -762,17 +758,14 @@ fn plan_rows_change_their_order() {
         start.replacen(&first, &plan(rows), 1)
     };
     let read = || fs::read_to_string(&path).unwrap();
-    let dusk = RowId::Item {
-        words: DUSK.trim_end().into(),
+    let item = |words: &str| RowId::Item {
+        words: words.trim_end().into(),
         nth: 0,
     };
+    let [dusk, bridge, goblins, dawn] = [DUSK, BRIDGE, GOBLINS, DAWN].map(item);
 
     // Of two rows with one name the focused one moves, whole, and the keyboard stays on it. Its
     // Undo stays through a move in another note, and gives the keyboard back.
-    let bridge = RowId::Item {
-        words: BRIDGE.trim_end().into(),
-        nth: 0,
-    };
     let earlier = order([GOBLINS, BRIDGE, DAWN, DUSK]);
     focus_row(shell, &bridge, 1);
     for (key, expected) in [
@@ -865,10 +858,6 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     shell.expect_no_target(MOVE_DUSK, "one result for one note");
     let moved = order([GOBLINS, DAWN, DUSK, BRIDGE]);
-    let goblins = RowId::Item {
-        words: GOBLINS.trim_end().into(),
-        nth: 0,
-    };
     let both = order([DAWN, GOBLINS, DUSK, BRIDGE]);
     for (key, file, row) in [
         ("ctrl-z", &moved, &goblins),
@@ -884,10 +873,6 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["Recent actions", "Undo move Goblin Wave"]);
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
-    let dawn = RowId::Item {
-        words: DAWN.trim_end().into(),
-        nth: 0,
-    };
     shell.expect_focus(&format!("id:plan-row-{}", dawn.key(0)));
     let without = moved.replacen(GOBLINS, "", 1);
     assert_eq!(read(), without);
@@ -1067,7 +1052,7 @@ fn plan_events_move_in_the_timeline() {
     shell.type_in("Where", "South bank");
     shell.click("Undo move River");
     assert_eq!(titles(shell), "Inn Road River");
-    let place = |shell: &mut Shell, id: &str| shell.read(|root| event_of(root, id).place);
+    let place = |shell: &mut Shell, id: &str| event(shell, id).place;
     assert_eq!(place(shell, &inn), "South bank");
     shell.click("id:nav-Session");
     shell.expect_no_target("Undo move River", "one result on both pages");
@@ -1304,7 +1289,7 @@ fn travel_checks_in_the_plan() {
     new_session_on_page(&mut shell, "The Crossing");
     plan_travel_on_new_day(&mut shell);
     let journey = timeline_events(&mut shell).last().unwrap().id.clone();
-    let event = |shell: &mut Shell| shell.read(|root| event_of(root, &journey));
+    let event = |shell: &mut Shell| event(shell, &journey);
     shell.expect_no_target("Enter a roll for Day 1", "no checks yet");
     // How long takes the keyboard while the journey has no length.
     shell.click("Roll for encounters");
@@ -1313,7 +1298,7 @@ fn travel_checks_in_the_plan() {
     shell.expect_contains("Try 3h or 2 days.");
     let mut shell = shell.reopen("travel-checks-plan");
     shell.click_through(&["Session", "Events", "Travel"]);
-    let table = |shell: &mut Shell| shell.read(|root| event_of(root, &journey).checks_table);
+    let table = |shell: &mut Shell| event(shell).checks_table;
     let choose = format!("id:plan-checks-{journey}-table-button");
     let choose = [&*choose, "On the road"];
     assert_eq!(table(&mut shell).as_deref(), Some(""));
@@ -2501,7 +2486,13 @@ fn storylines_from_a_session_task_and_at_the_table() {
         let wax = "Log outcome for The seal · Court · Check the wax.";
         set_note(shell, &format!("{now}\n## Notes\n\nA bell rings.\n"));
         shell.expect_bounds(wax, "an edit elsewhere keeps the reminder");
-        shell.play_action(width as u32, wax);
+        // At minimum width, exercise keyboard access for the same action.
+        if width == 960. {
+            tab_to(shell, wax);
+            shell.press("enter");
+        } else {
+            shell.click(wax);
+        }
         shell.expect_bounds("Log and clear", "the Log in Lookup");
         shell.insert_text("The seal is intact.");
         assert_eq!(shell.section_title(), "Garden", "beside Lookup");

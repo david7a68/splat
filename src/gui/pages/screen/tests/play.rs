@@ -455,7 +455,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     shell.expect_bounds("Tab actions for Pier", "Back returns");
     shell.expect_lookup(Place::Closed, "and opens no panel");
 
-    let offset = |shell: &mut Shell| tab_state_of(shell, "book", "live", |tab| tab.body.offset().y);
+    let offset = |shell: &mut Shell| tab_state(shell, "book", |tab| tab.body.offset().y);
     shell.press("alt-1 pagedown");
     let page = offset(&mut shell);
     shell.press("home down");
@@ -949,14 +949,14 @@ fn the_starter_grid_is_ready_to_write() {
     shell.click("Open task: Warn the clerk.");
     let ticked = shell.expect_unclipped("Done task: Warn the clerk.");
     assert_eq!(ticked, place, "a tick moves no words");
-    shell.expect_session_words(&note.replace("[ ]", "[x]"), "a task in the scene");
+    shell.expect_note(&note.replace("[ ]", "[x]"), "a task in the scene");
     shell.capture("undo__current-task__960x640");
     shell.press("ctrl-z");
-    shell.expect_session_words(note, "the tick is the latest step");
+    shell.expect_note(note, "the tick is the latest step");
     shell.press("ctrl-shift-z");
     shell.click("Recent actions");
     shell.click_starting("Undo task");
-    shell.expect_session_words(note, "and its Undo");
+    shell.expect_note(note, "and its Undo");
     let other = "## At sea\n\n- [x] Warn the clerk.\n";
     let both = format!("{note}\n\n{other}");
     shell.update_and_notify(move |root| root.app.sessions.gv_note_set(&both));
@@ -968,13 +968,13 @@ fn the_starter_grid_is_ready_to_write() {
         let words = changed.clone();
         shell.update_and_notify(move |root| root.app.sessions.gv_note_set(&words));
         shell.click_starting("Undo task");
-        shell.expect_session_words(&changed, "a different scene or two tasks leave both alone");
+        shell.expect_note(&changed, "a different scene or two tasks leave both alone");
     }
     shell.expect_unclipped("Undo task “Warn the clerk.” in “At the pier”");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
     shell.press("ctrl-j");
     shell.type_text("Late.");
-    shell.expect_session_words(&format!("{note}\n\nLate."), "the log takes the words");
+    shell.expect_note(&format!("{note}\n\nLate."), "the log takes the words");
     shell.expect_index();
     shell.press("left ctrl-k");
     shell.type_text("goblin");
@@ -984,10 +984,10 @@ fn the_starter_grid_is_ready_to_write() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.press("escape");
     shell.type_text(" again");
-    shell.expect_session_words(&format!("{note}\n\nLate again."), "back at the caret");
+    shell.expect_note(&format!("{note}\n\nLate again."), "back at the caret");
     shell.press("ctrl-k ctrl-k enter escape");
     shell.type_text(" now");
-    shell.expect_session_words(
+    shell.expect_note(
         &format!("{note}\n\nLate again now."),
         "back from the reader",
     );
@@ -1013,7 +1013,7 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("escape");
     shell.expect_tile_focus("what-happened", "back beside Notes");
     shell.type_text(" fell");
-    assert!(session_words(&mut shell).ends_with(" Dusk fell."));
+    assert!(note_words(&mut shell).ends_with(" Dusk fell."));
     assert!(shell.notes_open());
     shell.click("Close Notes");
     assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));

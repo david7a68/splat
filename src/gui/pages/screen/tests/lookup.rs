@@ -114,7 +114,7 @@ fn lookup_follows_the_grid_and_the_page() {
     new_session(&mut shell);
     let line = |at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n");
     let long: String = (1..=80).map(line).collect();
-    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    load_note(&mut shell, &format!("# Session\n\n{long}"));
     shell.press("ctrl-2 ctrl-1");
     shell.update_and_notify(|root| root.app.lookup.set_query("quillback"));
     let scroll = |shell: &mut Shell| {
