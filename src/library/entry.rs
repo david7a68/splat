@@ -772,7 +772,7 @@ impl Library {
         let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
             return;
         };
-        let note = &loaded.notes[at];
+        let note = loaded.notes[at].clone();
         let Some(root) = note.owner.root().map(Path::to_owned) else {
             return;
         };
@@ -787,9 +787,6 @@ impl Library {
         if self.refusal().is_some() {
             return;
         }
-        let Some(note) = self.note(at).cloned() else {
-            return;
-        };
         let baseline = (!gone).then_some(note.text.as_str());
         #[allow(clippy::disallowed_methods, reason = "the Library owns this draft")]
         let written =
@@ -890,7 +887,6 @@ impl Library {
             saved,
             old,
             new,
-            ..
         } = &**renamed;
         if let Some(why) = self.open_locked() {
             return Err(why.into());
@@ -1286,12 +1282,11 @@ impl Library {
             let words = format!("{name} · Read only");
             return (icons::READ_ONLY, words, colors.document.read_only);
         }
-        let known = campaigns.active_id().is_some() && loaded.chosen.is_some();
         let state = match package {
             None => "Editable".to_owned(),
             Some(_) if about && self.dirty() => "Package draft".into(),
             Some(_) if campaigns.active_id().is_none() => "No campaign open".into(),
-            Some(_) if !known => "Campaign choices unknown".into(),
+            Some(_) if loaded.chosen.is_none() => "Campaign choices unknown".into(),
             Some(id) if about => {
                 let count = loaded.index().package_count(id).unwrap_or_default();
                 chosen_count(count, loaded.whole.contains(&id))

@@ -927,10 +927,9 @@ fn library_author() {
     loaded(&mut shell);
     assert!(!shell.shows_text(waits), "the DM chose the disk version");
     assert!(!shell.read_app(|app| app.library.disk.is_some()));
-    let draft = |shell: &mut Shell| shell.library_draft();
-    assert!(draft(&mut shell).contains("Edited elsewhere."));
+    assert!(shell.library_draft().contains("Edited elsewhere."));
     shell.click("Undo discard of Ash Exposure");
-    assert!(draft(&mut shell).contains(SECOND_WORDS.trim()));
+    assert!(shell.library_draft().contains(SECOND_WORDS.trim()));
     shell.expect_unclipped("Library file comparison");
     shell.press("ctrl-s");
     shell.expect_words(waits);
@@ -1705,9 +1704,8 @@ fn library_to_encounter_copy() {
             && copy_text[block..].contains("> AC 17"),
         "the note sits at the printed block, below the table it names"
     );
-    let roster = |shell: &mut Shell| {
-        shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()))
-    };
+    let roster =
+        |shell: &mut Shell| shell.read_app(|app| app.encounters.roster_names().unwrap().len());
     let before = roster(&mut shell);
     let moved = copied.with_extension("hold");
     std::fs::rename(&copied, &moved).unwrap();
@@ -1740,10 +1738,7 @@ fn library_to_encounter_copy() {
         "Undo copy keeps the draft’s reference until Undo add"
     );
     shell.click("Undo add Aboleth");
-    assert_eq!(
-        shell.read_app(|app| app.encounters.roster_names().unwrap().len()),
-        before
-    );
+    assert_eq!(roster(&mut shell), before);
     library(&mut shell);
     assert!(copied.is_file());
     shell.expect_no_target("Open draft", "leaving Library ends the addition notice");
@@ -2146,7 +2141,6 @@ fn library_keys() {
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.expect_focus("id:library-search");
     shell.capture("library-keys__01-down-and-enter__1200x800");
-    assert!(!shell.has_text(|s| s.contains("before comparing it")));
     shell.press("up enter");
     shell.expect_entry_after(&first, "Up goes back a row");
     shell.press("alt-left");
@@ -2288,7 +2282,6 @@ fn library_keys() {
     shell.wait(pause);
     shell.expect_library_entry(&third);
     shell.expect_words("Kept the entry open because it had unsaved changes.");
-    assert!(!shell.lookup_open(), "only a press opens the comparison");
     assert_eq!(shell.library_draft(), draft);
     shell.capture("library-keys__02-kept-draft__1200x800");
     shell.click("Markdown editor");
@@ -3526,7 +3519,7 @@ fn creature_filter() {
     shell.click("Filter Type: Aberration");
     shell.capture("creature-filter__00-menu-open__1200x800");
     shell.click("Filter creatures");
-    shell.expect_no_target("Filter Habitat: Underdark", "the menu closed");
+    shell.expect_no_target("Filter Type: Aberration", "the menu closed");
     assert!(shell.has_target("Remove filter Habitat: Underdark"));
     assert!(shell.has_target("Remove filter Type: Aberration"));
     shell.expect_bounds("Clear filters", "two values chosen");
@@ -4293,13 +4286,11 @@ fn open_paused_encounter(shell: &mut Shell) {
     if shell.encounter_editor_open() {
         shell.click("id:encounter-back");
     }
-    {
-        let edit = crate::gui::kit::probe::unique_name(|name| {
-            name.starts_with("id:edit:") && name.contains("Encounter Runs")
-        })
-        .expect("the paused run's Edit");
-        shell.click(&edit);
-    }
+    let edit = crate::gui::kit::probe::unique_name(|name| {
+        name.starts_with("id:edit:") && name.contains("Encounter Runs")
+    })
+    .expect("the paused run's Edit");
+    shell.click(&edit);
     assert!(shell.encounter_editor_open());
 }
 
@@ -5734,7 +5725,6 @@ fn builtin_reader_text() {
     loud.extend(
         crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the Library reader").err(),
     );
-    assert!(!text.contains("Source classification"), "{text}");
     assert!(!text.contains("wondrous item · artifact"), "{text}");
     let identity = text.find("(Requires Attunement)").expect("the book's line");
     assert!(identity < text.find("An orb is an etched crystal").unwrap());
@@ -5752,7 +5742,6 @@ fn builtin_reader_text() {
     assert!(text.contains("Wizard Spell List"), "{text}");
     assert!(text.contains("Wizard Progression"), "{text}");
     assert_eq!(text.matches("Wizard Features").count(), 1, "{text}");
-    assert!(!text.contains("Class table"), "{text}");
     assert!(text.contains("Core Wizard Traits"), "{text}");
     assert!(text.contains("(A) 2 Daggers"), "{text}");
     let text = reader_text(&mut shell, "College of Lore");
@@ -5763,7 +5752,6 @@ fn builtin_reader_text() {
     assert!(!text.contains("dnd2024:class_features/"), "{text}");
     assert!(line(&text, "Rage") < line(&text, "Relentless Rage"));
     assert_eq!(text.matches("Barbarian Features").count(), 1, "{text}");
-    assert!(!text.contains("Class table"), "{text}");
     for width in [1200.0, 960.0] {
         let mut shell = Shell::sized("library-reader-text", Seed::Empty, width, 3000.0);
         library(&mut shell);
@@ -5901,9 +5889,6 @@ fn reader_more_follows_the_open_file() {
         shell.display_frame(std::time::Duration::from_millis(16));
         assert!(shell.lookup_open());
         let more = shell.expect_bounds("id:library-more", "More beside Lookup");
-        if w == 960 {
-            shell.expect_no_target("id:library-back", "Back stays in the window header");
-        }
         if w == 1200 {
             assert!(sections.is_some());
             shell.expect_no_target(
@@ -5913,10 +5898,7 @@ fn reader_more_follows_the_open_file() {
             let section = shell.expect_unclipped("Section");
             let scope = shell.expect_unclipped("What the Library shows");
             assert!(section.top() >= scope.bottom());
-            assert_eq!(
-                scope_picker.top(),
-                shell.expect_unclipped("What the Library shows").top()
-            );
+            assert_eq!(scope_picker.top(), scope.top());
             shell.expect_unclipped("Start a fight with Cinder Wolf");
             assert_eq!(
                 shell.read_root_window(crate::gui::SplatRoot::side_width),

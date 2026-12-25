@@ -369,10 +369,7 @@ fn new_package(
         let library = &mut root.app.library;
         // A path compares equal with and without its last slash.
         if folder.as_os_str() != library.package_parent(&root.app.campaigns).as_os_str() {
-            library.edit_new_package(|form| {
-                form.folder = Some(folder.to_owned());
-                form.folder_changed = true;
-            });
+            library.edit_new_package(|form| form.folder = Some(folder.to_owned()));
         }
     };
     let parent = library.package_parent(campaigns).display().to_string();
@@ -470,8 +467,5 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             root.back_from_form(window, cx);
             cx.notify();
         }));
-    div()
-        .id("library-package-form")
-        .child(form.child(kit::button::line([close])))
-        .into_any_element()
+    form.child(kit::button::line([close])).into_any_element()
 }

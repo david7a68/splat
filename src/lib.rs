@@ -836,7 +836,7 @@ impl Splat {
     /// The path comes before the id: two packages can hold one id.
     pub(crate) fn open_library_file(&mut self, file: &lookup::EntryFile) {
         if let Err(reason) = self.open_entry_file(file) {
-            self.library.report_error(reason);
+            self.library.acts.refuse(reason);
         }
     }
 

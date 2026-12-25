@@ -1106,18 +1106,13 @@ impl Loaded {
         }
         names.into_iter().collect()
     }
-
-    fn resolve(&self, reference: &content::Reference) -> Option<usize> {
-        match self.at(What::Is, &named(reference)) {
-            [at] => Some(*at),
-            _ => None,
-        }
-    }
 }
 
 impl view::Links for Loaded {
     fn find(&self, reference: &content::Reference) -> Option<(usize, String)> {
-        let at = self.resolve(reference)?;
+        let &[at] = self.at(What::Is, &named(reference)) else {
+            return None;
+        };
         Some((at, self.notes[at].name().to_owned()))
     }
 

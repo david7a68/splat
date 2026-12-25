@@ -121,6 +121,15 @@ impl Bench {
         assert_eq!(self.library.selected(), Some(at));
     }
 
+    /// Change a name in the Markdown of an entry, and save.
+    fn rename(&mut self, path: &str, old: &str, new: &str) {
+        self.open(path);
+        self.library.set_source(true);
+        let renamed = self.library.draft_text().replace(old, new);
+        self.library.edit_draft(&renamed);
+        self.library.save();
+    }
+
     /// Type words at the end of an entry.
     fn draft(&mut self, path: &str, words: &str) -> String {
         self.open(path);
@@ -1017,11 +1026,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         bench.write(name, bench.read(name) + "See [[Watch#Gate|the gate]].\n");
     }
     bench.watch();
-    bench.open("Watch.md");
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Watch", "Ward");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename("Watch.md", "Watch", "Ward");
     let offer = |bench: &Bench| {
         let act = bench.library.acts.newest_first().next().unwrap();
         act.offers.first().map(|(label, _)| label.clone())
@@ -1194,11 +1199,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     }
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
-    bench.open(file);
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Röt", "Red Wyrm");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename(file, "Röt", "Red Wyrm");
     bench.frame();
     bench.press_offer();
     for (path, text) in &links {
@@ -1239,11 +1240,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let (glade, by_id) = fight("Glade", 3, &format!("[[{id}\\|@]]"), &see);
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
-    bench.open("Den/Grim.md");
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Wolf", "Hound");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename("Den/Grim.md", "Wolf", "Hound");
     bench.frame();
     bench.press_offer();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
@@ -1271,11 +1268,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
             bench.write(&format!("Den/{path}"), rule("Another"));
         }
         bench.watch();
-        bench.open(&path);
-        bench.library.set_source(true);
-        let renamed = bench.library.draft_text().replace(old, "Vine");
-        bench.library.edit_draft(&renamed);
-        bench.library.save();
+        bench.rename(&path, old, "Vine");
         let offer = format!("Change links from “{old}” to “Vine”.");
         let mut acts = bench.library.acts.newest_first();
         assert_eq!(acts.any(|act| act.words == offer), !other, "{path}");

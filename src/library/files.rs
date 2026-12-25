@@ -270,9 +270,6 @@ impl Campaigns {
         namespace: &str,
         choose: bool,
     ) -> Result<(Module, Option<String>), String> {
-        if let Some(problem) = package_path_problem(path, name, namespace) {
-            return Err(problem.into());
-        }
         self.check_package(path, Some(namespace))?;
         let campaign = self.active_id().filter(|_| choose);
         let parent = path.parent().ok_or("Choose a parent folder.")?;

@@ -16,7 +16,6 @@ pub struct NewEntry {
     pub name: String,
     pub kind: String,
     pub folder: String,
-    #[serde(default)]
     pub folder_changed: bool,
     pub destination: Option<OwnerKey>,
     pub not_used: bool,
@@ -38,15 +37,11 @@ impl NewEntry {
     }
 
     pub fn changed(&self) -> bool {
-        !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
-    }
-
-    pub fn custom_folder(&self) -> bool {
-        self.folder_changed || (!self.kind.is_empty() && self.folder != kind_folder(&self.kind))
+        !self.name.is_empty() || (!self.folder.is_empty() && self.folder_changed)
     }
 
     pub fn set_kind(&mut self, kind: &str) {
-        if !self.custom_folder() {
+        if !self.folder_changed {
             self.folder = kind_folder(kind).into();
         }
         self.kind = kind.to_owned();
@@ -95,13 +90,12 @@ pub struct Packages {
 pub struct NewPackage {
     pub name: String,
     pub folder: Option<PathBuf>,
-    pub folder_changed: bool,
     pub not_used: bool,
 }
 
 impl NewPackage {
     pub fn changed(&self) -> bool {
-        !self.name.is_empty() || self.folder_changed || self.not_used
+        !self.name.is_empty() || self.folder.is_some() || self.not_used
     }
 
     fn namespace(&self) -> String {
@@ -454,12 +448,8 @@ impl Library {
         let form = &self.package.creation;
         let namespace = form.namespace();
         let folder = self.package_parent(campaigns).join(&namespace);
-        let blocked = self.page_locked().or_else(|| {
-            if form.name.trim().is_empty() {
-                return Some(NO_NAME);
-            }
-            package_path_problem(&folder, &form.name, &namespace)
-        });
+        let problem = || package_path_problem(&folder, &form.name, &namespace);
+        let blocked = self.page_locked().or_else(problem);
         (folder, blocked)
     }
 

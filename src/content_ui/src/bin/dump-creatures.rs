@@ -36,14 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut written = 0;
     let names: std::collections::HashMap<_, _> =
         modules.iter().map(|m| (m.id, m.name.as_str())).collect();
-    for (at, item) in index
-        .items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.entry.kind == "creature")
-    {
+    let items = index.items.iter();
+    for item in items.filter(|item| item.entry.kind == "creature") {
         let entry = &item.entry;
-        let owner = match index.items[at].folder {
+        let owner = match item.folder {
             Folder::Package(id) => names.get(&id).copied(),
             Folder::Builtin | Folder::Campaign => None,
         }

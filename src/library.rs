@@ -377,10 +377,6 @@ impl Library {
         self.acts.say(COPY_KEPT, words);
     }
 
-    pub fn report_error(&mut self, error: String) {
-        self.acts.refuse(error);
-    }
-
     pub fn loading(&self) -> bool {
         self.pending.is_some()
     }
