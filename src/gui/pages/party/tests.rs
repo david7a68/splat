@@ -1449,7 +1449,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Undo delete Ana Brightwater");
     assert!(!ana.exists(), "no second note with A's id");
     shell.expect_contains("Another note now holds Ana Brightwater.");
-    shell.capture("party__22-undo-refused__1200x800");
+    shell.capture("party__22-undo-refused__960x640");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
