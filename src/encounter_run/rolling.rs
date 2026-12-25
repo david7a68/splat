@@ -24,7 +24,7 @@ pub struct Armed {
     pub mode: Mode,
     pub inspired: bool,
     /// The damage that it rolled, by kind.
-    kinds: Vec<(i64, Option<String>)>,
+    kinds: Vec<Kind>,
     pub(super) occurrence: Option<SpellOccurrence>,
     /// The use that it spends. All the rolls of a spell in one turn have the same one.
     use_id: u64,
@@ -161,6 +161,9 @@ pub(super) struct Dock {
 /// One act of the DM on the armed action. It is in no file, so its Undo writes nothing.
 pub(super) type Chosen = crate::design::acts::Step<Choice>;
 
+/// Damage of one kind.
+type Kind = (i64, Option<String>);
+
 #[derive(Clone, Debug)]
 pub(super) struct Choice {
     pub(super) short: [String; 2],
@@ -179,8 +182,9 @@ struct Aim {
     saves: BTreeMap<usize, Save>,
     shares: BTreeMap<usize, Share>,
     badges: BTreeMap<usize, String>,
-    /// The action has its damage.
-    numbered: bool,
+    /// The damage of the action, and the kinds that it has.
+    number: Option<Number>,
+    kinds: Vec<Kind>,
 }
 
 impl Aim {
@@ -197,10 +201,28 @@ impl Aim {
         self.strike().is_none_or(open)
     }
 
+    /// The attack has the question `Which applies?`.
+    fn asks(&self) -> bool {
+        self.strike().is_some_and(|strike| !strike.asks.is_empty())
+    }
+
+    /// The DM answered the question of the attack with no dice.
+    fn answered(&self, after: &Self) -> bool {
+        let roll = |aim: &Self| aim.strike().map(|it| (it.row, it.total.clone()));
+        roll(self) == roll(after)
+            && self.asks()
+            && !after.asks()
+            && self.number.is_none()
+            && after.number.is_none()
+    }
+
     fn same(&self, other: &Self) -> bool {
-        let row = |aim: &Self| aim.strike().map(|strike| strike.row);
+        let strike = |aim: &Self| {
+            let strike = aim.strike()?.clone();
+            Some((strike.row, strike.hit, strike.total, aim.asks()))
+        };
         (&self.targets, &self.saves, &self.shares) == (&other.targets, &other.saves, &other.shares)
-            && (row(self), self.numbered) == (row(other), other.numbered)
+            && (strike(self), self.number.is_some()) == (strike(other), other.number.is_some())
     }
 }
 
@@ -283,7 +305,7 @@ pub struct Defended {
     pub otherwise: Option<i64>,
 }
 
-fn defended(entry: &Entry, kinds: &[(i64, Option<String>)]) -> Option<Defended> {
+fn defended(entry: &Entry, kinds: &[Kind]) -> Option<Defended> {
     use splat::content::creature_filter::{Facet, defences};
     let defences = defences(entry);
     let total = |limited: bool, words: &mut Vec<String>| -> i64 {
@@ -434,11 +456,59 @@ fn legendary_cost(armed: &Armed, body: &str) -> Option<usize> {
     let before = body.split("\n\n").take(place).map(str::trim);
     let heading = before.filter(|words| words.starts_with('#')).last()?;
     let legendary = heading.to_lowercase().contains("legendary actions");
-    // `Wing Attack (Costs 2 Actions)`.
-    let words = words.to_lowercase();
-    let cost = words.split_once("(costs ").map(|(_, rest)| rest);
-    let cost = cost.and_then(|rest| rest.split(' ').next()?.parse().ok());
-    legendary.then(|| cost.unwrap_or(1))
+    // A paragraph offers only the first spell that it casts. A roll is of its first title.
+    let words = words.trim_start();
+    let cast = armed.occurrence.and_then(|_| words.find(" casts "));
+    let line = cast.map_or(0, |at| words[..at].matches('\n').count());
+    legendary.then(|| printed_cost(&item_at(words, line)).unwrap_or(1))
+}
+
+/// The item of a list with this line, from its title to the next one. Items with no empty line
+/// between them are one paragraph.
+fn item_at(paragraph: &str, line: usize) -> String {
+    let lines: Vec<&str> = paragraph.lines().collect();
+    let mark = |line: &str| {
+        let bullet = ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+        (bullet, !rolls::numbered(line).0.is_empty())
+    };
+    let titled = |at: &usize| {
+        let plain = lines[*at].replace(rolls::STYLE, "");
+        let words = plain.trim_start_matches(['-', '+', ' ']);
+        crate::design::reader::run_in_title(rolls::numbered(words).1).is_some()
+    };
+    // Each item has the mark of the first one. Another mark or an indent is a choice inside an item.
+    let marks = (0..lines.len()).find(titled).map(|at| mark(lines[at]));
+    let starts = |at: &usize| {
+        // With no mark, the first words of a wrapped line can look like a title.
+        let ended = at.checked_sub(1).is_none_or(|before| {
+            let before = lines[before].trim_end_matches([' ', '*', '_', ')', '"', '”']);
+            before.ends_with(['.', '!', '?', '\\'])
+        });
+        let line = lines[*at];
+        titled(at)
+            && !line.starts_with([' ', '\t'])
+            && marks == Some(mark(line))
+            && (ended || mark(line) != (false, false))
+    };
+    let start = (0..=line).rfind(starts).unwrap_or(0);
+    let end = (line + 1..lines.len()).find(starts).unwrap_or(lines.len());
+    lines[start..end].join(" ")
+}
+
+/// `Wing Attack (Costs 2 Actions)`, `Gaze (Costs 2 Uses)`, `Gaze (Recharge 5–6; Costs Two Actions)`.
+fn printed_cost(item: &str) -> Option<usize> {
+    const WORDS: [&str; 5] = ["one", "two", "three", "four", "five"];
+    let item = item.to_lowercase();
+    item.match_indices("costs ").find_map(|(at, word)| {
+        let (before, rest) = (&item[..at], &item[at + word.len()..]);
+        let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+        let spelled = || Some(1 + WORDS.iter().position(|word| *word == number)?);
+        let cost = number.parse().ok().or_else(spelled)?;
+        // After other words in the brackets, the cost can be of something else.
+        let noted = before.rfind('(') > before.rfind(')');
+        let noted = noted && rest.split(')').next()?.contains("action");
+        (noted || before.ends_with('(')).then_some(cost)
+    })
 }
 
 pub(super) const SAVE_NEEDED: &str = "Save needed";
@@ -818,7 +888,8 @@ impl Run {
             saves: self.dock.saves.clone(),
             shares: self.dock.shares.clone(),
             badges: self.dock.badges.clone(),
-            numbered: self.own_number().is_some(),
+            number: self.own_number().cloned(),
+            kinds: armed.kinds.clone(),
         })
     }
 
@@ -830,7 +901,8 @@ impl Run {
         // The act can be made of others.
         self.dock.chosen.truncate(kept);
         let aims = before.zip(self.aim_now());
-        let aims = aims.filter(|(before, after)| before.open() && after.open());
+        let aims = aims
+            .filter(|(before, after)| (before.open() && after.open()) || before.answered(after));
         if let Some((before, after)) = aims.filter(|(before, after)| !before.same(after)) {
             self.keep_choice(self.words_between(&before, &after), Some([before, after]));
         }
@@ -844,7 +916,9 @@ impl Run {
             rows
         };
         let (came, left) = (new(after, before), new(before, after));
-        let (act, link, rows) = if !came.is_empty() {
+        let (act, link, rows) = if before.answered(after) {
+            ("answer", " for", after.targets.clone())
+        } else if !came.is_empty() {
             ("target", "", came)
         } else if !left.is_empty() {
             ("remove target", "", left)
@@ -866,11 +940,12 @@ impl Run {
     }
 
     /// The newest choice that still stands: the targets and the rulings are as it left them. The
-    /// damage of the action and the roll of its attack end the choices before them.
+    /// damage of the action and the roll of its attack end the choices before them. Only the answer
+    /// with no dice comes after that roll.
     pub(super) fn last_choice(&self) -> Option<&Chosen> {
-        let now = self.aim_now().filter(Aim::open)?;
+        let now = self.aim_now()?;
         self.dock.chosen.iter().rfind(|choice| match &choice.aims {
-            None => !now.numbered,
+            None => now.open() && now.number.is_none(),
             Some([before, after]) => {
                 let mut rows = before.targets.iter().chain([&before.selected]);
                 after.same(&now) && rows.all(|row| self.state.has(*row))
@@ -899,6 +974,14 @@ impl Run {
                 armed.stage = before.stage;
             }
         });
+        // Damage with a condition went when the targets changed. It is for these targets.
+        if let Some(number) = before.number.filter(|_| self.own_number().is_none()) {
+            self.hold(number);
+            if let Some(armed) = &mut self.dock.armed {
+                armed.kinds = before.kinds;
+            }
+        }
+        self.ask_damage();
         self.dock.refused = None;
         true
     }
@@ -1435,6 +1518,7 @@ impl Run {
         let changes = self.changes(armed.actor);
         let mut outcome = self.roll(armed.actor, None, &damage, mode, changes, false)?;
         self.deal_strike(&outcome);
+        self.end_question_of_strike();
         if let Some(kept) = &mut self.dock.reroll {
             outcome.first = kept.outcome.first.take();
             outcome.link = with_damage(&armed.link, answered);
@@ -3044,8 +3128,52 @@ mod tests {
         run.row_choice(row, RowChoice::Damage(1));
         assert_eq!(run.amount(), "3");
         // Damage that a condition settled is not for other targets.
+        for (row, act) in [(1, "a target that goes"), (ACTOR, "a new target")] {
+            run.target(row, None);
+            assert_eq!(run.amount(), "", "{act}");
+            run.undo();
+            assert_eq!(run.amount(), "3", "Undo of {act}");
+        }
+        // The number comes back with its own kinds, also after another roll.
+        with_field(
+            &mut run,
+            2,
+            "splat_creature",
+            "resistances_text",
+            "Psychic".into(),
+        );
+        let resists = run.badge_of(2);
+        assert!(resists.ends_with("Resists psychic: 1"), "{resists}");
+        run.target(ACTOR, None);
+        run.damage(&[8, 8, 8]);
+        let row = run.asking().unwrap().row;
+        run.row_choice(row, RowChoice::Damage(1));
+        assert_eq!(run.amount(), "24");
+        run.edit_amount(String::new());
+        run.undo();
+        assert_eq!((run.amount(), run.badge_of(2)), ("3", resists));
+        run.fixture_row(2).set_hp(Some(20));
+        let steps = run.step_count();
+        run.enter();
+        let done = (run.amount(), run.step_count());
+        assert_eq!(done, ("", steps + 1), "Enter deals it");
+
+        // Damage only with a condition: the answer that adds nothing ends the attack.
+        run.use_link(read(
+            "Melee Attack Roll: +4, reach 5 ft. Hit: 7 (2d6) Fire damage if the target is on oiled ground.",
+        ));
+        run.faces([15]);
         run.target(1, None);
-        assert_eq!(run.amount(), "");
+        run.row_choice(1, RowChoice::Damage(0));
+        assert_eq!((run.amount(), run.asking().is_none()), ("", true));
+        assert_eq!(run.enter_does(), Some(Enter::Pass), "it asks one time");
+        let answered = format!("Undo: answer for {}", run.row(1).shown_name());
+        assert_eq!(run.undo_label(), answered);
+        run.undo();
+        assert_eq!(run.asking().map(|asking| asking.row), Some(1));
+        run.faces([3, 4]);
+        run.row_choice(1, RowChoice::Damage(1));
+        assert_eq!(run.amount(), "7", "the other answer");
     }
 
     #[test]
@@ -3464,6 +3592,54 @@ mod tests {
         assert_eq!(run.hps(), [Some(17); 3]);
     }
 
+    /// Only the item that acts names its cost, with or without empty lines between the items.
+    #[test]
+    fn a_legendary_action_costs_what_its_own_item_says() {
+        for (title, cost) in [
+            ("Gaze", None),
+            ("Gaze (Costs 2 Actions)", Some(2)),
+            ("Gaze (Costs Two Actions)", Some(2)),
+            ("Gaze (Costs 2 Legendary Actions)", Some(2)),
+            ("Gaze (Costs 2 Uses)", Some(2)),
+            ("Gaze (Costs 2 Legendary Uses)", Some(2)),
+            ("Gaze (Costs 2 LA)", Some(2)),
+            ("Gaze (Recharge 5–6; Costs 2 Hit Points)", None),
+            ("Gaze (Recharge 5–6; Costs 2 Actions)", Some(2)),
+            ("**Gaze (Recharge 5–6; Costs Three Actions)**", Some(3)),
+        ] {
+            let gaze = format!(
+                "{title}. The dragon looks at one Humanoid or\nBeast. The dragon casts Fear."
+            );
+            let tail = "Tail (Costs 5 Actions). The dragon casts Fly.";
+            let choices = format!("{title}. The dragon picks one:");
+            for (list, line) in [
+                (gaze.clone(), 1),
+                (format!("{gaze}\n{tail}"), 1),
+                (format!("{tail}\n{gaze}"), 2),
+                (format!("- {tail}\n- {gaze}"), 2),
+                (format!("- Move. The dragon moves\n- {gaze}\n- {tail}"), 2),
+                (format!("1. {tail}\n2. {gaze}"), 2),
+                (format!("The dragon has 3 uses:\n- {tail}\n- {gaze}"), 3),
+                (
+                    format!("Tail (Costs 5 Actions). The dragon turns\\\n{gaze}"),
+                    2,
+                ),
+                (
+                    format!("{choices}\n- Dread. The dragon casts Fear.\n- Sleep. It sleeps."),
+                    1,
+                ),
+                (format!("- {choices}\n  - Dread. The dragon casts Fear."), 1),
+                (format!("{choices}\nDread. The dragon casts Fear."), 1),
+            ] {
+                assert_eq!(printed_cost(&item_at(&list, line)), cost, "{list}");
+            }
+            assert_eq!(
+                printed_cost(&item_at(&format!("{gaze}\n{tail}"), 2)),
+                Some(5)
+            );
+        }
+    }
+
     /// The first roll spends what the stat block gives the action, one time.
     #[test]
     fn the_first_roll_of_an_action_spends_its_use() {
@@ -3507,10 +3683,15 @@ mod tests {
         assert_eq!(run.error, None, "a spent action still rolls");
 
         // The DM typed the counter. An action can cost more than one use.
-        let wings = "Wing Attack (Costs 2 Actions). Dexterity Saving Throw: DC 14, each creature in a 10-foot Emanation. Failure: 7 (2d6) Bludgeoning damage.";
-        let mut drake = (*run.row(ACTOR).definition).clone();
-        drake.body = format!("## Legendary Actions\n\n{wings}\n").into();
-        run.fixture_row(ACTOR).definition = Arc::new(drake);
+        let wings_cost = |run: &mut Run, cost: &str| {
+            let wings = format!(
+                "Wing Attack ({cost}). Dexterity Saving Throw: DC 14, each creature in a 10-foot Emanation. Failure: 7 (2d6) Bludgeoning damage."
+            );
+            let mut drake = (*run.row(ACTOR).definition).clone();
+            drake.body = format!("## Legendary Actions\n\n{wings}\n").into();
+            run.fixture_row(ACTOR).definition = Arc::new(drake);
+        };
+        wings_cost(&mut run, "Costs 2 Actions");
         run.fixture_row(ACTOR).conditions = Vec::new();
         run.play(Command::Condition(ACTOR, "Legendary actions 4 uses".into()));
         let turns = [
@@ -3529,6 +3710,7 @@ mod tests {
             run.disarm();
             if next {
                 run.play(Command::Next);
+                wings_cost(&mut run, "Recharge 5–6; Costs Two Actions");
             }
         }
     }
@@ -3705,12 +3887,28 @@ mod tests {
                 true,
             ),
         ];
-        for (file, spell, [before, spent, later], starts) in cases {
+        // The last dragon also has its actions in one list: the cost of another one is not its own.
+        let list = |source: &str| {
+            let lines = source.replace("\n\nFrightful", "\nFrightful");
+            let lines = lines.replace("\n\nPounce", "\nPounce");
+            lines.replace("Freezing Burst.", "Freezing Burst (Costs 2 Actions).")
+        };
+        let cases = cases.map(|case| (case, false));
+        let again = [(cases[cases.len() - 1].0, true)];
+        for ((file, spell, [before, spent, later], starts), in_list) in
+            cases.into_iter().chain(again)
+        {
             let mut run = started();
             run.content.clone_from(&index);
             run.fixture_state().random = Random::seeded(1);
             let path = format!("definitions/creatures/{file}.md");
             let source = splat::content::definitions::source_file(&path).unwrap();
+            let listed = list(source);
+            assert_eq!(
+                listed.contains("Freezing Burst (Costs"),
+                file == "adult_white_dragon"
+            );
+            let source = if in_list { &listed } else { source };
             let entry = Arc::new(Entry::parse(&path, source).unwrap());
             let p = run.fixture_row(ACTOR);
             p.conditions = super::super::effect::from_stat_block(&entry.body);
