@@ -1590,25 +1590,13 @@ pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
     let normalized = crate::normalise_line_endings(text);
     let notes = crate::normalise_line_endings(notes);
     let entry = Entry::parse("note.md", &normalized)?;
-    let rest = normalized
-        .strip_prefix('\u{feff}')
-        .unwrap_or(&normalized)
-        .strip_prefix("---\n")
-        .ok_or("Missing properties")?;
-    let body_at =
-        normalized.len() - rest.len() + rest.find("\n---\n").ok_or("Missing property end")? + 5;
-    let body = &normalized[body_at..];
+    let (front, body) = crate::split_note(&normalized).ok_or("Missing properties")?;
     let owned = owned_ranges(body, entry.kind == "encounter_group")
         .into_iter()
         .map(|r| body[r].to_owned())
         .collect::<Vec<_>>()
         .join("\n\n");
-    Ok(format!(
-        "{}\n{}\n\n{}",
-        &normalized[..body_at],
-        notes.trim(),
-        owned
-    ))
+    Ok(format!("{front}\n{}\n\n{owned}", notes.trim()))
 }
 
 pub enum PackageLine<'a> {

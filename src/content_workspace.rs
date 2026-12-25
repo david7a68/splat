@@ -31,15 +31,12 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
         let Err(problem) = Entry::parse(path, text) else {
             return (None, None);
         };
-        let front = text
-            .strip_prefix("---\n")
-            .and_then(|text| text.split_once("\n---"));
-        let Some((yaml, error)) =
-            front.and_then(|(yaml, _)| Some((yaml, serde_yaml_ng::from_str::<Value>(yaml).err()?)))
-        else {
+        let yaml = splat_content::properties_yaml(text).unwrap_or_default();
+        let yaml = splat_content::normalise_line_endings(yaml.trim_end());
+        let Some(error) = serde_yaml_ng::from_str::<Value>(&yaml).err() else {
             return (Some(problem), None);
         };
-        if let Some((bracket, line)) = open_bracket(yaml) {
+        if let Some((bracket, line)) = open_bracket(&yaml) {
             let (thing, end) = match bracket {
                 '[' => ("list", ']'),
                 _ => ("group", '}'),
@@ -514,12 +511,9 @@ impl ManifestRepair {
     /// A note's properties, and the words below them.
     fn parts(text: &str) -> (String, String) {
         let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
-        let rest = text.strip_prefix("---\n").unwrap_or_default();
-        let closed = rest.split_once("\n---\n");
-        match closed.or_else(|| Some((rest.strip_suffix("\n---")?, ""))) {
-            Some((front, body)) => (front.to_owned(), body.to_owned()),
-            None => (String::new(), text.into_owned()),
-        }
+        let front = splat_content::properties_yaml(&text).unwrap_or_default();
+        let body = splat_content::split_note(&text).map_or(&*text, |(_, body)| body);
+        (front.to_owned(), body.to_owned())
     }
 
     pub fn label(&self) -> String {
@@ -583,7 +577,7 @@ impl ManifestRepair {
         )?;
         let (_, body) = Self::parts(text);
         if !body.trim().is_empty() {
-            after = format!("---\n{}\n---\n{body}", Self::parts(&after).0);
+            after = format!("---\n{}---\n{body}", Self::parts(&after).0);
         }
         ManifestWrite::save(&module.path, path, seen, &after)
     }

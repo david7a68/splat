@@ -252,10 +252,8 @@ type Lines = Vec<String>;
 /// A note's properties, words and tables, each table under its heading.
 fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) {
     let text = splat_content::normalise_line_endings(text);
-    let (front, body) = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .unwrap_or(("", text.as_ref()));
+    let front = splat_content::properties_yaml(&text).unwrap_or_default();
+    let body = splat_content::split_note(&text).map_or(&*text, |(_, body)| body);
     let shown = |value: Value| match value {
         Value::String(text) => text,
         other => splat::content::yaml::words(&other)

@@ -5,7 +5,7 @@ use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links::Inside};
 use splat_campaign::campaign::StorageFolder;
-pub use splat_campaign::note::split_note;
+pub use splat_content::{properties_yaml, split_note};
 use std::{
     collections::BTreeMap,
     fs,
@@ -74,16 +74,6 @@ impl Note {
         let stem = self.path.file_stem().unwrap_or_default();
         stem.to_string_lossy().into_owned()
     }
-}
-
-pub fn properties_yaml(text: &str) -> Option<&str> {
-    let front = split_note(text)?.0.trim_start_matches('\u{feff}');
-    Some(
-        front
-            .trim_end()
-            .strip_suffix("---")?
-            .trim_start_matches("---"),
-    )
 }
 
 pub fn parse_note(path: &Path, text: &str) -> Option<Note> {

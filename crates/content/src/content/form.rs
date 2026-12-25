@@ -62,112 +62,30 @@ fn choices(kind: &str, label: &str) -> &'static [&'static str] {
     }
 }
 
-/// The value of a property between the first two rules, and where it stands.
-fn property<'a>(text: &'a str, key: &str) -> Option<(Range<usize>, &'a str)> {
-    let mut at = 0;
-    let mut open = false;
-    for line in text.split_inclusive('\n') {
-        let words = line.trim_end_matches(['\r', '\n']);
-        if words.trim_start_matches('\u{feff}') == "---" {
-            if open {
-                return None;
-            }
-            open = true;
-        } else if !open {
-            return None;
-        } else if let Some(value) = words
-            .strip_prefix(key)
-            .and_then(|rest| rest.strip_prefix(':'))
-        {
-            return Some((at + key.len() + 1..at + words.len(), value.trim()));
-        }
-        at += line.len();
-    }
-    None
+/// The words of a property, on its line.
+fn property<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut lines = crate::properties_yaml(text)?.lines();
+    let words = lines.find_map(|line| line.strip_prefix(key)?.strip_prefix(':'));
+    words.map(str::trim)
 }
 
 const NAME_KEY: &str = "splat_name";
 
-/// Where the properties stand, between the first two rules.
-fn properties(text: &str) -> Option<Range<usize>> {
-    let mut lines = text.split_inclusive('\n');
-    let first = lines.next()?;
-    let rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
-    if !rule(first.trim_start_matches('\u{feff}')) {
-        return None;
+/// The name in the properties.
+fn name_in(text: &str) -> Option<String> {
+    let mut all: Mapping = serde_yaml_ng::from_str(crate::properties_yaml(text)?).ok()?;
+    match all.remove(NAME_KEY)? {
+        Value::String(name) => Some(name),
+        Value::Null => Some(String::new()),
+        _ => None,
     }
-    let mut end = first.len();
-    for line in lines {
-        if rule(line) {
-            return Some(first.len()..end);
-        }
-        end += line.len();
-    }
-    None
-}
-
-/// The name in the properties, and the other properties.
-fn name_in(text: &str) -> Option<(String, Mapping)> {
-    let mut all: Mapping = serde_yaml_ng::from_str(&text[properties(text)?]).ok()?;
-    let name = match all.remove(NAME_KEY)? {
-        Value::String(name) => name,
-        Value::Null => String::new(),
-        _ => return None,
-    };
-    Some((name, all))
-}
-
-/// Where the value of the name stands in its line, without the comment after it. None when Splat
-/// cannot tell: the value goes on below, or it has a mark that YAML reads.
-fn name_place(text: &str) -> Option<Range<usize>> {
-    let (line, _) = property(text, NAME_KEY)?;
-    let words = text[line.clone()].trim_start_matches([' ', '\t']);
-    let start = line.end - words.len();
-    let first = words.chars().next().filter(|first| *first != '#');
-    let len = match first {
-        None => {
-            return name_in(text)?
-                .0
-                .is_empty()
-                .then_some(line.start..line.start);
-        }
-        Some(quote @ ('"' | '\'')) => {
-            let mut inside = words.char_indices().skip(1).peekable();
-            let end = loop {
-                match inside.next()? {
-                    (_, '\\') if quote == '"' => drop(inside.next()),
-                    (at, end) if end == quote => match inside.peek() {
-                        Some((_, next)) if quote == '\'' && *next == quote => drop(inside.next()),
-                        _ => break at + 1,
-                    },
-                    _ => {}
-                }
-            };
-            let rest = &words[end..];
-            let comment = rest.starts_with([' ', '\t']) && rest.trim_start().starts_with('#');
-            if !comment && !rest.trim().is_empty() {
-                return None;
-            }
-            end
-        }
-        Some(mark) if "&*!|>[]{}%@`,".contains(mark) => return None,
-        Some(_) => {
-            let comment = |at: &usize| words[..*at].ends_with([' ', '\t']);
-            let mut marks = words.match_indices('#').map(|(at, _)| at);
-            let end = marks.find(comment).unwrap_or(words.len());
-            words[..end].trim_end().len()
-        }
-    };
-    let place = start..start + len;
-    let here: String = serde_yaml_ng::from_str(&text[place.clone()]).ok()?;
-    (here == name_in(text)?.0).then_some(place)
 }
 
 /// The title of the note: its first heading, when it is a title.
 fn title(text: &str) -> Option<(Range<usize>, &str)> {
-    let start = properties(text)?.end;
-    let mut at = start;
-    for line in text[start..].split_inclusive('\n') {
+    let (front, body) = crate::split_note(text)?;
+    let mut at = front.len();
+    for line in body.split_inclusive('\n') {
         let words = line.trim_end_matches(['\r', '\n']);
         if words.starts_with('#') && !words.starts_with("# ") {
             return None;
@@ -191,7 +109,7 @@ struct Tables {
 
 impl Tables {
     fn read(text: &str) -> Option<Self> {
-        let kind = property(text, "splat_kind")?.1.to_owned();
+        let kind = property(text, "splat_kind")?.to_owned();
         let character = property(text, "splat_character").is_some();
         if !stat_blocks::owns(&kind, character) {
             return None;
@@ -235,19 +153,17 @@ impl Tables {
 
 /// The fields of the form, or none when the note has no table that Splat reads.
 pub fn fields(text: &str) -> Vec<Field> {
-    let (Some(tables), Some((_, written))) = (Tables::read(text), property(text, NAME_KEY)) else {
+    let (Some(tables), Some(written)) = (Tables::read(text), property(text, NAME_KEY)) else {
         return Vec::new();
     };
-    let place = name_place(text);
+    let name = name_in(text);
+    let other = name.as_ref().map(|name| format!("{name}x"));
     let name = Field {
         label: NAME,
-        value: match name_in(text) {
-            Some((name, _)) => name,
-            None => written.to_owned(),
-        },
+        value: name.unwrap_or_else(|| written.to_owned()),
         choices: &[],
         line: None,
-        fixed: place.is_none(),
+        fixed: other.is_none_or(|other| with_name(text, &other).is_none()),
         whole: true,
     };
     let kind = tables.kind.as_str();
@@ -389,20 +305,16 @@ fn with_name(text: &str, name: &str) -> Option<String> {
     if name.contains(['\n', '\r']) {
         return None;
     }
-    let (old, others) = name_in(text)?;
+    let old = name_in(text)?;
     if name == old {
         return Some(text.to_owned());
     }
-    let place = name_place(text)?;
-    let yaml = super::yaml::words(name).ok()?;
-    let space = if place.is_empty() { " " } else { "" };
-    let mut new = text.to_owned();
-    if let Some((heading, _)) = title(text).filter(|(_, title)| *title == old || title.is_empty()) {
+    let mut new = super::patch_fields(text, &[(NAME_KEY, Some(name.into()))]).ok()?;
+    let own = |(_, title): &(_, &str)| *title == old || title.is_empty();
+    if let Some((heading, _)) = title(&new).filter(own) {
         new.replace_range(heading, name);
     }
-    new.replace_range(place, &format!("{space}{}", yaml.trim_end()));
-    // Each other property still says the same.
-    (name_in(&new)? == (name.to_owned(), others)).then_some(new)
+    Some(new)
 }
 
 const PRINTED: &str = "> [!quote]- Printed stat block";
@@ -630,22 +542,16 @@ mod tests {
             (" \"Fireball\"  # a \"b\"", " Ball  # a \"b\""),
             (" 'Fireball' #c", " Ball #c"),
             (" # no name", " Ball # no name"),
+            (" Fire\n  ball", " Ball"),
         ] {
             let new = with(&named(old), NAME, "Ball").unwrap();
             let whole = named(now).replace("# Fireball\n", "# Ball\n");
             let title = old.contains("Fireball");
             assert_eq!(new, if title { whole } else { named(now) }, "{old}");
         }
-        for old in [
-            " |-\n  Fireball",
-            " &ball Fireball",
-            " Fire\n  ball",
-            " \"Fire\n  ball\"",
-        ] {
-            let text = named(old);
-            assert_eq!(with(&text, NAME, "Ball"), None, "{old}");
-            assert!(fields(&text)[0].fixed, "{old}");
-        }
+        let text_with = named(" \"Fire # x\n  ball\" # c");
+        assert_eq!(with(&text_with, NAME, "Ball"), None);
+        assert!(fields(&text_with)[0].fixed);
         assert_eq!(value(&text, "School"), "Evocation");
     }
 

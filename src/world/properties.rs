@@ -52,15 +52,10 @@ fn unread_words(line: Option<usize>) -> String {
 
 impl Properties {
     pub fn read(front: Option<&str>) -> Self {
-        let Some(front) = front else {
+        let Some(yaml) = front.and_then(crate::session_notes::properties_yaml) else {
             return Self::None;
         };
-        let inner = front
-            .split_once('\n')
-            .map_or("", |(_, rest)| rest)
-            .trim_end_matches(['\r', '\n']);
-        let inner = inner.strip_suffix("---").unwrap_or(inner);
-        match serde_yaml_ng::from_str::<Value>(inner) {
+        match serde_yaml_ng::from_str::<Value>(yaml) {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,
             Ok(Value::Mapping(map)) => Self::Read(map),
