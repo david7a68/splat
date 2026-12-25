@@ -3,6 +3,7 @@ use crate::content::{
     layout::{Cell, Flag, content_lines},
     links::{Edit, Inside, with_edits},
     list_formats::machine,
+    written::Fenced,
     yaml,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -167,6 +168,9 @@ struct Row {
     event: Event,
     head: Cell,
     lines: Vec<(Cell, Field)>,
+    /// Where the lines start that a later line of the same field took the place of. They are text
+    /// of the DM.
+    earlier: HashSet<usize>,
     end: usize,
     missing_id: bool,
     bad: (usize, Vec<String>),
@@ -202,7 +206,7 @@ impl Row {
     fn own_text<'a>(&self, text: &'a str) -> Vec<&'a str> {
         let fields = self.lines.iter().map(|(line, _)| line);
         let fields = fields.chain([&self.head]).map(|line| line.range.start);
-        let fields: HashSet<usize> = fields.collect();
+        let fields: HashSet<usize> = fields.filter(|at| !self.earlier.contains(at)).collect();
         let mut end = self.head.range.start;
         let lines = text[self.range()].split_inclusive('\n').filter(|line| {
             let start = end;
@@ -215,8 +219,54 @@ impl Row {
     fn owned(&self, field: Field) -> impl Iterator<Item = &Cell> {
         self.lines
             .iter()
-            .filter(move |(_, of)| *of == field)
+            .filter(move |(line, of)| *of == field && !self.earlier.contains(&line.range.start))
             .map(|(line, _)| line)
+    }
+
+    /// In a field with one value the last line counts. Notes, a result and the checks take all.
+    /// Gives whether an earlier line of the field stands above.
+    fn last_counts(&mut self, field: Field, label: &str) -> bool {
+        let one = |line: &Cell| match field {
+            Field::Place | Field::Duration | Field::Restores | Field::Session => true,
+            Field::Checks | Field::Other => {
+                Check::read(label, String::new()).is_none() && has_label(&line.value, label)
+            }
+            Field::Notes | Field::Result | Field::Machine => false,
+        };
+        let lines = self.lines.iter();
+        let lines = lines.filter(|(line, of)| *of == field && one(line));
+        let lines: Vec<_> = lines.map(|(line, _)| line.range.start).collect();
+        self.earlier.extend(&lines);
+        !lines.is_empty()
+    }
+
+    /// The line that new lines of a field take the place of, and their words. Below an earlier line
+    /// they are as deep as the line that goes, so the last line is always the one that counts. Where
+    /// they give no value, a line with no value stays for the same reason.
+    fn replaced(&self, field: Field, lines: &str) -> Option<(Range<usize>, String)> {
+        let earlier =
+            |(line, of): &&(Cell, Field)| *of == field && self.earlier.contains(&line.range.start);
+        let mut earlier = self.lines.iter().filter(earlier).map(|(line, _)| line);
+        // The first one has the label. The words of a field can go on below its line.
+        let Some(first) = earlier.next() else {
+            let line = self.owned(field).next()?;
+            return Some((line.range.clone(), lines.to_owned()));
+        };
+        let above = earlier.next_back().unwrap_or(first).range.end;
+        let line = self.owned(field).find(|line| line.range.start >= above)?;
+        let indent = &line.value[..line.value.len() - line.value.trim_start().len()];
+        let (label, ..) = labelled(&first.value)?;
+        let mut words = match lines.lines().any(|line| has_label(line, label)) {
+            true => String::new(),
+            false => format!("{indent}- {label}:\n"),
+        };
+        for line in lines.split_inclusive('\n') {
+            match line.strip_prefix("  - ") {
+                Some(rest) => words.extend([indent, "- ", rest]),
+                None => words.push_str(line),
+            }
+        }
+        Some((line.range.clone(), words))
     }
 
     /// Where the id of an event without one goes in the file. A day has no place for it before
@@ -336,6 +386,10 @@ fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
     Some((label, value.trim(), start))
 }
 
+fn has_label(line: &str, label: &str) -> bool {
+    labelled(line).is_some_and(|(of, ..)| of.eq_ignore_ascii_case(label))
+}
+
 fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut flags = Vec::new();
@@ -375,6 +429,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
                 end: line.range.end,
                 head: line,
                 lines: Vec::new(),
+                earlier: HashSet::new(),
                 bad: Default::default(),
             });
             active = true;
@@ -385,9 +440,9 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
         let Some(row) = rows.last_mut().filter(|_| active) else {
             continue;
         };
-        let event = &mut row.event;
         let depth = raw.len() - raw.trim_start().len();
         let field = if raw.trim_start().starts_with("%% splat ") {
+            let event = &mut row.event;
             if event.kind == Kind::Day
                 && let Some(id) = machine(raw, "id")
             {
@@ -400,12 +455,20 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
             && depth <= *indent.get_or_insert(depth)
         {
             let field = Field::of(label);
+            let follows = row.last_counts(field, label);
+            let event = &mut row.event;
             if let Some(words) = field.words(event) {
-                *words = value.into();
+                if words.is_empty() || matches!(field, Field::Place | Field::Duration) {
+                    *words = value.into();
+                } else if !value.is_empty() {
+                    words.push('\n');
+                    words.push_str(value);
+                }
             } else if field == Field::Restores {
                 match value.to_lowercase().as_str() {
                     "yes" => event.restores = true,
                     "no" => event.restores = false,
+                    "" if follows => event.restores = false,
                     _ => flags.push(Flag::new(line.line, "Restores: use yes or no".into())),
                 }
             } else if field == Field::Checks {
@@ -420,7 +483,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
             field
         } else if raw.starts_with("    ")
             && let Some(field) = child
-            && let Some(words) = field.words(event)
+            && let Some(words) = field.words(&mut row.event)
         {
             words.push('\n');
             words.push_str(raw.trim());
@@ -470,6 +533,9 @@ fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mu
         let mut session = saved;
         for line in row.owned(Field::Session) {
             let value = labelled(&line.value).map_or("", |(_, value, _)| value);
+            if value.is_empty() && saved.is_none() {
+                continue;
+            }
             let target = Inside::whole(value).unwrap_or(Inside::of(value)).target;
             let target = target.trim_end_matches(".md");
             match names.get(&target.to_ascii_lowercase()) {
@@ -586,6 +652,8 @@ type Base = Option<Arc<(Event, Arc<str>)>>;
 enum NewField {
     InOrder,
     BelowAll,
+    /// Before code that has no end.
+    BelowText,
     BelowHead,
 }
 
@@ -618,12 +686,13 @@ impl Piece {
             let now = own_text_as(words, event);
             now.is_some() && (own.is_none() || now == own)
         };
-        let ways = [NewField::InOrder, NewField::BelowAll, NewField::BelowHead];
+        use NewField::{BelowAll, BelowHead, BelowText, InOrder};
+        let ways = [InOrder, BelowAll, BelowText, BelowHead];
         let read = ways.into_iter().map(words).find(right);
         Self {
             event: event.clone(),
             base: read.is_none().then(|| base.clone()),
-            words: read.unwrap_or_else(|| words(NewField::BelowHead)).into(),
+            words: read.unwrap_or_else(|| words(BelowHead)).into(),
         }
     }
 
@@ -1148,6 +1217,14 @@ fn edited(
         let (below, end) = match new {
             NewField::InOrder => (false, text.len()),
             NewField::BelowAll => (true, text.len()),
+            NewField::BelowText => {
+                // The first line of indented code is among these lines.
+                let code = Fenced::of(text);
+                let text_line =
+                    |line: &Cell| !line.value.trim().is_empty() && !code.holds(line.range.end - 1);
+                let last = content_lines(text).into_iter().rfind(text_line);
+                (true, last.map_or(text.len(), |line| line.range.end))
+            }
             NewField::BelowHead => (true, row.head.range.end),
         };
         if (was.kind, &was.title) != (event.kind, &event.title) {
@@ -1166,10 +1243,10 @@ fn edited(
                 .map(|words| words.split('\n').count());
             let own = own.filter(|_| !as_known);
             let owned = row.owned(field).take(own.unwrap_or(usize::MAX));
-            let mut owned = owned.map(|line| line.range.clone());
-            if let Some(first) = owned.next() {
-                edits.push((first, lines));
-                edits.extend(owned.map(|range| (range, String::new())));
+            if let Some((at, lines)) = row.replaced(field, &lines) {
+                let others = owned.filter(|line| line.range != at);
+                edits.extend(others.map(|line| (line.range.clone(), String::new())));
+                edits.push((at, lines));
             } else {
                 let later = row.lines.iter().find(|(_, of)| *of > field && !below);
                 let at = later.map_or(end, |(line, _)| line.range.start);
@@ -1193,6 +1270,7 @@ fn as_read(event: &Event) -> Event {
     let mut event = event.clone();
     event.title = clean(&event.title).trim().to_owned();
     event.result = clean(&event.result);
+    event.checks_table = event.checks_table.filter(|key| !key.is_empty());
     for field in Field::ALL {
         if let Some(words) = field.words(&mut event) {
             let lines: Vec<_> = words.split('\n').map(str::trim).collect();
@@ -1582,10 +1660,10 @@ mod tests {
             assert_eq!(found(&after), (session, 0), "{after}");
             assert!(after.ends_with("\nDM prose.\n"));
         }
-        assert_eq!(
-            found(&text.replace("Session 2]]", "Missing]]")),
-            (Some(first), 1)
-        );
+        for link in ["[[Missing]]", ""] {
+            let text = text.replace("[[Session 2]]", link);
+            assert_eq!(found(&text), (Some(first), 1), "the DM took the link away");
+        }
         let text = text.replace(&first.to_string(), &gone.to_string());
         assert_eq!(found(&text), (Some(gone), 1));
     }
@@ -1618,6 +1696,84 @@ mod tests {
             after,
             "- Travel ^a\n  - Place: The ford\n  - Restores: yes\n"
         );
+    }
+
+    /// The DM wrote a field two times. Each row: the lines, a change, and the lines after it.
+    #[test]
+    fn a_change_of_a_field_keeps_the_words_of_each_line_of_it() {
+        let all_count = [
+            "Notes: A|Place: P|Notes: B|  C > notes=A,B,C! > Notes: A|  B|  C!|Place: P",
+            "Notes: A|Place: P|Notes: B > place=Q > Notes: A|Place: Q|Notes: B",
+            "Result: A|Result: B > result=C > Result: C",
+        ];
+        let last_counts = [
+            "Place: A|  a|Place: B > place=C > Place: A|  a|Place: C",
+            "place: A|  a|Notes: N|Place: B > place= > place: A|  a|Notes: N|place:",
+            "Duration: 1h|Duration: 2h > duration= > Duration: 1h|Duration:",
+            "Restores: yes|Restores: yes > restores= > Restores: yes|Restores:",
+            "Session: [[A]]|Session: [[B]] > session= > Session: [[A]]|Session:",
+            "Session: [[A]]|Session: [[B]] > session=C > Session: [[A]]|Session: [[C]]",
+            "Checks table: a|Checks table: b > table= > Checks table: a|Checks table:",
+            "Check at 0h: \"x\"|Checks table: a|Checks table: b > table=c > Checks table: a|Checks table: c|Check at 0h: \"x\"",
+            "Check at 0h: \"x\"|Checks table: a|Checks table: b > table= > Checks table: a|Checks table:|Check at 0h: \"x\"",
+        ];
+        let all_count = all_count.iter().map(|row| (row, "  ", true));
+        let last_counts = last_counts.iter();
+        let last_counts = last_counts.flat_map(|row| ["  ", "\t", " "].map(|by| (row, by, false)));
+        let sessions = [(1, "A"), (2, "B"), (3, "C")];
+        let sessions = sessions.map(|(id, name)| (Uuid::from_u128(id), name.to_owned()));
+        let sessions = BTreeMap::from(sessions);
+        for (row, indent, all) in all_count.chain(last_counts) {
+            let [lines, change, expected] = row.split(" > ").collect::<Vec<_>>()[..] else {
+                panic!("{row}")
+            };
+            let file = |lines: &str| {
+                let lines = format!("|{lines}").replace("|  ", "\n    ");
+                let lines = lines.replace('|', &format!("\n{indent}- "));
+                format!("- Travel: **Road** ^t-road{lines}\n")
+            };
+            let (text, mut after) = (file(lines), file(expected));
+            let (field, value) = change.split_once('=').unwrap();
+            let mut wanted = None;
+            let changed = edited(&text, &sessions, |events| {
+                let event = &mut events[0];
+                match field {
+                    "restores" => event.restores = false,
+                    "session" => {
+                        let found = sessions.iter().find(|(_, name)| *name == value);
+                        event.session = found.map(|(id, _)| *id);
+                    }
+                    "table" => event.checks_table = (!value.is_empty()).then(|| value.into()),
+                    label => *Field::of(label).words(event).unwrap() = value.replace(',', "\n"),
+                }
+                wanted = event.session;
+            });
+            if let Some(id) = wanted {
+                after += &format!("  %% splat session={id} %%\n");
+            }
+            assert_eq!(changed, after);
+            // A delete names each line that no field shows.
+            let read = |text: &str| super::read(text, Some(&sessions));
+            let piece = &read(&text).story.pieces[0];
+            assert_eq!(piece.has_own_text(), !all, "{row}");
+            let shown = [&piece.event.notes, &piece.event.result];
+            assert_eq!(
+                shown.iter().any(|words| words.starts_with("A\nB")),
+                all,
+                "{row}"
+            );
+            // The next change goes into the line that stayed.
+            let again = edited(&after, &sessions, |events| events[0].place = "Z".into());
+            let read = read(&again);
+            let found = (
+                &*read.events[0].place,
+                read.events[0].session,
+                read.flags.len(),
+            );
+            assert_eq!(found, ("Z", wanted, 0), "{again}");
+        }
+        let (_, flags) = parse("- Travel ^a\n  - Restores:\n");
+        assert_eq!(flags.len(), 1, "one line with no value");
     }
 
     #[test]
