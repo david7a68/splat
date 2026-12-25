@@ -374,6 +374,14 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),
         RunKey::Heal if free => run.use_amount(Some(Act::Heal)),
+        // `3 wolves`: the space is a part of the words too.
+        RunKey::Target
+            if place == Place::Amount
+                && run.amount_is_words()
+                && run.page.notes == NotesBeside::TakesWords =>
+        {
+            return false;
+        }
         RunKey::Target if free => run.toggle_key_row_target(),
         RunKey::Half => {
             if !run.record_next_save(true) {

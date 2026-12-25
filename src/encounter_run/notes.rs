@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, Run, RunGroup, SINCE_SAVED,
-    hp_line, hp_words,
+    Command, Draft, Fault, FaultKind, Field, MemberFault, Participant, Phase, Run, RunGroup,
+    SINCE_SAVED, hp_line, hp_words,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -18,6 +18,7 @@ pub enum Fix {
     SaveAsNew,
     Replace,
     Dismiss,
+    Show(Draft),
     Unapplied(bool),
     Untargeted,
     Log,
@@ -68,7 +69,14 @@ impl Run {
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
-            notes.push(Note::new(Tone::Error, error).dismiss());
+            let mut note = Note::new(Tone::Error, error);
+            // `Save or clear the note for Guard 2 first.` has the way to that note, while it waits.
+            let named = |(words, _): &(String, Draft)| error.ends_with(&format!("{words} first."));
+            if let Some((words, draft)) = self.drafts().into_iter().find(named) {
+                let what = words.split(' ').next().unwrap_or_default();
+                note = note.choice(format!("Show the {what}"), Fix::Show(draft));
+            }
+            notes.push(note.dismiss());
         }
         if let Some(words) = self.unapplied_note() {
             let mut note = Note::new(Tone::Warning, words);
@@ -192,6 +200,7 @@ impl Run {
                 (self.error, self.notice, self.kept_temp) = (None, None, None);
                 self.page.give_keyboard_back();
             }
+            Fix::Show(place) => self.review(&place),
             Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
             Fix::Untargeted => self.take_untargeted(),
             Fix::Log => {

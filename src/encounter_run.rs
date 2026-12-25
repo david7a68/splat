@@ -337,7 +337,7 @@ pub struct Run {
     pub party: Option<Arc<Vec<Arc<RunCreature>>>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Panel {
     #[default]
     Reference,
@@ -377,7 +377,7 @@ pub(crate) fn continue_blocked(
             ContinueFault::LaterPlay => CONTINUE_LATER,
         })
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
     /// A number with no target.
@@ -5704,19 +5704,41 @@ mod tests {
         // Undo takes no row away that has unsent words, also when it is not the first of its group.
         let key = run.row(4).key.clone();
         let joined = json(&run);
-        for (field, what) in [
-            (Field::Note, "Save or clear the note"),
-            (Field::Effect, "Add or clear the effect"),
+        for (field, what, show, place) in [
+            (
+                Field::Note,
+                "Save or clear the note",
+                "Show the note",
+                (Panel::Record, RowFocus::Note),
+            ),
+            (
+                Field::Effect,
+                "Add or clear the effect",
+                "Show the effect",
+                (Panel::Conditions, RowFocus::OtherEffect),
+            ),
         ] {
             run.type_in(&key, field, "Flank the door");
+            run.select(0);
             run.undo();
-            let said = run.error.take().unwrap();
+            // The refusal has the way to the field.
+            let choices = |run: &Run| run.notes().into_iter().flat_map(|note| note.choices);
+            let (_, fix) = choices(&run).find(|(words, _)| words == show).unwrap();
+            run.fix(fix);
+            assert_eq!((run.page.selected, run.page.panel), (4, place.0));
+            assert!(run.page.wants_row(&key, place.1), "{show}");
+            let said = run.error.clone().unwrap();
             let why = format!("{what} for {} first.", run.row(4).shown_name());
             assert!(said.ends_with(&why), "{said}");
             assert_eq!(json(&run), joined);
             assert_eq!(run.typed(&key, field), Some("Flank the door"));
             run.take_typed(&key, field);
+            assert!(
+                choices(&run).all(|(words, _)| words != show),
+                "nothing waits"
+            );
         }
+        run.error = None;
         run.select(4);
         run.syncs
             .insert(4, crate::combat_sync::CombatSync::default());

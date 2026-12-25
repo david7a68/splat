@@ -1203,6 +1203,105 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     sync.start();
     assert!(!sync.awaiting_action(), "restarting never repeats the rest");
 }
+/// A creature at 0 stays at 0 under another maximum of Splat. Above 0 the HP that are gone stay gone,
+/// and they come back whole when a lower maximum goes away. The fight reads these values, so the death
+/// saves stay with the 0. A heal on D&D Beyond itself (act 5) is not held at 0. One that comes between
+/// the maximum and the 0 of Splat (act 6) is a question.
+#[test]
+fn a_new_maximum_leaves_a_creature_at_zero_and_keeps_the_hp_that_are_gone() {
+    let part = |sync: &CombatSync, label: &str| {
+        let mut life = sync.editor().unwrap().life.into_iter();
+        life.find(|step| step.label == label).unwrap()
+    };
+    let settle = |sync: &mut CombatSync, wire: &mut Fake, zero: bool, case: &str| {
+        for _ in 0..4 {
+            turn(sync, wire, false);
+            assert_eq!(sync.at_zero_hp(), zero, "{case}");
+        }
+    };
+    // What the DM adds to the maximum of 30, then the HP that are left of 4 set before and after it.
+    for (steps, before, after) in [
+        (&[5][..], (9, 35), (4, 35)),
+        (&[-20], (0, 10), (4, 10)),
+        (&[-20, 0], (4, 30), (24, 30)),
+        (&[-4], (0, 26), (4, 26)),
+        (&[-4, 0], (4, 30), (8, 30)),
+        (&[-20, 5], (9, 35), (29, 35)),
+    ] {
+        let acts = [0, 4]
+            .into_iter()
+            .flat_map(|hp| (0..5).map(move |act| (hp, act)));
+        for (hp, act) in acts.chain([(0, 5), (0, 6)]) {
+            let case = format!("{hp} HP, maximum {steps:?}, act {act}");
+            let mut sheet = full_sheet(true);
+            sheet["removedHitPoints"] = 5.into();
+            sheet["deathSaves"] = json!({"successCount": 1, "failCount": 2});
+            let mut wire = Fake::new(Remote::from_raw(123, 30, &sheet).unwrap());
+            let mut sync = synced(&wire.remote);
+            let set = |sync: &mut CombatSync, hp: i64| {
+                let life = part(sync, "Current HP");
+                sync.step(&life, hp);
+            };
+            let mut healed = None;
+            let mut heals = |wire: &mut Fake| {
+                let gone = wire.remote.max_hp - 7;
+                wire.remote.groups.get_mut("hp").unwrap()[GONE] = gone.into();
+                healed = Some(gone);
+            };
+            if act == 0 || act > 4 {
+                set(&mut sync, hp);
+                turn(&mut sync, &mut wire, false);
+                assert!(!sync.pending_changes(), "{case}");
+            }
+            let bonus = part(&sync, "Maximum HP modifier");
+            for (at, to) in steps.iter().enumerate() {
+                sync.step(&bonus, *to);
+                if act == 1 && at == 0 {
+                    set(&mut sync, hp);
+                }
+                if act == 5 && at == 0 {
+                    heals(&mut wire);
+                }
+                send(&mut sync, &mut wire);
+                if act == 2 && at == 0 {
+                    set(&mut sync, hp);
+                }
+                sync.poll_exchange();
+                if act == 3 && at == 0 {
+                    set(&mut sync, hp);
+                }
+                if act == 6 && at == 0 {
+                    heals(&mut wire);
+                }
+                // The other maximum comes before or after the sheet has the HP.
+                if act == 4 && at == 0 {
+                    set(&mut sync, hp);
+                    turn(&mut sync, &mut wire, false);
+                }
+            }
+            let (left, most) = if act < 3 { before } else { after };
+            let left = match healed {
+                Some(gone) => (most - gone).max(0),
+                None if hp == 0 => 0,
+                None => left,
+            };
+            if act == 6 {
+                turn(&mut sync, &mut wire, true);
+                let hp = |left| format!("{left}/{most} HP, 0 temporary HP");
+                assert_eq!(asked(&sync), [(hp(0), hp(left))], "{case}");
+                assert_eq!(wire.remote.groups["hp"][GONE].as_i64(), healed, "{case}");
+                continue;
+            }
+            settle(&mut sync, &mut wire, left == 0, &case);
+            assert!(asked(&sync).is_empty() && !sync.pending_changes(), "{case}");
+            let gone = wire.remote.groups["hp"][GONE].as_i64().unwrap();
+            let on_sheet = ((most - gone).max(0), wire.remote.max_hp);
+            assert_eq!(on_sheet, (left, most), "{case}");
+            let saves = json!({"successCount": 1, "failCount": 2});
+            assert_eq!(wire.remote.groups["death"], saves, "{case}");
+        }
+    }
+}
 /// The HP that the DM chose, as they read it on the screen: `left` of `most`.
 #[derive(Clone, Copy)]
 struct Chosen {

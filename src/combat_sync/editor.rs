@@ -366,8 +366,7 @@ impl CombatSync {
         let most = self.sheet().and_then(|sheet| sheet.most(key, field));
         self.edit(key, field, Some(count.spent(most).into()));
         if counted(key, field) {
-            let counts = self.counts.entry(key.to_owned()).or_default();
-            counts.insert(field.to_owned(), count);
+            self.set_counts(key, [(field.to_owned(), count)].into());
         }
     }
 
