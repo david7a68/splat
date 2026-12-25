@@ -389,7 +389,7 @@ impl Encounters {
             campaign: None,
         };
         let catalogue = &snapshot.catalogue;
-        let plan = CopyPlan::prepare(&source, &active.path, Some(active.id), &name, "", catalogue)?;
+        let plan = CopyPlan::prepare(&source, &active.path, Some(active.id), &name, catalogue)?;
         let mut form = CreatureDraft::of(&plan.relative, plan.text, focus)?;
         form.copy = Some(Copy {
             to: CopyTo::Row(key.to_owned()),

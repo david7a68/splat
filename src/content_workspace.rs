@@ -2071,15 +2071,10 @@ impl WholePackages {
 
     fn check(&self, campaign: &Campaign) -> Result<(), String> {
         let path = campaign.path.join(&self.path);
-        let current = fs::read(&path).map_err(splat_content::file_fault::on_read(&path))?;
-        (current == self.text.as_bytes())
-            .then_some(())
-            .ok_or_else(|| {
-                format!(
-                    "{} changed on disk. Review the package choice again.",
-                    self.path
-                )
-            })
+        crate::file_batch::holds(&path, Some(self.text.as_bytes())).map_err(|why| {
+            let why = why.words(Path::new(&self.path));
+            format!("{why} Review the package choice again.")
+        })
     }
 }
 
@@ -2326,7 +2321,7 @@ impl CampaignDocument {
         if less
             && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
         {
-            return Err(save_lock_words(path));
+            return Err(format!("Fix {path} first."));
         }
         Ok(now)
     }
@@ -2442,10 +2437,6 @@ impl CampaignDocument {
         (self.baseline, self.text) = (Some(text.clone()), text);
         Ok(())
     }
-}
-
-pub fn save_lock_words(path: &str) -> String {
-    format!("Fix {path} first.")
 }
 
 fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
@@ -2770,7 +2761,6 @@ impl CopyPlan {
         destination: &Path,
         destination_campaign: Option<Uuid>,
         name: &str,
-        folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
         let plan = Self::review(
@@ -2778,7 +2768,7 @@ impl CopyPlan {
             destination,
             destination_campaign,
             name,
-            folder,
+            "",
             catalogue,
         )?;
         match plan.only_in_campaign {
@@ -2870,19 +2860,13 @@ impl CopyPlan {
         let mut mapping = vec![(source, new_id)];
         for id in copying {
             let entry = &catalogue.entries[&id].entry;
-            let (path, text) = catalogue.files.get(&id).ok_or_else(|| {
+            let (_, text) = catalogue.files.get(&id).ok_or_else(|| {
                 format!(
                     "{} has no readable file. {}, then try again.",
                     entry.name,
                     crate::design::RELOAD
                 )
             })?;
-            if !path
-                .ancestors()
-                .any(|root| note_path(root, &entry.path).is_ok_and(|candidate| candidate == *path))
-            {
-                return Err("Required note folder is missing".to_owned().into());
-            }
             Self::check_name(entry, &entry.name).map_err(|why| match why {
                 CopyRefusal::Words(_) => CopyRefusal::Check(format!(
                     "{} comes along, but no file can have its name “{}”. Rename that entry, then try again.",
@@ -2990,10 +2974,6 @@ impl CopyPlan {
         }
         Ok(())
     }
-    pub fn save(&self) -> Result<Entry, String> {
-        self.save_act().map(|(entry, _)| entry)
-    }
-
     pub fn save_act(&self) -> Result<SavedCopy, String> {
         self.save_together(None)
     }
@@ -3395,7 +3375,7 @@ mod tests {
         let source = standalone(entry, text);
         let temp = tempfile::tempdir().unwrap();
         let plan =
-            CopyPlan::prepare(&source, temp.path(), None, "Watch Aboleth", "", &catalogue).unwrap();
+            CopyPlan::prepare(&source, temp.path(), None, "Watch Aboleth", &catalogue).unwrap();
         let copied = Entry::parse(&plan.relative, &plan.text).unwrap();
         assert!(plan.text.contains("| Hit Points | 150 (20d10 + 40) |"));
         assert!(plan.text.contains("| Speed | 10 ft., Swim 40 ft. |"));
@@ -3472,7 +3452,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.shared.len(), 1);
-        let copied = plan.save().unwrap();
+        let copied = plan.save_act().unwrap().0;
         let dependency = Entry::parse(
             "Beacon.md",
             &fs::read_to_string(destination.path().join("Beacon.md")).unwrap(),
@@ -3566,7 +3546,7 @@ mod tests {
             format!("{dependency_text}\nExternal change"),
         )
         .unwrap();
-        assert!(plan.save().is_err());
+        assert!(plan.save_act().is_err());
         assert!(!destination.join("Watch/Watch Orders.md").exists());
         assert!(!destination.join("Watch/Captain Varra.md").exists());
         fs::write(source_root.join(&dependency.path), &dependency_text).unwrap();
@@ -3692,7 +3672,7 @@ mod tests {
         catalogue.links = Readable::new(catalogue.entries.values().map(|e| &e.entry));
         let plan =
             CopyPlan::review(&source, destination.path(), None, "Copy", "", &catalogue).unwrap();
-        let mut next = plan.save().unwrap();
+        let mut next = plan.save_act().unwrap().0;
         for name in ["Watch", "Route", "Hideout", "Copy"] {
             let path = format!("{name}.md");
             let text = fs::read_to_string(destination.path().join(&path)).unwrap();
@@ -4110,7 +4090,6 @@ mod tests {
                 temp.path(),
                 None,
                 &format!("{name} copy"),
-                "",
                 &catalogue,
             )
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -4145,7 +4124,7 @@ mod tests {
         require(&mut original, shared_id);
         let text = note_text("Original", "creature", None);
         let source = standalone(original.clone(), text);
-        let error = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat)
+        let error = CopyPlan::prepare(&source, &dest, None, "Copy", &cat)
             .err()
             .unwrap();
         assert!(error.contains("rule has no readable file"), "{error}");
@@ -4153,8 +4132,8 @@ mod tests {
         let original = Entry::parse("Original.md", &text).unwrap();
         let source = standalone(original.clone(), text);
         cat.errors.push("Unrelated invalid note".into());
-        let plan = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat).unwrap();
-        let copy = plan.save().unwrap();
+        let plan = CopyPlan::prepare(&source, &dest, None, "Copy", &cat).unwrap();
+        let copy = plan.save_act().unwrap().0;
         assert_ne!(copy.id, original.id);
         assert!(copy.key.is_none());
         assert_eq!(
@@ -4165,7 +4144,7 @@ mod tests {
             content::validate(&[copy]).errors.is_empty(),
             "Copy provenance is optional"
         );
-        assert!(plan.save().is_err());
+        assert!(plan.save_act().is_err());
     }
 
     #[test]
@@ -4192,12 +4171,9 @@ mod tests {
         )
         .unwrap();
     }
-    fn needing(name: &str, kind: &str, requires: &str) -> String {
-        let requires = format!("---\nsplat_requires: {requires}\n");
-        note_text(name, kind, None).replacen("---\n", &requires, 1)
-    }
     fn write_creature(folder: &Path, name: &str, requires: &str) {
-        let text = needing(name, "creature", &format!("[\"{requires}\"]"));
+        let requires = format!("---\nsplat_requires: [\"{requires}\"]\n");
+        let text = note_text(name, "creature", None).replacen("---\n", &requires, 1);
         fs::write(folder.join(format!("{name}.md")), text).unwrap();
     }
 
@@ -4499,10 +4475,10 @@ mod tests {
             root: Some(source_root),
             campaign: None,
         };
-        let plan = CopyPlan::prepare(&source, &destination, None, "Watch Captain", "", &catalogue)
-            .unwrap();
+        let plan =
+            CopyPlan::prepare(&source, &destination, None, "Watch Captain", &catalogue).unwrap();
         fs::write(&path, format!("{text}\nA new line.\n")).unwrap();
-        let why = plan.save().err().unwrap();
+        let why = plan.save_act().err().unwrap();
         assert!(
             why.starts_with("The source changed on disk."),
             "the DM learns that the copied note changed, and not another entry: {why}"

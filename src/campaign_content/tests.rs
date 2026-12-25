@@ -267,7 +267,7 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     assert_eq!(read(), before);
     let broken = active.path.join("Broken.md");
     fs::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
-    let why = splat_content_ui::content_workspace::save_lock_words("Broken.md");
+    let why = "Fix Broken.md first.".to_owned();
     assert_eq!(undo(&mut content), Some(why.clone()));
     assert_eq!(read(), before);
     let mut content = loaded_page(&active, &[]);

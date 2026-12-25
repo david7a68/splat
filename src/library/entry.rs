@@ -1515,7 +1515,7 @@ impl Library {
         };
         let name = source.entry.name.clone();
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
-        let plan = CopyPlan::prepare(&source, &package.path, None, &name, "", &catalogue)?;
+        let plan = CopyPlan::prepare(&source, &package.path, None, &name, &catalogue)?;
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         let path = note.path.clone();
         let file = package.path.join(&path);
