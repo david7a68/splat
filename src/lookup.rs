@@ -451,7 +451,7 @@ impl Item {
                     reading.is_none() && crate::library::creature::supports(entry, &sections);
                 sections.iter().find_map(|section| {
                     let source = section.title == "Source text";
-                    let hidden = section.body.contains("<!-- splat:")
+                    let hidden = splat::content::has_data_marker(section.body)
                         || source && reading.is_some()
                         || crate::library::reader::represented_item_source(entry, section.body);
                     let prose = if styled {
@@ -1232,7 +1232,7 @@ impl ContentIndex {
         let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
         // The values that Splat reads are no words of the rule.
         let sections = sections.iter();
-        let sections = sections.filter(|section| !section.body.contains("<!-- splat:"));
+        let sections = sections.filter(|section| !splat::content::has_data_marker(section.body));
         let texts = sections.map(|section| {
             let text = presentation::overview_markdown(section.body);
             match ["Source text", "Overview", entry.name.as_str()].contains(&&*section.title) {

@@ -111,7 +111,7 @@ pub fn section_prose<'a>(
 ) -> std::borrow::Cow<'a, str> {
     if section.title == "Source text" {
         rules_prose(entry, section.body).into()
-    } else if section.body.contains("<!-- splat:") {
+    } else if splat::content::has_data_marker(section.body) {
         authored_prose(section.body).into()
     } else {
         section.body.into()
@@ -175,7 +175,7 @@ pub fn authored_prose(body: &str) -> String {
         splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES)
     {
         match event {
-            Event::Html(text) if text.trim().starts_with("<!-- splat:") => data = true,
+            Event::Html(text) if splat::content::has_data_marker(&text) => data = true,
             Event::Start(tag) => {
                 if depth == 0 && !matches!(tag, Tag::Heading { .. } | Tag::HtmlBlock) {
                     if data && matches!(tag, Tag::Table(_) | Tag::CodeBlock(_)) {
