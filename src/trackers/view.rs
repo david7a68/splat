@@ -6,6 +6,7 @@ use super::{
 use crate::design::{parse_signed, signed, whole};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
 use splat_campaign::and_list;
+use splat_content::dice::Dice;
 use std::collections::HashMap;
 
 /// Where the DM pressed: the Trackers view, or a DM screen tile.
@@ -114,9 +115,9 @@ fn rolled(text: &str) -> String {
         return format!("Rolled {text}");
     };
     let faces = faces.trim_end_matches(']').split(',');
-    let total: i64 = faces
-        .filter_map(|face| face.trim().parse::<i64>().ok())
-        .sum();
+    let faces: Vec<i64> = faces.filter_map(|face| face.trim().parse().ok()).collect();
+    let total = Dice::parse(dice).and_then(|dice| dice.settle(&faces, false));
+    let total = total.map_or_else(|_| faces.iter().sum(), |roll| roll.total);
     format!("Rolled {total} on {dice}")
 }
 

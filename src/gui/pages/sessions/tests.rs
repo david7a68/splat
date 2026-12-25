@@ -3480,6 +3480,16 @@ fn templates_keep_their_words() {
     std::fs::remove_file(&path).unwrap();
     shell.click("Undo delete Downtime");
     assert_eq!(read(&path), synced);
+    // Another template with the name comes and goes before the Undo.
+    shell.click("id:template-delete");
+    new_template(&mut shell);
+    shell.type_text("Downtime");
+    shell.press("enter");
+    std::fs::remove_file(&path).unwrap();
+    shell.refresh_sessions();
+    shell.click(&row("Travel"));
+    shell.press("ctrl-z");
+    assert_eq!(read(&path), synced);
     // A name made by hand keeps its path, and the row menu deletes its own row.
     let hand = path.with_file_name("Town  notes.md");
     let market = "# Town  notes\r\n\nMarket stalls.\n";

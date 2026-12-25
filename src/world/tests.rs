@@ -1494,6 +1494,11 @@ fn a_delete_keeps_the_names_as_text_and_undo_brings_the_links_back() {
     for (path, before, after) in &rows {
         assert_eq!(desk.read(path), *after.as_ref().unwrap_or(before), "{path}");
     }
+    // Another note at the path comes and goes before the Undo.
+    desk.put(HOB, &typed(99, "Hob", "splat_type: npc", ""));
+    desk.load();
+    assert!(desk.key_file(false).unwrap().contains("Hob.md"));
+    fs::remove_file(desk.dir.path().join(HOB)).unwrap();
     desk.load();
     desk.undo_file().unwrap();
     assert_eq!(desk.read(HOB), hob());
@@ -3492,4 +3497,21 @@ fn dates_and_types_read_in_words() {
     assert_eq!(folder("lore").as_deref(), Some(""));
     assert_eq!(folder("npc"), None);
     assert_eq!(type_group(&WorldType::from_words("company")), "Companies");
+}
+
+#[test]
+fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
+    const VANE: &str = "NPCs/Vane.md";
+    let text = typed(1, "Rook", "splat_type: npc", "Keeps the gate.\n");
+    let text = text.replacen("# Rook", "# rook", 1);
+    let mut desk = Desk::new(&[(VANE, text.as_str())]);
+    desk.show(VANE);
+    desk.reader.rename_note("Vane");
+    assert_eq!(desk.reader.acts.refusal(), None);
+    let after = desk.read(VANE);
+    assert!(after.contains("splat_name: Vane\n"), "{after}");
+    assert!(
+        after.contains("\n# Vane\n") && !after.contains("# rook"),
+        "the title in the note gets the new name too: {after}"
+    );
 }

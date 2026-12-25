@@ -1448,7 +1448,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Undo delete Ana Brightwater");
     assert!(!ana.exists(), "no second note with A's id");
     shell.expect_contains("Another note now holds Ana Brightwater.");
-    shell.capture("party__22-undo-refused__1200x800");
+    shell.capture("party__22-undo-refused__960x640");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
@@ -5448,5 +5448,31 @@ fn play_from_the_rest_menu_goes_on_at_the_saved_section() {
         plays.as_deref(),
         Some("Ferry"),
         "play goes on at the section where the DM stopped"
+    );
+}
+
+/// While the inventory cannot change, Enter in the catalog opens no other item.
+#[test]
+fn a_blocked_catalog_opens_no_other_stack() {
+    let mut shell = Shell::new("party-blocked-catalog", Seed::Campaign);
+    shared_inventory(&mut shell);
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "scroll 7");
+    shell.press("down down");
+    let fail = shell.update_app(|app| app.party.reader.inventory.hold_refresh());
+    fail();
+    shell.settle();
+    shell.expect_contains("Lost connection.");
+    shell.expect_unclipped("Back to inventory");
+    shell.press("enter");
+    let opened = shell.read_app(|app| {
+        let question = app.party.reader.inventory.question();
+        question.map(|review| review.change.name().to_owned())
+    });
+    assert!(
+        opened
+            .as_deref()
+            .is_none_or(|name| name == "Spell scroll 70"),
+        "the DM chose Spell scroll 70, so no other item opens: {opened:?}"
     );
 }

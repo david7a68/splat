@@ -52,6 +52,15 @@ impl HpFrom {
             Self::Sheet => None,
         }
     }
+
+    /// How the source stands behind the HP: HP is after an event and from a place.
+    pub fn phrase(&self) -> Option<String> {
+        let before = match self {
+            Self::Fight | Self::Page => "from",
+            _ => "after",
+        };
+        Some(format!("{before} {}", self.words()?))
+    }
 }
 
 pub struct Source {
@@ -155,12 +164,8 @@ impl Glance {
 
     /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
     pub fn hp_source(&self) -> Option<String> {
-        Some(match (&self.hp_from, self.hp_from.words()) {
-            (HpFrom::Fight, Some(fight)) => format!("from {fight}"),
-            (_, Some(source)) => format!("after {source}"),
-            _ if self.by_hand => return None,
-            _ => "from the sheet".into(),
-        })
+        let sheet = || (!self.by_hand).then(|| "from the sheet".into());
+        self.hp_from.phrase().or_else(sheet)
     }
 
     pub fn facts(&self) -> Vec<String> {

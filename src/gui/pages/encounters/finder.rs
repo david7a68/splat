@@ -9,13 +9,12 @@ use crate::state_context::Slot;
 use gpui::px;
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
-use splat_encounters_ui::encounters::{EditorFocus, Found, ResultRow, ResultSort};
+use splat_encounters_ui::encounters::{EditorFocus, Found, HP_NOT_SET, ResultRow, ResultSort};
 use std::sync::Arc;
 
 pub(super) const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
 const PAGE: usize = 8;
 const SEARCH: &str = "encounter-search";
-const HP_NOT_SET: &str = "HP not set";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Source {
@@ -612,18 +611,18 @@ pub(super) fn stats(row: &ResultRow) -> Div {
         .min_w_0()
         .overflow_hidden();
     for (prefix, least) in [("CR ", 49.0), ("XP ", 64.0), ("HP ", 49.0), ("AC ", 41.0)] {
-        let known = |part: &&str| {
-            ["XP ", "HP ", "AC "]
-                .iter()
-                .any(|other| part.starts_with(other))
+        // The warning has its icon before the words.
+        let is = |part: &str, prefix: &str| {
+            part.starts_with(prefix) || (prefix == "HP " && part.ends_with(HP_NOT_SET))
         };
-        let mut found = parts.iter().copied().find(|part| part.starts_with(prefix));
+        let known = |part: &&str| ["XP ", "HP ", "AC "].iter().any(|other| is(part, other));
+        let mut found = parts.iter().copied().find(|part| is(part, prefix));
         if prefix == "CR " {
             found = found.or_else(|| parts.iter().copied().find(|part| !known(part)));
         }
         let cell = div().min_w(px(least)).flex_none();
         line = line.child(match found {
-            Some(part) if row.hp_missing && part.contains(HP_NOT_SET) => cell.child(warning()),
+            Some(part) if part.ends_with(HP_NOT_SET) => cell.pr(S).child(warning()),
             Some(part) => {
                 let words = div().pr(S).child(part.to_owned());
                 #[cfg(test)]
@@ -633,9 +632,7 @@ pub(super) fn stats(row: &ResultRow) -> Div {
             None => cell,
         });
     }
-    let unsaid = row.hp_missing && !row.detail.contains(HP_NOT_SET);
-    line.children(unsaid.then(warning))
-        .children(npc.map(|npc| kit::target(div().ml(XS).child(npc.clone()), npc)))
+    line.children(npc.map(|npc| kit::target(div().ml(XS).child(npc.clone()), npc)))
 }
 
 fn inspect_link(
