@@ -1153,10 +1153,7 @@ impl Shell {
     }
 
     pub(crate) fn show_preview(&mut self, preview: super::pages::reader::Preview) {
-        self.update(|root, _, cx| {
-            root.pages.reader.preview = Some(preview);
-            cx.notify();
-        });
+        self.update_and_notify(|root| root.pages.reader.preview = Some(preview));
     }
 
     pub(crate) fn has_target(&mut self, name: &str) -> bool {
@@ -1385,10 +1382,7 @@ impl Shell {
             });
             self.cx.run_until_parked();
         }
-        let id = self.window.window_id();
-        !self
-            .cx
-            .update(|cx| cx.windows().iter().any(|window| window.window_id() == id))
+        self.cx.update_window(self.window, |_, _, _| ()).is_err()
     }
 
     pub(crate) fn home(&self) -> &std::path::Path {

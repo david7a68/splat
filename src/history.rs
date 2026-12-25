@@ -29,10 +29,6 @@ impl<T> Trail<T> {
         self.at = self.steps.len();
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
-        self.retain_mut(|place| keep(place));
-    }
-
     pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut T) -> bool) {
         let ahead = self.steps.split_off(self.at);
         self.steps.retain_mut(&mut keep);
@@ -123,7 +119,7 @@ mod tests {
         for place in [6, 7, 8] {
             trail.leave(Some(place));
         }
-        trail.retain(|&place| place != 7);
+        trail.retain_mut(|place| *place != 7);
         assert_eq!(go(&mut trail, Step::Back, Some(9), 0), Some(8));
         assert_eq!(ahead(&trail), [vec![6, 5], vec![9]]);
         trail.keep_last(2);

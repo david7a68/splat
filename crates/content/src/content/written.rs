@@ -349,7 +349,7 @@ impl Fenced {
 }
 
 /// `parts` are in order and apart, so a note with many of them needs few steps for each place.
-pub(super) fn holds(parts: &[Range<usize>], at: usize) -> bool {
+pub fn holds(parts: &[Range<usize>], at: usize) -> bool {
     let next = parts.partition_point(|part| part.end <= at);
     parts.get(next).is_some_and(|part| part.start <= at)
 }

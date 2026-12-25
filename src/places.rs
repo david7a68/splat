@@ -431,7 +431,7 @@ impl Places {
         {
             app.in_lookup(|lookup| lookup.return_to(*shown));
         }
-        self.trail.retain(|place| place.title(app).is_some());
+        self.trail.retain_mut(|place| place.title(app).is_some());
         true
     }
 }

@@ -34,7 +34,7 @@ fn execute(args: &[String], out: &mut impl Write) -> Result<i32, String> {
 
 #[cfg(test)]
 mod tests {
-    /// `--version` prints the version and exits 0; an unknown word gets the usage and exits 2.
+    /// `--version` prints the version and exits 0; other words get the usage and exit 2.
     #[test]
     fn version_prints_and_exits() {
         let mut out = Vec::new();
@@ -43,8 +43,14 @@ mod tests {
             String::from_utf8(out).unwrap(),
             format!("splat {}\n", super::VERSION)
         );
-        let mut out = Vec::new();
-        assert_eq!(super::run(&["--versions".to_owned()], &mut out), 2);
-        assert!(String::from_utf8(out).unwrap().contains("splat --version"));
+        for words in ["--versions", "convert x", "check x --verify"] {
+            let mut out = Vec::new();
+            let words: Vec<_> = words.split(' ').map(str::to_owned).collect();
+            assert_eq!(super::run(&words, &mut out), 2, "{words:?}");
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                "Usage: splat check <folder>\n       splat --version\n"
+            );
+        }
     }
 }

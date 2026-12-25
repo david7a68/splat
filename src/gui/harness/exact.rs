@@ -83,10 +83,9 @@ pub(super) fn undone(before: &Bytes, now: &Bytes) -> Option<String> {
 impl Shell {
     /// Two seconds with no act: the typed words go to their files, and the forms to the drafts.
     fn idle(&mut self) {
-        self.update(|root, _, cx| {
+        self.update_and_notify(|root| {
             autosave(root);
             root.checkpoint();
-            cx.notify();
         });
     }
 

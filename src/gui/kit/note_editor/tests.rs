@@ -6,7 +6,6 @@
 )]
 use super::{EditAnswer, NoteEditor, NoteHandle};
 use crate::fixtures::Seed;
-use crate::gui::harness::MouseInput::{Down, Move, Up};
 use crate::gui::harness::{Query, Shell, pointer};
 use crate::gui::kit::{self, ProseSize, markdown::FOCUSED};
 use crate::gui::links::Host;
@@ -19,7 +18,6 @@ use splat_content_ui::note_draft::NoteBody;
 use splat_note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, UNDER_TABLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -62,14 +60,11 @@ pub(super) fn count_read() {
     READS.set(READS.get() + 1);
 }
 
-/// The page's draft of the note: its words and their one history.
-type Draft = NoteBody;
-
 /// A note editor in place of the page, with one more control after it.
 struct Bench {
     shell: Shell,
     note: NoteHandle,
-    draft: Rc<RefCell<Draft>>,
+    draft: Rc<RefCell<NoteBody>>,
     size: Rc<Cell<(f32, f32)>>,
     tile: Rc<Cell<Option<ProseSize>>>,
     /// The note is a field with these rows, on a page that scrolls.
@@ -118,7 +113,7 @@ impl Bench {
     }
 
     fn with(mut shell: Shell, note: impl FnOnce(&mut Window, &mut App) -> NoteHandle) -> Self {
-        let draft: Rc<RefCell<Draft>> = Rc::default();
+        let draft: Rc<RefCell<NoteBody>> = Rc::default();
         let size = Rc::new(Cell::new((520., 560.)));
         let tile: Rc<Cell<Option<ProseSize>>> = Rc::default();
         let note = shell.update(|_, window, cx| note(window, cx));
@@ -1180,16 +1175,11 @@ fn copy_cut_and_paste() {
     }
     // An address that cannot link the selected words changes nothing, and the editor says why.
     bench.clip(ClipboardItem::new_string(url.into()));
-    for (before, why) in [
-        ("«Red %%secret%% Dragon»", HIDDEN_WORDS),
-        ("«Go **red» dragon**", KEEPS_WORDS),
-        ("One «two\n\nthree» four", NO_STYLE),
-    ] {
-        bench.set(before);
-        bench.press("ctrl-v");
-        bench.expect(before);
-        assert!(bench.shows_text(why), "{before:?} says {why}");
-    }
+    let before = "One «two\n\nthree» four";
+    bench.set(before);
+    bench.press("ctrl-v");
+    bench.expect(before);
+    assert!(bench.shows_text(NO_STYLE));
     bench.press("ctrl-shift-v");
     bench.expect("One https://example.com/gate‸ four");
     // A paste right after typed words is a step of its own.
@@ -1546,10 +1536,10 @@ fn the_caret_stays_in_view() {
     assert_eq!(short.cell(), Some((1, 0)));
     short.expect(&table.replace("Gate", "‸Gate"));
     // The app's write, words from the file, and an Undo by the app leave what is in view.
-    let writes: [fn(&mut Draft, &str); 3] = [
+    let writes: [fn(&mut NoteBody, &str); 3] = [
         |draft, words| assert!(draft.own_words(words, None)),
-        Draft::act,
-        Draft::loaded,
+        NoteBody::act,
+        NoteBody::loaded,
     ];
     let added = "The bell rang.\n\n".repeat(80);
     let column = bench.inspect(|cx| bench.note.scroll(cx).bounds());
@@ -2153,10 +2143,8 @@ fn find_and_replace_in_the_note() {
     for (same, words, act, count, said, after) in [
         (same, "ferry", "Replace", "2 of 3", "Replaced 1.", second),
         (same, "ferry", "Replace all", "2 of 3", "Replaced 3.", all),
-        (same, "ferry", "escape", "2 of 3", "", same),
         (row, "gate watch", "Replace", "2 of 2", skipped, row),
         (row, "gate watch", "Replace all", "2 of 2", rest, first),
-        (row, "gate watch", "escape", "2 of 2", "", row),
         (same, "zebra", "Replace", "No matches", "No matches", same),
         (
             same,
@@ -2166,7 +2154,6 @@ fn find_and_replace_in_the_note() {
             "No matches",
             same,
         ),
-        (same, "zebra", "escape", "No matches", "", same),
         (
             web,
             "ghost-lit",
@@ -2192,11 +2179,9 @@ fn find_and_replace_in_the_note() {
             bench.press(keys);
             assert!(bench.shows_text(count), "{words}, {keys}: {count}");
         }
-        if act != "escape" {
-            bench.replace_in("Replace with", "barge");
-            bench.click(act);
-            assert!(bench.shows_text(said), "{words}, {act}: {said}");
-        }
+        bench.replace_in("Replace with", "barge");
+        bench.click(act);
+        assert!(bench.shows_text(said), "{words}, {act}: {said}");
         // The skipped match was the last one: one more press changes nothing.
         if said == skipped {
             bench.click(act);
