@@ -178,6 +178,7 @@ pub(super) fn values(
             let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
             relationships::shown(host, id, all, index, (button.track(&stop), press), cx)
         } else if let ValueShown::Words(words) = &row.value
+            && field.is_some()
             && key != "image"
         {
             let button = kit::Button::value(change_id(host, key), words.clone()).name(name);

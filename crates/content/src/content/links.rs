@@ -96,6 +96,17 @@ impl<'a> LinkText<'a> {
         )
     }
 
+    /// Whether the name is one of another kind of file, such as `map.png`, and not of a note. The
+    /// name of a note can hold a full stop: `St. Elia`.
+    pub fn other_file(name: &str) -> bool {
+        name.rsplit_once('.').is_some_and(|(_, extension)| {
+            extension.eq_ignore_ascii_case("canvas")
+                || !extension.eq_ignore_ascii_case("md")
+                    && (2..=4).contains(&extension.len())
+                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+    }
+
     pub fn event(&self) -> Option<&'a str> {
         if !self.name.eq_ignore_ascii_case("timeline") {
             return None;

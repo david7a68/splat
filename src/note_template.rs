@@ -312,15 +312,16 @@ fn filled_front(front: &str, values: &Values<'_>) -> Option<String> {
         let mut ways = vec![
             (name.clone(), words.clone()),
             (name.clone(), single(&words)),
-            (name, double),
+            (name.clone(), double),
         ];
         // A value without quotes gets them when its words need them.
         if let Some(shown) = shown
-            && let Some(start) = at.checked_sub(shown.find(letter)?)
-            && text[start..].starts_with(&shown)
+            && let Some((before, after)) = shown.split_once(letter)
+            && let Some(start) = text[..name.start].strip_suffix(before)
+            && text[name.end..].starts_with(after)
         {
             let quoted = format!("'{}'", single(&shown.replace(letter, &words)));
-            ways.push((start..start + shown.len(), quoted));
+            ways.push((start.len()..name.end + after.len(), quoted));
         }
         (text, fields) = ways.into_iter().find_map(|(place, new)| {
             let mut next = text.clone();
@@ -519,6 +520,11 @@ mod tests {
             ),
             ("'{{title}}' # home", "'Nerava''s Rest, #2' # home"),
             ("'It''s {{title}}'", "'It''s Nerava''s Rest, #2'"),
+            ("'Élan''s {{title}}'", "'Élan''s Nerava''s Rest, #2'"),
+            (
+                "|\n  “Beware”\n  {{title}}",
+                "|\n  “Beware”\n  Nerava's Rest, #2",
+            ),
             (
                 "\"{{title}} in {{campaign}}\"",
                 "\"Nerava's Rest, #2 in Emberfall: \\\"The Return\\\"\"",
