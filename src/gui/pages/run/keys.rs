@@ -18,7 +18,7 @@ kit::key_table::actions! {
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
             "Move the keyboard\u{2019}s row and keep the targets",
         Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
-            "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
+            "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage. Beside Notes, Space after a number that began outside Amount is for the note",
         Half [Chord::Plain("h")] =>
             "Half damage for the target, rounded down. While a save is open: it is made",
         Failed [Chord::Plain("f")] => "The open save fails, and the keyboard goes to the next one",

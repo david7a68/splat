@@ -128,7 +128,8 @@ pub(super) enum By {
     Roll,
     /// The DM is not done with it in Amount: a digit goes on after it.
     Typing,
-    /// The same, and it began outside Amount. Beside Notes, a letter makes it the start of a line.
+    /// The same, and it began outside Amount. Beside Notes, a letter makes it the start of a line,
+    /// until the DM goes to a target.
     Words,
     /// The DM typed it, and it left Amount since: applied, or put on its rows. When it comes back,
     /// a digit takes its place.
@@ -215,6 +216,16 @@ impl Run {
     /// The number in Amount can be the start of a line for the note.
     pub fn amount_is_words(&self) -> bool {
         self.held().is_some_and(|number| number.by == By::Words)
+    }
+
+    /// The DM goes to a target with the number, so it is no start of a line.
+    pub(super) fn amount_is_for_targets(&mut self) {
+        let held = self.dock.held;
+        let mut numbers = self.numbers.iter_mut();
+        let number = numbers.find(|number| Some(number.id) == held && number.by == By::Words);
+        if let Some(number) = number {
+            number.by = By::Typing;
+        }
     }
 
     /// A letter is a key of the fight, and no word for the note.

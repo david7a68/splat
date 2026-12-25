@@ -189,6 +189,7 @@ impl Run {
     }
 
     pub fn step_key_row(&mut self, delta: isize) {
+        self.amount_is_for_targets();
         if let Some(row) = self.beside_in_order(self.key_row(), delta) {
             self.set_key_row(row);
             self.page.scroll = true;
@@ -371,6 +372,7 @@ impl Run {
     }
 
     fn put_or_take_target(&mut self, index: usize) {
+        self.amount_is_for_targets();
         if self.is_target(index) {
             if !self.retarget(|run| run.page.remove_target(index)) {
                 return;

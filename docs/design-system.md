@@ -3547,7 +3547,8 @@ letter is a key (`Run::letters_are_keys`).
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
   field, with the reason.
-- Ctrl+click or Space adds a target to the same amount. A digit goes on after the amount that the DM types, also
+- Ctrl+click or Space adds a target to the same amount. Beside Notes, Space after a number that began outside
+  Amount is for the note, until Ctrl+Up, Ctrl+Down or Ctrl+click (`Run::amount_is_words`). A digit goes on after the amount that the DM types, also
   after a new target, a visit to another page or a look at Lookup. It takes the place of a rolled one, and of
   one that came back to Amount: after Undo, `Resume`, `Put 9 damage in Amount` or a new ruling. That number is
   selected. Escape empties the field (`Run::amount_goes_on`). The number comes back without the button that
@@ -5159,8 +5160,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   after an Undo, until the next read. Only the choice sets the count against the new limit. When Splat itself wrote
   the new maximum HP, it asks nothing. The HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35), also
   through a lower maximum that goes away again (12 of 30 is 0 of 10, then 12 of 30). A character at 0 stays at 0 and
-  keeps the death saves (0 of 30 is 0 of 35), unless the lower maximum alone took the HP to 0. A heal
-  on D&D Beyond itself counts. A maximum that changes on
+  keeps the death saves (0 of 30 is 0 of 35), unless the lower maximum alone took the HP to 0 (`AtZero`). Splat
+  writes no HP when the sheet has the right number already: 30 gone of 10 is 0, and still 0 when D&D Beyond takes
+  the modifier away. A heal or damage on D&D Beyond itself counts. A maximum that changes on
   D&D Beyond itself does what the sheet says (`CombatSync::follow_own_maximum`). A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says

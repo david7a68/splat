@@ -39,9 +39,9 @@ impl Count {
     }
 
     /// The same count after Splat itself wrote another maximum. What is gone stays gone. When that is
-    /// more than the new maximum, the number is below 0. A creature that is `down` stays at 0.
-    pub fn under(self, most: i64, down: bool) -> Self {
-        let number = if down { 0 } else { most - self.spent(None) };
+    /// more than the new maximum, the number is below 0.
+    pub fn under(self, most: i64) -> Self {
+        let number = most - self.spent(None);
         let most = Some(most);
         Self { number, most }
     }

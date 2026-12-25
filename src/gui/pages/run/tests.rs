@@ -2981,6 +2981,24 @@ fn keys_go_to_the_pane_that_has_them() {
     let note = sessions::note_words(&mut shell);
     assert!(note.contains("2 c"), "the space bar: {note}");
     assert_eq!(fight(&mut shell), aims, "the space bar aims at nothing");
+    // A key that goes to a target makes it a number of the fight.
+    shell.click("Amount");
+    shell.press("escape 8 ctrl-down space");
+    let targets = shell.read_run(Run::targets);
+    assert_eq!(targets.len(), 2, "Space adds the target");
+    let lives = |shell: &mut Shell| {
+        let life = |run: &Run, row: &usize| run.rows()[*row].hp().unwrap();
+        shell.read_run(|run| Vec::from_iter(targets.iter().map(|row| life(run, row))))
+    };
+    let before = lives(&mut shell);
+    shell.press("enter");
+    let after = lives(&mut shell);
+    assert!(
+        before.iter().zip(&after).all(|(was, now)| now < was),
+        "8 damage"
+    );
+    on_run(&mut shell, Run::undo);
+    shell.press("ctrl-a backspace");
     shell.click(CASTER);
     shell.press("ctrl-2");
     escape(&mut shell, "a fire", "an action with no target");

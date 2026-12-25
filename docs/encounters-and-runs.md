@@ -232,7 +232,7 @@ Dice rolls again, even when Amount still contains a number.
 | Ctrl+Shift+Z | Redo the step Undo took back |
 | Up or Down | Select another row |
 | Ctrl+Up or Ctrl+Down | Move the keyboard's row and keep the targets |
-| Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage |
+| Space or Ctrl+click | Add the row to the targets, or take it back; with an action armed, Ctrl+click rolls with disadvantage. Beside Notes, Space after a number that you type outside Amount is for the note, until Ctrl+Up or Ctrl+Down |
 | H | Switch that target between half and full damage. While a save is open: it is made |
 | F | The open save fails |
 | Shift+F10 or Menu | The row's menu |
