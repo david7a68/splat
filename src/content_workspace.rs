@@ -1541,8 +1541,22 @@ impl Catalogue {
             entries: Vec::new(),
             private: true,
         });
+        let others = other_campaigns(folder, campaign.id);
         for entry in folder.entries.iter().cloned() {
+            if others.iter().any(|other| other.path == entry.path) {
+                let words = format!(
+                    "{} is the file of another campaign. Move its folder out of this campaign folder.",
+                    entry.path
+                );
+                let path = campaign.path.join(&entry.path);
+                self.error_files.insert(words.clone(), path);
+                self.errors.push(words);
+                continue;
+            }
             if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
+                if of_another(&others, &entry) {
+                    continue;
+                }
                 return Err(package_inside(&entry, true));
             }
             if entry.kind == "campaign" {
@@ -1857,6 +1871,22 @@ fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry
     campaign_manifest_in(&*content::read_folder(root)?, expected)
 }
 
+/// The files of other campaigns below the campaign with this ID. They stop only themselves.
+fn other_campaigns(folder: &content::Folder, own: Uuid) -> Vec<&Entry> {
+    let campaigns = || folder.entries.iter().filter(|e| e.kind == "campaign");
+    if !campaigns().any(|e| e.id == own) {
+        return Vec::new();
+    }
+    campaigns().filter(|e| e.id != own).collect()
+}
+
+/// Whether the package is in the folder of one of these campaigns, as its Campaign Package is.
+fn of_another(others: &[&Entry], package: &Entry) -> bool {
+    let folders = others.iter().filter_map(|e| Path::new(&e.path).parent());
+    let mut folders = folders.filter(|folder| !folder.as_os_str().is_empty());
+    folders.any(|folder| Path::new(&package.path).starts_with(folder))
+}
+
 fn campaign_manifest_in(
     folder: &content::Folder,
     expected: Option<Uuid>,
@@ -1866,7 +1896,10 @@ fn campaign_manifest_in(
         let errors = folder_faults(folder).map(|(path, why)| format!("{path}: {why}"));
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
-    let shared = |e: &&Entry| e.kind == "package" && !campaign_package::is_manifest(e);
+    let others = expected.map_or_else(Vec::new, |own| other_campaigns(folder, own));
+    let shared = |e: &&Entry| {
+        e.kind == "package" && !campaign_package::is_manifest(e) && !of_another(&others, e)
+    };
     if let Some(package) = entries.iter().find(shared) {
         let campaign = entries.iter().any(|e| e.kind == "campaign");
         return Err(package_inside(package, campaign));
@@ -4459,5 +4492,29 @@ mod tests {
             .closure(&[selection], Uuid::nil())
             .errors;
         assert!(errors.iter().all(|error| !error.contains(&id.to_string())));
+    }
+
+    #[test]
+    fn a_campaign_inside_the_campaign_stops_only_itself() {
+        let (temp, campaign) = temp_campaign(campaign);
+        let old = temp.path().join("Old");
+        for (path, name, kind) in [
+            ("Campaign.md", "Old table", "campaign"),
+            ("Campaign Package/Package.md", "Campaign Package", "package"),
+        ] {
+            let path = old.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, note_text(name, kind, Some("old_table"))).unwrap();
+        }
+        let document = CampaignDocument::load(&campaign).unwrap();
+        assert_eq!(document.campaign.id, campaign.id);
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        assert!(catalogue.entries.contains_key(&campaign.id));
+        assert_eq!(
+            catalogue.errors,
+            [
+                "Old/Campaign.md is the file of another campaign. Move its folder out of this campaign folder."
+            ]
+        );
     }
 }
