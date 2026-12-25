@@ -163,7 +163,7 @@ fn yaml(text: &str) -> Mapping {
 /// `roster` is YAML: the encounter's slots.
 fn write_encounter(root: &Path, name: &str, roster: &str, body: &str) {
     let fields = format!(
-        "splat_encounter:\n  roster:{roster}\n  sides:\n    party: {{hostile_to: [enemies]}}\n    enemies: {{hostile_to: [party]}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 20, resolution_events: 10000}}\n"
+        "splat_encounter:\n  roster:{roster}\n  sides:\n    party: {{hostile_to: [enemies]}}\n    enemies: {{hostile_to: [party]}}\n  limits: {{rounds: 20}}\n"
     );
     let path = format!("Encounters/{name}.md");
     let body = format!("\n{body}\n");

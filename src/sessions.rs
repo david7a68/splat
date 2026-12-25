@@ -65,11 +65,9 @@ pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
     fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
-    let mut map = serde_yaml_ng::Mapping::new();
-    map.insert("directory".into(), Value::String(name.trim().to_owned()));
     let text = splat::content::formats::patch_model(
         &document.text,
-        &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
+        &[(FOLDER_FIELD, Some(name.trim().into()))],
     )
     .map_err(|why| format!("{}: {why}", document.path))?;
     #[allow(

@@ -325,12 +325,7 @@ impl Options {
         catalogue: &Catalogue,
         closure: &Closure,
     ) -> Result<Self, String> {
-        let raw = entry
-            .fields
-            .get("splat_run_storage")
-            .and_then(|v| v.get("directory"))
-            .cloned()
-            .unwrap_or_else(|| CombatFolder::Runs.default_name().into());
+        let raw = CombatFolder::Runs.note_value(entry);
         let problem = run_directory(raw.as_str().unwrap_or_default(), campaign)
             .err()
             .map(|why| format!("Campaign.md: {why}"));
@@ -464,10 +459,8 @@ impl Options {
         let mut fields = vec![("splat_rule_choices", Some(choices.into()))];
         if self.folder.problem().is_none() {
             self.directory(campaign)?;
-            fields.push((
-                "splat_run_storage",
-                Some(run_storage(self.folder.as_str())?),
-            ));
+            let folder = self.folder.as_str().trim();
+            fields.push((CombatFolder::Runs.key(), Some(folder.into())));
         }
         let was = read_weigh_for(&entry.fields);
         type Part = fn(crate::difficulty::Stated) -> u64;
@@ -629,10 +622,6 @@ pub(crate) fn move_runs(
         .then(|| format!("Settings saved and fights copied. {}", warnings.join(" "))))
 }
 
-fn run_storage(folder: &str) -> Result<Value, String> {
-    to_yaml(serde_json::json!({ "directory": folder.trim() }))
-}
-
 fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
     let document = CampaignDocument::load(campaign)?;
     if document.text != baseline {
@@ -650,16 +639,13 @@ pub fn save_folder(
     campaign: &Campaign,
     baseline: &str,
 ) -> Result<(String, PathBuf), String> {
-    let change = match kind {
-        CombatFolder::Runs => {
-            run_directory(folder, campaign)?;
-            ("splat_run_storage", Some(run_storage(folder)?))
-        }
+    match kind {
+        CombatFolder::Runs => run_directory(folder, campaign).map(drop)?,
         CombatFolder::Encounters | CombatFolder::Groups => {
             kind.check_directory(campaign, folder)?;
-            (kind.key(), Some(Value::String(folder.trim().to_owned())))
         }
-    };
+    }
+    let change = (kind.key(), Some(folder.trim().into()));
     let document = document_at(campaign, baseline)?;
     let text = splat::content::formats::patch_model(&document.text, &[change]);
     let text = text.map_err(in_manifest)?;

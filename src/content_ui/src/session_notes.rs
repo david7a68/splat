@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FOLDER_FIELD: &str = "splat_session_storage";
+pub const FOLDER_FIELD: &str = "splat_session_folder";
 pub const DEFAULT_FOLDER: &str = "Sessions";
 pub const TEMPLATES: &str = "Templates";
 pub const RECORDINGS: &str = "Recordings";
@@ -25,8 +25,7 @@ pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
 }
 
 fn directory(entry: &Entry) -> Result<String, String> {
-    let field = entry.fields.get(FOLDER_FIELD);
-    let name = field.and_then(|field| field.get("directory"));
+    let name = entry.fields.get(FOLDER_FIELD);
     let name = name.map_or(Some(DEFAULT_FOLDER), Value::as_str);
     Ok(name.ok_or("The session folder must be text.")?.to_owned())
 }

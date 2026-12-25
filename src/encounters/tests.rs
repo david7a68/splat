@@ -2499,9 +2499,7 @@ fn a_reader_shows_the_roster_that_a_fight_starts_with() {
                 ", overrides: {name: Old, max_hp: {set: 10}}",
             ),
         ];
-        let rest = format!(
-            "  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: {rounds}}}\n"
-        );
+        let rest = format!("  sides: {{}}\n  limits: {{rounds: {rounds}}}\n");
         note(
             "encounter",
             &format!("splat_encounter:\n  roster:\n{}{rest}", roster.concat()),

@@ -112,7 +112,7 @@ The optional text properties `splat_encounter_folder` and `splat_group_folder` i
 campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
 (default `Encounter Runs`). See [Combat folders](../encounters-and-runs.md#combat-folders).
 
-`splat_encounter` contains `roster`, `sides`, `assumptions`, `completion`, `limits`,
+`splat_encounter` contains `roster`, `sides`, `limits`
 and optional `phases`, `containers`, `objects`, and `strategies`.
 
 An encounter's optional `combat_sync` defaults to true. With it true, linked party members start
@@ -250,8 +250,7 @@ if both sides are hostile, both declare it. Same-side participants are allies
 unless a source-specific relation says otherwise; different-side participants
 not declared hostile are neutral. For XP, Enemies always count as foes. A custom side
 counts if its own `hostile_to` includes `party`. New custom sides start this way.
-The folded encounter data records `side_rules: 1` for custom sides. An empty
-`hostile_to` list means the side is neutral. Side changes are explicit and do
+An empty `hostile_to` list means the side is neutral. Side changes are explicit and do
 not infer party membership. A strategy selects among legal relations, not name strings.
 
 `containers` is an ordered list `{key, setup: EntryRef}` for standalone container

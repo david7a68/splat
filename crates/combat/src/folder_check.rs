@@ -31,8 +31,8 @@ fn other_files(folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
 fn run_folders(root: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     let campaigns = entries.iter().filter(|entry| entry.kind == "campaign");
     let folders = campaigns.map(|entry| {
-        let storage = entry.fields.get("splat_run_storage");
-        let folder = storage.and_then(|storage| storage.get("directory")?.as_str());
+        let folder = entry.fields.get("splat_run_folder");
+        let folder = folder.and_then(|folder| folder.as_str());
         let manifest = root.join(&entry.path);
         manifest.with_file_name(folder.unwrap_or("Encounter Runs"))
     });

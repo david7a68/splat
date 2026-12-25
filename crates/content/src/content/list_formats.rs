@@ -515,30 +515,16 @@ pub fn default_sides() -> Mapping {
     ])
 }
 
-fn with_limit_defaults(mut limits: Mapping) -> Value {
-    limits.entry(Value::from("rounds")).or_insert(20.into());
-    limits
-        .entry(Value::from("resolution_events"))
-        .or_insert(10000.into());
-    limits.into()
-}
-
 fn encounter_defaults(model: &mut Mapping) {
     model
         .entry(Value::from("sides"))
         .or_insert_with(|| default_sides().into());
-    model
-        .entry(Value::from("assumptions"))
-        .or_insert_with(|| Value::Sequence(Vec::new()));
-    model
-        .entry(Value::from("completion"))
-        .or_insert_with(|| map([("mode", "manual".into())]));
+    let limits = model.entry(Value::from("limits"));
+    if let Value::Mapping(limits) = limits.or_insert_with(|| map([])) {
+        limits.entry(Value::from("rounds")).or_insert(20.into());
+    }
 }
 
-const FOLDERS: [(&str, &str); 2] = [
-    ("splat_run_storage", "splat_run_folder"),
-    ("splat_session_storage", "splat_session_folder"),
-];
 fn take_map(fields: &mut Mapping, key: &str) -> Mapping {
     match fields.remove(key) {
         Some(Value::Mapping(data)) => data,
@@ -552,11 +538,6 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     }
     let mut data = take_map(fields, "splat_list_data");
     if kind == "campaign" {
-        for (old, flat) in FOLDERS {
-            if let Some(value) = fields.remove(flat) {
-                fields.insert(old.into(), map([("directory", value)]));
-            }
-        }
         let packages = read_packages(text, flags);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
@@ -634,7 +615,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         if let Some(rounds) = fields.remove("splat_rounds") {
             limits.insert("rounds".into(), rounds);
         }
-        model.insert("limits".into(), with_limit_defaults(limits));
+        model.insert("limits".into(), limits.into());
         if let Some(value) = fields.remove("splat_sides") {
             let sides = if let Some(names) = value.as_sequence() {
                 let saved = take_map(&mut model, "sides");
@@ -654,15 +635,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             model.insert("sides".into(), sides);
         }
         encounter_defaults(&mut model);
-        if model
-            .remove("side_rules")
-            .is_some_and(|version| version.as_u64() != Some(1))
-        {
-            flags.push(Flag::new(
-                1,
-                "Unknown side rules. Check the encounter data.".into(),
-            ));
-        }
+        model.remove("side_rules");
     }
     let mut rows = Vec::new();
     let mut keys = BTreeSet::new();
@@ -910,17 +883,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
         }
         front.push(("splat_rule_choices", None));
-        for (old, flat) in FOLDERS {
-            if let Some(value) = fields.get(old) {
-                if value.as_mapping().is_none_or(|m| m.len() != 1)
-                    || value["directory"].as_str().is_none()
-                {
-                    return Err(format!("{old} needs review"));
-                }
-                front.push((old, None));
-                front.push((flat, Some(value["directory"].clone())));
-            }
-        }
         return Ok((front, body, data));
     }
     let group = kind == "encounter_group";
@@ -1012,23 +974,9 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                     (rounds.as_u64() != Some(20)).then_some(rounds),
                 ));
             }
-            if limits.get("resolution_events") == Some(&Value::from(10000)) {
-                limits.remove("resolution_events");
-            }
             if limits.is_empty() {
                 model.remove("limits");
             }
-        }
-        // Defaults have no separate source in schema 2.
-        if model.get("completion") == Some(&map([("mode", "manual".into())])) {
-            model.remove("completion");
-        }
-        if model
-            .field("assumptions")
-            .as_sequence()
-            .is_some_and(Vec::is_empty)
-        {
-            model.remove("assumptions");
         }
         if model.get("sides") == Some(&Value::Mapping(default_sides())) {
             model.remove("sides");
@@ -1038,7 +986,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                 "splat_sides",
                 Some(Value::Sequence(sides.keys().cloned().collect())),
             ));
-            model.insert("side_rules".into(), 1.into());
         }
     }
     if !model.is_empty() {
@@ -1055,9 +1002,6 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
         model
             .entry(Value::from("roster"))
             .or_insert_with(|| Value::Sequence(Vec::new()));
-        model
-            .entry(Value::from("limits"))
-            .or_insert_with(|| with_limit_defaults(Mapping::new()));
     }
 
     if let Some(members) = fields
@@ -1155,10 +1099,7 @@ pub(super) fn patch_parsed(
         if original.fields.get(*key) == value.as_ref() && !needs_slot_keys {
             continue;
         }
-        if let Some((_, flat)) = FOLDERS.iter().find(|(name, _)| name == key) {
-            let folder = value.as_ref().and_then(|v| v.get("directory")).cloned();
-            after = patch_fields(&after, &[(flat, folder)])?;
-        } else if *key == "splat_rule_choices" {
+        if *key == "splat_rule_choices" {
             let empty = Mapping::new();
             let wanted = value.as_ref().and_then(Value::as_mapping).unwrap_or(&empty);
             let old = original.fields.field(key).as_mapping().unwrap_or(&empty);
