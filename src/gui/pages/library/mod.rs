@@ -16,6 +16,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::library::{FileId, Form, Query, Reading, World};
 use crate::lookup::ContentIndex;
 pub(crate) use acts::rename;
+pub(crate) use copy::dialog as copy_dialog;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     Styled, Window, div, px,
@@ -115,13 +116,13 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     if let Some((id, name)) = app.library.renamed.take()
         && let Err(error) = app.campaigns.rename_module(id, name)
     {
-        app.library.report_error(error);
+        app.library.acts.refuse(error);
     }
-    let changes = std::mem::take(&mut app.library.content_changed);
-    if !changes.folders.is_empty() {
+    let changed = std::mem::take(&mut app.library.content_changed);
+    if changed != crate::lookup::Changed::Nothing {
         app.campaign_content.refresh_destination();
     }
-    app.lookup.files_written(changes.lookup);
+    app.lookup.files_written(changed);
 }
 
 pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
@@ -389,7 +390,7 @@ fn body(
         None => 260.,
     }
     .min(rest - list_min);
-    let list_limit = rest - gutter - f32::from(reader::measure());
+    let list_limit = rest - gutter - f32::from(super::reader::entry::LibraryWidth::pair());
     let list_limit = list_limit.clamp(420., crate::design::LIST_MEASURE);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)
@@ -418,12 +419,4 @@ fn body(
     kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
-}
-
-pub(crate) fn render_copy_dialog(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    copy::render(root, window, cx)
 }

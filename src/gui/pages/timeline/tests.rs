@@ -4,7 +4,6 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
@@ -973,7 +972,12 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
 
     // A copy of the campaign has an event with the same id.
     let here = shell.campaign();
-    let copy = second_campaign(&mut shell, "Copy", "copy");
+    crate::gui::tests::add_campaigns(&mut shell, [("copy".into(), "Copy".into())]);
+    let all = shell.read_app(|app| app.campaigns.all().to_vec());
+    let copy = all
+        .into_iter()
+        .find(|campaign| campaign.name == "Copy")
+        .unwrap();
     let folder = crate::sessions::folder(&copy).unwrap();
     fs::create_dir_all(&folder).unwrap();
     fs::copy(&path, folder.join(crate::timeline::FILE)).unwrap();

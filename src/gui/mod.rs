@@ -1171,7 +1171,6 @@ impl SplatRoot {
     }
 
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let copy = self.app.copy_dialog.is_some();
         let dialogs = [
             pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
@@ -1179,7 +1178,7 @@ impl SplatRoot {
             pages::encounters::add_to::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
-            copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
+            pages::library::copy_dialog(self, window, cx),
             match self.app.close_state {
                 CloseState::AfterApply(_) => Some(close::waiting_for_files(self, window, cx)),
                 CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),

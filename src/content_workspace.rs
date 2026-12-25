@@ -3055,12 +3055,6 @@ impl Made {
         self
     }
 
-    /// The folders that an Undo changes.
-    pub fn folders(&self) -> impl Iterator<Item = PathBuf> {
-        let campaign = self.choice.as_ref().map(|choice| &choice.campaign.path);
-        [Some(&self.root), campaign].into_iter().flatten().cloned()
-    }
-
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
         for file in self.act.files() {

@@ -1243,7 +1243,10 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!shell.asks_before_closing() && title(&mut shell) == "Bridge night");
 }
 
-fn add_campaigns(shell: &mut Shell, folders: impl IntoIterator<Item = (String, String)>) {
+pub(crate) fn add_campaigns(
+    shell: &mut Shell,
+    folders: impl IntoIterator<Item = (String, String)>,
+) {
     let folders: Vec<_> = folders.into_iter().collect();
     shell.update_and_notify(move |root| {
         let active = root.app.campaigns.active_campaign().expect("a campaign");
@@ -2383,12 +2386,7 @@ fn dialogs() {
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Spells");
     shell.click_starting("Acid Arrow ·");
-    let planned = |shell: &mut Shell| {
-        shell.wait_until("the copy plan", |root| {
-            let dialog = root.app.copy_dialog.as_ref();
-            dialog.is_some_and(|dialog| dialog.plan().is_some())
-        });
-    };
+    use super::pages::library::tests::wait_for_copy_plan as planned;
     let open_copy = |shell: &mut Shell| {
         shell.click("Copy to…");
         planned(shell);
@@ -2441,9 +2439,7 @@ fn dialogs() {
     shell.expect_words("Content loading stopped.");
     assert_eq!(places(&mut shell), checking, "a check that stopped");
     shell.click("Try again");
-    shell.wait_until("the copy plan", |root| {
-        root.app.copy_dialog.as_ref().unwrap().plan().is_some()
-    });
+    planned(&mut shell);
     let drafts = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let names = root.unsaved_work().into_iter().map(|work| work.name);

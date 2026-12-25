@@ -386,20 +386,8 @@ pub enum ServiceEdit {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct SettingsLink {
-    words: String,
+    pub words: String,
     key: Option<KeyService>,
-}
-
-impl SettingsLink {
-    pub fn words(&self) -> &str {
-        &self.words
-    }
-}
-
-impl std::fmt::Debug for SettingsLink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SettingsLink")
-    }
 }
 
 pub enum RecordingDestination {
@@ -975,7 +963,7 @@ impl ProcessingSettings {
         }
     }
 
-    pub fn comparison(&self) -> Option<(String, [String; 2])> {
+    pub fn comparison(&self) -> Option<[String; 2]> {
         if self.file != FileState::Conflict {
             return None;
         }
@@ -992,7 +980,7 @@ impl ProcessingSettings {
             });
             words.collect::<Vec<_>>().join("\n\n")
         });
-        Some(("Recording settings".into(), sides))
+        Some(sides)
     }
 
     pub fn notes(&self) -> Vec<Note> {
@@ -1532,7 +1520,7 @@ mod tests {
             form.recover(&mut drafts);
             form.save_settings();
             assert_eq!(form.on_disk()["speech_model"], "theirs");
-            assert_eq!(form.comparison().unwrap().1, ["mine again", "theirs"]);
+            assert_eq!(form.comparison().unwrap(), ["mine again", "theirs"]);
             assert_eq!(form.setting(SpeechModel), "mine again");
         }
         form.file_choice(Press::KeepMine);

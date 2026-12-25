@@ -152,11 +152,8 @@ impl WaitingSource {
         }
         let editor = Editor::default();
         let (claim, _) = drafts.claim::<Source>(&editor, Kind::source(self.slot));
-        let ours = claim.can_write(drafts);
-        if ours {
-            claim.resolved(drafts);
-        }
-        ours
+        claim.resolved(drafts);
+        true
     }
 
     /// No other draft is for this entry.

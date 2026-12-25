@@ -100,10 +100,11 @@ pub fn unreadable_note(path: &Path, text: &str) -> bool {
 }
 
 pub fn list_notes(folder: &Path) -> Vec<Note> {
-    let notes = note_paths(folder)
-        .into_iter()
-        .filter_map(|path| parse_note(&path, &fs::read_to_string(&path).ok()?))
-        .collect();
+    let mut notes = Vec::new();
+    each_note_path(folder, &mut |found| {
+        let note = |path: PathBuf| parse_note(&path, &fs::read_to_string(&path).ok()?);
+        notes.extend(found.ok().and_then(note));
+    });
     order_notes(folder, notes, &known_notes(folder))
 }
 
@@ -133,12 +134,6 @@ pub fn order_notes(
     let mut notes: Vec<_> = unique.into_values().collect();
     notes.sort_by(|a, b| (b.number, &b.date, &a.path).cmp(&(a.number, &a.date, &b.path)));
     notes
-}
-
-pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    each_note_path(folder, &mut |found| paths.extend(found));
-    paths
 }
 
 /// Gives each note file of a session folder, and each folder in it that cannot be read.

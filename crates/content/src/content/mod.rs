@@ -1261,11 +1261,7 @@ impl Folder {
 }
 
 fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(crate::file_fault::cause(&error)),
-    }
+    crate::file_fault::if_there(result).map_err(|error| crate::file_fault::cause(&error))
 }
 
 pub struct WalkFault<'a> {

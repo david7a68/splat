@@ -17,7 +17,7 @@ pub struct State {
     reveal_key: bool,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
-    comparison: Option<Comparison>,
+    comparison: Option<[SharedString; 2]>,
 }
 
 impl State {
@@ -25,10 +25,6 @@ impl State {
         self.services_open = true;
         self.reveal_key = true;
     }
-}
-struct Comparison {
-    title: String,
-    sides: [SharedString; 2],
 }
 
 pub(crate) fn render(
@@ -126,11 +122,8 @@ pub(crate) fn render(
 fn file_choice(root: &mut SplatRoot, press: Press) {
     let processing = &mut root.app.processing;
     if press == Press::Compare {
-        let compare = |(title, sides): (String, [String; 2])| Comparison {
-            title,
-            sides: sides.map(Into::into),
-        };
-        root.pages.settings.recording.comparison = processing.comparison().map(compare);
+        let sides = processing.comparison();
+        root.pages.settings.recording.comparison = sides.map(|sides| sides.map(Into::into));
     } else {
         root.pages.settings.recording.comparison = None;
         processing.file_choice(press);
@@ -143,10 +136,7 @@ fn close_dialog(root: &mut SplatRoot) {
 }
 
 fn comparison(
-    Comparison {
-        title,
-        sides: [mine, file],
-    }: &Comparison,
+    [mine, file]: &[SharedString; 2],
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> kit::Dialog {
@@ -157,7 +147,7 @@ fn comparison(
     let close = Button::secondary("close-comparison", "Close");
     let keep = Button::secondary("comparison-keep", "Keep mine");
     let take = Button::destructive("comparison-use", "Use the file’s words");
-    kit::Dialog::new("recording-comparison", title.clone())
+    kit::Dialog::new("recording-comparison", "Recording settings")
         .wide((READER_MEASURE + L + S + SCROLL_BAR_WIDTH) * 2.0)
         .child(kit::target(
             div().h(height).w_full().child(sides),

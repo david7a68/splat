@@ -1066,16 +1066,8 @@ fn npc_in_lookup() {
         "Done",
     ];
     // The keys alone reach the fields, and each way out ends on the menu that opened them.
-    let tab_to = |shell: &mut Shell, name: &str| {
-        for _ in 0..30 {
-            if crate::gui::kit::probe::focused().map(|(at, _)| at) == shell.bounds(name) {
-                return;
-            }
-            shell.press("tab");
-        }
-        panic!("Tab does not reach {name}");
-    };
-    tab_to(&mut shell, "id:lookup-world-file-more");
+    shell.tab_into("id:lookup-world-file-more", 30);
+    shell.expect_focus("id:lookup-world-file-more");
     let ways = ["enter", "escape", "ctrl-s"].map(|out| (out, false));
     for (out, choices) in ways.into_iter().chain([("ctrl-s", true)]) {
         for name in changes {
@@ -1087,7 +1079,8 @@ fn npc_in_lookup() {
         for name in changes {
             shell.expect_bounds(name, "a field of the NPC");
         }
-        tab_to(&mut shell, "Done");
+        shell.tab_into("Done", 30);
+        shell.expect_focus("Done");
         if choices {
             // A link to several notes shows its choices over the fields.
             shell.update_and_notify(|root| {

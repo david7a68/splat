@@ -39,24 +39,20 @@ pub struct SpellLine {
     pub missing: Vec<String>,
 }
 
-pub use splat::content::spell_list::list_line;
 use splat::content::spell_list::{self, Item, list_items};
+#[cfg(test)]
+use splat::content::spell_list::list_line;
 
 pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
     let data = super::creature::feature(entry, "spellcasting")
         .and_then(|feature| feature["save_dc"].as_i64());
-    let dc = data.or(dc_in(spellcasting));
+    let dc = data.or(number_after(spellcasting, "spell save DC "));
     let attack = Caster::attack_in(spellcasting).or(dc.map(|dc| dc - 8));
     numbers(entry, dc, attack)
 }
 
 fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
-    let proficiency = entry.shown_body().split_once("PB +").and_then(|(_, rest)| {
-        rest.split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<i64>()
-            .ok()
-    });
+    let proficiency = number_after(&entry.shown_body(), "PB +");
     Caster {
         dc,
         attack,
@@ -64,8 +60,8 @@ fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
     }
 }
 
-fn dc_in(words: &str) -> Option<i64> {
-    let (_, rest) = words.split_once("spell save DC ")?;
+fn number_after(words: &str, phrase: &str) -> Option<i64> {
+    let (_, rest) = words.split_once(phrase)?;
     rest.split(|c: char| !c.is_ascii_digit())
         .next()?
         .parse()
@@ -351,7 +347,7 @@ pub fn cast_line(
     let base = groups(&entry.shown_body())
         .first()
         .map_or_else(|| caster(entry, ""), |(words, _)| caster(entry, words));
-    let caster = match dc_in(paragraph) {
+    let caster = match number_after(paragraph, "spell save DC ") {
         Some(dc) => {
             let attack = Caster::attack_in(paragraph).or(Some(dc - 8));
             numbers(entry, Some(dc), attack)

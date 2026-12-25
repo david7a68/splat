@@ -270,9 +270,6 @@ impl Campaigns {
         namespace: &str,
         choose: bool,
     ) -> Result<(Module, Option<String>), String> {
-        if let Some(problem) = package_path_problem(path, name, namespace) {
-            return Err(problem.into());
-        }
         self.check_package(path, Some(namespace))?;
         let campaign = self.active_id().filter(|_| choose);
         let parent = path.parent().ok_or("Choose a parent folder.")?;
@@ -311,11 +308,8 @@ pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFaul
     let Ok(path) = note_path(root, relative) else {
         return Ok(None);
     };
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(FileFault::read(relative, &error)),
-    }
+    file_fault::if_there(fs::read_to_string(path))
+        .map_err(|error| FileFault::read(relative, &error))
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -403,16 +397,6 @@ fn problem_note(
     })
 }
 
-/// The notes of one package, or the built-in ones, without the checks between sources.
-pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
-    let mut notes = match module {
-        Some(module) => package_notes(module, package_folder(module)?.as_ref())?,
-        None => builtin_notes()?,
-    };
-    notes.sort_by_cached_key(|note| natural_key(note.name()));
-    Ok(Loaded::new(notes))
-}
-
 fn package_folder(module: &Module) -> Result<std::sync::Arc<content::Folder>, String> {
     let path = module.path.canonicalize();
     content::read_folder(&path.map_err(file_fault::on_read(&module.path))?)
@@ -495,18 +479,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     let mut load_errors = Vec::new();
     let mut folders = Vec::with_capacity(modules.len() + 1);
     let (mut whole, mut chosen, mut uses) = Default::default();
-    for module in modules {
-        let twin = modules
-            .iter()
-            .any(|m| m.name == module.name && m.id != module.id);
-        let name = match twin {
-            true => format!(
-                "{} · {}/",
-                module.name,
-                Owner::Package(module.clone()).folder()
-            ),
-            false => module.name.clone(),
-        };
+    let named = modules.iter().map(|module| (&*module.name, &*module.path));
+    for (module, name) in modules.iter().zip(crate::campaigns::folder_labels(named)) {
         let art = splat::content::art::ArtIndex::default().add_package(&module.path);
         load_errors.extend(art.err().map(|error| format!("{name}: {error}")));
         let read = package_folder(module);

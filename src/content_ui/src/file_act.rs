@@ -435,13 +435,8 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
     let text = assemble(&current, ends(if change_end { before } else { now }))
         .ok_or("The text would change another paragraph or row.")?;
     // A section that comes or goes must not take or lose the ones below it.
-    fn chains<'a>(sections: &[Section<'a>]) -> Vec<Chain<'a>> {
-        sections
-            .iter()
-            .map(|section| section.chain.clone())
-            .collect()
-    }
-    if moved && chains(&Section::read(&text)) != chains(&current) {
+    let (new, chains) = (Section::read(&text), current.iter().map(|s| &s.chain));
+    if moved && !new.iter().map(|s| &s.chain).eq(chains) {
         return Err("The sections below it changed.".into());
     }
     Ok(text)

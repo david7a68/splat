@@ -72,13 +72,6 @@ pub trait Desk {
     }
 }
 
-/// What other pages must read again.
-#[derive(Default)]
-pub struct ContentChanges {
-    pub folders: std::collections::BTreeSet<PathBuf>,
-    pub lookup: Changed,
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Form {
     #[default]
@@ -201,7 +194,8 @@ pub struct Library {
     ended_drafts: Vec<recovery::Slot>,
     checkpoint: Option<recovery::Stamp>,
 
-    pub content_changed: ContentChanges,
+    /// What other pages must read again.
+    pub content_changed: Changed,
     pub renamed: Option<(Uuid, String)>,
     pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
@@ -328,11 +322,10 @@ impl Library {
         note.unwrap_or(path).to_owned()
     }
 
-    /// Files in `folder` changed: read the notes again, here and on the other pages.
-    fn wrote(&mut self, folder: PathBuf) {
+    /// Files changed: read the notes again, here and on the other pages.
+    fn wrote(&mut self) {
         self.stale = true;
-        self.content_changed.folders.insert(folder);
-        self.content_changed.lookup = Changed::Everything;
+        self.content_changed = Changed::Everything;
     }
 
     /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
@@ -366,7 +359,7 @@ impl Library {
             }
             made.undo(campaigns)?;
             library.wanted = None;
-            made.folders().for_each(|folder| library.wrote(folder));
+            library.wrote();
             let open = library.open_file().map(|file| entry::file_object(&file));
             let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
             if let Some(at) = original.and_then(|original| library.entry_at(original)) {
@@ -408,10 +401,6 @@ impl Library {
     pub fn copy_kept(&mut self, name: &str) {
         let words = format!("Your copy of “{name}” is not made yet. Copy to… goes on with it.");
         self.acts.say(COPY_KEPT, words);
-    }
-
-    pub fn report_error(&mut self, error: String) {
-        self.acts.refuse(error);
     }
 
     pub fn loading(&self) -> bool {
@@ -854,26 +843,17 @@ impl Library {
 
     pub fn read_from_lookup(
         &mut self,
-        file: Option<EntryFile>,
+        file: EntryFile,
         entry: &Entry,
         campaign: Option<Uuid>,
         find: Option<ReaderMatch>,
     ) {
-        match file.filter(|file| file.id == entry.id && file.path == entry.path) {
-            Some(file) => {
-                let find = find.map(|found| (entry.body.clone(), found));
-                self.want(Wanted::Read {
-                    campaign,
-                    file,
-                    find,
-                });
-            }
-            None => {
-                self.cancel_lookup();
-                self.acts
-                    .refuse(format!("{} changed in Lookup. Open it again.", entry.path));
-            }
-        }
+        let find = find.map(|found| (entry.body.clone(), found));
+        self.want(Wanted::Read {
+            campaign,
+            file,
+            find,
+        });
     }
 
     /// The open draft waits from now on: a load starts only without one.

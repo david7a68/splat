@@ -70,9 +70,7 @@ pub(super) fn list(
     let import_open = root.pages.settings.import_open.unwrap_or(all.is_empty());
     let import_visible = session.is_some() && import_open && importing;
     let show_add = !import_visible;
-    if session.is_some() || show_add {
-        column = column.child(kit::gap(S));
-    }
+    column = column.child(kit::gap(S));
     if let Some(session) = session {
         column = column.child(import(root, session, import_open, lock, window, cx));
     }
@@ -365,9 +363,7 @@ pub(crate) fn folder_button(root: &SplatRoot, owner: Uuid, cx: &Context<SplatRoo
 }
 
 pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) {
-    if list_lock(root).is_none()
-        && let Some(folder) = crate::hermetic::pick_folder(None)
-    {
+    if let Some(folder) = crate::hermetic::pick_folder(None) {
         let left = root.leave_for_list().map_err(str::to_owned);
         let follow = |()| root.app.campaigns.follow_folder(owner, &folder);
         let why = left.and_then(follow).err();
@@ -502,19 +498,10 @@ pub(crate) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
 
 /// The form of this page that Ctrl+S saves.
 pub(crate) fn campaign_save(root: &SplatRoot) -> Option<SettingsForm> {
-    if !root.pages.save.on_page() {
-        return None;
-    }
-    match root.app.page {
-        crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
-            let forms = crate::CombatFolder::ALL.map(CombatFolder);
-            let forms = [SessionFolder].into_iter().chain(forms);
-            root.pages
-                .save
-                .owner(forms.map(|form| (form, form.unsaved(&root.app))))
-        }
-        _ => None,
-    }
+    let forms = crate::CombatFolder::ALL.map(CombatFolder);
+    let forms = [SessionFolder].into_iter().chain(forms);
+    let forms = forms.map(|form| (form, form.unsaved(&root.app)));
+    root.pages.save.owner(forms)
 }
 
 fn submit(root: &mut SplatRoot, action: AddAction, remote: Option<&str>) {
@@ -623,7 +610,7 @@ fn import(
     let remotes: Vec<_> = labeled.collect();
     let widths = remotes
         .iter()
-        .map(|(_, name)| f32::from(kit::text::width(window, Type::Strong, name)));
+        .map(|(_, name)| f32::from(kit::measure::exact_width(window, Type::Strong, name)));
     let column = widths.fold(0.0, f32::max);
     let campaigns = &root.app.campaigns;
     let unlinked = campaigns.active_campaign();
@@ -687,10 +674,8 @@ fn import(
                 .name(format!("Add {name} from D&D Beyond"))
                 .blocked(lock);
             row = row.child(button.on_click(kit::clicked(cx, move |r| {
-                if list_lock(r).is_none() {
-                    r.app.campaigns.begin_import(&remote.id, &remote.name);
-                    r.pages.settings.reveal = Some(super::Reveal::Import);
-                }
+                r.app.campaigns.begin_import(&remote.id, &remote.name);
+                r.pages.settings.reveal = Some(super::Reveal::Import);
             })));
         }
         section = section.child(row);
