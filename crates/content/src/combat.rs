@@ -66,6 +66,16 @@ pub fn exhaustion_alone(condition: &str) -> Option<u8> {
     level.filter(|_| !exhaustion_says_more(condition))
 }
 
+/// The official condition that the name says, with or without more words in brackets after it.
+pub fn official_condition(condition: &str) -> Option<&'static str> {
+    let name = match exhaustion(condition) {
+        Some(_) => "Exhaustion",
+        None => condition.split(" (").next()?.trim(),
+    };
+    let mut official = CONDITIONS.iter().map(|(_, official)| *official);
+    official.find(|official| official.eq_ignore_ascii_case(name))
+}
+
 /// Whether the name has a number that is no level, as `Exhaustion 7` and `Exhaustion 2 days` do.
 pub fn exhaustion_misses(condition: &str) -> bool {
     let number = condition.contains(|c: char| c.is_ascii_digit());

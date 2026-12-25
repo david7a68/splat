@@ -8,7 +8,7 @@ pub use splat_campaign::party_hp::{Carry, Given, Health, Mark};
 use splat_content::content::{
     Entry,
     inspiration::Inspiration,
-    overrides::{Base, Overrides, condition_names, same_condition},
+    overrides::{Base, Overrides, condition_names},
     sides::Sides,
 };
 use splat_content::dice::Random;
@@ -325,17 +325,12 @@ impl Participant {
             ));
         }
         let temporary_hp = number("temporary_hp")?.unwrap_or(0);
-        let mut conditions: Vec<String> = initial
+        base.conditions = initial
             .get("conditions")
             .map(condition_names)
             .unwrap_or_default();
-        base.conditions = conditions.clone();
-        for condition in &overrides.conditions {
-            if !conditions.iter().any(|c| same_condition(c, condition)) {
-                conditions.push(condition.clone());
-            }
-        }
-        let mut conditions: Vec<Condition> = conditions.into_iter().map(Condition::Label).collect();
+        let conditions = overrides.starting_conditions(&base).into_iter();
+        let mut conditions: Vec<Condition> = conditions.map(Condition::Label).collect();
         if !party_member(&entry) {
             conditions.extend(effect::from_stat_block(&entry.body));
         }

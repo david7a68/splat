@@ -7,8 +7,8 @@ use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
-use splat_content::combat::{exhaustion, exhaustion_says_more};
-use splat_content::content::overrides::{condition_names, same_condition};
+use splat_content::combat::exhaustion_says_more;
+use splat_content::content::overrides::{condition_names, one_condition};
 use splat_content::recovery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -246,11 +246,6 @@ impl Form {
 
 fn in_a_sentence(label: &str) -> String {
     format!("{}{}", label[..1].to_lowercase(), &label[1..])
-}
-
-/// Whether a condition of a note has this name. Exhaustion can have its level after it.
-pub fn is_condition(held: &str, name: &str) -> bool {
-    same_condition(held, name) || exhaustion(held).is_some() && exhaustion(name).is_some()
 }
 
 fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
@@ -830,7 +825,7 @@ impl ByHand {
         };
         let saved = draft.saved.conditions.clone();
         self.change(|form| {
-            form.conditions.retain(|held| !is_condition(held, name));
+            form.conditions.retain(|held| !one_condition(held, name));
             form.conditions.extend(on.then(|| name.to_owned()));
             // Off and on again is no change: the names of the note keep its order.
             let place = |held: &String| saved.iter().position(|name| name == held);

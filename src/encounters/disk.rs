@@ -252,10 +252,8 @@ type Lines = Vec<String>;
 /// A note's properties, words and tables, each table under its heading.
 fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) {
     let text = splat_content::normalise_line_endings(text);
-    let (front, body) = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .unwrap_or(("", text.as_ref()));
+    let (front, body) = splat_content::split_note(&text).unwrap_or(("", &text));
+    let front = front.trim_start_matches('\u{feff}').trim();
     let shown = |value: Value| match value {
         Value::String(text) => text,
         other => splat::content::yaml::words(&other)
@@ -263,7 +261,7 @@ fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) 
             .trim()
             .to_owned(),
     };
-    let properties = serde_yaml_ng::from_str::<Mapping>(front)
+    let properties = serde_yaml_ng::from_str::<Mapping>(front.trim_matches('-'))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), shown(value))))

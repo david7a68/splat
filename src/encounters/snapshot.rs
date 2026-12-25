@@ -22,7 +22,6 @@ pub struct Creature {
     pub name: String,
     pub(super) lower: String,
     pub detail: String,
-    pub hp_missing: bool,
     pub source: Option<String>,
     pub party: bool,
     pub(super) origin: crate::lookup::Origin,
@@ -729,7 +728,6 @@ fn creatures(
                 cr: crate::library::presentation::challenge_text(entry)
                     .and_then(|text| text.split_whitespace().next())
                     .and_then(content::creature_filter::challenge_value),
-                hp_missing: max_hp(entry, None).is_none(),
                 origin: crate::lookup::entry_origin(Some(entry), e.private),
                 source: match (party, e.private) {
                     (true, _) => None,
@@ -788,7 +786,6 @@ fn npcs(
                     |stat| format!("NPC · as {} · {}", stat.name, stat.detail),
                 ),
                 unavailable,
-                hp_missing: stat.is_some_and(|stat| stat.hp_missing),
                 facets: stat.and_then(|stat| stat.facets.clone()),
                 cr: stat.and_then(|stat| stat.cr),
                 origin: crate::lookup::entry_origin(Some(npc), entry.private),
