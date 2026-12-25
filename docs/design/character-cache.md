@@ -144,6 +144,3 @@ final rename. Campaign/account cancellation uses the same gate as cache writes.
 Removed party members' files remain as historical copies, with their fetch time;
 only the current roster appears in the viewer. These files update when records
 are loaded or fetched, not while the app is closed.
-
-To publish an existing cache without network access:
-`cargo run --example export_campaign_characters -- <local-campaign-uuid> <ddb-campaign-id> <absolute-campaign-folder>`.

@@ -78,6 +78,7 @@ impl EntitySnapshot {
                 &self.definition.splat_name,
             ))
     }
+    #[cfg(test)]
     pub fn save_campaign_copy(&self, campaign: &Path) -> Result<PathBuf, CampaignCopyError> {
         self.save_campaign_copy_to(campaign, &Destinations::default())
     }
