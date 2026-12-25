@@ -1359,12 +1359,8 @@ impl Settings {
         Some(row.0)
     }
 
-    pub(crate) fn for_heading(
-        &self,
-        root: &mut SplatRoot,
-        picked: Option<&str>,
-    ) -> Result<Section, &'static str> {
-        let heading = picked.unwrap_or(&self.heading).trim();
+    pub(crate) fn to_save(&self, root: &mut SplatRoot) -> Result<Section, &'static str> {
+        let heading = self.heading.trim();
         if heading.is_empty() {
             return Err("Choose or type a heading.");
         }

@@ -248,6 +248,9 @@ impl Sessions {
     }
 
     pub fn use_old_notes(&mut self) {
+        if self.using_old_notes() {
+            return;
+        }
         let (mut files, mut left) = (Vec::new(), Vec::new());
         for row in self.old_notes().usable() {
             match words_of(row) {
@@ -261,11 +264,12 @@ impl Sessions {
             }
         }
         let why = match &*left {
+            [] if files.is_empty() => "No note is left to use as a session.".to_owned(),
             [] => String::new(),
             [why] => why.clone(),
             [why, ..] => format!("{} notes were not changed. The first is: {why}", left.len()),
         };
-        if files.is_empty() || self.using_old_notes() {
+        if files.is_empty() {
             self.refresh();
             return self.acts.refuse(why);
         }

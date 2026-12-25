@@ -5418,3 +5418,36 @@ fn shared_inventory_container_actions() {
     shell.type_in("Filter party inventory", "absent");
     shell.expect_words("No items match “absent”.");
 }
+
+#[test]
+fn play_from_the_rest_menu_goes_on_at_the_saved_section() {
+    use crate::gui::pages::sessions::tests::{play_new_session, set_note};
+    let name = "party-rest-saved-section";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    shell.update_app(play_new_session);
+    set_note(
+        &mut shell,
+        "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n",
+    );
+    shell.click("DM screen");
+    shell.choose_menu("Sections", "Ferry");
+    let mut shell = shell.reopen(name);
+    let waits = shell.read_app(|app| {
+        let place = app.sessions.resume_offer()?;
+        Some(place.section.as_ref()?.words.clone())
+    });
+    assert_eq!(waits.as_deref(), Some("Ferry"), "play waits there");
+    shell.click("Party");
+    shell.wait_until("the party", |root| root.app.party.has_members());
+    shell.click("Rest party");
+    shell.click("Play Session 1");
+    let plays = shell.read_app(|app| {
+        let place = app.sessions.live_place()?;
+        Some(place.section.as_ref()?.words.clone())
+    });
+    assert_eq!(
+        plays.as_deref(),
+        Some("Ferry"),
+        "play goes on at the section where the DM stopped"
+    );
+}

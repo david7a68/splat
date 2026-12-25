@@ -5658,3 +5658,31 @@ fn draft_words(shell: &mut Shell) -> String {
         draft.map_or_else(String::new, |draft| draft.body.as_str().to_owned())
     })
 }
+
+/// A note written by hand can have no date. Its row starts with the first fact that it has.
+#[test]
+fn a_session_with_no_date_has_no_lone_dot_in_the_list() {
+    let mut shell = Shell::new("session-list-no-date", Seed::Campaign);
+    let folder = crate::sessions::folder(&shell.campaign()).expect("the sessions folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = uuid::Uuid::from_u128(4);
+    let text =
+        format!("---\nsession_id: {id}\nsession_number: 4\nsession_title: Mill\n---\n\nGulls.\n");
+    std::fs::write(folder.join("Session 4.md"), text).unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.open_session(Some(id));
+    shell.press("ctrl-\\");
+    shell.expect_unclipped(&format!("id:session-row-{id}"));
+    let names = crate::gui::kit::probe::names();
+    let names: Vec<_> = names
+        .iter()
+        .filter(|name| name.starts_with("Session 4: Mill ·"))
+        .collect();
+    assert!(
+        names
+            .iter()
+            .any(|name| *name == "Session 4: Mill · Planned"),
+        "the row says the session and its state, with one dot between them: {names:?}"
+    );
+}

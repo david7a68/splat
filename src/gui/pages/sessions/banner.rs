@@ -152,7 +152,7 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
     }
     for file in sessions.unreadable() {
         let words = crate::content_workspace::unread_properties(file.line);
-        let words = format!("{}: {words} The file is safe.", name(&file.path));
+        let words = format!("{}: {words} The file is safe.", file.name);
         let message = kit::Message::new(Tone::Warning, words);
         let ways = kit::OpenFile::links(&format!("banner-{}", rows.len()), &file.path);
         let message = ways.into_iter().fold(message, kit::Message::action);
