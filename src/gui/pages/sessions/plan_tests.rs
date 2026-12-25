@@ -2420,8 +2420,20 @@ fn planner_and_play_keep_different_places() {
         let path = session_file(shell);
         shell.click("Prep");
         assert_eq!(shell.selected_session(), next);
-        // Another program takes the live section away. Its namesake is not the live section.
+        // While the outline of this session is open, another program puts a namesake first.
+        shell.choose_menu("Left panel view", "Outline");
         let whole = fs::read_to_string(&path).unwrap();
+        let first = "## Tower\n\nA new hill.\n\n## Tower";
+        fs::write(&path, whole.replacen("## Tower", first, 1)).unwrap();
+        shell.click("Return to play");
+        assert_eq!(shell.section_title(), "Tower · 2 of 3", "play stays");
+        assert!(shell.has_text(|line| line.contains("Watch the hill.")));
+        fs::write(&path, &whole).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        assert_eq!(shell.section_title(), "Tower · 1 of 2");
+        shell.click("Prep");
+        shell.choose_menu("Left panel view", "Compare");
+        // Another program takes the live section away. Its namesake is not the live section.
         let first = "## Tower\n\nWatch the hill.\n\n";
         assert!(whole.contains(first), "{whole}");
         fs::write(&path, whole.replace(first, "")).unwrap();

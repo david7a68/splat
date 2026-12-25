@@ -997,6 +997,21 @@ fn a_property_keeps_its_comment_or_stops() {
                 assert_eq!(got.as_deref(), Ok(&*note(line)), "the same value again");
             }
             let list = Value::Sequence(vec!["x".into()]);
+            // The text above the last property is the last one then. Its value stays.
+            for rows in ["a:\n- x\n- y\n", "a:\n- x\n\n- y\n"] {
+                let old = format!("---\n{line}\n{rows}---\n").replacen("a:", "hook:", 1);
+                let old = old.replace("*old", "old").replace('\n', end);
+                let then = old.replace("\r\n", "\n").replace(rows, "");
+                let note = |text: &str| {
+                    text.replacen("hook:", "splat_schema: 2\nsplat_id: 00000000-0000-4000-8000-000000000001\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nhook:", 1)
+                };
+                assert_eq!(
+                    formats::patch_model(&note(&old), &[("a", None)]),
+                    Ok(note(&then)),
+                    "{old:?}"
+                );
+                assert_eq!(patch_fields(&old, &[("a", None)]), Ok(then), "{old:?}");
+            }
             for (value, then) in [Some("two".into()), Some(list), None].into_iter().zip(then) {
                 let got = patch_fields(&old, &[("a", value)]);
                 match then {
