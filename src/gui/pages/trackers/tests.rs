@@ -722,10 +722,20 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
+    // The page shows the start of play. The key names it, and one press does not end play.
+    shell.press("ctrl-z");
+    shell.expect_contains("started. Press again to undo.");
+    shell.expect_words("In play");
     let enter = shell.expect_unclipped("Enter room");
     shell.hint_at(enter.center(), "Elapsed race time +10");
     shell.click("Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), 10);
+    // The amount is of the session, so the start of its play stays.
+    shell.click_through(&["Recent actions", "Undo start of play"]);
+    shell.expect_contains("Something was written in this session since play started.");
+    shell.expect_words("In play");
+    shell.press("escape ctrl-t");
+    shell.expect_focus("Enter room");
     shell.press("ctrl-t");
     assert!(!shell.trackers_open());
     shell.press("ctrl-t");
@@ -738,6 +748,9 @@ fn quick_actions_amounts_and_values() {
         "both tracker presses"
     );
     // The start of play is the oldest act of the page.
+    // The DM took both amounts back, so the start can go too. The key names it first.
+    shell.press("ctrl-z");
+    shell.expect_contains("started. Press again to undo.");
     shell.expect_words("In play");
     shell.press("ctrl-z");
     shell.expect_words("Planned");

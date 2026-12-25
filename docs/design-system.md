@@ -1197,8 +1197,9 @@ names it and asks in the same way, also when the page shows it. When it met the 
 one says again why it stays. A refused step can be
 tried again when no other step is left, until an edit ends it. From a form that can take the
 place of the page (`pane_step::page_form`, or `saved_page_form` for a saved character), the first press
-always names the action and asks. For an inventory count or package Apply, the second press also opens
-the page to show the reply. A plan shows the steps of its own session.
+always names the action and asks. The Undo of a start of play ends play, so the key asks for it on each page.
+For an inventory count or package Apply, the second press also opens the page to show the reply. A plan shows
+the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A document and a Find field keep their own
 keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
 edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
@@ -3927,13 +3928,15 @@ another session does not change it. **Switch play to this session** is in the ot
 shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
-session is the one in play. The result `Play of “…” started.` has an Undo. It puts back all of the state
-from before: the session is **Planned** again, or the other session is in play again. It refuses with its reason while
-a fight is open or a recording runs, when something was written in the session (its note, its events, a
-recording), and when a long rest counts since then. **End play** waits while a fight is open or a recording runs. It opens the
-session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
-from the same section. When a fight waits in its setup, the result says that it is still open. The result has
-the next steps, and none of them runs by itself:
+session is the one in play. The result `Play of “…” started.` has an Undo. It puts back all of the state from
+before: the session is **Planned** again, or the other session is in play again. It refuses with its reason
+while a fight is open or a recording runs, when something was written in the session (its note, its events,
+its amounts in Trackers, a recording), when a long rest counts since then, and when the other session has no
+note now. `Sessions::start_stays` is the one answer. An event or an amount that the DM takes back does not
+count. The Undo stays after **Show in play** for the same session. **End play** waits while a fight is open or
+a recording runs. It opens the session where the DM last was in its note, and the result `Play of “…” ended.`
+has an Undo that plays it again from the same section. When a fight waits in its setup, the result says that
+it is still open. The result has the next steps, and none of them runs by itself:
 
 - **Add 2 events and 1 new note** puts what the evening made in the note, in one act with an Undo. The session's
   Timeline events go under **What happened**, each with its result. Links to the World notes made since play

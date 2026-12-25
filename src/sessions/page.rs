@@ -337,7 +337,6 @@ impl Sessions {
         self.follow_fight(book);
         self.move_run_here(book);
         self.follow_run_that_stays(book);
-        self.follow_start(book);
         self.follow_left();
         self.follow_steps();
         self.poll_recordings(ctx);
@@ -649,9 +648,11 @@ impl Sessions {
         self.notes.is_empty() && self.selected.is_none()
     }
 
-    /// Splat read the whole folder, and it has no session.
+    /// Splat read the whole folder, and it has no session. A change of the folder that failed says
+    /// nothing about the read.
     pub fn known_empty(&self) -> bool {
-        self.gv_none_yet() && self.folder_error.is_none() && !self.folder_read.any_unread()
+        let read = self.folder.is_some() && !self.folder_missing();
+        self.gv_none_yet() && read && !self.folder_read.any_unread()
     }
 
     pub fn gv_selected(&self) -> Option<Uuid> {
@@ -1271,31 +1272,61 @@ mod tests {
         sessions.select(Some(today));
         // The Undo of its start gives the play from before back, while nothing was written since.
         let start = "Undo start of play";
-        let file = path(&mut sessions, today);
-        let bytes = fs::read(&file).unwrap();
-        for written in [false, true] {
+        let follow = |sessions: &mut Sessions, book: &Book, amounts: &[&str]| {
+            let amounts = amounts.iter().map(ToString::to_string).collect();
+            sessions.follow_start(book, design::memo::Revised::new(()).revision(), |_| amounts);
+        };
+        let [own, before] = [today, newest].map(|id| path(&mut sessions, id));
+        let [words, others] = [&own, &before].map(|file| fs::read(file).unwrap());
+        let changed = "Something was written in this session";
+        let gone = "The session that was in play before has no note now";
+        let mut added = String::new();
+        // Each act after the start, and why it stops the Undo until the DM takes the act back.
+        for (act, why) in [
+            ("nothing", None),
+            ("play it again, as `Show in play` does", None),
+            ("words", Some(changed)),
+            ("event", Some(changed)),
+            ("amount", Some(changed)),
+            ("delete the session from before", Some(gone)),
+        ] {
             assert!(sessions.play_shown(today, &book).is_ok());
+            follow(&mut sessions, &book, &["torch"]);
             assert_eq!(sessions.stage(today, &book), Some(InPlay));
-            if written {
-                fs::write(&file, [&*bytes, b"Rain."].concat()).unwrap();
-                sessions.refresh();
-                let why = undo(&mut sessions, start).unwrap();
-                assert!(why.starts_with("Something was written in this session"));
-                assert_eq!(sessions.gv_explicit_play(), Some(today));
-                fs::write(&file, &bytes).unwrap();
-                sessions.refresh();
+            match act {
+                "words" => fs::write(&own, [&*words, b"Rain."].concat()).unwrap(),
+                "event" => added = book.add(Kind::Travel, Some(today)),
+                "amount" => follow(&mut sessions, &book, &["torch", "oil"]),
+                "delete the session from before" => fs::remove_file(&before).unwrap(),
+                "nothing" => {}
+                _ => assert!(sessions.play_shown(today, &book).is_ok()),
             }
-            sessions.follow_start(&book);
-            assert_eq!(undo(&mut sessions, start), None);
-            assert_eq!(sessions.gv_explicit_play(), Some(newest));
-            assert_eq!(sessions.stage(today, &book), Some(Planned));
+            sessions.refresh();
+            if act == "event" {
+                follow(&mut sessions, &book, &["torch"]);
+            }
+            if let Some(why) = why {
+                let said = undo(&mut sessions, start).expect(act);
+                assert!(said.starts_with(why), "{act}: {said}");
+                assert_eq!(sessions.gv_explicit_play(), Some(today), "{act}");
+                if act == "event" {
+                    assert!(book.remove(&added, &[]));
+                }
+                fs::write(&own, &words).unwrap();
+                fs::write(&before, &others).unwrap();
+                sessions.refresh();
+                follow(&mut sessions, &book, &["torch"]);
+            }
+            assert_eq!(undo(&mut sessions, start), None, "{act}");
+            assert_eq!(sessions.gv_explicit_play(), Some(newest), "{act}");
+            assert_eq!(sessions.stage(today, &book), Some(Planned), "{act}");
         }
         // A long rest that waited counts from the start on, and that can change HP.
         let rest = book.add(Kind::LongRest, Some(today));
         book.set_restores(&rest, true, true);
         assert!(sessions.play_shown(today, &book).is_ok());
         book.play(&[today]);
-        sessions.follow_start(&book);
+        follow(&mut sessions, &book, &[]);
         let why = undo(&mut sessions, start).unwrap();
         assert!(why.starts_with("A long rest counts since play started"));
         assert_eq!(sessions.gv_explicit_play(), Some(today));
