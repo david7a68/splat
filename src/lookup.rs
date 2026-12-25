@@ -114,7 +114,11 @@ impl splat::content::links::LinkIndex for ContentIndex {
         self.position_of(reference)
     }
     fn named(&self, lower: &str) -> Vec<usize> {
-        ContentIndex::named(self, lower)
+        let leads = |at: &usize| {
+            let item = &self.items[*at];
+            item.note_role() != Some(Role::Transcript) && self.usable_in_play(item)
+        };
+        self.named_items(lower).filter(leads).collect()
     }
     fn origin(&self, at: usize) -> Option<usize> {
         let origin = splat::content::links::copy_origin(&self.items[at].entry)?;
@@ -1629,14 +1633,6 @@ impl ContentIndex {
             let item = &self.items[at];
             item.folder == folder && item.entry.path == path
         })
-    }
-
-    fn named(&self, key: &str) -> Vec<usize> {
-        let leads = |at: &usize| {
-            let item = &self.items[*at];
-            item.note_role() != Some(Role::Transcript) && self.usable_in_play(item)
-        };
-        self.named_items(key).filter(leads).collect()
     }
 
     pub fn has_file_named(&self, stem: &str) -> bool {

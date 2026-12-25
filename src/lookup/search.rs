@@ -7,7 +7,8 @@ use crate::matching::shelf::{Answer, Form, RoaringBitmap, Texts};
 use creature_filter::{Facet, Filter};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-const KIND_TAGS: [&str; 5] = [
+/// What the glossary adds to a name: `Prone [Condition]`.
+pub(super) const KIND_TAGS: [&str; 5] = [
     " [action]",
     " [area of effect]",
     " [attitude]",
@@ -566,7 +567,7 @@ impl ContentIndex {
 
     /// Whether `written_with` has a note.
     pub fn is_written_with(&self, words: &str, named: &[usize]) -> bool {
-        let answer = self.answer(Asked::read(words), &self.texts, None);
+        let answer = self.shelf.search(Asked::read(words), &self.texts);
         let mut found = answer.found().map(|at| at as usize);
         found.any(|at| self.items[at].note_role() != Some(Role::Transcript) && !named.contains(&at))
     }
@@ -605,17 +606,12 @@ impl ContentIndex {
         of: Option<&RoaringBitmap>,
         wanted: impl Fn(&Item) -> bool,
     ) -> Vec<(Rank, Origin, usize)> {
-        let answer = self.answer(asked, texts, of);
+        let mut answer = self.shelf.look(asked, texts, of);
+        let none = answer.typed.is_empty();
+        self.shelf.look_close(&mut answer, texts, of, none);
         let found = answer.found().map(|at| at as usize);
         let found = found.filter(|&at| wanted(&self.items[at]));
         let rank = |at| (self.rank(&answer, at), self.items[at].origin, at);
         found.map(rank).collect()
-    }
-
-    fn answer(&self, asked: Asked, texts: &impl Texts, of: Option<&RoaringBitmap>) -> Answer {
-        let mut answer = self.shelf.look(asked, texts, of);
-        let none = answer.typed.is_empty();
-        self.shelf.look_close(&mut answer, texts, of, none);
-        answer
     }
 }

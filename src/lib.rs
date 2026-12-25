@@ -214,8 +214,6 @@ impl Default for Splat {
     }
 }
 
-pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
-
 #[derive(
     Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
 )]

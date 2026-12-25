@@ -12,7 +12,7 @@ use gpui::{
 pub(super) fn view(room: &mut Room) -> View {
     let Some(run) = room.root.app.encounters.run() else {
         let open = room.page_link("Open Encounters", crate::Page::Encounters);
-        return View::empty(crate::NO_FIGHT_OPEN, open);
+        return View::empty("No fight open", open);
     };
     let line = |ty, words| kit::text::one_line(ty, colors().text, words);
     let running = run::is_running(run);

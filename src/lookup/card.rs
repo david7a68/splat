@@ -132,20 +132,15 @@ impl ContentIndex {
     pub fn note_link(&self, target: &str, from: Option<&super::NoteFile>) -> Destination {
         match self.resolve_link(target, from) {
             Go::Item(at, heading) => self.object_at(at, heading),
-            Go::Own(heading) => match from {
-                Some(file) => Destination::Object {
-                    id: file.id(),
-                    path: file.path().to_owned(),
-                    heading,
-                },
-                None => Destination::Nothing {
-                    words: target.to_owned(),
-                },
+            Go::Own(heading) if let Some(file) = from => Destination::Object {
+                id: file.id(),
+                path: file.path().to_owned(),
+                heading,
             },
             Go::Many(positions, heading) => self.several(&positions, target, heading),
             Go::Timeline(id) => Destination::Timeline(id),
             Go::Canvas(name) => Destination::Canvas(name),
-            Go::Missing(_) => Destination::Nothing {
+            Go::Own(_) | Go::Missing(_) => Destination::Nothing {
                 words: target.to_owned(),
             },
         }

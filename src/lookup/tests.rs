@@ -1521,12 +1521,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     };
     assert_eq!(listed(0, "NPCs"), [("Rook", 0), ("Zarel", 0)]);
     let places = [("Ixdoash", 0), ("The Arena", 1), ("Ring", 0), ("Rung", 0)];
-    let mut found = listed(1, "Locations");
-    found.sort_by_key(|(name, _)| places.iter().position(|(other, _)| other == name));
-    assert_eq!(
-        found.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-        places.map(|(name, _)| name)
-    );
+    assert_eq!(listed(1, "Locations"), places);
     assert_eq!(
         listed(2, "City guards"),
         [("Bell Watch", 0), ("Night Watch", 0)]
