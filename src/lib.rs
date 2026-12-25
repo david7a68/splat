@@ -1223,7 +1223,7 @@ impl Splat {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
                 self.show_copy_dialog(Some(dialog));
             }
-            Ask::Manifest(root) => {
+            Ask::Manifest(_) => {
                 self.campaign_content.refresh_destination();
                 self.timeline.open(None);
             }
@@ -1377,7 +1377,7 @@ impl Splat {
         } else if !self.library.draft_stays() {
             self.page = Page::Library;
             self.library
-                .read_from_lookup(Some(open.file), &open.entry, campaign, open.find);
+                .read_from_lookup(open.file, &open.entry, campaign, open.find);
             self.lookup.close();
         }
     }

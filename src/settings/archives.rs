@@ -4,7 +4,7 @@ use crate::{
     content_workspace::CampaignDocument,
     persistence::Campaign,
 };
-use splat_campaign::file_batch::{self, Identity, Print, Seen, trash::Bin};
+use splat_campaign::file_batch::{self, Print, Seen, trash::Bin};
 use splat_content::file_fault::on_read;
 use std::{
     collections::HashMap,
@@ -31,7 +31,6 @@ struct Archive {
     /// The folder relative to the preview's campaign root and one filename.
     folder: PathBuf,
     name: String,
-    identity: Identity,
     print: Print,
     bin: Arc<Bin>,
 }
@@ -109,7 +108,7 @@ fn older_than(age: Duration, days: u32) -> bool {
 fn visit(
     root: &Path,
     now: SystemTime,
-    mut archive: impl FnMut(&Path, &str, Identity, Duration) -> Result<(), String>,
+    mut archive: impl FnMut(&Path, &str, Duration) -> Result<(), String>,
 ) -> Result<Vec<String>, String> {
     let mut faults = Vec::new();
     let mut inspect = |path: PathBuf| -> Result<(), String> {
@@ -119,14 +118,12 @@ fn visit(
         let Some(folder) = path.parent().and_then(|p| p.strip_prefix(root).ok()) else {
             return Ok(());
         };
-        let identity = Identity::of(&path).map_err(on_read(&path))?;
         let meta = fs::symlink_metadata(&path).map_err(on_read(&path))?;
         if meta.is_file() && in_campaign(root, &path)? {
             let modified = meta.modified().map_err(on_read(&path))?;
             archive(
                 folder,
                 name,
-                identity,
                 now.duration_since(modified).unwrap_or_default(),
             )?;
         }
@@ -164,7 +161,7 @@ impl Counts {
     pub fn read(campaign: &Campaign, now: SystemTime) -> Result<Self, String> {
         let root = campaign_root(campaign)?;
         let mut counts = Self::default();
-        let faults = visit(&root, now, |_, _, _, age| {
+        let faults = visit(&root, now, |_, _, age| {
             for (n, days) in counts.matches.iter_mut().zip(AGES) {
                 *n += usize::from(older_than(age, days));
             }
@@ -183,7 +180,7 @@ impl Preview {
             ..Default::default()
         };
         let mut bins = HashMap::new();
-        preview.faults = visit(&root, now, |folder, name, identity, age| {
+        preview.faults = visit(&root, now, |folder, name, age| {
             if !older_than(age, days) {
                 return Ok(());
             }
@@ -196,7 +193,6 @@ impl Preview {
             preview.files.push(Archive {
                 folder: folder.to_owned(),
                 name: name.to_owned(),
-                identity,
                 print: Print::of(&bytes),
                 bin: bin.clone(),
             });
@@ -249,10 +245,7 @@ impl Preview {
         for archive in self.files {
             let relative = archive.folder.join(&archive.name);
             let path = &root.join(&relative);
-            let unchanged = in_campaign(&root, path).and_then(|inside| {
-                Ok(inside && Identity::of(path).map_err(on_read(path))? == archive.identity)
-            });
-            match unchanged {
+            match in_campaign(&root, path) {
                 Ok(true) => {}
                 Ok(false) => {
                     report

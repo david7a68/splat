@@ -821,26 +821,17 @@ impl Library {
 
     pub fn read_from_lookup(
         &mut self,
-        file: Option<EntryFile>,
+        file: EntryFile,
         entry: &Entry,
         campaign: Option<Uuid>,
         find: Option<ReaderMatch>,
     ) {
-        match file.filter(|file| file.id == entry.id && file.path == entry.path) {
-            Some(file) => {
-                let find = find.map(|found| (entry.body.clone(), found));
-                self.want(Wanted::Read {
-                    campaign,
-                    file,
-                    find,
-                });
-            }
-            None => {
-                self.cancel_lookup();
-                self.acts
-                    .refuse(format!("{} changed in Lookup. Open it again.", entry.path));
-            }
-        }
+        let find = find.map(|found| (entry.body.clone(), found));
+        self.want(Wanted::Read {
+            campaign,
+            file,
+            find,
+        });
     }
 
     /// The open draft waits from now on: a load starts only without one.

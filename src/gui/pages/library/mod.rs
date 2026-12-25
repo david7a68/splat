@@ -16,6 +16,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::library::{FileId, Form, Query, Reading, World};
 use crate::lookup::ContentIndex;
 pub(crate) use acts::rename;
+pub(crate) use copy::dialog as copy_dialog;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     Styled, Window, div, px,
@@ -418,12 +419,4 @@ fn body(
     kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
-}
-
-pub(crate) fn render_copy_dialog(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    copy::render(root, window, cx)
 }

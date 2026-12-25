@@ -319,7 +319,7 @@ fn row(
         }
     }
     if let Some(link) = block.and_then(|(_, link)| link) {
-        let words = link.words().to_owned();
+        let words = link.words.clone();
         let link = kit::Link::new(id(format!("recording-reason-{key}")), words)
             .small()
             .wrap()
