@@ -6671,7 +6671,6 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "ashpd 0.13.13",
- "base64 0.22.1",
  "directories",
  "gpui",
  "gpui-base",
@@ -6680,13 +6679,9 @@ dependencies = [
  "gpui_renderer_wgpu",
  "htmd",
  "image",
- "keyring",
  "libc",
- "memchr",
  "proc-macro2",
- "proptest",
  "pulldown-cmark",
- "rayon",
  "reqwest",
  "rfd",
  "serde",
@@ -6712,8 +6707,6 @@ dependencies = [
  "splat-world-page",
  "tempfile",
  "tikv-jemallocator",
- "tungstenite",
- "unicode-segmentation",
  "url",
  "uuid",
  "zeroize",
@@ -6776,7 +6769,6 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "image",
- "pulldown-cmark",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -6843,7 +6835,6 @@ dependencies = [
  "image",
  "imbl",
  "indexmap",
- "inotify",
  "jiff 1.0.2",
  "libc",
  "memchr",
@@ -6866,7 +6857,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-trackers",
  "sys-locale",
  "tempfile",
  "tungstenite",
@@ -6880,15 +6870,9 @@ name = "splat-design"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
- "proptest",
- "quote",
- "serde_json",
  "similar",
- "splat-assets",
  "splat-campaign",
- "splat-design",
  "syn 2.0.119",
- "tempfile",
  "uuid",
 ]
 
@@ -6896,9 +6880,7 @@ dependencies = [
 name = "splat-encounters-ui"
 version = "0.1.0"
 dependencies = [
- "image",
  "imbl",
- "reqwest",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -6919,10 +6901,8 @@ name = "splat-library-page"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "serde_yaml_ng",
  "splat-campaign",
- "splat-character",
  "splat-content",
  "splat-content-ui",
  "splat-design",
@@ -6967,7 +6947,6 @@ dependencies = [
  "splat-character",
  "splat-content",
  "splat-content-ui",
- "splat-design",
  "splat-party",
 ]
 
@@ -7003,7 +6982,6 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.10.9",
  "splat-campaign",
- "splat-character",
  "splat-combat",
  "splat-content",
  "splat-content-ui",
@@ -7031,11 +7009,8 @@ name = "splat-world-page"
 version = "0.1.0"
 dependencies = [
  "serde",
- "splat-character",
  "splat-content",
  "splat-content-ui",
- "splat-design",
- "splat-trackers",
  "tempfile",
  "uuid",
 ]

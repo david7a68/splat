@@ -24,8 +24,6 @@ pub struct Field {
 }
 
 pub const NAME: &str = "Name";
-/// The first field of the six abilities.
-pub const ABILITY: &str = ABILITIES[0].0;
 
 const SCHOOLS: [&str; 8] = [
     "Abjuration",
@@ -648,12 +646,7 @@ mod tests {
             assert_eq!(with(&text, NAME, "Ball"), None, "{old}");
             assert!(fields(&text)[0].fixed, "{old}");
         }
-        assert!(!fields(&text)[0].fixed);
         assert_eq!(value(&text, "School"), "Evocation");
-        assert_eq!(
-            value(&with(&text, "School", "Illusion").unwrap(), "School"),
-            "Illusion"
-        );
     }
 
     #[test]

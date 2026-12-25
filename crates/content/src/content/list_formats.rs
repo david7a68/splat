@@ -280,9 +280,6 @@ fn read_changes(
 pub fn is_condition(term: &str) -> bool {
     !term.eq_ignore_ascii_case("loot") && term.chars().all(|c| c.is_alphabetic() || c == '-')
 }
-pub fn show_changes(overrides: &Value) -> String {
-    change_text(overrides, None)
-}
 fn change_text(overrides: &Value, start: Option<i64>) -> String {
     let mut terms = Vec::new();
     for (label, key) in STATS {
@@ -1180,11 +1177,6 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
         return Err("The written note does not read back to the same values.".into());
     }
     Ok(after)
-}
-
-pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
-    let text = &*crate::normalise_line_endings(text);
-    patch_parsed(text, Entry::parse("note.md", text)?, changes)
 }
 
 pub(super) fn patch_parsed(

@@ -1,6 +1,5 @@
 //! Paths in zoomed board coordinates. A pan moves the view, never the paths.
 use super::*;
-use crate::canvas::Side;
 use crate::gui::pages::canvas as page;
 use gpui::size;
 use std::collections::HashMap;
@@ -840,11 +839,9 @@ pub(super) fn bar(
         let revision = layout.revision;
         let index = line.route.edge;
         let buttons = ACTIONS.map(|(label, icon, action)| {
-            kit::IconButton::new(label, icon, label)
-                .hint(label)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    act(root, revision, index, action, window, cx)
-                }))
+            kit::IconButton::new(label, icon, label).on_click(cx.listener(
+                move |root, _, window, cx| act(root, revision, index, action, window, cx),
+            ))
         });
         (line.label, (None, Vec::from(buttons)))
     } else {

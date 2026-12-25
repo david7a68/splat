@@ -1,7 +1,6 @@
 //! The panels beside the open note, and the notes panel beside the other pages.
 use super::note::NoteLine;
 use super::*;
-use splat_content_ui::requests::Ask;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {

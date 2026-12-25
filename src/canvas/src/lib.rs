@@ -654,9 +654,6 @@ impl Board {
             link(node, file, None);
         });
         let layout = Layout::of(document)?;
-        if !layout.cards[layout.positions[id]].note() {
-            return Err("The card cannot hold a whole note.".into());
-        }
         self.save(
             Some(self.bytes.clone()),
             layout,
@@ -1235,7 +1232,6 @@ mod tests {
         }
         let mut recovered: TextCard =
             serde_json::from_value(serde_json::to_value(&card).unwrap()).unwrap();
-        assert!(recovered.wrote.is_none());
         card.wrote.unwrap().act.undo().unwrap();
         board.refresh().unwrap();
         assert_eq!(

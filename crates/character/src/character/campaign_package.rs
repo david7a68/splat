@@ -717,7 +717,6 @@ fn package_write(
         .collect::<Result<Vec<_>, _>>()?;
     let text = crate::content::formats::patch_model(current, &changes)
         .map_err(|why| format!("{}: {why}", path.display()))?;
-    Entry::parse(&path.to_string_lossy(), &text).map_err(|e| format!("{}: {e}", target.name))?;
     Ok(Some(Note {
         path: path.to_owned(),
         mode: super::campaign::Mode::Package(live.owner.clone()),
@@ -951,17 +950,11 @@ fn return_groups<'a>(
     destinations: &Destinations,
     aliases: &[Vec<String>],
 ) -> BTreeMap<&'a String, Vec<String>> {
-    let mut seen = BTreeSet::new();
     let mut returning = BTreeMap::new();
-    let mut shared = false;
     for (key, route) in &manifest.routes {
         if route.kind == "rule" && route.package().is_some() && !destinations.holds(route) {
-            shared |= !seen.insert((route.package(), route.id));
             returning.insert(key, route);
         }
-    }
-    if !shared {
-        return BTreeMap::new();
     }
     let mut groups = Groups::default();
     let mut join = |sources: &[String]| {
@@ -1534,7 +1527,6 @@ impl Applied {
     }
 }
 
-#[must_use = "an Apply’s lines say what was done; a caller that drops them tells the DM nothing"]
 pub fn apply(
     campaign: &Path,
     destinations: &Destinations,

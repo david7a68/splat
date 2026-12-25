@@ -92,15 +92,6 @@ impl Row {
         }
     }
 
-    fn restore_link(&mut self, file: Option<&EntryRef>) {
-        if let Some(creature) = &mut self.creature
-            && creature.link.is_none()
-            && let Some(file) = file.filter(|file| *file == creature)
-        {
-            creature.link.clone_from(&file.link);
-        }
-    }
-
     pub fn number(&self) -> u64 {
         self.count.get()
     }
@@ -319,11 +310,8 @@ pub struct Form<M> {
 pub trait Kind: Clone + PartialEq + Serialize + std::fmt::Debug {
     const WHAT: &'static str;
     const FIELD: &'static str;
-    #[doc(hidden)]
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error>;
-    #[doc(hidden)]
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String>;
-    #[doc(hidden)]
     fn take_edits(&mut self, saved: &Self, now: &Self);
 }
 
@@ -641,21 +629,6 @@ impl<M: Kind> Doc<M> {
 
     /// Meet the file as it is after a restart.
     pub(super) fn resume(&mut self, snapshot: &Snapshot) {
-        // Older drafts could keep a key without its label. Only the saved
-        // rows match the source in order. Edits move a row by its editor key.
-        if let Ok(entry) = read_entry(&self.path, &self.source, Some(&snapshot.group_links)) {
-            let saved = self.saved.rows.iter_mut().zip(Self::creatures(&entry));
-            let mut by_key = HashMap::new();
-            for (row, file) in saved {
-                row.restore_link(file.as_ref());
-                if let Some(creature) = &row.creature {
-                    by_key.insert(&row.key, creature);
-                }
-            }
-            for row in &mut self.now.rows {
-                row.restore_link(by_key.get(&row.key).copied());
-            }
-        }
         let Some((path, text)) = snapshot.own_file(self.id) else {
             return;
         };

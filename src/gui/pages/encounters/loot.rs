@@ -588,8 +588,6 @@ fn only(words: impl IntoElement) -> Panel {
     (div().child(words), None, div())
 }
 
-// Items.
-
 struct Suggestion {
     id: String,
     line: String,
@@ -983,8 +981,6 @@ fn rarity(
     }
     menu
 }
-
-// Rolls.
 
 fn no_table(key: &str) -> String {
     format!("No roll table has the key “{key}”.")

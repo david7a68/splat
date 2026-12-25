@@ -1,5 +1,4 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
-use crate::design::Tone;
 use crate::saved_runs::{Observation, SavedRuns};
 use splat_campaign::file_batch::{self, Print, Refusal};
 use splat_combat::encounter_run::{read_saved, read_saved_bytes};
@@ -126,13 +125,6 @@ impl RunFolderFault {
                 folder.display()
             ),
             Self::Setting(words) => words.clone(),
-        }
-    }
-
-    pub fn tone(&self) -> Tone {
-        match self {
-            Self::Missing(_) | Self::Setting(_) => Tone::Warning,
-            Self::Unreadable { .. } => Tone::Error,
         }
     }
 

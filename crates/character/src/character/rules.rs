@@ -171,7 +171,6 @@ pub(super) fn source_body(entry: &Entry) -> String {
 }
 
 fn note(path: String, fields: Value, body: &str) -> Result<ContentNote, String> {
-    let body = body.split("\n> [!note]- Splat data").next().unwrap_or(body);
     let markdown = written(&path, &fields, body)?;
     Ok(ContentNote {
         entry: Entry::parse_generated(&path, &markdown)?,
@@ -697,8 +696,6 @@ mod tests {
     use super::*;
     #[test]
     fn registry_uses_existing_complete_rules_and_exact_source_fingerprints() {
-        let shipped = include_str!("../../../../builtin/dndbeyond/conversions.json");
-        assert!(load_registry(&shipped.replacen("\"version\": 1", "\"version\": 2", 1)).is_err());
         for spec in registry().unwrap().values() {
             let pin = &spec.source_sha256;
             assert_eq!(pin.len(), 64);

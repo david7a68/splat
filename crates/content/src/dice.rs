@@ -159,9 +159,6 @@ impl Dice {
             })
             .ok_or("There is no such die to reroll.")?;
         let mut faces = faces.to_vec();
-        if at >= faces.len() {
-            return Err("There is no such die to reroll.".into());
-        }
         faces[at] = i64::from(random.die(term.sides)?);
         self.settle(&faces, critical)
     }
@@ -230,7 +227,6 @@ pub struct Random {
     controlled: Option<std::collections::VecDeque<u32>>,
 }
 impl Random {
-    pub const ID: &str = "splat:splitmix64-rejection-v1";
     pub fn seeded(seed: u64) -> Self {
         Self {
             state: seed,

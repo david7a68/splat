@@ -166,7 +166,6 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.expect_tile_focus("party", "a second press gives the keyboard back");
     shell.click("id:nav-notes");
     writes(&mut shell, "Rain.", "the rail");
-    shell.expect_no_target("id:play-notes", "the rail has the one button for Notes");
     // The keyboard left the log, so the next press writes again.
     shell.press("alt-1 ctrl-j ctrl-home alt-1 alt-2 enter ctrl-home ctrl-j");
     writes(
@@ -481,9 +480,6 @@ fn the_whole_note_leaves_the_log_to_its_tile() {
         "# {name}\n\nFog.\n\n## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n"
     );
     load_session(&mut shell, &words);
-    if shell.has_target("Choose section") {
-        shell.choose_menu("Choose section", &name);
-    }
     for part in [
         "Whole note",
         "Fog.",

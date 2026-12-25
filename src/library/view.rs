@@ -1,5 +1,3 @@
-//! The one entry reader.
-#![allow(deprecated)]
 use splat::content::{Entry, Reference};
 
 pub fn unique_spell(
@@ -64,12 +62,6 @@ impl Links for NoLinks {
             std::sync::LazyLock::new(|| crate::design::memo::Revised::new(()).revision());
         *NONE
     }
-}
-
-pub struct Origin<'a> {
-    pub path: &'a str,
-    pub owner: &'a str,
-    pub builtin: bool,
 }
 
 pub struct RunValues {

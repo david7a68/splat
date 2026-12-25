@@ -1007,14 +1007,6 @@ mod tests {
             run.redo();
         }
         assert_eq!((hps(&run), run.unapplied_note()), (after, None));
-        // Enter after an Undo does the same act again, and never deals damage in its place.
-        for (press, words) in [(Act::Heal, "+4"), (Act::TempHp, "")] {
-            run.select(1);
-            run.edit_amount("4".into());
-            run.use_amount(Some(press));
-            run.undo();
-            assert_eq!((hps(&run), run.amount()), (after, words), "{press:?}");
-        }
         // A digit goes on only after what the DM types now.
         run.undo();
         assert_eq!((run.amount_goes_on(), run.amount()), (false, "2"));

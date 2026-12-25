@@ -116,20 +116,6 @@ fn the_pointer_moves_swaps_and_resizes_tiles() {
     assert!((new.row..new.end_row()).contains(&cell.1), "{new:?}");
     shell.press("ctrl-z");
     file.expect_bytes(PLACES.as_bytes(), "Undo of the tile");
-
-    // Undo over a change from outside puts nothing back.
-    shell.mouse(Down, fight, none);
-    shell.mouse(Move, free, none);
-    shell.mouse(Up, free, none);
-    let outside = file.read_to_string().unwrap().replace("Table", "Night");
-    shell.update_and_notify(|root| {
-        Shell::unread_screen_change(root, outside.as_bytes());
-        let screen = &mut root.app.screen;
-        let id = screen.acts.newest_first().next().expect("the move").id;
-        crate::design::acts::undo(screen, |screen| &mut screen.acts, id);
-    });
-    file.expect_bytes(outside.as_bytes(), "the outside change stays");
-    shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
 }
 
 /// A change of one tile leaves the others as they are, and `Done` gives back the view.

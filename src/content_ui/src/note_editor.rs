@@ -74,10 +74,6 @@ pub struct NoteByte(pub usize);
 pub type SeatByte = NoteByte;
 
 impl NoteByte {
-    pub const fn new(at: usize) -> Self {
-        Self(at)
-    }
-
     pub const fn get(self) -> usize {
         self.0
     }

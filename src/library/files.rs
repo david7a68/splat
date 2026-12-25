@@ -346,10 +346,6 @@ pub(crate) fn checked_note_path(
     Ok(path)
 }
 
-pub fn note_path_changed(root: &Path, relative: &str) -> bool {
-    note_path(root, relative).is_err() && fs::symlink_metadata(root).is_ok()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadOnly {
     File,

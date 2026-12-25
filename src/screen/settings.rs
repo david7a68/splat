@@ -35,11 +35,8 @@ impl RowHeight {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
-    #[serde(default)]
     pub row_height: Option<u16>,
-    #[serde(default)]
     pub shown: BTreeMap<Uuid, String>,
-    #[serde(default)]
     pub tabs: BTreeMap<Uuid, Vec<ShownTab>>,
 }
 

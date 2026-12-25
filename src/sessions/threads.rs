@@ -121,9 +121,6 @@ impl Edit {
             }
             Self::Add(words) => {
                 let words = words.trim();
-                if words.is_empty() || words.contains(['\r', '\n']) {
-                    return None;
-                }
                 let line = format!("- [ ] {words}");
                 let place = |found: &Headings<'_>| found.section(heading);
                 let range = crate::sessions::add_below(&mut after, place, heading, &line);

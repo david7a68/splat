@@ -118,7 +118,6 @@ pub fn measured_column(
     });
     let (measured, bar) = (state.clone(), Bar::new(state).apart());
     let (id, scrolled) = (id.into(), state.clone());
-    let rows = rows.with_sizing_behavior(gpui::ListSizingBehavior::Auto);
     let rows = rows.size_full().pl(EDGE_ROOM).pr(SCROLL_BAR_WIDTH);
     let list = Roomy {
         id: id.clone(),

@@ -1661,7 +1661,6 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
         _ => (),
     }
     names.extend(aliases().map(|r| r.1));
-    names.extend(DETAILS.iter().map(|r| r.0));
     names.extend(ABILITIES.iter().flat_map(|&(short, key, _)| [short, key]));
     if layout::label(body[stat_section.heading.clone()].trim_start_matches('#'))
         == layout::label(section(kind))

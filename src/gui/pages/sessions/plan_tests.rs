@@ -689,7 +689,6 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.click("Resume fight: Bridge Ambush");
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
     shell.click_through(&["Fight menu", "Pause fight"]);
-    shell.close_if_asked();
     shell.click("Session");
     if !shell.read_app(|app| app.sessions.agenda_open()) {
         shell.click("Events");

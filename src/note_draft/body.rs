@@ -303,10 +303,6 @@ impl NoteBody {
         self.wrote(changes, place, true);
         true
     }
-
-    pub fn into_string(self) -> String {
-        self.text.into_string()
-    }
 }
 
 /// What an edit changes, for the carets of the other views: only the words that differ.

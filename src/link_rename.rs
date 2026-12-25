@@ -895,19 +895,6 @@ impl LinkEdits {
         edits
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fixture(files: Vec<(PathBuf, String, String, String)>) -> Self {
-        let changes = files
-            .into_iter()
-            .map(|(root, path, text, after)| (Linking { root, path, text }, after))
-            .collect();
-        PlannedEdits {
-            changes,
-            ..PlannedEdits::default()
-        }
-        .write()
-    }
-
     pub fn files(&self) -> usize {
         self.written.len()
     }

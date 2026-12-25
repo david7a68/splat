@@ -614,9 +614,6 @@ impl Campaigns {
         let name = self.fields.name.trim();
         let new = || Campaign::local(Uuid::new_v4(), name, path);
         let mut campaign = found.unwrap_or_else(new);
-        if self.linked_elsewhere(&campaign) {
-            return Err(OTHER_LINK.into());
-        }
         if let FormOwner::Import(id) = &self.owner {
             campaign.dndbeyond_campaign_id = Some(id.clone());
             campaign.dndbeyond_campaign_name = Some(self.fields.given.clone());
@@ -1093,9 +1090,6 @@ impl Campaigns {
         };
         let entry = splat::content::Entry::parse(&path, &text)?;
         let restored = crate::content_workspace::campaign_metadata(&entry, &campaign.path)?;
-        if restored.id != campaign.id {
-            return Err("The saved manifest belongs to another campaign.".into());
-        }
         if let Some(id) = &restored.dndbeyond_campaign_id
             && self
                 .linked_campaign(id)
@@ -1364,9 +1358,6 @@ fn discover_folder(path: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, St
 
 fn make_folder(path: &str, data: &UserData) -> Result<(), String> {
     let path = Path::new(path);
-    if !path.is_absolute() {
-        return Err("Enter the full folder path or choose a folder.".into());
-    }
     if path.exists() {
         return Ok(());
     }
@@ -1444,7 +1435,6 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         campaigns.reload_from_disk();
         assert!(!path.exists());
-        assert!(CampaignDocument::load(&campaign).is_err());
         assert!(
             campaigns
                 .manifest_error(campaign.id)

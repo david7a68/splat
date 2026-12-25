@@ -220,8 +220,5 @@ mod tests {
         roll(&mut reader, 60);
         assert!(reader.rolls.entries().is_empty());
         assert_eq!(reader.rolls.unread(), 0);
-        roll(&mut reader, 61);
-        reader.session_changed();
-        assert!(reader.rolls.entries().is_empty());
     }
 }

@@ -3,7 +3,6 @@ use super::*;
 use crate::processing::{AudioPlan, Replace};
 use crate::sessions::clip::{CANCELLED, FAILED, NO_MICROPHONE};
 use crate::sessions::{Made, RecordingShown, Suggestion};
-use splat_content_ui::requests::Ask;
 
 const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
 const NO_FOLDER: &str = "Session folder is gone. Edit the session folder before recording.";

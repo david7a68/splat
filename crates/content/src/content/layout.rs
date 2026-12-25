@@ -154,10 +154,6 @@ impl Flag {
         (!self.cause.is_empty()).then_some(self.cause.as_str())
     }
 
-    pub fn help(&self) -> &str {
-        &self.help
-    }
-
     pub fn words(&self) -> Option<String> {
         self.cause().map(|cause| words(cause, &self.help))
     }

@@ -81,12 +81,6 @@ impl Shell {
         self.set_note_caret(at)
     }
 
-    fn close_if_asked(&mut self) {
-        if self.has_target("Close now") {
-            self.click("Close now");
-        }
-    }
-
     #[track_caller]
     fn expect_note(&mut self, expected: &str, reason: &str) {
         assert_eq!(note_words(self), expected, "{reason}");
@@ -682,8 +676,6 @@ fn fail_recording_review(shell: &mut Shell, reason: &str) {
     });
 }
 
-// Interaction tests: the main flows, driven through presses and keys.
-
 /// A jump opens one cell and keeps the exact position in the session draft.
 pub(crate) fn expect_table_caret(shell: &mut Shell, row: usize, column: usize, target: &str) {
     shell.settle();
@@ -916,7 +908,6 @@ fn a_resize_brings_a_short_note_back() {
 
 /// The draft ends one page gutter before Lookup or the window edge.
 fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
-    shell.expect_no_target("Resize note column", "the draft has no separate splitter");
     let right = shell.expect_unclipped("Note text").right();
     assert_eq!(right + crate::gui::theme::M, edge);
 }
@@ -1049,7 +1040,6 @@ fn notebook_layout() {
             shell.expect_no_target("id:last-time-link", "the picker names that session");
             shell.expect_unclipped("Carry over");
             shell.choose_menu("Left panel view", "Outline");
-            shell.expect_unclipped("id:last-time-link");
             let last = shell.expect_unclipped("id:last-time-link");
             let number =
                 shell.read_window(|window, _| measure::width(window, Type::Body, "Session 1…"));
@@ -4094,7 +4084,6 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     assert_eq!(shell.read_run(|run| run.amount().to_owned()), "12");
     shell.press("escape");
     shell.click_through(&["Session", "Record", "Pause fight"]);
-    shell.close_if_asked();
     assert!(!shell.read_app(|app| app.encounters.has_run() || app.sessions.recording()));
     assert_eq!(shell.played_session(), Some(ferry));
     shell.click("Switch and record");

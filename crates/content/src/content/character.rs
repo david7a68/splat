@@ -297,7 +297,6 @@ pub struct KnownSpell {
     pub save_dc: Option<i64>,
     pub cast_at_level: Option<u64>,
     pub restriction: String,
-    #[serde(default)]
     pub casting: Option<CastingBinding>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

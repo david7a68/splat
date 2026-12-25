@@ -159,7 +159,6 @@ impl Sessions {
         let link = |note: &Note| SessionLink {
             id: note.id,
             label: note.label(),
-            mentions: self.mentions_of(note.id).to_vec(),
         };
         self.notes.iter().map(link).collect()
     }

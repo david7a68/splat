@@ -65,10 +65,6 @@ impl WriteUndo {
         Self(Arc::new(FileAct::completed(self.0.files().to_vec())))
     }
 
-    pub fn act(&self) -> &FileAct<String, String> {
-        &self.0
-    }
-
     pub fn replaced(&self) -> &str {
         &self.0.files()[0].before
     }

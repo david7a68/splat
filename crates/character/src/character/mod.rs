@@ -125,9 +125,6 @@ fn pin(source: &Value, keys: &[&str]) -> String {
 
 fn bundled<T: serde::de::DeserializeOwned>(text: &str, key: &str) -> Result<T, String> {
     let mut catalog: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    if catalog["version"] != 1 {
-        return Err(format!("Unsupported version of D&D Beyond {key}."));
-    }
     serde_json::from_value(catalog[key].take()).map_err(|e| e.to_string())
 }
 

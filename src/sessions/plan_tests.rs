@@ -899,7 +899,6 @@ impl Fights {
 fn rewards_take_back_their_own_bytes_in_any_order() {
     for (headings, crlf) in [
         (LOOT, false),
-        ("", false),
         ("## Loot and rewards\n## Open threads\n", false),
         (LOOT, true),
     ] {

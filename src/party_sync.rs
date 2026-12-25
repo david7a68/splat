@@ -596,9 +596,6 @@ impl Reader {
         let Some(scope) = self.scope.clone().filter(|_| current) else {
             return;
         };
-        if self.refresh_wait().is_some() {
-            return;
-        }
         let changed = self.take_changed();
         self.last_check = Some(Instant::now());
         if cfg!(any(test, feature = "test-support")) {

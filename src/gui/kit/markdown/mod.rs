@@ -288,9 +288,6 @@ impl SourceProbe {
         self.ask(|presses| presses.apart(open))
     }
 
-    /// Nothing is held. The note editor still calls it.
-    pub(crate) fn let_go(&self, _: &mut App) {}
-
     pub fn row_top(&self, at: usize) -> Option<Pixels> {
         self.ask(|presses| presses.row_top(at))
     }

@@ -498,7 +498,6 @@ fn linked_sheet_layout() {
             shell.hint_at(numbers.unwrap().center(), "does not work out upcasting");
             shell.expect_unclipped("Fire Bolt");
             shell.click("Fire Bolt");
-            shell.settle();
             let reader = shell.expect_unclipped("Spell reader");
             let next = shell.expect_bounds("Level 1 spells 2", "the next level");
             assert!(reader.bottom() < next.top(), "{reader:?} {next:?}");
@@ -2553,10 +2552,8 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click_through(&["Combat sync", "Stop sync"]);
     shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.click("Discard changes to Iselle Marrowind");
-    shell.settle();
     assert_eq!(next(&mut shell), (Some(19), Some(19)));
     shell.click("Undo discard Iselle Marrowind");
-    shell.settle();
     assert_eq!(next(&mut shell), (Some(22), Some(22)));
 }
 

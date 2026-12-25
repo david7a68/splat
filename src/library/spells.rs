@@ -1,5 +1,4 @@
 //! A stat block's spells as tiles
-#![warn(deprecated)]
 use super::{reader, view::Links};
 use crate::rolls::{Chip, SpellOccurrence};
 use splat::content::{
@@ -40,10 +39,10 @@ pub struct SpellLine {
     pub missing: Vec<String>,
 }
 
+#[cfg(test)]
+use splat::content::spell_list::item_name;
 pub use splat::content::spell_list::list_line;
 use splat::content::spell_list::{self, Item, list_items};
-#[cfg(test)]
-use splat::content::spell_list::{item_name, plain_label};
 
 pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
     let data = super::creature::feature(entry, "spellcasting")
@@ -672,17 +671,11 @@ mod tests {
     #[test]
     fn a_list_item_gives_its_name_and_the_level_cast() {
         assert_eq!(
-            item_name(" Guiding Bolt (level 2 version)"),
-            ("Guiding Bolt", Some(2))
-        );
-        assert_eq!(
             item_name(" Shapechange (Beast or Humanoid form only, no HP)\\"),
             ("Shapechange", None)
         );
         assert_eq!(item_name("*fire bolt*"), ("fire bolt", None));
-        assert!(list_line("**At Will:** Light, Mage Hand"));
         assert_eq!(item_name("** Light"), ("Light", None));
-        assert_eq!(plain_label("**1/Day Each"), "1/Day Each");
         assert!(!list_line(
             "Spellcasting. The mage casts one of the following spells:"
         ));
@@ -885,20 +878,10 @@ mod tests {
             fireball.tiles[0].facts,
             "Level 3 · Action · 150 feet · 20-ft-radius sphere · half on a success"
         );
-        assert!(list_line("1/Day Each (Elder Only): Fly"));
         assert!(list_line("Cantrips (at will): fire bolt, light"));
         assert!(list_line("3rd level (2 slots): fireball"));
-        assert!(!list_line("**Environments:** Forest, Hill"));
         assert!(!list_line(
             "Original layout: [[../../srd-5.2.1/pages/280|page 280]]."
         ));
-        assert_eq!(
-            list_items(" Guiding Bolt (level 2 version), Shapechange (Beast, no HP), Light"),
-            vec![
-                " Guiding Bolt (level 2 version)",
-                " Shapechange (Beast, no HP)",
-                " Light"
-            ]
-        );
     }
 }

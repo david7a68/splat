@@ -25,8 +25,6 @@ impl DraftKey {
     }
 }
 
-pub type KeptCompare = std::cell::Cell<Option<(Revision, Revision, bool)>>;
-
 #[derive(Debug)]
 pub struct TextDraft {
     key: DraftKey,
@@ -59,17 +57,6 @@ impl TextDraft {
         self.text == other
     }
 
-    pub fn same_as(&self, other: Revision, words: &str, kept: &KeptCompare) -> bool {
-        match kept.get() {
-            Some((draft, saved, same)) if (draft, saved) == (self.revision(), other) => same,
-            _ => {
-                let same = self.same_words(words);
-                kept.set(Some((self.revision(), other, same)));
-                same
-            }
-        }
-    }
-
     pub fn as_str(&self) -> &str {
         &self.text
     }
@@ -98,10 +85,6 @@ impl TextDraft {
         result
     }
 
-    pub fn clear(&mut self) {
-        self.edit(String::clear);
-    }
-
     pub fn into_string(self) -> String {
         self.text
     }
@@ -110,24 +93,6 @@ impl TextDraft {
 impl Clone for TextDraft {
     fn clone(&self) -> Self {
         Self::new(self.text.clone())
-    }
-}
-
-impl From<String> for TextDraft {
-    fn from(text: String) -> Self {
-        Self::new(text)
-    }
-}
-
-impl From<&str> for TextDraft {
-    fn from(text: &str) -> Self {
-        Self::new(text)
-    }
-}
-
-impl std::fmt::Display for TextDraft {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.text)
     }
 }
 

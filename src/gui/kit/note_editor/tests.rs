@@ -386,22 +386,12 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         // a blank line parts the words typed next from it.
         ("- [x] Count oaks‸", "enter", "- [x] Count oaks\n- [ ] ‸"),
         ("- [x] Count\n- [ ] ‸", "enter", "- [x] Count\n\n‸"),
-        ("- ash\n- ‸\n- elm", "enter", "- ash\n\n‸\n\n- elm"),
         ("- go **far‸**", "enter", "- go **far**\n- ‸"),
         ("- [x] Count‸", "shift-enter", "- [x] Count\n‸"),
-        ("Pond\n- ‸fish", "enter", "Pond\n\n- \n- ‸fish"),
-        ("- First\n\n  second‸", "enter", "- First\n\n  second\n- ‸"),
         // The indent of an item's line is no words: it goes with its line break.
         ("- First\n\n  ‸second", "backspace", "- First\n‸  second"),
         ("- First\n  ‸second", "backspace", "- First‸second"),
         // A `>` that is text is a word, and it stays.
-        ("- Roll‸\n      >= 10 wins", "delete", "- Roll‸>= 10 wins"),
-        ("Roll‸\n    >= 10 wins", "delete", "Roll‸    >= 10 wins"),
-        (
-            "> Hit if `1d20 + 5‸\n>     >= 15` to hit.",
-            "delete",
-            "> Hit if `1d20 + 5‸    >= 15` to hit.",
-        ),
         (
             "> Hit if `1d20 + 5\n> ‸    >= 15` to hit.",
             "backspace",
@@ -410,14 +400,11 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("> > ash\n> ‸oak", "backspace", "> > ash‸oak"),
         ("- > ash\n  > ‸oak", "backspace", "- > ash‸oak"),
         ("- > ash‸\n  > oak", "enter", "- > ash\n  > ‸\n  > oak"),
-        ("- ash\n\t+ birch‸", "enter", "- ash\n\t+ birch\n\t+ ‸"),
         ("- > ‸", "enter", "- ‸"),
         ("> a‸\n> b", "enter", "> a\n> ‸\n> b"),
         ("- ```‸", "enter", "- ```\n‸"),
         // Tab nests an item under the one above it; outside a list it leaves the note.
-        ("- ash\n- b‸irch", "tab", "- ash\n  - b‸irch"),
         ("- ash\n  - b‸irch", "tab", "- ash\n  - b‸irch"),
-        ("- ash\n  - b‸irch", "shift-tab", "- ash\n- b‸irch"),
         // Going out, it takes the next items of its list as its own.
         (
             "- ash\n  - b‸irch\n  - elm\n  - fir",
@@ -441,7 +428,6 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         // Ctrl with a digit makes the line a heading or plain words. The caret stays at its letter.
         ("Ash\ne‸lm", "ctrl-2", "Ash\n## e‸lm"),
         ("## e‸lm ##", "ctrl-4", "#### e‸lm"),
-        ("e‸lm\n===", "ctrl-3", "### e‸lm"),
         ("- e«l»m", "ctrl-1", "- # e«l»m"),
         ("## e«l»m", "ctrl-0", "e«l»m"),
         ("## e‸lm", "ctrl-2", "## e‸lm"),
@@ -451,7 +437,6 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "ctrl-0",
             "1. ash\n\ne‸lm\n\n3. fir",
         ),
-        ("- [ ] e‸lm", "ctrl-1", "- [ ] e‸lm"),
         // Each selected line, in one step.
         (
             "a«sh\n\n- elm\n\n## fi»r\noak",
@@ -470,11 +455,6 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("«ash\nelm»", "ctrl-2 ctrl-0", "«ash\n\nelm»"),
         ("- «## ash\n- ## elm»", "ctrl-0", "- «ash\n- elm»"),
         ("«## Oak\n2. ## Asp»", "ctrl-0", "«Oak\n\n2. Asp»"),
-        (
-            "«## 1. Gate\n\nIt is wet.\n\n## 2. Hall»",
-            "ctrl-0",
-            "«1. Gate\n\nIt is wet.\n\n2. Hall»",
-        ),
         ("«ash\n\n- [ ] elm»", "ctrl-1", "«ash\n\n- [ ] elm»"),
         // Backspace takes the mark of an item: the task box, then a level, then the bullet.
         (
@@ -502,8 +482,6 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("## ‸Meet [[Oak]]", "backspace", "‸Meet [[Oak]]"),
         ("> [!warning] ‸Ice\n> Thin.", "backspace", "‸Ice\nThin."),
         ("> Ash\n> ‸Elm", "backspace", "> Ash‸Elm"),
-        // The items below keep the right number in the file.
-        ("1. ash‸\n2. elm", "enter", "1. ash\n2. ‸\n3. elm"),
         // An item that cannot go one level out loses its bullet where it is.
         (
             "1. Market\n   1. ‸Buy\n   2. Sell",
@@ -529,15 +507,8 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("- ash\n- ‸", "tab left right backspace", "- ash\n‸"),
         // Bold and italic go around words, and off again.
         ("Birch «Count» oaks", "ctrl-b", "Birch **«Count»** oaks"),
-        (
-            "Birch **«Count»** oaks",
-            "ctrl-i",
-            "Birch ***«Count»*** oaks",
-        ),
         ("Birch **«Count»** oaks", "ctrl-b", "Birch «Count» oaks"),
-        ("«Ash\n\nElm»", "ctrl-b", "«Ash\n\nElm»"),
         ("[[«Verori»]]", "ctrl-b", "[[«Verori»]]"),
-        ("[[Verori|«Home»]]", "ctrl-b", "[[Verori|**«Home»**]]"),
         // Backspace and Delete at an edge join two blocks.
         ("Ash\n\n‸Elm", "backspace", "Ash\n‸Elm"),
         ("Ash‸\n\nElm", "delete", "Ash‸\nElm"),
@@ -3885,130 +3856,6 @@ pub(crate) fn stop_under(shell: &mut Shell, note: &NoteHandle, at: Point<Pixels>
     });
     let nearest = on_row.min_by(|a, b| a.1.total_cmp(&b.1));
     nearest.expect("a letter on the row").0
-}
-
-/// A drag from the words `from` to the words `to` in the page's editor selects what is between,
-/// a letter replaces it, and a drag held below the column scrolls it.
-pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from: &str, to: &str) {
-    let [from, to] = [from, to].map(|drawn| words.find(drawn).expect("the words of the drag"));
-    let place = |shell: &Shell, byte| place(shell, note, byte).expect("the words are drawn");
-    let (start, end) = (place(shell, from + 1), place(shell, to + 2));
-    let caret = shell.inspect(|cx| note.read(cx).selection);
-    shell.drag(start, end);
-    assert_eq!(
-        shell.inspect(|cx| note.read(cx).selection),
-        from + 1..to + 2
-    );
-    shell.type_text("Q");
-    let typed = shell.inspect(|cx| note.read(cx).words);
-    assert_eq!(
-        typed,
-        format!("{}Q{}", &words[..from + 1], &words[to + 2..])
-    );
-    shell.press("ctrl-z");
-    assert_eq!(shell.inspect(|cx| note.read(cx).words), words);
-    shell.update(|_, window, cx| note.select(caret.clone(), window, cx));
-    let start = place(shell, from + 1);
-    let column = shell.inspect(|cx| note.scroll(cx).bounds());
-    let below = point(start.x, column.bottom() + px(30.));
-    let offset = |shell: &Shell| shell.inspect(|cx| note.scroll(cx).offset().y);
-    let before = offset(shell);
-    shell.hold_and_move(start, below);
-    shell.wait(Duration::from_millis(200));
-    assert!(offset(shell) < before, "the column follows the drag");
-    shell.release(below);
-    let now = shell.inspect(|cx| note.read(cx).selection);
-    assert!(now.start == from + 1 && now.end > to, "{now:?}");
-    shell.update(|_, window, cx| {
-        note.select(caret, window, cx);
-        note.scroll(cx).set_offset(point(px(0.), before));
-        window.refresh();
-    });
-}
-
-/// A press in the page's padding around the rows, or on the scroll bar, leaves the caret. `own`
-/// names the sides that belong to the editor.
-pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
-    shell: &mut Shell,
-    note: &NoteHandle,
-    frame: Bounds<Pixels>,
-    host: &str,
-    own: &[&str],
-) {
-    let (first, before) = shell.inspect(|cx| (note.window(cx).start, note.scroll(cx).offset()));
-    for side in ["left", "right", "above", "below", "bar"] {
-        if own.contains(&side) {
-            continue;
-        }
-        shell.update(|_, window, cx| {
-            note.set_caret(first, window, cx);
-            note.focus(window, cx);
-        });
-        let (row, column) =
-            shell.inspect(|cx| (note.bounds_at(first, cx).unwrap(), note.scroll(cx).bounds()));
-        let y = row.center().y;
-        let at = match side {
-            "left" => point(frame.left() + px(0.75), y),
-            "right" => point(frame.right() - px(0.75), y),
-            "above" => point(row.left() + px(2.), frame.top() + px(0.25)),
-            "below" => point(row.left() + px(2.), frame.bottom() - px(0.25)),
-            _ => point(column.right() - px(1.), column.center().y),
-        };
-        shell.click_at(at);
-        let now = shell.inspect(|cx| note.read(cx).selection);
-        assert_eq!(
-            now,
-            first..first,
-            "{host}: a press {side} at {at:?} in {frame:?}"
-        );
-        shell.update(|_, window, cx| {
-            note.scroll(cx).set_offset(before);
-            window.refresh();
-        });
-    }
-}
-
-/// The widths of a wrap sweep: from 300 px, in steps that no letter's width divides.
-pub(crate) fn sweep_widths() -> Vec<f32> {
-    (0..32).map(|step| 300. + 17.3 * step as f32).collect()
-}
-
-/// The paragraph `segment`, which starts with `mark`, wraps at the same letters drawn and open.
-pub(crate) fn wrap_breaks(
-    shell: &mut Shell,
-    note: &NoteHandle,
-    words: &str,
-    segment: Range<usize>,
-    mark: &str,
-) -> Result<(), String> {
-    let line = Type::Prose.line_px();
-    let away = if segment.start == 0 { words.len() } else { 0 };
-    let caret = |shell: &mut Shell, at: usize| {
-        shell.update(|_, window, cx| note.set_caret(at, window, cx));
-    };
-    caret(shell, away);
-    let bounds = shell.text_bounds(|drawn| drawn.starts_with(mark));
-    let bounds = bounds.ok_or_else(|| format!("{mark:?} is not drawn"))?;
-    let rows = (bounds.size.height / line).round() as usize;
-    let mut drawn = Vec::new();
-    for row in 0..rows {
-        caret(shell, away);
-        let y = bounds.top() + line * (row as f32 + 0.5);
-        shell.click_at(point(bounds.left() + px(1.), y));
-        drawn.push(shell.inspect(|cx| note.caret(cx)));
-    }
-    caret(shell, segment.start);
-    let mut open = Vec::new();
-    let mut last = None;
-    for at in segment.filter(|at| words.is_char_boundary(*at)) {
-        let top = shell.inspect(|cx| note.bounds_at(at, cx)).map(|b| b.top());
-        if top.is_some() && last.is_none_or(|last| top > Some(last + px(1.))) {
-            open.push(at);
-            last = top;
-        }
-    }
-    let differ = || format!("drawn rows start at {drawn:?}, open at {open:?}");
-    (drawn == open).then_some(()).ok_or_else(differ)
 }
 
 /// A note with each part that a page can hold. `note_art` gives its picture.

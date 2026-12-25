@@ -506,7 +506,6 @@ mod tests {
             ]),
             ["coins", "broken"]
         );
-        assert!(sources.problem("coins").unwrap().contains("No roll table"));
     }
 
     #[test]

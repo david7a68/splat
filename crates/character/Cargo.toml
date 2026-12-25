@@ -17,8 +17,5 @@ splat-content = { path = "../content" }
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 
-[dev-dependencies]
-pulldown-cmark = "0.13.6"
-
 [features]
 test-support = []

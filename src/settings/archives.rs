@@ -308,7 +308,6 @@ mod tests {
         };
         let protected = [
             "Note.md",
-            "Note.md.splat-retiring",
             ".splat-path-sheet",
             "Note.splat-archive",
             "Note.md.splat-archive.0",

@@ -100,23 +100,6 @@ pub enum WindowState {
     FullScreen,
 }
 
-/// World had a layout `Directory`: all notes, or the notes of one place, with their details. A file
-/// of that time opens the same notes in the one list. The next save writes the new form.
-fn one_world_list(mut file: Value) -> Value {
-    let places = file.get_mut("world_places").and_then(Value::as_object_mut);
-    for left in places.into_iter().flat_map(|places| places.values_mut()) {
-        let directory = left.pointer_mut("/layout/Directory").map(Value::take);
-        if let Some(scope) = directory {
-            left["layout"] = match scope {
-                Value::Null => "Places".into(),
-                scope => serde_json::json!({ "Within": scope }),
-            };
-            left["details"] = true.into();
-        }
-    }
-    file
-}
-
 fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     input: D,
 ) -> Result<T, D::Error> {
@@ -173,7 +156,6 @@ impl Store {
         let bytes = self.path.as_deref().and_then(|path| fs::read(path).ok());
         self.saved = bytes
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .and_then(|file| serde_json::from_value(one_world_list(file)).ok())
             .unwrap_or_default();
         self.saved.clone()
     }
@@ -313,26 +295,6 @@ mod tests {
         let places = Store::at(path.clone()).load().session_places;
         assert_eq!(places, BTreeMap::from([(other, resume)]));
 
-        // A file of the time of three lists opens the same notes in the one list.
-        use crate::world::page::{Layout, Scope, WorldPage};
-        let (place, nested) = (Uuid::from_u128(9), true);
-        for (scope, layout) in [
-            (Value::Null, Layout::Places),
-            (
-                serde_json::json!({"place": place, "nested": nested}),
-                Layout::Within(Scope { place, nested }),
-            ),
-        ] {
-            file["world_places"] = serde_json::json!({
-                campaign.to_string(): {"note": session, "layout": {"Directory": scope}},
-            });
-            fs::write(&path, file.to_string()).unwrap();
-            let mut page = WorldPage::default();
-            page.restore(Store::at(path.clone()).load().world_places);
-            page.follow_campaign(campaign);
-            let shown = (page.selected(), page.at.layout, page.details());
-            assert_eq!(shown, (Some(session), layout, true));
-        }
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
     }

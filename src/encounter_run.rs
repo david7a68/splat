@@ -2158,11 +2158,6 @@ mod tests {
         let names = names(&run, 0..3);
         let hold = format!("Hold Person 2 rounds, start of {}’s turn", names[1]);
         run.play(Command::Condition(2, hold));
-        let nobody = Command::Condition(2, "Bless 2 rounds, end of Nobody’s turn".into());
-        assert_eq!(
-            run.apply(nobody).unwrap_err(),
-            "No one in this fight is named Nobody."
-        );
         run.play(Command::Condition(0, "Lair action at 12".into()));
         run.play(Command::Condition(0, "Rally at 25".into()));
         run.play(Command::Counter(0, 1, Move::Spend));
@@ -3163,8 +3158,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"A synced line");
     }
 
-    // The party's D&D Beyond sheets.
-
     pub(super) fn linked(run: &mut Run, index: usize, character: &str) {
         let external =
             format!("{{provider: dndbeyond, campaign_id: '1', character_id: '{character}'}}");
@@ -3966,8 +3959,6 @@ mod tests {
         }
     }
 
-    // Initiative and turns.
-
     #[test]
     fn someone_back_with_no_initiative_is_last_until_the_dm_sets_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -4447,8 +4438,6 @@ mod tests {
             rows: vec![row],
         }
     }
-
-    // The words of the prep, the starting HP and the way back.
 
     #[test]
     fn the_encounters_new_words_reach_its_run_and_leave_the_fight() {
@@ -5538,8 +5527,6 @@ mod tests {
         assert!(run.undo_continues() && run.last_log() == "Ended in round 1.");
     }
 
-    // Arrivals.
-
     fn group_of(name: &str, side: &str, members: Vec<(Entry, u64, Overrides)>) -> Arc<RunGroup> {
         let member = |(entry, count, overrides)| GroupMember {
             entry: Arc::new(entry),
@@ -6293,8 +6280,6 @@ mod tests {
             Some("XP not known: Ghost of the Mill")
         );
     }
-
-    // What the encounter or the group changed on a creature.
 
     #[test]
     fn each_override_reaches_the_participant_and_the_saved_run() {

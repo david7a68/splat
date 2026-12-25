@@ -846,7 +846,6 @@ impl Shell {
         self.read(|root| read(&root.app))
     }
 
-    // Frequent observations. Each reads the current frame without dispatching events.
     pub(crate) fn page(&mut self) -> crate::Page {
         self.read_app(|app| app.page)
     }
@@ -1264,7 +1263,6 @@ impl Shell {
     #[track_caller]
     pub(crate) fn expect_focus<'a>(&mut self, name: impl Into<Query<'a>>) {
         self.settle();
-        self.own_frame();
         let name = name.into();
         let target = name.bounds("the control");
         let focused = kit::probe::focused();
@@ -1277,7 +1275,6 @@ impl Shell {
     /// The names of the control that has the keyboard.
     pub(crate) fn focused_names(&mut self) -> Vec<String> {
         self.settle();
-        self.own_frame();
         let at = kit::probe::focused().map(|(bounds, _)| bounds);
         at.map(kit::probe::names_at).unwrap_or_default()
     }

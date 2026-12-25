@@ -318,12 +318,6 @@ impl PartialEq<&str> for Condition {
         self.words() == *other
     }
 }
-#[cfg(any(test, feature = "test-support"))]
-impl PartialEq<String> for Condition {
-    fn eq(&self, other: &String) -> bool {
-        self.words() == *other
-    }
-}
 
 impl From<String> for Condition {
     fn from(name: String) -> Self {

@@ -632,12 +632,6 @@ impl<W: ?Sized> Acts<W> {
         self.ended = ResultOrder::step(HasUndo::No("the older steps end here"));
     }
 
-    pub fn remove_offer(&mut self, object: &str, label: &str) {
-        if let Some(act) = self.here.iter_mut().rev().find(|act| act.object == object) {
-            act.offers.retain(|(name, _)| name != label);
-        }
-    }
-
     /// Reserve the order now. Tell the writer whether this is an Undo.
     pub fn wait(&mut self, id: ResultOrder) -> bool {
         let act = self

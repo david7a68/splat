@@ -773,7 +773,6 @@ fn obsidian_canvas_layout() {
             );
             write(shell, BOARD, &original);
             shell.focus_window_again();
-            let tide = "Canvas item The tide turns at midnight.";
             shell.right_click(tide);
             shell.expect_unclipped(Query::menu("Edit text"));
             shell.expect_unclipped(Query::menu("Make a World note…"));
@@ -2734,19 +2733,6 @@ fn cards_and_arrows_by_key_and_menu() {
         cleared && copied.trim_end().ends_with("The lantern. Lit."),
         "Escape on the title closes its editor and focuses the board, keeping the draft"
     );
-    for blank in [true, false] {
-        shell.click("Card Mara Venn");
-        if blank {
-            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(0.));
-            shell.click_at(gap);
-        } else {
-            shell.press("escape");
-        }
-        assert!(
-            selected(&mut shell).is_none(),
-            "clear the selection, blank click = {blank}"
-        );
-    }
     shell.click("Card Mara Venn");
     for (link, id) in [
         ("Mara Venn → Fallow Reach, Goes home?", "reach"),

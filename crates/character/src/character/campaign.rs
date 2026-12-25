@@ -28,7 +28,6 @@ impl fmt::Display for CampaignCopyError {
         }
     }
 }
-impl std::error::Error for CampaignCopyError {}
 impl From<String> for CampaignCopyError {
     fn from(message: String) -> Self {
         Self::Failed(message)
@@ -357,8 +356,6 @@ pub(super) fn archive_copy(
     text: &str,
 ) -> Result<PathBuf, CampaignCopyError> {
     let base = path.with_extension("md.splat-archive");
-    let parent = path.parent().ok_or("Invalid campaign copy path")?;
-    fs::create_dir_all(parent).map_err(|_| "Could not create campaign character folder.")?;
     for archive in std::iter::once(base.clone())
         .chain((1u32..).map(|n| PathBuf::from(format!("{}.{n}", base.display()))))
     {

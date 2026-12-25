@@ -92,7 +92,6 @@ const BLOCKED_BY_CREATURE: &str = design::Unsaved::Creature.reason();
 pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
 pub const GROUP_DRAFT: &str = "Group draft";
 pub const CREATURE_DRAFT: &str = "Creature draft";
-pub const RUN_SETTINGS_DRAFT: &str = "Run settings draft";
 
 /// The half of a narrow editor on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,7 +166,6 @@ pub struct Encounters {
     run_folder_focus: bool,
 
     // What the app does next.
-    /// A file was written: the other pages read again.
     pub go_to_run: Option<RunEntry>,
     pub asks: Vec<Ask>,
 }

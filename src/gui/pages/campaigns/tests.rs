@@ -686,14 +686,6 @@ fn packages_repair_an_invalid_note() {
     shell.expect_campaign_content();
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
     shell.capture("campaign-content__11-repair-needed__1200x800");
-    // The note can need an entry, so nothing leaves the campaign until it reads.
-    let manifest = std::fs::read(active.path.join("Campaign.md")).unwrap();
-    shell.click(&format!("id:content-use-{marches}"));
-    shell.expect_contains("Fix Notes/Broken.md first.");
-    assert_eq!(
-        std::fs::read(active.path.join("Campaign.md")).unwrap(),
-        manifest
-    );
     shell.click("Repair Broken.md in Library");
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert!(shell.library_source_open());

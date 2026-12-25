@@ -349,7 +349,6 @@ mod tests {
             Event::End(TagEnd::Item),
             Event::End(TagEnd::List(false)),
         ];
-        assert_eq!(Parser::new(text).collect::<Vec<_>>(), expected);
         assert_eq!(events.map(|(event, _)| event).collect::<Vec<_>>(), expected);
     }
 

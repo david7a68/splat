@@ -768,7 +768,6 @@ impl ProcessingSettings {
                 Setting::LlmUrl => draft.llm_url = words,
                 Setting::LlmModel => draft.llm_model = words,
             }),
-            ServiceEdit::Service(chosen) if chosen == self.selected_service(chosen.slot) => {}
             ServiceEdit::Service(chosen) => {
                 let slot = chosen.slot;
                 let now = self.selected_service(slot);
@@ -1377,15 +1376,6 @@ impl ProcessingSettings {
 
     pub fn simulate_recorder_plugged_in(&mut self) {
         self.recorder_offline = false;
-    }
-
-    pub fn simulate_matching_microphones(&mut self) {
-        let mut probe = recording::probe().recv().unwrap();
-        for input in &mut probe.inputs {
-            input.description = "USB microphone".into();
-        }
-        probe.label_inputs();
-        self.probe = Some(probe);
     }
 
     pub fn simulate_input(&mut self, name: &str) {

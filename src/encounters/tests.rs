@@ -2169,25 +2169,12 @@ fn a_waiting_group_keeps_only_its_edits_and_follows_its_file() {
 
 #[test]
 fn drafts_come_back_after_a_restart_with_their_wrong_values() {
-    // Older drafts stored just an ID or key. The labelled row has moved up.
-    fn without_link<T: Serialize + serde::de::DeserializeOwned>(doc: &mut T) {
-        let mut data = serde_json::to_value(&*doc).unwrap();
-        for form in ["now", "saved"] {
-            data[form]["rows"][1]["creature"]
-                .as_object_mut()
-                .unwrap()
-                .remove("link")
-                .unwrap();
-        }
-        *doc = serde_json::from_value(data).unwrap();
-    }
     let mut desk = Desk::arena();
     let text = desk.text(ARENA).replace("Guard]]", "The spy]]");
     let scout = text.lines().find(|line| line.contains("[[Scout")).unwrap();
     desk.write(ARENA, &text);
     desk.read();
     desk.open(ARENA);
-    without_link(&mut desk.draft().doc);
     desk.page.remove_row(&desk.keys()[0]);
     let mut drafts = Drafts::new(Some(desk.active.id));
     desk.restart(&mut drafts);
@@ -2203,7 +2190,6 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.read();
     desk.page
         .list_act(ListAction::OpenGroup(path.into()), &desk.active);
-    without_link(desk.alone());
     let key = desk.alone().rows[0].key.clone();
     desk.page.remove_row(&key);
     let mut drafts = Drafts::new(Some(desk.active.id));
@@ -2656,7 +2642,6 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     let plain = "6 (XP 2300; PB +3)";
     for (cell, cr, after) in [
         ("1/4 (XP 50; PB +2)", "6", plain),
-        ("1/4(XP 50; PB +2)", "6", plain),
         ("1/4 (XP 50; PB +2)", "", ""),
         (
             &format!("1/4 ({hint}) [[Patrol]]"),

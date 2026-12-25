@@ -10,7 +10,6 @@ pub type Query = ((index::Place, String), Sort);
 
 /// What the list is narrowed to. A search has its own filter, and so has the list of all kinds.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
 pub struct View {
     pub scope: Scope,
     pub section: Section,
@@ -78,12 +77,10 @@ impl View {
 pub struct Place {
     pub file: FileId,
     /// The entry in the file, if it could be read.
-    #[serde(default)]
     pub id: Option<Uuid>,
     pub view: View,
     #[serde(skip)]
     pub sort: Sort,
-    #[serde(default)]
     pub preview: bool,
     #[serde(skip)]
     pub list: Option<design::list_place::ListPlace>,

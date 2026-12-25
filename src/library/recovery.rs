@@ -22,10 +22,8 @@ pub struct Source {
     manifest_gone: bool,
     pub(super) words: String,
     /// The words of each field of the form that its table cannot hold.
-    #[serde(default)]
     refused: BTreeMap<String, String>,
     /// The DM was in it at the end. The next start opens it again.
-    #[serde(default = "yes")]
     open: bool,
 }
 
@@ -41,10 +39,6 @@ impl Source {
     fn is_saved(&self, note: &Note) -> bool {
         self.refused.is_empty() && !note.manifest_gone && *note.text == *self.words
     }
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// The place of a draft in the file of drafts.

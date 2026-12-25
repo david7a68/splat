@@ -825,8 +825,6 @@ fn notes(
         })
 }
 
-// Groups.
-
 /// The encounters of the campaign, for a picker. `unsaved`: also the drafts without a file, which
 /// a group cannot belong to.
 pub(super) struct GroupOwners {

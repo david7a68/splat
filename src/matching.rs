@@ -148,9 +148,6 @@ pub fn match_line<S: AsRef<str>>(
     lines: impl IntoIterator<Item = S>,
     terms: &[String],
 ) -> Option<String> {
-    if terms.is_empty() {
-        return None;
-    }
     lines.into_iter().find_map(|line| {
         let line = line.as_ref().trim();
         let first = first_found(line, terms)?;

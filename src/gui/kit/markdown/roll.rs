@@ -82,10 +82,7 @@ impl Draw {
         let result = shown.and_then(|((_, _, key), ctx)| roll_table::result_in(ctx, key));
         let recorder = self.recorder(at);
         let measure = self.prose_measure.filter(|_| {
-            self.doc.mode != parse::Mode::Tile
-                && self.doc.table_editor.is_none()
-                && !laid.scrolls
-                && laid.grid.is_none()
+            self.doc.mode != parse::Mode::Tile && self.doc.table_editor.is_none() && !laid.scrolls
         });
         let rows = table::draw(
             (self, at),

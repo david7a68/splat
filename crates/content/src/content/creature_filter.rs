@@ -364,10 +364,6 @@ impl Facets {
             .map(|(_, v)| v.as_str())
     }
 
-    pub fn challenge(&self) -> Option<f64> {
-        self.challenge
-    }
-
     fn numbers(&self) -> impl Iterator<Item = (Number, f64)> {
         let levels = self
             .values(Facet::SpellLevel)

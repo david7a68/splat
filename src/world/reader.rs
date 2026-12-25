@@ -1499,10 +1499,6 @@ impl Reader {
         self.typing = self.showing().map(|note| (note, field));
     }
 
-    pub fn types(&self) -> bool {
-        self.typing.is_some()
-    }
-
     /// After each draw: saves what the DM typed in the field that the keyboard left. A saved field
     /// closes, but not while the pointer is down, so that a press keeps its target. Says whether to
     /// draw again.

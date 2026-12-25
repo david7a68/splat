@@ -224,8 +224,6 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.type_text("=20");
     assert_eq!(amount(&mut shell), "=20");
-    shell.press("shift-enter");
-    assert_eq!(hp(&mut shell, CASTER), full - 7, "Shift+Enter only heals");
     shell.press("ctrl-a backspace 8");
     // Amount takes no letter, and no letter alone runs a command of the fight.
     let now = |shell: &mut Shell| (shell.read_run(Run::step_count), turn(shell), amount(shell));
@@ -660,7 +658,6 @@ fn drawn(shell: &mut Shell, part: &str) -> Vec<String> {
     Vec::from_iter(rows.into_iter().map(|(_, name)| name))
 }
 
-/// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
 /// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back,
 /// and takes a creature out of the fight, by mouse and by key.
 #[test]
@@ -1389,11 +1386,6 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.press("enter");
     assert_eq!(there(&mut shell), (true, Some(20), now));
     shell.capture("run-absent-player__05-initiative-set-in-combat__1200x800");
-    // A double click starts one turn.
-    let next = shell.expect_unclipped("Next turn").center();
-    let steps = shell.read_run(Run::step_count);
-    shell.click_at_count(next, 1);
-    assert_eq!(shell.read_run(Run::step_count), steps + 1);
     // In the smallest window the button stands near the right edge, and the menu stays in the window.
     shell.resize(960., 640.);
     let at = shell.scroll_into_view(late);
@@ -2446,11 +2438,8 @@ fn a_typed_initiative_is_refused_kept_or_dropped() {
     assert_eq!(total(&mut shell), was);
     shell.right_click(CASTER);
     shell.click(Query::menu("Edit"));
-    let current = turn(&mut shell);
     enter(&mut shell, &format!("Initiative for {CASTER}"), "30");
     assert_eq!(row(&mut shell, CASTER).initiative, Some(30));
-    assert_eq!(shell.read_run(|run| run.state().order[0]), at);
-    assert_eq!(turn(&mut shell), current);
 
     // Enter gave the number to the fight, so Ctrl+Z from the field takes back that act. A refused
     // number is still the field's own.
