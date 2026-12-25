@@ -180,13 +180,13 @@ impl Desk {
         assert!(self.page.encounter_dirty(), "the draft keeps its changes");
     }
 
-    /// Press the Undo of this label. The answer is why it did nothing.
     /// Ctrl+Z on the rows.
     fn back(&mut self) -> Option<String> {
         let step = self.page.open.row_acts.next(false).unwrap().id;
         acts::undo(&mut self.page, |page| &mut page.open.row_acts, step)
     }
 
+    /// Press the Undo of this label. The answer is why it did nothing.
     #[track_caller]
     fn undo(&mut self, label: &str) -> Option<String> {
         type Store = fn(&mut Encounters) -> &mut Acts<Encounters>;

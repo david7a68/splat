@@ -270,6 +270,25 @@ struct Draft {
     waits: bool,
     #[serde(default)]
     placed: HashSet<String>,
+    /// The words of the events and between them. `text` does not say which is which in all cases.
+    #[serde(default)]
+    parts: Option<formats::Parts>,
+}
+
+impl Draft {
+    fn story(&mut self, sessions: &BTreeMap<Uuid, String>) -> Story {
+        let story = formats::read(&self.text, Some(sessions)).story;
+        // An older draft has no parts. Its text can read as other words of the same events.
+        let read = story.pieces.iter().map(|piece| &piece.event.id);
+        let same = read.eq(self.events.iter().map(|event| &event.id));
+        let parts = self.parts.take().or_else(|| same.then(|| story.parts()));
+        let mut story = match parts {
+            Some(parts) => story.of_parts(&self.events, parts),
+            None => story,
+        };
+        story.placed = std::mem::take(&mut self.placed);
+        story
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -663,13 +682,12 @@ impl Book {
         Some(format!("{:x}", Sha256::digest(bytes)))
     }
 
-    fn resume(&mut self, draft: Draft) {
+    fn resume(&mut self, mut draft: Draft) {
         if self.baseline.as_deref() == Some(draft.text.as_bytes()) {
             return;
         }
         let goes_on = !draft.waits && draft.base == self.base();
-        let mut mine = formats::read(&draft.text, Some(&self.session_links)).story;
-        mine.placed = draft.placed;
+        let mine = draft.story(&self.session_links);
         self.hold(mine, draft.events);
         if goes_on {
             self.edits = Edits::Saved.edited();
@@ -715,6 +733,7 @@ impl Book {
                 base: self.base(),
                 waits: self.conflict() || self.gone(),
                 placed: self.story.placed.clone(),
+                parts: Some(self.story.parts()),
             };
             claim.update(drafts, draft);
             self.drafted = now;
@@ -810,8 +829,8 @@ impl Book {
         if !self.gone() {
             return;
         }
-        if let Some(draft) = self.draft.take() {
-            let mine = formats::read(&draft.text, Some(&self.session_links)).story;
+        if let Some(mut draft) = self.draft.take() {
+            let mine = draft.story(&self.session_links);
             let old = std::mem::replace(&mut self.story, mine);
             self.story.carry(&old);
             self.events = draft.events;
@@ -901,8 +920,16 @@ impl Book {
         }
     }
 
+    /// The event has words that are not in the file.
     pub fn event_unsaved(&self, id: &str) -> bool {
         self.unsaved() && self.position(id).is_some_and(|at| self.story.unsaved(at))
+    }
+
+    /// The event has words, or a place, that the file does not have. This is only a mark: a move
+    /// alone holds no words that can be lost.
+    pub fn event_marked(&self, id: &str) -> bool {
+        let moved = |at| self.unsaved() && self.story.moved(at);
+        self.event_unsaved(id) || self.position(id).is_some_and(moved)
     }
 
     pub fn event_not_saved(&self, id: &str) -> Option<String> {
@@ -1728,6 +1755,7 @@ impl Book {
     }
 
     fn undo_add(&mut self, at: usize) -> Result<(Arc<formats::Piece>, u64), String> {
+        let before = self.story.clone();
         let (removed, hole) = self.story.remove(at, true);
         let event = self.events.remove(at);
         // A draft keeps its usual save deadline. A saved event stays until
@@ -1737,7 +1765,7 @@ impl Book {
         } else {
             self.advance();
             if let Err(why) = self.try_write(self.baseline.clone(), self.text()) {
-                self.story.put_back(removed, hole);
+                self.story = before;
                 self.events.insert(at, event);
                 self.advance();
                 return Err(format!("The timeline was not saved. {why}"));
@@ -1861,6 +1889,9 @@ impl Book {
             "" => format!("Deleted “{label}”."),
             facts => format!("Deleted “{label}” ({facts})."),
         };
+        if removed.has_own_text() {
+            words.push_str(" The text below it in Timeline.md went with it.");
+        }
         let (offered, more) = notes.split_at(notes.len().min(3));
         if !notes.is_empty() {
             words.push_str(" Notes linked to it.");
@@ -2174,6 +2205,14 @@ mod tests {
         longer.collect()
     }
 
+    #[derive(Debug)]
+    enum Step {
+        Delete(usize),
+        Move(usize, Option<usize>),
+        /// A new event after this one.
+        Add(usize),
+    }
+
     /// Undo the last act on an object. Answers why not, when it refuses.
     fn undo(book: &mut Book, object: &str) -> Option<String> {
         let act = book.acts.of(object).expect("a result with an Undo").id;
@@ -2228,6 +2267,214 @@ mod tests {
         }
     }
 
+    /// Text of the DM below an event, which no field shows. It stays whole and in one place through
+    /// new Notes, a save, a refused save with a restart, and a delete with its Undo.
+    #[test]
+    fn text_below_an_event_stays_apart_from_its_fields() {
+        const NOTES: &str = "New.\n\nOne.\n\nTwo.\n\nThree.";
+        let events = [
+            "- Event: **Ferry** ^t-ferry\n",
+            "- Event: **Ferry** ^t-ferry\n  %% splat order=2 %%\n",
+            "- Event: **Ferry** ^t-ferry\n  - Restores: yes\n",
+            "## Day 1: Ferry\n%% splat id=t-ferry %%\n",
+        ];
+        let below = [
+            "\n    Look here.\n",
+            "\n\n    Look here.\n",
+            "    Look here.\n",
+            "\n    Look here.\n\n    And here.\n",
+            "\n%% Mine. %%\n\n    Look here.\n",
+            "\n    ```\n    Look here.\n    ```\n",
+            "\n    <!-- Look here.\n",
+            "\n  Look here.\n\n    And here.\n",
+            "\n    - Look here.\n\n      And here.\n",
+        ];
+        for text in events
+            .iter()
+            .flat_map(|event| below.map(|below| format!("{event}{below}")))
+        {
+            let mill = "\n- Event: **Mill** ^t-mill\n  - Notes: Loud.\n\nThe end.\n";
+            let file = format!("---\ntimeline_version: 3\n---\n\n{text}{mill}");
+            let campaign = Campaign::new(Some(&file));
+            let mut book = campaign.book();
+            book.touch();
+            book.save();
+            assert_eq!(campaign.read(), file, "a save with no act");
+            let own = |text: &str| {
+                let own = ["Look here.", "And here.", "Mine."];
+                own.map(|own| text.matches(own).count())
+            };
+            let whole = |book: &Book, text: &str| {
+                assert_eq!(own(text), own(&file), "{file}\n---\n{text}");
+                assert_eq!(get(book, "t-ferry").notes, NOTES, "{text}");
+                assert_eq!(get(book, "t-mill").notes, "Loud.", "{text}");
+            };
+            // Splat writes an empty line in Notes as spaces.
+            for notes in ["N", "Ne", NOTES] {
+                assert!(book.edit_event("t-ferry", |event| event.notes = notes.into()));
+            }
+            assert_eq!(own(&book.text()), own(&file), "while the DM types: {file}");
+            campaign.locked(|| book.save());
+            assert!(book.not_saved());
+            let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
+            restart(&campaign, &mut book, &mut drafts);
+            whole(&book, &book.text());
+            book.retry_save();
+            assert_eq!(book.error, None, "{file}\n---\n{}", book.text());
+            whole(&campaign.book(), &campaign.read());
+
+            // The delete says what goes with the event.
+            let before = campaign.read();
+            assert!(book.remove("t-ferry", &[]));
+            let said = &book.acts.of("t-ferry").unwrap().words;
+            assert!(
+                said.ends_with("The text below it in Timeline.md went with it."),
+                "{said}"
+            );
+            book.save();
+            assert_eq!(own(&campaign.read()), [0; 3]);
+            assert_eq!(get(&campaign.book(), "t-mill").notes, "Loud.");
+            assert_eq!(undo(&mut book, "t-ferry"), None);
+            book.save();
+            assert_eq!(campaign.read(), before);
+        }
+    }
+
+    /// The file cannot hold these words so: the text reads as Notes, or the Notes read as code. The
+    /// save says it, and a restart keeps the event and the text apart.
+    #[test]
+    fn a_restart_reads_no_text_into_another_field() {
+        type Edit = fn(&mut Event);
+        let open: Edit = |event| event.notes = "New.".into();
+        let cases: [(&str, Edit); 2] = [
+            (
+                "  - Notes: Cold.\n  - Restores: yes\n\n    Look here.\n",
+                |event| event.restores = false,
+            ),
+            ("\n    ```\n    Look here.\n", open),
+        ];
+        for (below, edit) in cases {
+            let campaign = Campaign::new(Some(&format!(
+                "---\ntimeline_version: 3\n---\n\n- Long rest: **Camp** ^t-camp\n{below}"
+            )));
+            let mut book = campaign.book();
+            assert!(book.edit_event("t-camp", edit));
+            assert!(book.edit_event("t-camp", |event| event.notes.push('!')));
+            book.save();
+            let why = book.error.as_ref().expect("a refused save");
+            assert!(why.contains("cannot hold the words"), "{why}");
+            let (text, events) = (book.text(), book.events.clone());
+            assert!(text.contains("    Look here.\n"));
+            let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
+            for _ in 0..2 {
+                restart(&campaign, &mut book, &mut drafts);
+                assert_eq!((book.text(), &book.events), (text.clone(), &events));
+            }
+        }
+    }
+
+    /// Code that is open below an event can take a new field into it. A tab before a field makes the
+    /// next one read as text. Each key starts from the last words that read back.
+    #[test]
+    fn each_key_leaves_one_line_of_a_field() {
+        for (below, saves) in [
+            ("\n  ```\n  Look here.\n", true),
+            ("  ```\n  Look here.\n", true),
+            ("\t- Place: Ford\n", true),
+            ("\n    ```\n    Look here.\n", false),
+        ] {
+            let file = format!(
+                "---\ntimeline_version: 3\n---\n\n- Event: **Ferry** ^t-ferry\n{below}\n- Event: **Mill** ^t-mill\n  - Notes: Loud.\n"
+            );
+            let campaign = Campaign::new(Some(&file));
+            let mut book = campaign.book();
+            let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
+            for (notes, again) in [("N", false), ("Ne", true), ("New.\n\nMore.", false)] {
+                assert!(book.edit_event("t-ferry", |event| event.notes = notes.into()));
+                let words = book.story.words("t-ferry").unwrap();
+                assert_eq!(words.matches("- Notes:").count(), 1, "{words}");
+                let own = below.trim_end();
+                assert!(words.contains(own), "{words}");
+                if again {
+                    let text = book.text();
+                    campaign.locked(|| book.save());
+                    restart(&campaign, &mut book, &mut drafts);
+                    assert_eq!(book.text(), text);
+                }
+            }
+            book.save();
+            assert_eq!(
+                book.error.is_none(),
+                saves,
+                "{:?}\n{}",
+                book.error,
+                book.text()
+            );
+            if saves {
+                let saved = campaign.book();
+                assert_eq!(get(&saved, "t-ferry").notes, "New.\n\nMore.");
+                assert_eq!(get(&saved, "t-mill").notes, "Loud.");
+            }
+            assert!(book.edit_event("t-ferry", |event| event.notes.clear()));
+            assert_eq!(book.text(), file);
+            book.save();
+            assert_eq!(book.error, None);
+            assert_eq!(campaign.read(), file);
+        }
+    }
+
+    /// The drafts of an earlier version, which held the text alone. An event is deleted, one moved,
+    /// and one has new Notes. In the second draft they stand above the indented text.
+    #[test]
+    fn an_older_draft_opens_with_all_its_words() {
+        let file = "---\ntimeline_version: 3\n---\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Notes: Hold the bridge.\n\nThey rest here.\n\n- Event: **Ferry** ^t-ferry\n\n    Ask the ferryman.\n\n    He knows the road.\n\n- Event: **Gate** ^t-gate\n\nThe gate is shut.\n\n- Event: **Mill** ^t-mill\n%% Old mill. %%\n\n- Event: **Dock** ^t-dock\n";
+        let drafts = [
+            include_str!("../tests/fixtures/timeline/draft-1.json"),
+            include_str!("../tests/fixtures/timeline/draft-2.json"),
+        ];
+        for (draft, (moved, noted, saves)) in drafts
+            .into_iter()
+            .zip([("t-fight", "t-mill", true), ("t-dock", "t-ferry", false)])
+        {
+            let read: serde_yaml_ng::Value = serde_yaml_ng::from_str(draft).unwrap();
+            let kept = &read["entries"][recovery::Kind::TIMELINE_FAILED];
+            let campaign = Campaign::new(Some(file));
+            let mut drafts: Drafts = serde_yaml_ng::from_str(draft).unwrap();
+            let mut book = campaign.book();
+            book.recover(&mut drafts);
+            assert!(book.unsaved() && !book.conflict());
+            for _ in 0..2 {
+                assert_eq!(book.text(), kept["text"].as_str().unwrap());
+                let events = serde_yaml_ng::to_value(&*book.events).unwrap();
+                assert_eq!(events, kept["events"]);
+                assert_eq!(get(&book, noted).notes, "New.");
+                assert!(book.event_marked(moved) && book.event_unsaved(noted));
+                restart(&campaign, &mut book, &mut drafts);
+            }
+            let text = book.text();
+            assert!(book.remove(noted, &[]));
+            let said = &book.acts.of(noted).unwrap().words;
+            // Ferry has text of the DM below its new Notes. The line below Mill is not indented.
+            assert_eq!(said.contains("The text below it"), !saves, "{said}");
+            assert_eq!(undo(&mut book, noted), None);
+            assert_eq!(book.text(), text);
+            book.save();
+            assert_eq!(book.error.is_none(), saves, "{:?}", book.error);
+            assert_eq!(campaign.read(), if saves { &*text } else { file });
+            // The next words of the DM save.
+            for notes in ["", "Newer."] {
+                assert!(book.edit_event(noted, |event| event.notes = notes.into()));
+            }
+            book.save();
+            assert_eq!(book.error, None);
+            let saved = campaign.read();
+            for words in ["They rest here.", "Ask the ferryman.", "He knows the road."] {
+                assert_eq!(saved.matches(words).count(), 1, "{words}: {saved}");
+            }
+            assert_eq!(get(&campaign.book(), noted).notes, "Newer.");
+        }
+    }
+
     /// A move changes no words. In a conflict the moved event has the mark, and the events that it
     /// passed have none, also after a restart and after the Undo of a reload.
     #[test]
@@ -2252,9 +2499,16 @@ mod tests {
             }
             let marks = |book: &Book| {
                 let events = ["t-day", "t-fight", "t-ferry", "t-mill"].into_iter();
-                let marked = events.filter(|id| book.event_not_saved(id).is_some());
+                let marked = events.filter(|id| book.event_marked(id));
                 marked.collect::<Vec<_>>()
             };
+            // The mark goes with the event that the moved one passed, and it comes back with it.
+            if moves == [("t-fight", "t-ferry")] {
+                assert!(book.remove("t-ferry", &[]));
+                assert!(marks(&book).is_empty());
+                assert_eq!(undo(&mut book, "t-ferry"), None);
+                assert_eq!(marks(&book), expected);
+            }
             campaign.write(&format!("{STORY}\nThey rest here.\n"));
             book.save();
             assert!(book.conflict());
@@ -2279,6 +2533,244 @@ mod tests {
         // Notes update the row. A new length also changes the clock.
         check_conflict("The bell rings.", "");
         check_conflict("", "about 3h");
+    }
+
+    /// Random acts on random files, some thousand times. No word of the DM goes or comes twice, a
+    /// restart keeps each event, a save with no act changes no byte, and the Undos give back the
+    /// file. A file reads back as the same events, or the save is refused.
+    #[test]
+    fn random_acts_keep_each_word_of_the_dm() {
+        const BLOCKS: [&str; 20] = [
+            "@\n",
+            "@\n@\n",
+            "### @\n",
+            "%% @ %%\n",
+            "- Dance: @\n",
+            "* @\n\n    @\n",
+            "```\n@\n- Event: **@** ^t-code\n```\n",
+            "<!-- @ -->\n",
+            "<!-- @\n\n@ -->\n",
+            "    @\n",
+            "\n    @\n",
+            "\n  @\n\n    @\n",
+            "\n\t@\n",
+            "\n    ```\n    @\n    ```\n",
+            "\n    ```\n    @\n",
+            "\n  ```\n  @\n",
+            "  ```\n  @\n",
+            "\n  <!-- @\n",
+            "\n    <!-- @\n    @\n",
+            "\n%% @ %%\n\n    @\n",
+        ];
+        const EVENTS: [&str; 5] = [
+            "## Day 0: Day\n%% splat id=t-? %%\n",
+            "- Event: **Stop** ^t-?\n",
+            "- Event: **Stop** ^t-?\n  - Notes: Old.\n    More.\n",
+            "- Travel: **Road** ^t-?\n  - Duration: 3h\n  %% splat order=1 %%\n",
+            "- Long rest: **Camp** ^t-?\n  - weather: Rain.\n",
+        ];
+        let words = |text: &str| {
+            let word = |word: &&str| word.starts_with('g') && word[1..].parse::<u32>().is_ok();
+            let words = text.split(|c: char| !c.is_alphanumeric()).filter(word);
+            let mut words: Vec<_> = words.map(str::to_owned).collect();
+            words.sort_unstable();
+            words
+        };
+        const OUTSIDE: [&str; 6] = ["@\n", "\n@\n\n", "\n\n\n@\n", "\n", "\n\n\n", "@\n\n\n"];
+        let (mut saves, mut taken_back, mut outside) = ([0; 2], 0, 0);
+        for seed in 1..=2000_u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut roll = |sides: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 33) as usize % sides
+            };
+            let mut file = String::from("---\ntimeline_version: 3\n---\n");
+            let mut count = 0;
+            // In some files only blank lines stand between the events, so deletes stand side by side.
+            let blocks = [1, 3, 3][roll(3)];
+            for id in 0..1 + roll(blocks + 2) {
+                for _ in 0..roll(blocks) {
+                    file += ["", "\n"][roll(2)];
+                    for part in BLOCKS[roll(BLOCKS.len())].split_inclusive('@') {
+                        file += &part.replace('@', &format!("g{count}"));
+                        count += 1;
+                    }
+                }
+                file += ["", "\n", "\n\n"][roll(3)];
+                file += &EVENTS[roll(EVENTS.len())].replace('?', &id.to_string());
+            }
+            let campaign = Campaign::new(Some(&file));
+            let mut book = campaign.book();
+            book.touch();
+            let start = book.text();
+            book.save();
+            assert_eq!(campaign.read(), start, "a save with no act");
+            assert_eq!(
+                start.replace(|c: char| c.is_ascii_digit(), ""),
+                file.replace(|c: char| c.is_ascii_digit(), "")
+            );
+            let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
+            // A refused Undo of a move can leave another order.
+            let mut exact = true;
+            // With no edit, no restart and no other program, all acts go back.
+            let acts: &[usize] = match roll(3) {
+                0 => &[0, 1, 2, 3, 4, 5, 6],
+                1 => &[0, 0, 1, 1, 2, 5, 10, 11, 12],
+                _ => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            };
+            let (only_places, mut log) = (acts.len() == 7, format!("seed {seed}\n{file}\n"));
+            let mut last = String::new();
+            for _ in 0..3 + roll(8) {
+                let events = ids(&book)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                // Some acts take the event of the act before.
+                let same = events.iter().position(|id| *id == last && roll(3) == 0);
+                let at = same.unwrap_or_else(|| roll(events.len().max(1)));
+                let Some(id) = events.get(at) else {
+                    break;
+                };
+                last.clone_from(id);
+                let after = events.get(roll(events.len() + 1)).map(String::as_str);
+                let gone = words(&book.text());
+                match acts[roll(acts.len())] {
+                    0 | 1 => {
+                        log += &format!("delete {id}\n");
+                        let own = words(book.story.words(id).unwrap());
+                        let text = book.text();
+                        let own_text = book.story.pieces[at].has_own_text();
+                        if !book.remove(id, &[]) {
+                            // After an open comment two code blocks can read as two events with one id.
+                            assert!(id == "t-code" && book.text() == text, "{log}");
+                            continue;
+                        }
+                        let said = &book.acts.of(id).unwrap().words;
+                        let says = said.contains("The text below it in Timeline.md went with it.");
+                        assert_eq!(says, own_text, "{said}: {log}");
+                        assert!(!says || !own.is_empty(), "{said}: {log}");
+                        let left = words(&book.text());
+                        assert_eq!(left.len() + own.len(), gone.len(), "{log}");
+                    }
+                    2 | 3 => {
+                        log += &format!("move {id} after {after:?}\n");
+                        let _ = book.place(id, after);
+                    }
+                    4 => {
+                        log += &format!("add after {id}\n");
+                        let new = book.insert(Insertion::Here(Kind::Event, Some(id)), None);
+                        book.record_added(&new.unwrap(), None, SavedRuns::none());
+                    }
+                    5 | 6 => {
+                        let acts: Vec<_> = book.acts.newest_first().map(|act| act.id).collect();
+                        if let Some(act) = acts.get(roll(acts.len().max(1))) {
+                            let (text, mut done) = (book.text(), false);
+                            match roll(8) {
+                                0 => campaign.locked(|| done = book.undo(*act)),
+                                _ => done = book.undo(*act),
+                            }
+                            assert!(done || book.text() == text, "a refused Undo: {log}");
+                            log += &format!("undo: {done}\n");
+                            exact &= done;
+                        }
+                    }
+                    7 | 8 => {
+                        log += &format!("notes of {id}\n");
+                        let notes =
+                            ["", "New.", "New.\n\nMore.\n\nMore.\n\nEnd.", "```\nNew."][roll(4)];
+                        let old = words(&get(&book, id).notes);
+                        if get(&book, id).notes.is_empty() {
+                            let text = book.text();
+                            for key in ["N", "Ne", notes, ""] {
+                                book.edit_event(id, |event| event.notes = key.into());
+                            }
+                            assert_eq!(book.text(), text, "typed and cleared: {log}");
+                        }
+                        book.edit_event(id, |event| event.notes = notes.into());
+                        let left = words(&book.text());
+                        let kept = |word: &String| left.contains(word) || old.contains(word);
+                        assert!(gone.iter().all(kept), "{log}\n{}", book.text());
+                    }
+                    9 => {
+                        log += "save\n";
+                        let read = formats::read(&book.text(), None);
+                        let lost = formats::not_read_back(&book.events, &read.events).is_some();
+                        book.save();
+                        assert_eq!(book.error.is_some(), lost, "{log}");
+                        let disk = campaign.read().replace("\r\n", "\n");
+                        assert!(lost || disk == book.text(), "{log}");
+                        saves[usize::from(lost)] += 1;
+                    }
+                    10..=12 => {
+                        book.save();
+                        let (old, clean) = (campaign.read(), !book.unsaved());
+                        // A deleted or moved event stood before another one or at the end.
+                        let heads = old.match_indices("\n- ").map(|(at, _)| at + 1);
+                        let places: Vec<_> = heads.chain([old.len()]).collect();
+                        let at = places[roll(places.len())];
+                        let new = OUTSIDE[roll(OUTSIDE.len())].replace('@', &format!("g{count}"));
+                        count += 1;
+                        let new = match roll(12) {
+                            0 => old.replace("\n\n\n", "\n\n"),
+                            1 => old.replace('\n', "\r\n"),
+                            // The draft of unsaved work waits until Splat can read the file.
+                            2 if clean => new,
+                            _ => old[..at].to_owned() + &new + &old[at..],
+                        };
+                        log += &format!("another program writes\n{new}\n");
+                        campaign.write(&new);
+                        let mine = book.text();
+                        book.read_if_changed();
+                        if clean && book.unreadable().is_some() {
+                            book.save();
+                            assert_eq!(campaign.read(), new, "{log}");
+                            campaign.write(&old);
+                            book.read_if_changed();
+                            assert_eq!(book.text(), mine, "{log}");
+                        } else {
+                            let want = if clean { &new } else { &mine };
+                            assert_eq!(words(&book.text()), words(want), "{log}");
+                            outside += usize::from(clean);
+                        }
+                    }
+                    _ => {
+                        log += "refused save, restart\n";
+                        campaign.locked(|| book.save());
+                        let (text, events) = (book.text(), book.events.clone());
+                        restart(&campaign, &mut book, &mut drafts);
+                        assert_eq!((book.text(), &*book.events), (text, &*events), "{log}");
+                    }
+                }
+                for piece in &book.story.pieces {
+                    let notes = piece.words.matches("- Notes:").count();
+                    assert!(notes < 2, "{log}\n{piece:?}");
+                    // A delete names the words that no field shows.
+                    let shown = words(&format!("{:?}", piece.event).replace("\\n", " "));
+                    let hidden = words(&piece.words).iter().any(|word| !shown.contains(word));
+                    assert!(piece.has_own_text() || !hidden, "{log}\n{piece:?}");
+                }
+                let mut now = words(&book.text());
+                let all = now.len();
+                now.dedup();
+                assert_eq!(now.len(), all, "a word comes twice: {log}\n{}", book.text());
+            }
+            while only_places
+                && exact
+                && let Some(act) = book.acts.next(false).map(|act| act.id)
+            {
+                exact = book.undo(act);
+            }
+            if only_places && exact {
+                assert_eq!(book.text(), start, "{log}");
+                taken_back += 1;
+            }
+        }
+        assert!(taken_back > 500, "{taken_back}");
+        assert!(outside > 500, "{outside}");
+        let [written, refused] = saves;
+        assert!(written > 20 * refused, "{written} saves, {refused} refused");
     }
 
     fn check_conflict(notes: &str, length: &str) {
@@ -3272,6 +3764,8 @@ mod tests {
             spoken("- Event: **Ferry**"),
             spoken("- Event: **Mill**"),
             STORY.replace("\n\n- ", "\n- ") + "\nThey rest here.\n",
+            STORY.replace("^t-ferry\n", "^t-ferry\n%% Mine. %%\n"),
+            STORY.replace("^t-ferry\n", "^t-ferry\nThey rest here.\n"),
         ] {
             campaign.write(&story);
             let mut seen = HashMap::from([(BTreeSet::new(), story.clone())]);
@@ -3293,43 +3787,55 @@ mod tests {
                     }
                 }
             }
-            // Moves between the deletes. An Undo that is refused comes after the others.
+            // Each pair of a delete, a move and an add. An Undo that is refused comes after the
+            // others. The newest act always goes back.
             let after = [None, Some(0), Some(1), Some(2), Some(3)];
-            let places = (0..4).flat_map(|of| after.map(|after| (of, after)));
-            let places = places.filter(|(of, after)| *after != Some(*of));
-            let acts: Vec<_> = (0..4)
-                .map(|of| (of, None))
-                .chain(places.map(|(of, after)| (of, Some(after))))
-                .collect();
-            for (one, two) in acts
+            let places = (0..4).flat_map(|of| after.map(|after| Step::Move(of, after)));
+            let steps = (0..4).flat_map(|of| [Step::Delete(of), Step::Add(of)]);
+            let steps: Vec<_> = steps.chain(places).collect();
+            let pairs = steps
                 .iter()
-                .flat_map(|one| acts.iter().map(move |two| (one, two)))
-            {
-                if one.0 == two.0 {
+                .flat_map(|one| steps.iter().map(move |two| [one, two]));
+            for (pair, newest_first) in pairs.flat_map(|pair| [(pair, true), (pair, false)]) {
+                let mut book = campaign.book();
+                let mut made = Vec::new();
+                for step in pair {
+                    match step {
+                        Step::Delete(of) if book.remove(&events[*of], &[]) => {
+                            made.push(events[*of].clone());
+                        }
+                        Step::Move(of, after) => {
+                            let after = after.map(|after| &*events[after]);
+                            if book.place(&events[*of], after).is_ok() {
+                                made.push(events[*of].clone());
+                            }
+                        }
+                        Step::Add(after) => {
+                            let after = Insertion::Here(Kind::Event, Some(&events[*after]));
+                            let added = book.insert(after, None);
+                            made.extend(added.inspect(|id| {
+                                book.record_added(id, None, SavedRuns::none());
+                            }));
+                        }
+                        Step::Delete(_) => {}
+                    }
+                }
+                let [one, two] = &made[..] else { continue };
+                if one == two {
                     continue;
                 }
-                for first in [one, two] {
-                    let mut book = campaign.book();
-                    for (of, to) in [one, two] {
-                        let after = to.flatten().map(|after| &*events[after]);
-                        match to {
-                            None => assert!(book.remove(&events[*of], &[])),
-                            Some(_) => drop(book.place(&events[*of], after)),
-                        }
+                let first = if newest_first { two } else { one };
+                let mut refused = None;
+                for id in [first, two, one] {
+                    if book.acts.of(id).is_some_and(|act| act.applied()) {
+                        refused = undo(&mut book, id);
                     }
-                    // The Undo of a move says why when a second move changed its place.
-                    let mut refused = None;
-                    for (of, _) in [first, two, one] {
-                        let id = &events[*of];
-                        if book.acts.of(id).is_some_and(|act| act.applied()) {
-                            refused = undo(&mut book, id);
-                        }
-                    }
-                    let moves = one.1.is_some() && two.1.is_some();
-                    assert!(refused.is_none() || moves, "{one:?} {two:?}: {refused:?}");
-                    if refused.is_none() {
-                        assert_eq!(book.text(), story, "{one:?} {two:?}, first {first:?}");
-                    }
+                }
+                let deletes = pair.iter().any(|step| matches!(step, Step::Delete(_)));
+                let can = !deletes && !newest_first;
+                assert!(refused.is_none() || can, "{pair:?}: {refused:?}");
+                if refused.is_none() {
+                    assert_eq!(book.text(), story, "{pair:?}, newest first: {newest_first}");
                 }
             }
         }

@@ -1479,8 +1479,26 @@ fn moving_and_adding_follow_the_event_on_disk() {
     // Both gaps beside the event mean "leave it here". Keep the last real move and its Undo.
     let (mut shell, original) = long_timeline("timeline-same-gaps", 5);
     edit(&mut shell, &original[3], |event| event.kind = Kind::Travel);
+    shell.update_app(|app| app.timeline.save());
     shell.click(&row(&original[1]));
+    // The mark in the row, the mark in the details and the word beside it.
+    let marks = |shell: &mut Shell| {
+        let row = format!("{}-unsaved", row(&original[1]));
+        let marks = [row, format!("id:timeline-event-{}-unsaved", original[1])];
+        let marks = marks.map(|mark| shell.bounds(&mark).is_some());
+        (
+            marks,
+            ["Saving", "Saved"].map(|word| shell.shows_text(word)),
+        )
+    };
+    assert_eq!(marks(&mut shell), ([false; 2], [false, true]));
     shell.press("alt-down");
+    assert_eq!(marks(&mut shell), ([true; 2], [true, false]));
+    // The mark of a move is no reason to keep the event open: it has no words that can be lost.
+    shell.press("down");
+    shell.wait(Duration::from_millis(150));
+    assert_eq!(selected(&mut shell).as_ref(), Some(&original[3]));
+    shell.click(&row(&original[1]));
     let mut moved = original.clone();
     moved.swap(1, 2);
     let results = |shell: &mut Shell| {

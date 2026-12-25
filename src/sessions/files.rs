@@ -3,7 +3,7 @@
 use super::*;
 use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
-use std::{cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
 const FILES_CHANGED: &str =
     "Not deleted. The session files changed. Check the files and try again.";
@@ -762,14 +762,15 @@ impl Sessions {
     /// What the folder's save row shows. An unchanged folder does not say why Save waits.
     pub fn folder_save<'a>(&mut self, book: &Book, locked: Option<&'a str>) -> design::Save<'a> {
         let changed = self.folder_unsaved();
-        let waits = locked.or(self.folder_wait(book)).or_else(|| {
+        let waits = locked.map(Cow::from).or_else(|| self.folder_wait(book));
+        let waits = waits.or_else(|| {
             let asks = self.folder_question().is_some();
-            asks.then_some("Choose below to move the files or not.")
+            asks.then(|| "Choose below to move the files or not.".into())
         });
         let waits = waits.filter(|_| changed);
         design::Save {
             changed,
-            waits: waits.map(Into::into),
+            waits,
             failed: matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
             saved: self.folder_saved,
             ..Default::default()
@@ -787,19 +788,17 @@ impl Sessions {
         ))
     }
 
-    pub fn folder_wait(&mut self, book: &Book) -> Option<&'static str> {
+    pub fn folder_wait(&mut self, book: &Book) -> Option<Cow<'static, str>> {
         if self.live.is_some() {
-            Some("Stop the recording first.")
+            Some("Stop the recording first.".into())
         } else if self.processing() {
-            Some("Wait for processing to finish.")
+            Some("Wait for processing to finish.".into())
         } else if self.busy_with_edit() || book.not_saved() {
-            Some("Choose what to do with the unsaved file first.")
+            Some("Choose what to do with the unsaved file first.".into())
         } else if self.has_unsent_forms() {
-            Some("Finish or cancel the form on the Session page first.")
-        } else if self.folder_files().is_err() {
-            Some("Could not read the session files. Check the current folder first.")
+            Some("Finish or cancel the form on the Session page first.".into())
         } else {
-            None
+            self.folder_files().as_ref().err().cloned().map(Into::into)
         }
     }
 
