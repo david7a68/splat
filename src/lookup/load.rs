@@ -687,7 +687,7 @@ impl ContentIndex {
         {
             return None;
         }
-        let stamp = world::Stamp::of(&file).filter(|_| !external);
+        let stamp = world::Stamp::at(&file).filter(|_| !external);
         match stamp {
             Some(stamp) => seen.insert(file.clone(), stamp),
             None => seen.remove(&file),

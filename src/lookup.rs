@@ -1112,7 +1112,7 @@ impl ContentIndex {
     pub(crate) fn is_current(&self, path: &str) -> bool {
         self.campaign.as_ref().is_some_and(|campaign| {
             let file = campaign.path.join(path);
-            let now = world::Stamp::of(&file);
+            let now = world::Stamp::at(&file);
             now.is_some() && now.as_ref() == self.files_seen.get(&file)
         })
     }

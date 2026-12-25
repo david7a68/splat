@@ -1,7 +1,8 @@
-//! The Sessions folder and its Timeline use the same test for a quiet file.
+//! One test for a file that changed.
 
 use std::{
     fs,
+    path::Path,
     time::{Duration, SystemTime},
 };
 
@@ -16,9 +17,15 @@ pub struct Stamp {
     len: u64,
     modified: Option<SystemTime>,
     changed: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: u64,
 }
 
 impl Stamp {
+    pub fn at(path: &Path) -> Option<Self> {
+        fs::metadata(path).ok().as_ref().map(Self::of)
+    }
+
     pub fn of(meta: &fs::Metadata) -> Self {
         #[cfg(unix)]
         let changed = {
@@ -34,6 +41,8 @@ impl Stamp {
             len: meta.len(),
             modified: meta.modified().ok(),
             changed,
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(meta),
         }
     }
 

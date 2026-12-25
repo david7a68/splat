@@ -23,6 +23,7 @@ pub mod files;
 pub mod lines;
 #[path = "world/passage.rs"]
 pub mod passage;
+pub use crate::stamp::Stamp;
 pub use passage::Passage;
 #[path = "world/properties.rs"]
 pub mod properties;
@@ -198,14 +199,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
-fn scanned(path: &Path) -> Option<fs::Metadata> {
-    if hidden(path) {
-        return None;
-    }
-    let meta = fs::symlink_metadata(path).ok()?;
-    (!meta.file_type().is_symlink()).then_some(meta)
-}
-
 fn hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
@@ -221,10 +214,7 @@ pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
             return false;
         };
         at.push(part);
-        if hidden(&at) {
-            return false;
-        }
-        if fs::symlink_metadata(&at).is_ok() && !scanned(&at).is_some_and(|meta| meta.is_dir()) {
+        if hidden(&at) || fs::symlink_metadata(&at).is_ok_and(|meta| !meta.is_dir()) {
             return false;
         }
     }
@@ -398,36 +388,6 @@ pub(crate) fn scan_after(
     scan
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stamp {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    node: (u64, i64, i64),
-}
-
-impl Stamp {
-    pub fn of(path: &Path) -> Option<Self> {
-        fs::metadata(path)
-            .ok()
-            .map(|meta| Self::from_metadata(&meta))
-    }
-
-    fn from_metadata(meta: &fs::Metadata) -> Self {
-        #[cfg(unix)]
-        let node = {
-            use std::os::unix::fs::MetadataExt;
-            (meta.ino(), meta.ctime(), meta.ctime_nsec())
-        };
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            #[cfg(unix)]
-            node,
-        }
-    }
-}
-
 pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
@@ -436,7 +396,7 @@ pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
             || path.extension().is_some_and(|e| {
                 e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
             });
-        if counted && let Some(stamp) = Stamp::of(&path) {
+        if counted && let Some(stamp) = Stamp::at(&path) {
             into.insert(path, stamp);
         }
     }
@@ -1733,8 +1693,6 @@ fn create_at(
     text: String,
 ) -> Result<MadeNote, String> {
     let path = note_path(&campaign.path, &relative)?;
-    let failed = file_fault::write_error(&relative);
-    fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
     #[allow(
         clippy::disallowed_methods,
         reason = "create a new World note at a free path"
@@ -1750,7 +1708,6 @@ fn create_at(
             .1
             .into_act()
     };
-    drop(failed);
     let id = if kind.is_none() {
         note_id(&relative)
     } else {

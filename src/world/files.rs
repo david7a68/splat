@@ -1268,7 +1268,7 @@ fn plan_links(
         if moves.is_some() && item.map_or(true, |item| item.property_fault().is_some()) {
             let after = renames.changed(path, &text);
             let (_, front, _) = link_rename::parts(after.as_ref().unwrap_or(&text));
-            if holds_name(front, old_stem) {
+            if crate::lookup::names_word(front, old_stem) {
                 edits.keep(path, link_rename::PROPERTIES_STAY.to_owned());
             }
         }
@@ -1403,17 +1403,6 @@ pub fn path_and_stem(path: &str) -> (&str, &str) {
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))
         .map_or(path, |(base, _)| base);
     (path, path.rsplit('/').next().unwrap_or(path))
-}
-
-/// Whether the words hold this name, and not as a part of a longer word.
-fn holds_name(words: &str, name: &str) -> bool {
-    let (words, name) = (words.to_lowercase(), name.to_lowercase());
-    words.match_indices(&name).any(|(at, name)| {
-        let before = words[..at].chars().next_back();
-        let after = words[at + name.len()..].chars().next();
-        let mut beside = before.into_iter().chain(after);
-        !beside.any(char::is_alphanumeric)
-    })
 }
 
 /// The session notes in a folder outside the campaign. The index does not follow their files.

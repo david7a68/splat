@@ -159,7 +159,7 @@ pub const FILE: &str = "Campaign words.txt";
 impl File {
     pub fn open(root: &Path) -> Self {
         let path = root.join(FILE);
-        let stamp = Stamp::of(&path);
+        let stamp = Stamp::at(&path);
         let read = match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -195,7 +195,7 @@ impl File {
     }
 
     pub fn follow(&mut self, root: &Path) -> bool {
-        if self.stamp == Stamp::of(&self.path)
+        if self.stamp == Stamp::at(&self.path)
             && (self.stamp.is_some() || matches!(self.read, Ok(None)))
         {
             return false;

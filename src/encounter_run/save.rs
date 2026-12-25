@@ -61,10 +61,6 @@ impl Storage {
             Fault::Failed(format!("{words} Fix the run folder outside Splat first."))
         };
         // Only the first write makes the folder: one that went stays the DM's to put back.
-        if let (None, Some(folder)) = (&self.baseline, self.path.parent()) {
-            fs::create_dir_all(folder)
-                .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
-        }
         let written = match &self.baseline {
             Some((_, seen)) => file_batch::replace_seen(&self.path, seen, bytes),
             None => file_batch::write(&self.path, None, bytes),

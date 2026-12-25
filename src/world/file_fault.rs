@@ -1,9 +1,9 @@
 //! A World note's read and write in plain words. The words themselves have one owner,
 use crate::persistence::Campaign;
 use splat_content::file_fault::shown;
-use std::{io, path::Path};
+use std::path::Path;
 
-pub use splat_content::file_fault::{Act, FileFault, Kind};
+pub use splat_content::file_fault::{FileFault, Kind};
 
 pub fn read_note(root: &Path, relative: &str) -> Result<String, String> {
     let path = crate::library::note_path(root, relative)?;
@@ -22,10 +22,6 @@ pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, Stri
         .and_then(Path::to_str)
         .ok_or_else(|| format!("{} is outside the current session folder.", shown(file)))?;
     read_note(&folder, relative)
-}
-
-pub fn write_error(relative: &str) -> impl Fn(io::Error) -> String + '_ {
-    move |error| FileFault::write(relative, &error).message()
 }
 
 #[cfg(test)]

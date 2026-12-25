@@ -602,7 +602,7 @@ fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Stag
         return Ok(None);
     };
     if let (true, Some(folder)) = (absent, path.parent()) {
-        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::MakeFolder, error))?;
+        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::Save, error))?;
     }
     let temp = staged(path, bytes).map_err(|error| Refusal::io(Act::Save, error))?;
     Ok(Some((temp.into_temp_path(), bytes)))
@@ -684,6 +684,11 @@ pub mod outside {
     )]
     pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         std::fs::write(path, bytes)
+    }
+
+    pub fn create(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+        std::fs::create_dir_all(path.as_ref().parent().unwrap())?;
+        write(path, bytes)
     }
 }
 
