@@ -353,16 +353,13 @@ impl Sessions {
         Some(applied)
     }
 
-    pub fn gv_note_step(&mut self, back: bool) -> bool {
-        let Some(draft) = &mut self.draft else {
-            return false;
-        };
-        if !draft.body.step(back) {
-            return false;
+    pub fn gv_note_step(&mut self, back: bool) {
+        if let Some(draft) = &mut self.draft
+            && draft.body.step(back)
+        {
+            draft.edited();
+            self.break_before_words = None;
         }
-        draft.edited();
-        self.break_before_words = None;
-        true
     }
 
     pub fn gv_note_own(&mut self, words: String, caret: usize) {
@@ -384,10 +381,8 @@ impl Sessions {
     }
 
     pub fn words_for_note(&mut self, words: String) {
-        self.waiting_words = self.draft_owner().map(|owner| WaitingWords {
-            owner,
-            words: splat_content_ui::note_editor::normalise_line_endings(&words).into_owned(),
-        });
+        let owner = self.draft_owner();
+        self.waiting_words = owner.map(|owner| WaitingWords { owner, words });
         self.refocus_note |= self.waiting_words.is_some();
     }
 
@@ -467,15 +462,6 @@ impl Sessions {
             Err(_) => return false,
         }
         true
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_add_to_note(&mut self, words: &str) -> bool {
-        self.add_to_note(words, "Recording summary".to_owned())
-    }
-
-    pub fn add_to_plan(&mut self, name: &str) {
-        self.add_saved_to_plan(Ok(format!("[[{name}]]")));
     }
 
     pub fn add_saved_to_plan(&mut self, link: Result<String, String>) {

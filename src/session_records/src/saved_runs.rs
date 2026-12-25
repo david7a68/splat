@@ -252,14 +252,6 @@ impl SavedRuns {
         self.beside(Some(&self.unfinished))
     }
 
-    pub fn unfinished_count(&self) -> usize {
-        let on = |run: &SavedRunInfo| usize::from(run.standing == Standing::Unfinished);
-        let open = self.open();
-        let row = open.and_then(|open| self.on_disk(&open.path));
-        let covered = row.filter(|row| self.covered(row));
-        self.unfinished.len() + open.map_or(0, on) - covered.map_or(0, on)
-    }
-
     fn of(&self, source: Uuid, unfinished: bool) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         let standing = move |open: &&SavedRunInfo| {
             open.source == source && (open.standing == Standing::Unfinished) == unfinished

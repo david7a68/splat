@@ -2,7 +2,6 @@
 extern crate self as splat;
 use splat_content::content;
 
-pub use splat_design::design::layout;
 pub use splat_design::{frame_clock, state_context};
 
 use splat_content_ui::{
@@ -19,9 +18,5 @@ pub mod credentials;
 pub mod processing;
 #[path = "../../recording.rs"]
 pub mod recording;
-/// What a saved reference names now: the one type of a resolved reference (the design crate's,
-/// which the encounters' plan offer uses too), which the app re-exports as
-/// `crate::screen::resolved` for the DM screen's tiles.
-pub use splat_design::design::resolved;
 #[path = "../../sessions.rs"]
 pub mod sessions;

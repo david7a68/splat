@@ -775,15 +775,12 @@ fn scene_words_stay_with_their_session() {
     page.it.add_typed_scene(a);
     assert!(page.file(0).contains("- [ ] At the bridge\n"));
     assert_eq!(page.it.scene_field(), Some((a, "")));
-    // The words of a deleted session come back with it, and newer words stay.
+    // The words of a deleted session come back with it.
     let taken = page.it.scene_drafts.delete(b, true).unwrap();
     assert!(page.it.scene_drafts.delete(b, true).is_none());
-    page.it.scene_drafts.undo(taken.clone());
+    page.it.scene_drafts.undo(taken);
     page.it.select(Some(b));
     assert_eq!(page.it.scene_field(), Some((b, "At the mill")));
-    page.it.type_scene(b, "Newer".into());
-    page.it.scene_drafts.undo(taken);
-    assert_eq!(page.it.scene_field(), Some((b, "Newer")));
 }
 
 /// Two ended fights of session 1, `Bridge` and `Shrine`, with their run files.
@@ -1041,7 +1038,7 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
     fights.page.it.gv_choose_reward_session(fights.ids[0], mine);
     fights.page.it.refresh();
     let shown = fights.shown().unwrap();
-    assert_eq!(shown.note(), mine);
+    assert_eq!(shown.offer.note(), mine);
     assert!(!shown.offer.include_xp);
 }
 

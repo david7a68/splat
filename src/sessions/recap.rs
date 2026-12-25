@@ -78,12 +78,9 @@ pub(in crate::sessions) fn written_prose(found: &crate::sessions::Headings<'_>) 
 }
 
 pub(super) fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
-    let days = timeline::day_numbers(book.events());
-    book.events()
-        .iter()
-        .zip(&days)
-        .filter(|(event, _)| event.is_in(Some(session)))
-        .map(|(event, day)| format!("- {}", event.label(*day)))
+    let shape = book.shape();
+    let own = shape.of_session(Some(session)).iter();
+    own.map(|&at| format!("- {}", book.events()[at].label(shape.days[at])))
         .collect()
 }
 

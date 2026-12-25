@@ -606,9 +606,6 @@ pub struct Layout {
     pub header_wrong: bool,
 }
 
-/// A file of zeros after its first words must not take minutes to refuse.
-const MOST_CHUNKS: usize = 1000;
-
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
         let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
@@ -635,7 +632,7 @@ impl Layout {
         }
         let mut format = None;
         let mut at = 12;
-        for _ in 0..MOST_CHUNKS {
+        loop {
             let chunk = read(at, 8)?;
             if chunk.len() < 8 {
                 break;

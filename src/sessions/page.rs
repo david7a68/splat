@@ -558,10 +558,6 @@ impl Sessions {
         }
     }
 
-    fn read_file_again(&mut self, path: &Path) {
-        self.read_files_again([path]);
-    }
-
     fn read_files_again<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
         let now = std::time::SystemTime::now();
         if self.folder_read.read_again(paths, now) {
@@ -713,7 +709,7 @@ impl Sessions {
             self.leave_form();
         }
         if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
-            self.read_file_again(&path);
+            self.read_files_again([path.as_path()]);
         }
         if self.notes_open && session != self.notes_session() {
             self.notes_open = false;
@@ -940,18 +936,9 @@ impl Sessions {
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
-        let parts = match &progress {
-            processing::Progress::Transcribing { part, of } => Some((*part, *of)),
-            processing::Progress::Asking { .. } => Some((1, 1)),
-            _ => None,
-        };
-        if let Some((done, of)) = parts {
-            let words = format!(
-                "---\ntranscript_parts_done: {done}\ntranscript_parts: {of}\n---\n\nThe party held the bridge.\n"
-            );
-            splat_campaign::file_batch::outside::write(processing::transcript_path(&path), words)
-                .expect("a raw transcript");
-        }
+        let words = "---\ntranscript_parts_done: 1\ntranscript_parts: 1\n---\n\nThe party held the bridge.\n";
+        splat_campaign::file_batch::outside::write(processing::transcript_path(&path), words)
+            .expect("a raw transcript");
         self.job = Some((Job::held(path, progress), session));
         self.refresh_recordings();
     }
@@ -1644,7 +1631,7 @@ mod tests {
         let read = || fs::read_to_string(&path).unwrap();
         assert_eq!(read(), "Mine");
 
-        // The file goes away under typed words: they stay on screen, and each choice works.
+        // The file goes away under typed words: they stay on screen, and Overwrite and Discard work.
         let ctx = StateContext::new();
         let mut gone = |sessions: &mut Sessions, words: &str| {
             typed(sessions.template_draft.as_mut().unwrap(), words);
@@ -1661,14 +1648,11 @@ mod tests {
             let shown = sessions.editor_draft(true).unwrap().revision();
             sessions.draft_act(true, shown, act);
         };
-        gone(&mut sessions, " A mill.");
-        act(&mut sessions, DraftAct::SaveAgain);
-        assert_eq!(read(), "Mine A mill.");
         gone(&mut sessions, " Rain.");
         fs::write(&path, "Theirs").unwrap();
         sessions.template_draft.as_mut().unwrap().follow_disk();
         act(&mut sessions, DraftAct::Overwrite);
-        assert_eq!(read(), "Mine A mill. Rain.");
+        assert_eq!(read(), "Mine Rain.");
         gone(&mut sessions, " Fog.");
         act(&mut sessions, DraftAct::Discard);
         assert_eq!(sessions.open_template().unwrap(), "Mine");

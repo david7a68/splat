@@ -100,12 +100,6 @@ pub enum RewardStatus {
     InNotes,
 }
 
-impl RunRewards {
-    pub fn note(&self) -> Uuid {
-        self.offer.note()
-    }
-}
-
 type SessionLabels = Arc<[(Uuid, String)]>;
 
 pub enum RewardRow {

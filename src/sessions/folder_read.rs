@@ -7,7 +7,7 @@ use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    NOTE_PATHS, Note, each_note_path, order_notes, parse_note, unreadable_note,
+    NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note, unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -301,14 +301,11 @@ impl SessionFolder {
     }
 
     fn follow_known(&mut self, folder: &Path, now: SystemTime) -> bool {
-        let file = folder.join(NOTE_PATHS);
-        let stamp = stamp_of(&file);
+        let stamp = stamp_of(&folder.join(NOTE_PATHS));
         if stamp == self.known.stamp && (stamp.is_none() || self.known.settled) {
             return false;
         }
-        let read = stamp.and_then(|_| fs::read(&file).ok());
-        let paths = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let known = Known::new(stamp, now, paths.unwrap_or_default());
+        let known = Known::new(stamp, now, known_notes(folder));
         let changed = known.paths != self.known.paths;
         self.known = known;
         changed

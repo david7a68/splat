@@ -145,7 +145,7 @@ fn to_come(
             let mut waiting = false;
             for link in &entry.links {
                 let found = targets.resolve(&link.name);
-                if found != crate::resolved::Resolved::None {
+                if found != crate::design::resolved::Resolved::None {
                     waiting |= super::plan::take_played(&mut played, targets, &found);
                 }
             }

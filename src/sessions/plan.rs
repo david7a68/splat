@@ -5,11 +5,10 @@ use super::{
     plan_order::{Item, RowId, item_span},
 };
 use crate::{
-    design::memo::Revision,
+    design::{memo::Revision, resolved::Resolved},
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
-    resolved::Resolved,
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, Headings, NoteUndo, PlanLink, TaskLine, add_scene, bare, change_line,
@@ -809,7 +808,7 @@ impl Sessions {
     /// `note` was written while it was not open.
     pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
         if self.gv_note_of(note).is_some_and(|note| note.path == path) {
-            self.read_file_again(path);
+            self.read_files_again([path]);
         } else {
             self.refresh();
         }
