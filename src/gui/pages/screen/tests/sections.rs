@@ -1077,3 +1077,29 @@ fn the_link_picker_and_the_section_form() {
         (&"Gate Mechanics.md".into(), &"Forced trips".into())
     );
 }
+
+/// The file changes while the list of headings is open. The draft that the DM keeps is the pick.
+#[test]
+fn overwrite_after_a_pick_writes_the_picked_heading() {
+    let mut shell = plain_session_screen("section-pick-overwrite", SIZES[0]);
+    let words = "## What happened\n\nWolves.\n\n## Open threads\n\n- Who?\n\n## Recap\n\nRain.\n";
+    load_session(&mut shell, words);
+    let at = |heading: &str| sections_file(&[("note", 0, 0, 6, 6, tonight(heading))]);
+    write_screen(&mut shell, &at("What happened"));
+    shell.click("Change section…");
+    let choice = "id:screen-section-heading-choice-Open threads";
+    shell.expect_bounds(choice, "the picker is open before the change");
+    write_screen(&mut shell, &at("Recap"));
+    shell.expect_bounds(choice, "the picker is open after the change");
+    shell.click("id:screen-section-heading-choice-Open threads");
+    let changed = "This tile changed in DM screen.json since you opened it.";
+    shell.expect_painted(changed, "the DM chooses");
+    shell.click("Overwrite with my draft");
+    let file: serde_json::Value =
+        serde_json::from_slice(&shell.screen_file().read().unwrap()).unwrap();
+    let heading = &file["grids"][0]["tiles"][0]["tabs"][0]["heading"];
+    assert_eq!(
+        heading, "Open threads",
+        "the tile gets the heading that the DM picked"
+    );
+}

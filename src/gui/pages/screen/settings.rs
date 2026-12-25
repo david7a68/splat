@@ -332,7 +332,7 @@ fn refusal(refused: &Refused, thing: &str, cx: &mut Context<SplatRoot>) -> kit::
         let write = write.on_click(cx.listener(|root, _, window, cx| {
             keep(root);
             if unresolved(root).is_none() {
-                save(root, None, window, cx);
+                save(root, window, cx);
             }
             cx.notify();
         }));
@@ -366,7 +366,7 @@ pub(super) fn dialog(
                     *draft = Value::Name(words.to_owned());
                 }))
                 .on_enter(kit::on_window_act(cx, |root, window, cx| {
-                    save(root, None, window, cx);
+                    save(root, window, cx);
                 }));
             let title = if new_grid { "Add grid" } else { "Rename grid" };
             let dialog = kit::Dialog::new("screen-rename-grid", title);
@@ -395,7 +395,7 @@ pub(super) fn dialog(
         }
         Value::Section(settings) => {
             let title = format!("Change section · {}", form.title);
-            waits = settings.for_heading(root, None).err();
+            waits = settings.to_save(root).err();
             missing = settings.unresolved(root);
             let form = tiles::section::settings_form(root, settings, cx);
             kit::Dialog::new("screen-settings", title).children(form)
@@ -436,7 +436,7 @@ pub(super) fn dialog(
                     };
                     dialog = dialog.on_save(kit::on_window_act(cx, |root, window, cx| {
                         if unresolved(root).is_none() {
-                            save(root, None, window, cx);
+                            save(root, window, cx);
                         }
                     }));
                     let button = kit::Button::primary("screen-settings-save", "Save");
@@ -446,7 +446,7 @@ pub(super) fn dialog(
             let press = cx.listener(move |root, _, window, cx| {
                 // The button says that the note is missing: save only what it said.
                 if unresolved(root) == missing {
-                    save(root, None, window, cx);
+                    save(root, window, cx);
                 }
                 cx.notify();
             });
@@ -472,17 +472,23 @@ pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> 
 }
 
 fn picked(root: &mut SplatRoot, heading: &str, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    match &mut root.pages.screen.form {
-        Some(form) if form.fills => {
-            if let Value::Section(section) = &mut form.draft {
-                heading.clone_into(&mut section.heading);
-            }
-            (form.pick, form.refused) = (false, None);
-            edited(root);
-            cx.notify();
-        }
-        _ => save(root, Some(heading), window, cx),
+    let form = root.pages.screen.form.as_mut();
+    let Some(form) = form.filter(|form| !form.stopped()) else {
+        return;
+    };
+    if let Value::Section(section) = &mut form.draft {
+        heading.clone_into(&mut section.heading);
     }
+    let fills = form.fills;
+    if fills {
+        (form.pick, form.refused) = (false, None);
+    }
+    // The draft has the pick before the save, so a refused save keeps it.
+    edited(root);
+    if !fills {
+        save(root, window, cx);
+    }
+    cx.notify();
 }
 
 fn headings(
@@ -556,12 +562,7 @@ fn headings(
     (body.into_any_element(), Some(focus))
 }
 
-pub(super) fn save(
-    root: &mut SplatRoot,
-    heading: Option<&str>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
+pub(super) fn save(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.notify();
     let form = root.pages.screen.form.as_ref();
     let Some(form) = form.filter(|form| !form.stopped()) else {
@@ -575,7 +576,7 @@ pub(super) fn save(
             let actions = actions.iter().chain(&rest).cloned();
             Some(Kind::QuickActions(actions.collect()))
         }
-        Value::Section(section) => match section.for_heading(root, heading) {
+        Value::Section(section) => match section.to_save(root) {
             Ok(section) => Some(Kind::Section(section)),
             Err(_) => return,
         },
