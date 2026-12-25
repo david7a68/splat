@@ -39,3 +39,11 @@ pub fn split_note(text: &str) -> Option<(&str, &str)> {
     }
     None
 }
+
+/// The YAML of the properties: the lines between the fences, as they are.
+pub fn properties_yaml(text: &str) -> Option<&str> {
+    let front = split_note(text)?.0.trim_start_matches('\u{feff}');
+    let inner = front.strip_prefix("---")?;
+    let inner = inner.strip_prefix("\r\n").unwrap_or_else(|| &inner[1..]);
+    inner.trim_end_matches(['\r', '\n']).strip_suffix("---")
+}

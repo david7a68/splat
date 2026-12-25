@@ -173,7 +173,7 @@ pub(super) fn source_body(entry: &Entry) -> String {
 fn note(path: String, fields: Value, body: &str) -> Result<ContentNote, String> {
     let markdown = written(&path, &fields, body)?;
     Ok(ContentNote {
-        entry: Entry::parse_generated(&path, &markdown)?,
+        entry: Entry::parse(&path, &markdown)?,
         markdown,
         relative_path: path,
         sources: Vec::new(),

@@ -18,10 +18,7 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
         return None;
     }
     let inner = &line[reference(line, 0..line.len())?];
-    let (name, heading) = match inner.split_once('#') {
-        Some((name, heading)) => (name.trim(), Some(heading.trim())),
-        None => (inner.trim(), None),
-    };
+    let LinkText { name, heading } = LinkText::of(inner);
     (!name.is_empty()
         && !LinkText::other_file(name)
         && !name.contains(['[', ']'])

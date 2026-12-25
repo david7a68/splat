@@ -118,14 +118,7 @@ pub(crate) fn category(entry: &Entry) -> &str {
         .unwrap_or_else(|| entry.category())
 }
 
-pub fn book_case(value: &str) -> String {
-    value
-        .replace('_', " ")
-        .split_whitespace()
-        .map(crate::design::reader::human_label)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub use splat::content::stat_blocks::title_words as book_case;
 
 /// What an entry is: `NPC`, `Creature`, `Magic item`.
 pub fn kind_label(entry: &Entry) -> String {

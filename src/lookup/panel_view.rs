@@ -1809,9 +1809,7 @@ fn typed_name(typed: &str) -> String {
     if name.chars().any(char::is_uppercase) {
         return name;
     }
-    let mut chars = name.chars();
-    let first = chars.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(chars).collect()
+    splat::content::stat_blocks::capital(&name)
 }
 
 #[cfg(test)]

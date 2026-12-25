@@ -65,11 +65,9 @@ pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
     fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
-    let mut map = serde_yaml_ng::Mapping::new();
-    map.insert("directory".into(), Value::String(name.trim().to_owned()));
     let text = splat::content::formats::patch_model(
         &document.text,
-        &[(FOLDER_FIELD, Some(Value::Mapping(map)))],
+        &[(FOLDER_FIELD, Some(name.trim().into()))],
     )
     .map_err(|why| format!("{}: {why}", document.path))?;
     #[allow(
@@ -1358,13 +1356,6 @@ impl Draft {
         } = &mut self.core.state
         {
             *why = Some(error);
-        }
-    }
-
-    pub fn moved_to(&self) -> Option<&Path> {
-        match &self.state {
-            DraftState::Missing { moved_to, .. } => moved_to.as_deref(),
-            _ => None,
         }
     }
 
@@ -3178,7 +3169,7 @@ mod tests {
         fs::remove_file(&note.path).unwrap();
         fs::write(&moved, &start).unwrap();
         draft.save();
-        assert_eq!(draft.moved_to(), Some(moved.as_path()));
+        assert_eq!(draft.clone().take_moved_to().as_ref(), Some(&moved));
         let mut followed = draft.clone();
         followed.save_moved();
         assert_eq!(read(&moved), start.replace("Start", "My words"));

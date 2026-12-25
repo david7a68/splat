@@ -159,26 +159,10 @@ impl Parsed {
 
 /// The first line of a note's words, after its properties and its title.
 fn body_start(text: &str) -> usize {
-    let rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
-    let mut at = text.len() - text.trim_start_matches('\u{feff}').len();
-    let mut lines = text[at..].split_inclusive('\n');
-    let Some(first) = lines.next().filter(|line| rule(line)) else {
-        return 0;
-    };
-    at += first.len();
-    let mut closed = false;
-    for line in lines.by_ref() {
-        at += line.len();
-        closed = rule(line);
-        if closed {
-            break;
-        }
-    }
-    if !closed {
-        return 0;
-    }
+    let (front, body) = splat_content::split_note(text).unwrap_or_default();
+    let mut at = front.len();
     let mut title = false;
-    for line in lines {
+    for line in body.split_inclusive('\n') {
         if !line.trim().is_empty() && (title || !line.starts_with("# ")) {
             break;
         }
@@ -952,7 +936,7 @@ impl Library {
                 kept_links(
                     &mut library.acts,
                     links_object(&renamed.path),
-                    undone.1.words(),
+                    undone.words(),
                 );
                 library.say_links(Rc::clone(&renamed));
                 Ok(())

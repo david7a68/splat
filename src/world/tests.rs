@@ -1960,9 +1960,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         Uuid::from_u128(14)
     );
     let (met, fourteen) = (met.as_str(), &*in_sessions("14.md"));
-    let campaign = campaign_note(&format!(
-        "splat_session_storage:\n  directory: '{sessions}'\n"
-    ));
+    let campaign = campaign_note(&format!("splat_session_folder: '{sessions}'\n"));
     let mut desk = Desk::new(&[
         ("Campaign.md", &campaign),
         (from, &typed(9, "East Gate", "splat_type: location", "")),
@@ -2069,7 +2067,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
 fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
     let outside = tempfile::tempdir().unwrap();
     let folder = outside.path().to_string_lossy();
-    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let sessions = format!("splat_session_folder: '{folder}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
     let [before, night] = [11, 12].map(|number| format!("{folder}/{number}.md"));
     let id = Uuid::from_u128(11);
@@ -2235,7 +2233,7 @@ fn a_definition_is_a_destination_or_text_with_links() {
 fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
     let outside = tempfile::tempdir().unwrap();
     let folder = outside.path().to_string_lossy();
-    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let sessions = format!("splat_session_folder: '{folder}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
     let up = "..".to_owned() + &"/..".repeat(outside.path().components().count() - 2);
     let root = desk.dir.path().to_string_lossy().into_owned();
@@ -3004,7 +3002,7 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
 fn a_rename_names_a_session_folder_that_is_missing() {
     let gone = tempfile::tempdir().unwrap().path().join("Sessions");
     let gone = gone.to_string_lossy();
-    let folder = format!("splat_session_storage:\n  directory: '{gone}'\n");
+    let folder = format!("splat_session_folder: '{gone}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&folder))]);
     desk.rename(HOB, "Rook", false).unwrap();
     let kept = desk.kept_files();

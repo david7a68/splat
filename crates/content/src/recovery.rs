@@ -6,7 +6,7 @@ use std::{
     borrow::Cow,
     collections::BTreeMap,
     sync::{
-        Arc, LazyLock, Weak,
+        Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -105,12 +105,10 @@ pub struct Drafts {
 
 /// The work, or the last copy of it that could be encoded, with the fault of the newer one.
 type Encoded = (Option<Value>, Option<String>);
-type Words = LazyLock<Encoded, Box<dyn FnOnce() -> Encoded + Send>>;
 
 #[derive(Clone)]
 struct Entry {
-    /// Made when it is first read: a large draft is encoded on the writer's thread.
-    value: Arc<Words>,
+    value: Arc<Encoded>,
     /// The editor that shows this work. A dead one leaves it waiting.
     owner: Weak<()>,
     seen: bool,
@@ -118,10 +116,10 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(value: impl FnOnce() -> Encoded + Send + 'static, owner: Weak<()>) -> Self {
+    fn new(value: Encoded, owner: Weak<()>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
-            value: Arc::new(LazyLock::new(Box::new(value))),
+            value: Arc::new(value),
             owner,
             seen: true,
             revision: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -146,7 +144,7 @@ impl Serialize for Entry {
 impl<'de> Deserialize<'de> for Entry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        Ok(Self::new(move || (Some(value), None), Weak::new()))
+        Ok(Self::new((Some(value), None), Weak::new()))
     }
 }
 
@@ -184,17 +182,7 @@ impl Claim {
         if old.is_some_and(|old| old.value.1.is_none() && old.value() == value.as_ref().ok()) {
             self.unchanged(drafts);
         } else {
-            drafts.write(self.key, || value, self.editor);
-        }
-    }
-
-    pub fn defer<T: Serialize>(
-        self,
-        drafts: &mut Drafts,
-        work: impl FnOnce() -> T + Send + 'static,
-    ) {
-        if self.can_write(drafts) {
-            drafts.write(self.key, || serde_json::to_value(work()), self.editor);
+            drafts.write(self.key, value, self.editor);
         }
     }
 
@@ -266,31 +254,15 @@ impl Drafts {
         self.changed = true;
     }
 
-    fn write(
-        &mut self,
-        key: Key,
-        work: impl FnOnce() -> serde_json::Result<Value> + Send + 'static,
-        owner: Weak<()>,
-    ) {
-        let last = self.entries.get(key.as_ref());
-        let last = last.map(|entry| entry.value.clone());
-        let words = move || match work() {
+    fn write(&mut self, key: Key, work: serde_json::Result<Value>, owner: Weak<()>) {
+        let words = match work {
             Ok(value) => (Some(value), None),
             Err(error) => {
-                let last = last.and_then(|last| last.0.clone());
-                (last, Some(error.to_string()))
+                let last = self.entries.get(key.as_ref()).and_then(Entry::value);
+                (last.cloned(), Some(error.to_string()))
             }
         };
         self.insert(key, Entry::new(words, owner));
-    }
-
-    pub fn multiple_owners(&self, key: &str) -> bool {
-        let rows = |entry: &Entry| match entry.value() {
-            Some(Value::Array(rows)) => rows.len(),
-            Some(Value::Object(rows)) => rows.len(),
-            _ => 0,
-        };
-        self.entries.get(key).map_or(0, rows) > 1
     }
 
     pub fn keys(&self, prefix: &str) -> Vec<String> {
@@ -336,7 +308,7 @@ impl Drafts {
             key::source(self.free_source()),
             serde_json::to_value(source),
         );
-        self.write(key.into(), || value, Weak::new());
+        self.write(key.into(), value, Weak::new());
     }
 
     pub fn free_source(&self) -> usize {
@@ -526,14 +498,10 @@ mod tests {
 
         // Work that JSON cannot hold leaves the last copy, and stops no other entry.
         let bad = || std::collections::BTreeMap::from([((), "new words")]);
-        for later in [false, true] {
+        for _ in 0..2 {
             for key in ["note", "map"] {
                 let claim = drafts.claim::<String>(&editor, key).0;
-                if later {
-                    claim.defer(&mut drafts, bad);
-                } else {
-                    claim.update(&mut drafts, bad());
-                }
+                claim.update(&mut drafts, bad());
             }
             let (file, fault) = drafts.writer()();
             let file: Value = serde_json::from_slice(&file.unwrap()).unwrap();

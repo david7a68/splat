@@ -39,8 +39,6 @@ pub struct SpellLine {
     pub missing: Vec<String>,
 }
 
-#[cfg(test)]
-use splat::content::spell_list::item_name;
 pub use splat::content::spell_list::list_line;
 use splat::content::spell_list::{self, Item, list_items};
 
@@ -321,7 +319,7 @@ fn named_cast(paragraph: &str) -> Option<(String, Vec<&str>)> {
         && let Some((base, options)) = replacement.split_once(" with ")
         && choices
             .iter()
-            .any(|name| spell_list::item_name(name).0 == base)
+            .any(|name| spell_list::item(name).is_some_and(|item| item.name == base))
     {
         choices.extend(alternatives(options.split('.').next()?.trim()));
     }
@@ -329,7 +327,7 @@ fn named_cast(paragraph: &str) -> Option<(String, Vec<&str>)> {
 }
 
 fn alternatives(names: &str) -> impl Iterator<Item = &str> {
-    list_items(names).into_iter().flat_map(|item| {
+    list_items(names, &[',']).into_iter().flat_map(|item| {
         let item = item.trim();
         item.strip_prefix("or ")
             .or_else(|| item.strip_prefix("and "))
@@ -682,12 +680,13 @@ mod tests {
 
     #[test]
     fn a_list_item_gives_its_name_and_the_level_cast() {
+        let item_name = |printed| spell_list::item(printed).map(|item| (item.name, item.level));
         assert_eq!(
             item_name(" Shapechange (Beast or Humanoid form only, no HP)\\"),
-            ("Shapechange", None)
+            Some(("Shapechange", None))
         );
-        assert_eq!(item_name("*fire bolt*"), ("fire bolt", None));
-        assert_eq!(item_name("** Light"), ("Light", None));
+        assert_eq!(item_name("*fire bolt*"), Some(("fire bolt", None)));
+        assert_eq!(item_name("** Light"), Some(("Light", None)));
         assert!(!list_line(
             "Spellcasting. The mage casts one of the following spells:"
         ));

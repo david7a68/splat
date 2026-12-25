@@ -183,7 +183,7 @@ fn row(
         };
         facts.push((stage.word().to_owned(), small(word).flex_none()));
     }
-    let terms = crate::matching::search_terms(&sessions.list_search, false);
+    let terms = crate::matching::search_terms(&sessions.list_search);
     for words in [file, excerpt].into_iter().flatten() {
         let shown = kit::marked(Type::Small, c.muted, words.clone(), &terms).min_w_0();
         facts.push((words, shown));

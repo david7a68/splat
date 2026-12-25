@@ -310,10 +310,10 @@ impl Ledger {
         if text.trim().is_empty() {
             return Ok(Self::default());
         }
-        let (front, _) = crate::note::split_note(text)
+        let yaml = splat_content::properties_yaml(text)
             .ok_or("Trackers.md has no properties block at its top.")?;
         let ledger: Self =
-            serde_yaml_ng::from_value(properties(front)?).map_err(|error| error.to_string())?;
+            serde_yaml_ng::from_value(properties(yaml)?).map_err(|error| error.to_string())?;
         let mut seen = HashSet::new();
         let mut entries = ledger.changes.iter();
         match entries.find(|entry| !seen.insert(entry.id.as_str())) {
@@ -325,8 +325,9 @@ impl Ledger {
     /// The file with these entries. Each comment in its properties stays, or nothing comes back.
     pub fn render(&self, old: &str) -> Result<String, String> {
         use splat_content::content::yaml;
-        let (front, body) = crate::note::split_note(old).unwrap_or_default();
-        let front = splat_content::normalise_line_endings(yaml_of(front));
+        let (_, body) = crate::note::split_note(old).unwrap_or_default();
+        let front = splat_content::properties_yaml(old).unwrap_or_default();
+        let front = splat_content::normalise_line_endings(front);
         let new = serde_yaml_ng::to_value(self).map_err(|error| error.to_string())?;
         let yaml = match yaml::edit("The property block", &front, &new)? {
             Some(lines) => yaml::text(&front, &lines),
@@ -383,18 +384,10 @@ impl Ledger {
     }
 }
 
-fn yaml_of(front: &str) -> &str {
-    let inner = front.trim_start_matches('\u{feff}');
-    let inner = inner.strip_prefix("---").unwrap_or(front);
-    let yaml = inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml);
-    yaml.trim_start_matches(['\r', '\n'])
-}
-
 /// A ledger's properties have `trackers_version`. A note of the DM's with this name is no ledger,
 /// and is never written over.
-fn properties(front: &str) -> Result<Value, String> {
-    let value: Value =
-        serde_yaml_ng::from_str(yaml_of(front)).map_err(|error| error.to_string())?;
+fn properties(yaml: &str) -> Result<Value, String> {
+    let value: Value = serde_yaml_ng::from_str(yaml).map_err(|error| error.to_string())?;
     match value.get("trackers_version") {
         Some(_) => Ok(value),
         None => Err(
@@ -404,7 +397,8 @@ fn properties(front: &str) -> Result<Value, String> {
 }
 
 pub fn is_ledger(file_name: &str, front: Option<&str>) -> bool {
-    file_name.eq_ignore_ascii_case(FILE) && front.is_some_and(|front| properties(front).is_ok())
+    let yaml = front.and_then(splat_content::properties_yaml);
+    file_name.eq_ignore_ascii_case(FILE) && yaml.is_some_and(|yaml| properties(yaml).is_ok())
 }
 
 pub fn path(campaign_root: &Path) -> PathBuf {

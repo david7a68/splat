@@ -837,7 +837,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     for name in ["Mill Raid", "Watch Post"] {
         let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
         let fields = format!(
-            "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+            "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  limits: {{rounds: 1}}\n"
         );
         let text = splat::content::formats::fixture(&note(name), &fields, "").unwrap();
         crate::test_support::write_note_fixture(&campaign.path, &note(name), None, &text).unwrap();
@@ -1177,7 +1177,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     for (path, kind) in [
         (
             "Ash.md",
-            "encounter:\n  roster: []\n  sides: {}\n  assumptions: []\n  completion: {mode: manual}\n  limits: {rounds: 1, resolution_events: 1}\n",
+            "encounter:\n  roster: []\n  sides: {}\n  limits: {rounds: 1}\n",
         ),
         (
             "Encounters/Ash.md",
@@ -3303,7 +3303,7 @@ fn an_encounters_own_groups() {
             let id = crate::hermetic::new_uuid();
             let path = format!("Encounters/{folder}/Watch Post.md");
             let fields = format!(
-                "splat_id: {id}\nsplat_kind: encounter\nsplat_name: Watch Post\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+                "splat_id: {id}\nsplat_kind: encounter\nsplat_name: Watch Post\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  limits: {{rounds: 1}}\n"
             );
             let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
             crate::test_support::write_note_fixture(&campaign.path, &path, None, &text).unwrap();

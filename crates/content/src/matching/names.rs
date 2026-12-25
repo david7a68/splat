@@ -38,12 +38,7 @@ impl NameList {
     }
 
     pub fn holding(&self, words: &str) -> Shown {
-        self.holding_each([words])
-    }
-
-    /// The places whose words hold each of these parts, in any order.
-    pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
-        let kept = self.words.containing(parts, usize::MAX);
+        let kept = self.words.containing([words]);
         Shown {
             every: self.len(),
             kept: kept.map(Into::into),
@@ -66,16 +61,6 @@ pub struct Shown {
 }
 
 impl Shown {
-    pub(super) fn in_display_order(&mut self, position: impl Fn(usize) -> usize) {
-        if let Some(kept) = &mut self.kept {
-            let rows = Arc::make_mut(kept);
-            for doc in &mut *rows {
-                *doc = u32::try_from(position(*doc as usize)).expect("fewer than 2^32 rows");
-            }
-            rows.sort_unstable();
-        }
-    }
-
     pub fn len(&self) -> usize {
         self.kept.as_ref().map_or(self.every, |kept| kept.len())
     }
@@ -117,7 +102,6 @@ pub struct KeyedNames<K> {
     index: NameList,
     keys: Vec<K>,
     entries: std::collections::HashMap<K, usize>,
-    revision: u64,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for KeyedNames<K> {
@@ -140,19 +124,14 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             index: NameList::new(names),
             keys,
             entries,
-            revision: 0,
         }
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    pub fn put(&mut self, key: K, name: &str) -> bool {
+    pub fn put(&mut self, key: K, name: &str) {
         let lower = name.to_lowercase();
         let at = if let Some(&at) = self.entries.get(&key) {
             if self.index.words.text(at) == lower {
-                return false;
+                return;
             }
             at
         } else {
@@ -163,13 +142,11 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         };
         self.index.words.replace(at, |add| add(&lower));
         indexed(1);
-        self.revision += 1;
-        true
     }
 
-    pub fn remove(&mut self, key: &K) -> bool {
+    pub fn remove(&mut self, key: &K) {
         let Some(at) = self.entries.remove(key) else {
-            return false;
+            return;
         };
         self.keys.swap_remove(at);
         let len = self.keys.len();
@@ -180,16 +157,13 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             indexed(1);
         }
         self.index.words.remove_last(len);
-        self.revision += 1;
-        true
     }
 
-    pub fn sync<'a>(&mut self, items: impl IntoIterator<Item = (K, &'a str)>) -> bool {
+    pub fn sync<'a>(&mut self, items: impl IntoIterator<Item = (K, &'a str)>) {
         let mut seen = std::collections::HashSet::new();
-        let mut any = false;
         for (key, name) in items {
             seen.insert(key.clone());
-            any |= self.put(key, name);
+            self.put(key, name);
         }
         let gone: Vec<K> = self
             .entries
@@ -198,9 +172,8 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             .cloned()
             .collect();
         for key in &gone {
-            any |= self.remove(key);
+            self.remove(key);
         }
-        any
     }
 
     /// Whether the words of `key` hold this part, in lower case.
@@ -220,14 +193,7 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     }
 
     pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {
-        self.holding_each([words])
-    }
-
-    pub fn holding_each<'a>(
-        &self,
-        parts: impl IntoIterator<Item = &'a str>,
-    ) -> impl Iterator<Item = &K> {
-        let found = self.index.holding_each(parts);
+        let found = self.index.holding(words);
         (0..found.len())
             .filter_map(move |row| found.at(row))
             .map(|at| &self.keys[at])

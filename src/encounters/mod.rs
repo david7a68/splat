@@ -234,7 +234,7 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
+    pub fn refresh_content(&mut self, campaigns: &Campaigns) {
         let active = campaigns.active_campaign();
         let same = |own: &Campaign| {
             active

@@ -146,7 +146,7 @@ impl Words {
     fn holding(&self, search: &str) -> Option<Vec<&PathBuf>> {
         let lower = search.to_lowercase();
         let words = splat_content::matching::words(&lower);
-        let found = self.index.containing(words, usize::MAX)?;
+        let found = self.index.containing(words)?;
         Some(found.iter().map(|at| &self.paths[*at as usize]).collect())
     }
 }

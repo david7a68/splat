@@ -1,3 +1,4 @@
+use super::links::same_name;
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -65,12 +66,7 @@ fn words(cause: &str, help: &str) -> String {
 }
 
 pub fn cause_words(cause: &str) -> String {
-    let cause = cause.trim_start();
-    let mut chars = cause.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+    super::stat_blocks::capital(cause.trim_start())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,15 +169,7 @@ fn bare_label(value: &str) -> &str {
 }
 
 pub fn same_label(a: &str, b: &str) -> bool {
-    same_bare(bare_label(a), bare_label(b))
-}
-
-fn same_bare(a: &str, b: &str) -> bool {
-    if a.is_ascii() && b.is_ascii() {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a.to_lowercase() == b.to_lowercase()
-    }
+    same_name(bare_label(a), bare_label(b))
 }
 
 pub struct Document<'a> {
@@ -421,7 +409,7 @@ impl Table {
         for row in &self.rows {
             if row.first().is_none_or(|cell| {
                 let cell = bare_label(&cell.value);
-                !bare.iter().any(|name| same_bare(cell, name))
+                !bare.iter().any(|name| same_name(cell, name))
             }) {
                 continue;
             }

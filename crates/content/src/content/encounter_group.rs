@@ -6,18 +6,9 @@ use uuid::Uuid;
 pub const MAX_COUNT: u64 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Member {
-    pub creature: Reference,
-    pub count: u64,
-    pub overrides: Overrides,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct EncounterGroup {
-    pub side: String,
-    pub sides: super::sides::Sides,
     pub encounter: Option<Uuid>,
-    pub members: Vec<Member>,
+    pub members: Vec<Reference>,
 }
 
 fn only_fields(map: &Mapping, allowed: &[&str], what: &str) -> Result<(), String> {
@@ -73,7 +64,7 @@ fn encounter(value: &Value) -> Result<Uuid, String> {
         .ok_or_else(|| INVALID.to_owned())
 }
 
-fn member(number: usize, value: &Value) -> Result<Member, String> {
+fn member(number: usize, value: &Value) -> Result<Reference, String> {
     let what = format!("Member {number}");
     let map = value
         .as_mapping()
@@ -83,27 +74,20 @@ fn member(number: usize, value: &Value) -> Result<Member, String> {
         .get("creature")
         .ok_or_else(|| format!("{what} needs a creature."))?;
     let creature = creature(&what, reference)?;
-    let count = match map.get("count") {
-        None => 1,
-        Some(count) => count
+    if let Some(count) = map.get("count")
+        && !count
             .as_u64()
-            .filter(|count| (1..=MAX_COUNT).contains(count))
-            .ok_or_else(|| format!("{what}: count must be from 1 to {MAX_COUNT}."))?,
-    };
-    let overrides = match map.get("overrides") {
-        None => Overrides::default(),
-        Some(value) => Overrides::parse(
-            value
-                .as_mapping()
-                .ok_or_else(|| format!("{what}: overrides must be a mapping."))?,
-        )
-        .map_err(|e| format!("{what}: {e}"))?,
-    };
-    Ok(Member {
-        creature,
-        count,
-        overrides,
-    })
+            .is_some_and(|count| (1..=MAX_COUNT).contains(&count))
+    {
+        return Err(format!("{what}: count must be from 1 to {MAX_COUNT}."));
+    }
+    if let Some(overrides) = map.get("overrides") {
+        let overrides = overrides
+            .as_mapping()
+            .ok_or_else(|| format!("{what}: overrides must be a mapping."))?;
+        Overrides::parse(overrides).map_err(|e| format!("{what}: {e}"))?;
+    }
+    Ok(creature)
 }
 
 impl EncounterGroup {
@@ -116,8 +100,7 @@ impl EncounterGroup {
             &["side", "sides", "encounter", "members"],
             "This group",
         )?;
-        let side = map
-            .field("side")
+        map.field("side")
             .as_str()
             .filter(|side| !side.trim().is_empty())
             .ok_or("This group needs a default side.")?;
@@ -126,14 +109,11 @@ impl EncounterGroup {
             .as_sequence()
             .filter(|members| !members.is_empty())
             .ok_or("This group is empty. Add at least one creature.")?;
+        if let Some(sides) = map.get("sides") {
+            serde_yaml_ng::from_value::<super::sides::Sides>(sides.clone())
+                .map_err(|e| format!("Invalid group sides: {e}"))?;
+        }
         Ok(Self {
-            side: side.trim().to_owned(),
-            sides: map
-                .get("sides")
-                .map(|v| serde_yaml_ng::from_value(v.clone()))
-                .transpose()
-                .map_err(|e| format!("Invalid group sides: {e}"))?
-                .unwrap_or_default(),
             encounter: map.get("encounter").map(encounter).transpose()?,
             members: members
                 .iter()
@@ -172,18 +152,14 @@ mod tests {
     }
 
     #[test]
-    fn a_group_note_keeps_its_order_counts_side_and_notes() {
+    fn a_group_note_keeps_its_order_and_notes() {
         let id = Uuid::new_v4();
         let entry = note(&format!(
             "{{side: rivals, members: [{{creature: {{key: 'dnd2024:creatures/goblin_warrior'}}, count: 3}}, {{creature: {{id: {id}}}, overrides: {{max_hp: {{add: 10}}}}}}]}}"
         ))
         .unwrap();
         let group = EncounterGroup::of(&entry).unwrap();
-        assert_eq!(group.side, "rivals");
-        assert_eq!(group.members[0].count, 3);
-        assert_eq!(group.members[1].count, 1, "one, unless it says otherwise");
-        assert_eq!(group.members[1].creature, Reference::Id(id));
-        assert!(!group.members[1].overrides.is_empty());
+        assert_eq!(group.members[1], Reference::Id(id));
         assert!(entry.body.contains("east gate"));
         assert_eq!(group.encounter, None, "for any encounter, unless it says");
     }

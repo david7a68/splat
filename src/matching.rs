@@ -15,28 +15,18 @@ pub struct FindOptions {
 }
 
 pub struct Needle {
-    words: String,
     options: FindOptions,
     finder: memchr::memmem::Finder<'static>,
 }
 
 impl Needle {
-    pub fn words(&self) -> &str {
-        &self.words
-    }
-
     pub fn new(words: &str) -> Self {
         Self::with_options(words, FindOptions::default())
-    }
-
-    pub fn options(&self) -> FindOptions {
-        self.options
     }
 
     pub fn with_options(words: &str, options: FindOptions) -> Self {
         let (pattern, _) = folded(words, options.match_case);
         Self {
-            words: words.to_owned(),
             options,
             finder: memchr::memmem::Finder::new(&pattern).into_owned(),
         }
@@ -46,7 +36,7 @@ impl Needle {
     /// character whose lower case is longer must match as a whole.
     pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        let (Some(hay), false) = (text.get(within.clone()), self.words.is_empty()) else {
+        let (Some(hay), false) = (text.get(within.clone()), self.finder.needle().is_empty()) else {
             return found;
         };
         let (searched, source) = folded(hay, self.options.match_case);
@@ -87,11 +77,8 @@ fn folded(hay: &str, match_case: bool) -> (String, Vec<Option<usize>>) {
 /// How many characters a search's match line keeps: the row cuts it anyway.
 pub const MATCH_LINE_WIDTH: usize = 72;
 
-pub fn search_terms(query: &str, phrase: bool) -> Vec<String> {
-    let query = query.trim().to_lowercase();
-    if phrase && !query.is_empty() {
-        return vec![query];
-    }
+pub fn search_terms(query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
     query.split_whitespace().map(str::to_owned).collect()
 }
 

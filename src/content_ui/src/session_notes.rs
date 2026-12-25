@@ -3,9 +3,10 @@ use crate::content_workspace::CampaignDocument;
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
+pub use splat::content::uses::plain_links;
 use splat::content::{Entry, links::Inside};
 use splat_campaign::campaign::StorageFolder;
-pub use splat_campaign::note::split_note;
+pub use splat_content::{properties_yaml, split_note};
 use std::{
     collections::BTreeMap,
     fs,
@@ -13,7 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FOLDER_FIELD: &str = "splat_session_storage";
+pub const FOLDER_FIELD: &str = "splat_session_folder";
 pub const DEFAULT_FOLDER: &str = "Sessions";
 pub const TEMPLATES: &str = "Templates";
 pub const RECORDINGS: &str = "Recordings";
@@ -25,8 +26,7 @@ pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
 }
 
 fn directory(entry: &Entry) -> Result<String, String> {
-    let field = entry.fields.get(FOLDER_FIELD);
-    let name = field.and_then(|field| field.get("directory"));
+    let name = entry.fields.get(FOLDER_FIELD);
     let name = name.map_or(Some(DEFAULT_FOLDER), Value::as_str);
     Ok(name.ok_or("The session folder must be text.")?.to_owned())
 }
@@ -74,16 +74,6 @@ impl Note {
         let stem = self.path.file_stem().unwrap_or_default();
         stem.to_string_lossy().into_owned()
     }
-}
-
-pub fn properties_yaml(text: &str) -> Option<&str> {
-    let front = split_note(text)?.0.trim_start_matches('\u{feff}');
-    Some(
-        front
-            .trim_end()
-            .strip_suffix("---")?
-            .trim_start_matches("---"),
-    )
 }
 
 pub fn parse_note(path: &Path, text: &str) -> Option<Note> {
@@ -193,10 +183,6 @@ pub fn file_safe(text: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-pub fn plain_links(text: &str) -> String {
-    splat::content::uses::map_link_words(text, |inner| Inside::of(inner).shown())
 }
 
 /// Replace line `at`, only while it still holds `line`.

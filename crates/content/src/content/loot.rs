@@ -53,14 +53,6 @@ fn times_of(word: &str) -> Option<u32> {
         .ok()
 }
 
-pub fn split(text: &str) -> Vec<Loot> {
-    text.split(SEPARATOR)
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(Loot::parse)
-        .collect()
-}
-
 pub fn parts(text: &str) -> Vec<String> {
     text.split(SEPARATOR)
         .map(str::trim)
@@ -282,14 +274,8 @@ mod tests {
         assert_eq!(split_changes("HP +5, Prone"), ("HP +5, Prone", None));
         assert_eq!(split_changes("Lootless"), ("Lootless", None));
         assert_eq!(
-            split("Iron key, rusty; Roll gems; "),
-            vec![
-                Loot::Text("Iron key, rusty".into()),
-                Loot::Roll {
-                    times: 1,
-                    key: "gems".into()
-                }
-            ]
+            parts("Iron key, rusty; Roll gems; "),
+            ["Iron key, rusty", "Roll gems"]
         );
     }
 

@@ -267,7 +267,7 @@ impl EntitySnapshot {
             let notes = copy.map_or(PERSONAL_NOTES, |copy| copy.notes);
             let text = stamped(markdown, notes);
             let relative = path.strip_prefix(campaign).unwrap_or(&path);
-            Entry::parse_generated(&relative.to_string_lossy(), &text)?;
+            Entry::parse(&relative.to_string_lossy(), &text)?;
             staged.push(Note {
                 path,
                 previous,

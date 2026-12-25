@@ -214,8 +214,6 @@ impl Default for Splat {
     }
 }
 
-pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
-
 #[derive(
     Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
 )]
@@ -789,7 +787,7 @@ impl Splat {
     /// Everything that reads the content folder `root` reads it again.
     fn folder_changed(&mut self, root: &Path) {
         self.library.refresh_destination(root);
-        self.campaign_content.refresh_destination(root);
+        self.campaign_content.refresh_destination();
         self.lookup.refresh();
     }
 
@@ -1223,8 +1221,8 @@ impl Splat {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
                 self.show_copy_dialog(Some(dialog));
             }
-            Ask::Manifest(root) => {
-                self.campaign_content.refresh_destination(&root);
+            Ask::Manifest => {
+                self.campaign_content.refresh_destination();
                 self.timeline.open(None);
             }
             Ask::CampaignWritten => {
@@ -1556,20 +1554,12 @@ impl Splat {
         let members = &mut self.party.by_hand;
         members.find_portraits(generation, |text| index.as_ref()?.portrait(text));
         if std::mem::take(&mut self.lookup.files_changed) {
-            let modules = self
-                .campaigns
-                .modules()
-                .iter()
-                .map(|module| module.path.clone());
-            let own = self
-                .campaigns
-                .active_campaign()
-                .map(|campaign| campaign.path);
-            for root in modules.chain(own).collect::<Vec<_>>() {
-                self.library.refresh_destination(&root);
-                self.campaign_content.refresh_destination(&root);
-                self.encounters.refresh_content(ctx, &self.campaigns, &root);
+            let modules = self.campaigns.modules().iter();
+            for root in modules.map(|module| &*module.path).chain(root) {
+                self.library.refresh_destination(root);
             }
+            self.campaign_content.refresh_destination();
+            self.encounters.refresh_content(&self.campaigns);
         }
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
@@ -1579,7 +1569,6 @@ impl Splat {
         let closing = self.sessions.running.is_some() && running.is_none();
         let closing = closing.then(|| self.sessions.run_destination());
         self.sessions.running = running;
-        let open = self.campaigns.active_campaign();
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);

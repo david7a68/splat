@@ -434,10 +434,7 @@ impl DataFence {
     }
 
     fn parse(text: &str, mark: &str) -> Option<Self> {
-        let front = text.trim_start_matches('\u{feff}').strip_prefix("---\n");
-        let body = front
-            .and_then(|rest| Some(text.len() - rest.len() + rest.find("\n---\n")? + 5))
-            .unwrap_or(0);
+        let body = crate::split_note(text).map_or(0, |(front, _)| front.len());
         let mut stream = events(&text[body..], Options::ENABLE_TABLES);
         stream.find(|(event, _)| {
             matches!(event, Event::Html(raw) | Event::InlineHtml(raw) if raw.trim() == mark)

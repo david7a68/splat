@@ -3,9 +3,6 @@ use super::{ContentIndex, Folder, NoteFile};
 use splat_content::{combat::CONDITIONS, content::links::Inside};
 use std::ops::Range;
 
-/// What the glossary adds to a name: `Prone [Condition]`.
-const TAGS: [&str; 5] = ["", " [condition]", " [action]", " [hazard]", " [attitude]"];
-
 impl ContentIndex {
     /// The rules that `text` names, each with the target of its link: a condition with its capital
     /// letter, and the names after `See also`. The rule of `from` does not link to itself.
@@ -82,7 +79,8 @@ impl ContentIndex {
     fn printed_rule(&self, name: &str, from: Option<&NoteFile>) -> Option<usize> {
         let lower = name.to_lowercase();
         let tagged = |tag| self.printed_rules(&format!("{lower}{tag}"), from);
-        let rules: Vec<usize> = TAGS.into_iter().flat_map(tagged).collect();
+        let tags = [""].into_iter().chain(super::search::KIND_TAGS);
+        let rules: Vec<usize> = tags.flat_map(tagged).collect();
         let glossary = rules.iter().copied().filter(|&at| self.page(at).is_none());
         only(glossary).or_else(|| only(rules.iter().copied()))
     }
