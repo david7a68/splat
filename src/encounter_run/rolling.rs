@@ -595,8 +595,16 @@ impl Run {
 
     pub(super) fn keep_kinds(&mut self, outcome: &Outcome) {
         if let Some(armed) = &mut self.dock.armed {
-            let kinds = outcome.damage.as_ref().map(|damage| damage.by_kind.clone());
-            armed.kinds = kinds.unwrap_or_default();
+            // A defence halves all the damage of one type together.
+            armed.kinds.clear();
+            for (amount, kind) in outcome.damage.iter().flat_map(|damage| &damage.by_kind) {
+                let lower = |kind: &Option<String>| kind.as_ref().map(|kind| kind.to_lowercase());
+                let mut kinds = armed.kinds.iter_mut();
+                match kinds.find(|(_, other)| lower(other) == lower(kind)) {
+                    Some((sum, _)) => *sum += amount,
+                    None => armed.kinds.push((*amount, kind.clone())),
+                }
+            }
         }
     }
 
@@ -3361,6 +3369,17 @@ mod tests {
         assert!(run.strike().is_none() && run.amount() == "4");
         run.enter();
         assert_eq!(run.hp_change(2), Some(-4));
+
+        // Two parts of one type are halved together.
+        let mut link = spear();
+        if let RollLink::D20 { damage, .. } = &mut link {
+            *damage = vec![part("1d6 + 2", "Piercing"), part("1d4", "piercing")];
+        }
+        run.use_link(link);
+        run.faces([16, 3, 3]);
+        run.target(1, None);
+        assert_eq!(run.amount(), "8");
+        assert!(run.choice(1, "Use 4 in Amount: it holds").is_some());
     }
 
     /// Ctrl+click aims with disadvantage, and adds a target when nothing is aimed.
