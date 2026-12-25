@@ -1134,18 +1134,16 @@ impl Reader {
                 Ok(Some(self.record(&campaign, entry.id, change)))
             }
             Ok(None) => Ok(None),
-            Err(why) => Err(
-                match made.map(|made| (unmake(&campaign, &made, &texts), made)) {
-                    Some((Err(stays), made)) => {
-                        format!(
-                            "{why} {} was made and stays. {}",
-                            made.relative,
-                            stays.reason()
-                        )
-                    }
-                    _ => why,
-                },
-            ),
+            Err(why) => Err(match made.map(|made| (unmake(&campaign, &made), made)) {
+                Some((Err(stays), made)) => {
+                    format!(
+                        "{why} {} was made and stays. {}",
+                        made.relative,
+                        stays.reason()
+                    )
+                }
+                _ => why,
+            }),
         }
     }
 
@@ -1396,7 +1394,10 @@ impl Reader {
         }
         let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
         as_shown(entry, &now, key)?;
-        let place = plan.within().map(|place| format!(" It is in {place}."));
+        let place = plan
+            .within
+            .as_ref()
+            .map(|place| format!(" It is in {place}."));
         let made = plan.make(&self.texts, &campaign)?;
         let place = place.unwrap_or_default();
         let change = Change {
@@ -1888,15 +1889,6 @@ impl FieldDraft {
     }
 }
 
-/// The start of a line, for a message about it.
-fn start_of(words: &str) -> String {
-    const LETTERS: usize = 60;
-    match words.char_indices().nth(LETTERS) {
-        Some((end, _)) => format!("{}…", words[..end].trim_end()),
-        None => words.to_owned(),
-    }
-}
-
 /// The Log lines.
 impl Reader {
     fn log_at(&self) -> Option<usize> {
@@ -2155,7 +2147,7 @@ impl Reader {
                 format!(
                     "Added to the Log for “{}”: {}",
                     item.entry.name,
-                    start_of(words)
+                    crate::design::start_of(words, 60)
                 ),
                 "Undo add Log line".to_owned(),
             ),

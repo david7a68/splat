@@ -1,4 +1,4 @@
-//! What the world's notes still need: the questions the DM left open, and the places where a
+//! What the notes still need: open questions, and facts with no home or two. A check only reads.
 use super::{edit::editable, lines::Task};
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};

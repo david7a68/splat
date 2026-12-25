@@ -26,8 +26,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub use crate::world::UNSAVED_NPC;
-
 pub const TASKS_TITLE: &str = "Tasks and questions";
 pub const PROBLEMS_TITLE: &str = "Things to check";
 pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an event, a link to no note, no summary, no links, or a name or sentence on two notes. Choose a note to check it.";
@@ -431,8 +429,6 @@ impl WorldPage {
         let form = self.form.as_ref().filter(|form| form.touched());
         claim.changes(drafts, form.is_some(), || form);
 
-        // An older form had its answers in two slots. The store keeps what they hold aside.
-        drop(drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWERS_KEPT));
         let (claim, saved) = drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWER);
         for tick in saved.into_iter().flatten() {
             if self.matching(&tick).is_none() {
@@ -650,14 +646,6 @@ impl WorldPage {
 
 /// Which note, view and history place is open.
 impl WorldPage {
-    pub fn selected(&self) -> Option<Uuid> {
-        self.at.note
-    }
-
-    pub fn view(&self) -> View {
-        self.at.view
-    }
-
     pub fn pane(&self, index: &ContentIndex) -> Pane {
         match (&self.open, self.at.view) {
             (_, View::Canvases) => Pane::Canvases,
@@ -979,10 +967,6 @@ impl WorldPage {
         self.card.as_ref().filter(|_| self.open == Open::Card)
     }
 
-    pub fn has_generated(&self) -> bool {
-        self.card.is_some()
-    }
-
     pub fn held_npc(&self) -> Option<&str> {
         let card = self.card.as_ref()?;
         Some(card.current().npc.name.as_str())
@@ -1009,7 +993,7 @@ impl WorldPage {
     /// The page keeps its own NPC, and says where the one from Lookup is.
     pub fn refuse_lookup_npc(&mut self, name: &str) {
         self.open_held();
-        let own = self.held_npc().unwrap_or(UNSAVED_NPC);
+        let own = self.held_npc().unwrap_or(world::UNSAVED_NPC);
         let why = format!(
             "{name} is not saved. It is in Lookup. Save or discard {own} to show {name} here."
         );
@@ -1975,11 +1959,7 @@ mod tests {
         // Forms of an older Splat move aside, and what the DM writes now takes their place.
         let mut drafts = Drafts::new(Some(campaign.id));
         let older = Editor::default();
-        for key in [
-            Kind::WORLD_READER,
-            Kind::WORLD_NPC,
-            Kind::WORLD_ANSWERS_KEPT,
-        ] {
+        for key in [Kind::WORLD_READER, Kind::WORLD_NPC] {
             let old =
                 BTreeMap::from([("fields", vec![]), ("logs", vec![]), ("gone", vec!["Mine"])]);
             let claim = drafts.claim::<String>(&older, key).0;
@@ -1987,7 +1967,7 @@ mod tests {
         }
         drafts.restart();
         page.recover(&mut drafts, &campaign);
-        assert_eq!(drafts.unread_forms().len(), 3);
+        assert_eq!(drafts.unread_forms().len(), 2);
         drafts.restart();
         let mut page = WorldPage::default();
         page.recover(&mut drafts, &campaign);

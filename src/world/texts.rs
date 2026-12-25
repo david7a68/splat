@@ -1078,10 +1078,6 @@ impl Texts {
     pub fn unsaved(&self, campaign: Uuid) -> usize {
         self.store.borrow().unsaved(campaign).count()
     }
-
-    pub fn fail_writes(&self, _campaign: Uuid, _id: Uuid, code: Option<i32>) {
-        crate::note_draft::FAILING_WRITES.set(code);
-    }
 }
 
 #[cfg(test)]
@@ -1285,11 +1281,11 @@ mod tests {
         let event = || (pending.writes(), pending.poll(Instant::now()));
         let first = event();
         pending.edited(campaign.id, id, Place::Lookup, "Unwritten.");
-        pending.fail_writes(campaign.id, id, Some(28));
+        crate::note_draft::FAILING_WRITES.set(Some(28));
         let warning = pending.prepare_external_edit(&path).unwrap();
         let reason = warning.words(&pending, &path).unwrap();
         let refused = (event(), fs::read_to_string(&path).unwrap());
-        pending.fail_writes(campaign.id, id, None);
+        crate::note_draft::FAILING_WRITES.set(None);
         pending.flush_for_close();
         let changed = crate::lookup::Changed::note(campaign.id, relative);
         assert_eq!(

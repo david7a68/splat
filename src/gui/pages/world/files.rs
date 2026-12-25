@@ -75,7 +75,7 @@ fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
 
 /// F2 on the page: the open note, or why it waits.
 pub(crate) fn rename(root: &mut SplatRoot) -> bool {
-    let canvas = root.app.world_page.view() == crate::world::page::View::Canvases;
+    let canvas = root.app.world_page.at.view == crate::world::page::View::Canvases;
     let open = super::reading(root).filter(|_| !canvas);
     let choices = open.and_then(|id| choices(root, id));
     let Some([command, _]) = choices else {

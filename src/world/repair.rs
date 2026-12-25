@@ -15,21 +15,16 @@ pub fn refusal(
         if let Some(rule) = crate::library::note_path_rule(path) {
             return (Some(rule.into()), None);
         }
-        let (problem, line) = crate::content_workspace::repair_problem(path, draft.as_str());
-        if problem.is_some() {
-            return (problem, line);
-        }
-        let problem = match splat::content::Entry::parse(path, draft.as_str()) {
+        match splat::content::Entry::parse(path, draft.as_str()) {
             Ok(entry)
                 if entry.kind == "package"
                     || (entry.kind == "campaign" && entry.id != campaign.id) =>
             {
-                Some(OWNERSHIP.into())
+                (Some(OWNERSHIP.into()), None)
             }
-            Ok(_) => None,
-            Err(error) => Some(error),
-        };
-        (problem, None)
+            Ok(_) => (None, None),
+            Err(_) => crate::content_workspace::repair_problem(path, draft.as_str()),
+        }
     })
 }
 

@@ -1,4 +1,4 @@
-//! A deliberate jump belongs to a reader visit. Resolve it against the editor's
+//! A place in a note that the DM jumps to. A caret or a scroll is not a jump.
 use super::lines::SourceLine;
 use crate::note_draft::headings::{Kind, LinkHeading, block_id_start};
 use crate::note_editor::history::Snapshot;

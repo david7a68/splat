@@ -1643,7 +1643,7 @@ impl Returns for NoteLinks<'_> {
                 let value = self.is_value(Place { path, key }, new);
                 self.leads(then, path, name, value.unwrap_or_default())
             }
-            (To::Markdown(to, _), _) => self.leads_by_path(then, path, to),
+            (To::Markdown(to, _), _) => note_by_path(then, path, to) == Some(self.at),
             (To::Card(card), _) => card == file,
             (To::Name(..), None) => false,
         }
@@ -1839,10 +1839,6 @@ impl<'a> NoteLinks<'a> {
         })
     }
 
-    fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
-        note_by_path(index, path, destination) == Some(self.at)
-    }
-
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
         if let Some(note) = destination.strip_prefix(NOTE_LINK) {
             let (name, section) = note.split_at(note.find('#').unwrap_or(note.len()));
@@ -1861,7 +1857,8 @@ impl<'a> NoteLinks<'a> {
                 false => format!("<{NOTE_LINK}{new}{section}>"),
             }));
         }
-        let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
+        let leads =
+            |index, destination: &str| note_by_path(index, path, destination) == Some(self.at);
         let Some(Moves { then, to, .. }) = &self.moves else {
             let link = RelativePath::of(destination).filter(|_| leads(self.now, destination));
             return Ok(link.map(|link| self.shown(&link.path)));
@@ -1928,9 +1925,7 @@ fn no_way(to: &str, link: &str) -> String {
 pub fn valid_note_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
-        && !name.contains([
-            '/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '^', '[', ']',
-        ])
+        && !name.contains(|c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
 }
 
 pub fn renamed_path(path: &str, name: &str) -> Option<String> {

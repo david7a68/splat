@@ -1,4 +1,4 @@
-//! A note as lines: one list item, one paragraph or one table row each. A line that links to
+//! A note as lines: one list item, one paragraph or one table row each.
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
 use splat::content::links::with_edits;
@@ -250,12 +250,7 @@ impl Line {
 
     pub fn snippet(&self, names: &[String], width: usize) -> String {
         let words = self.words();
-        let names: Vec<String> = names
-            .iter()
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .collect();
-        let at = crate::matching::first_found(&words, &names).map_or(0, |found| found.start);
+        let at = crate::matching::first_found(&words, names).map_or(0, |found| found.start);
         crate::matching::cut_around(&words, at, width)
     }
 }
@@ -293,7 +288,7 @@ pub(super) fn item_words(line: &str) -> Option<usize> {
     list_marker(past_quotes(line)).map(|rest| line.len() - rest.len())
 }
 
-fn separator_row(line: &str) -> bool {
+pub(super) fn separator_row(line: &str) -> bool {
     line.contains('-')
         && line
             .chars()
@@ -434,13 +429,11 @@ fn bare(raw: &str) -> bool {
         return false;
     }
     let rest = with_edits(&text, &edits);
-    rest.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .all(|word| {
-            ["see", "also", "and", "or", "the"]
-                .iter()
-                .any(|filler| word.eq_ignore_ascii_case(filler))
-        })
+    crate::matching::words(&rest).all(|word| {
+        ["see", "also", "and", "or", "the"]
+            .iter()
+            .any(|filler| word.eq_ignore_ascii_case(filler))
+    })
 }
 
 fn task_prefix(words: &str) -> Option<(bool, &str)> {
@@ -556,10 +549,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             original_stamp: stamp,
         }
     };
-    let close = |found: &mut Vec<Line>,
-                 open: &mut Open,
-                 (heading, log, above): &Section,
-                 names: &HashMap<String, String>| {
+    let close = |found: &mut Vec<Line>, open: &mut Open, (heading, log, above): &Section| {
         if let Some((kind, raw, first, start, last)) = open.take() {
             found.extend(
                 line(
@@ -601,16 +591,16 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
         let text = past_quotes(shown);
         if code.holds(offsets[number] + shown.len() - text.len()) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             continue;
         }
         if text.is_empty() || text.starts_with("[!") {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             header_row = false;
             continue;
         }
         if let Some((level, words)) = heading_of(text) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             let name = plain(words);
             let is_title = name.eq_ignore_ascii_case(title.trim())
                 || (level == 1 && found.is_empty() && heading.0.is_none());
@@ -639,7 +629,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             continue;
         }
         if text.starts_with('|') {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             if separator_row(text) {
                 if header_row {
                     found.pop();
@@ -661,7 +651,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
         header_row = false;
         if let Some(rest) = list_marker(text) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             let question = match task_prefix(rest.trim_start()) {
                 Some(_) => source.find('[') == shown.find('['),
                 // A comment before the marker became spaces.
@@ -692,7 +682,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             None => open = Some((Kind::Paragraph, text.to_owned(), None, number, number)),
         }
     }
-    close(&mut found, &mut open, &heading, names);
+    close(&mut found, &mut open, &heading);
     let mut equal = HashMap::<Task, Vec<&mut Task>>::new();
     for (_, task) in found
         .iter_mut()

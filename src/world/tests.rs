@@ -45,10 +45,9 @@ impl Desk {
             let path = dir.path().join(path);
             outside::create(path, text).unwrap();
         }
-        let campaign = Campaign::local(Uuid::from_u128(77), "Sample", dir.path());
         let texts = Texts::default();
         let mut desk = Self {
-            index: Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
+            index: Arc::default(),
             reader: texts.reader(),
             files: Files::new(texts.clone()),
             dir,

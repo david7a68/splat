@@ -77,18 +77,17 @@ fn each_window_has_one_world_store() {
     assert_eq!(read(harbour), format!("{header}From Lookup"));
 
     // A full disk stopped three notes. One still fails, another changed outside Splat.
-    let [broken, changed, retry, pending] = ids;
+    let [broken, changed, _, pending] = ids;
     let texts = other.world_notes.clone();
     for id in ids {
         texts.view(&campaign, item(id), Place::World).unwrap();
         if id != pending {
             texts.edited(campaign.id, id, Place::Lookup, "High water");
-            texts.fail_writes(campaign.id, id, Some(28));
+            splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
         }
     }
     texts.save_pending();
-    texts.fail_writes(campaign.id, retry, None);
-    texts.fail_writes(campaign.id, changed, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     let failing = &splat_content_ui::note_draft::FAILING_FILE;
     failing.set(Some((path(broken), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();

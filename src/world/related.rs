@@ -1,4 +1,4 @@
-//! What other pages say about the one on show. A fact has one home, and these lists bring it
+//! What other pages say about the one on show.
 use super::lines::{Line, SourceLine};
 use super::{Role, WorldType, date_words, stories, type_group, type_label, world_type};
 use crate::lookup::{ContentIndex, Item, Mention, NoteFile};

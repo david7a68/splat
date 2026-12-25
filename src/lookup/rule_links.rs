@@ -14,12 +14,10 @@ impl ContentIndex {
         let own = own.map(|at| self.items[at].lower.as_str());
         let mut found: Vec<(Range<usize>, String)> = Vec::new();
         for (_, name) in CONDITIONS {
-            let ends = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
             let mut places = text
                 .match_indices(name)
                 .map(|(at, _)| at..at + name.len())
-                .filter(|at| ends(text[..at.start].chars().next_back()))
-                .filter(|at| ends(text[at.end..].chars().next()))
+                .filter(|at| crate::matching::whole_words_at(text, at.clone()))
                 .peekable();
             if places.peek().is_none() {
                 continue;

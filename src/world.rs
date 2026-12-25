@@ -115,7 +115,7 @@ pub enum ImageFound<'a> {
     Missing,
 }
 
-/// A path in lower case, and the same path without each of its folders in turn.
+/// A path, and the same path without each of its folders in turn.
 fn tails(path: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(path), |path| Some(path.split_once('/')?.1))
 }
@@ -362,10 +362,7 @@ pub(crate) fn scan_after(
     {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let extension = name.rsplit_once('.').map(|(_, tail)| tail).unwrap_or("");
-            if attach::shown_extension(extension).is_some()
-                && entry.file_type().is_ok_and(|kind| kind.is_file())
-            {
+            if is_image(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 scan.images.add_outside(&name);
             }
         }
@@ -421,10 +418,6 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
         flags: Vec::new(),
         copy: false,
     })
-}
-
-fn name_and_heading(target: &str) -> (&str, &str) {
-    target.split_at(target.find('#').unwrap_or(target.len()))
 }
 
 /// The links that a reader draws: the place, whether it is an embed, and the target.
@@ -511,7 +504,7 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
     let read = Read::of_body(text);
     let edits = read.links().filter_map(|link| {
         let target = link.inside.target.trim();
-        let (name, heading) = name_and_heading(target);
+        let (name, heading) = target.split_at(target.find('#').unwrap_or(target.len()));
         let id = target_id(name).filter(|_| !link.embed)?;
         let words = link.inside.label.map_or(target, str::trim);
         let own = link.inside.label.map(|_| link.inside.bar());
@@ -549,10 +542,7 @@ fn before_delimiter_row(body: &str, at: usize) -> bool {
         return false;
     };
     let next = body[at + end + 1..].split('\n').next().unwrap_or("").trim();
-    next.contains('-')
-        && next
-            .chars()
-            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    lines::separator_row(next)
 }
 
 /// The text with each link as Markdown shows it: the name of its note, and its image or note.
@@ -700,9 +690,7 @@ pub fn status(entry: &Entry) -> &str {
         .unwrap_or_default()
 }
 
-pub fn aliases(entry: &Entry) -> Vec<&str> {
-    splat::content::formats::aliases(entry)
-}
+pub use splat::content::formats::aliases;
 
 pub fn when(entry: &Entry) -> Option<&str> {
     reader_field(entry, "when")?.as_str()
@@ -1084,13 +1072,8 @@ fn typed_text(
     let mut filled = fill_world(template.body?, name, &campaign.name, &stamp);
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
-    let titled = body
-        .trim_start_matches(['\r', '\n'])
-        .lines()
-        .next()
-        .and_then(|line| line.trim_end().strip_prefix("# "))
-        .is_some_and(|title| title.trim().eq_ignore_ascii_case(name));
-    if !titled {
+    let text = body.trim_start_matches(['\r', '\n']);
+    if edit::editor_body(body, name).len() == text.len() {
         let at = front.len();
         filled.insert_str(at, &format!("# {name}\n\n"));
     }
@@ -1445,11 +1428,7 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
 }
 
 /// Removes a note that a link made, while it is as Splat wrote it.
-pub fn unmake(
-    campaign: &Campaign,
-    made: &MadeNote,
-    _texts: &texts::Texts,
-) -> Result<(), UnmakeError> {
+pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -1491,11 +1470,10 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
         .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
 
-pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<String, String> {
+pub fn npc_destination(index: &ContentIndex, name: &str) -> Result<String, String> {
     if name.trim().is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
-    let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
     destination(index, name, &WorldType::NPC)
 }
 

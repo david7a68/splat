@@ -265,7 +265,7 @@ fn card_view(
             root.app.world_page.card_act(card_act, campaign, index);
         })
     };
-    let destination = crate::world::npc_destination(Some(index), &card.npc.name);
+    let destination = crate::world::npc_destination(index, &card.npc.name);
     let entity = cx.entity().downgrade();
     let place = suggested_place(card.place.as_deref(), index, cx, |root, place| {
         let page = &mut root.app.world_page;

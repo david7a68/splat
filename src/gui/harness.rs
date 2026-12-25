@@ -877,7 +877,7 @@ impl Shell {
     }
 
     pub(crate) fn selected_world_note(&mut self) -> Option<uuid::Uuid> {
-        self.read_app(|app| app.world_page.selected())
+        self.read_app(|app| app.world_page.at.note)
     }
 
     pub(crate) fn world_caret(&mut self, campaign: uuid::Uuid, id: uuid::Uuid) -> usize {

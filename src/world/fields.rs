@@ -1,4 +1,4 @@
-//! Small, lossless edits to one key in `splat_world`. Unsupported YAML stays untouched.
+//! Small, lossless edits to one field of a note. Unsupported YAML stays untouched.
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 

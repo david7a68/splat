@@ -593,7 +593,7 @@ fn make(
     Ok(made)
 }
 
-fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
+pub(crate) fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     let lookup = &mut root.app.lookup;
     lookup.files_written(Changed::note(campaign, relative));
     lookup.files_changed = true;
@@ -619,7 +619,7 @@ fn unmake(
             "“{name}” has unsaved changes, so it stays."
         )));
     }
-    crate::world::unmake(campaign, made, &app.world_notes)?;
+    crate::world::unmake(campaign, made)?;
     note_written(root, campaign.id, &made.relative);
     root.pages.world.made.changed(made.id);
     let went = &mut root.app.world_page.files.went;
@@ -1302,7 +1302,7 @@ impl CampaignLinks {
     }
 
     pub fn npc_destination(&self, name: &str) -> Result<String, String> {
-        crate::world::npc_destination(self.index().as_deref(), name)
+        crate::world::npc_destination(&*self.loaded()?, name)
     }
 
     pub fn npc_tables(&self) -> Result<Tables, String> {

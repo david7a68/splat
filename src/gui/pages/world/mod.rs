@@ -204,7 +204,7 @@ pub(crate) fn render(
             ))
             .into_any_element();
     };
-    if root.app.world_page.view() == View::Canvases {
+    if root.app.world_page.at.view == View::Canvases {
         let canvas = panes::render(root, &campaign, &index, window, cx);
         return page
             .child(div().flex_1().min_h_0().child(canvas))
@@ -283,7 +283,7 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let canvases = root.app.world_page.view() == View::Canvases;
+    let canvases = root.app.world_page.at.view == View::Canvases;
     let count = if canvases {
         super::canvas::count(root)
     } else {

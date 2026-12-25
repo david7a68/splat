@@ -1337,7 +1337,7 @@ impl Splat {
     }
 
     fn show_generated(&mut self) {
-        if self.world_page.has_generated() {
+        if self.world_page.held_npc().is_some() {
             if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
                 self.world_page.refuse_lookup_npc(name);
             }

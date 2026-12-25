@@ -1432,7 +1432,7 @@ fn library_scope() {
     shell.update_and_notify(|root| root.app.library.hold_search(false));
     assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
     shell.press("enter");
-    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(elder));
+    assert_eq!(shell.read_app(|app| app.world_page.at.note), Some(elder));
     library(&mut shell);
     // The open file goes, while the ring is on a row that opens on Enter only.
     let folder = shell.campaign().path;
@@ -1456,7 +1456,7 @@ fn library_scope() {
     search(&mut shell, "Rook Ambry");
     open_row(&mut shell, "Rook Ambry · NPC · In World");
     assert_eq!(shell.page(), Page::World);
-    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
+    assert_eq!(shell.read_app(|app| app.world_page.at.note), Some(rook));
     library(&mut shell);
     let conflict = encounter.with_file_name("Sync conflict copy.md");
     std::fs::copy(&encounter, &conflict).unwrap();

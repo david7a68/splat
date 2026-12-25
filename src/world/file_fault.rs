@@ -1,4 +1,4 @@
-//! A World note's read and write in plain words. The words themselves have one owner,
+//! A World note's read in plain words. `splat_content::file_fault` owns the words.
 use crate::persistence::Campaign;
 use splat_content::file_fault::shown;
 use std::path::Path;
@@ -33,7 +33,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn iter18_d_kinds_come_from_the_error_kind_and_hide_system_words() {
+    fn kinds_come_from_the_error_kind_and_hide_system_words() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Broken.md");
         std::fs::write(&path, [0xff, 0xfe, b'\n']).unwrap();
@@ -41,17 +41,13 @@ mod tests {
         let fault = FileFault::read("Notes/Broken.md", &error);
         assert_eq!(
             fault.headline(),
-            "Splat cannot read Notes/Broken.md as text.",
-            "AD2-headline"
+            "Splat cannot read Notes/Broken.md as text."
         );
-        assert_eq!(fault.cause(), "Not a text file", "AD2-cause");
-        assert!(fault.system.contains("UTF-8"), "AD2-system-kept");
+        assert_eq!(fault.cause(), "Not a text file");
+        assert!(fault.system.contains("UTF-8"));
         for words in [fault.message(), fault.cause().to_owned()] {
-            assert!(
-                !words.contains(&fault.system),
-                "AD2-no-system-words: {words}"
-            );
-            assert!(!words.contains("stream"), "AD2-no-stream: {words}");
+            assert!(!words.contains(&fault.system), "{words}");
+            assert!(!words.contains("stream"), "{words}");
         }
     }
 
@@ -68,7 +64,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn iter18_d_world_reads_and_saves_name_the_file_not_the_system() {
+    fn world_reads_and_saves_name_the_file_not_the_system() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         if !permissions_hold(dir.path()) {
