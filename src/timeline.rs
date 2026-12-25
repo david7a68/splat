@@ -452,7 +452,7 @@ impl Shape {
 }
 
 fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
-    let stamp = Stamp::of(&fs::metadata(path).ok()?);
+    let stamp = Stamp::at(path)?;
     stamp.settled(now).then_some(stamp)
 }
 

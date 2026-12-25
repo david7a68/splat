@@ -1,5 +1,5 @@
 //! The open threads of a note, and the draft of a new one, which belongs to the session in play.
-use super::{SplatRoot, act, on_key, on_words, reader::Host};
+use super::{SplatRoot, act, on_key, reader::Host};
 use crate::{
     design::{Acts, acts::undo},
     gui::{kit, theme},
@@ -38,19 +38,15 @@ impl Fields {
         let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
             return;
         };
-        self.acts.done(
-            object(key),
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            move |fields: &mut Self| {
+        self.acts
+            .discarded(object(key), name, move |fields: &mut Self| {
                 if fields.drafts.contains_key(&key) {
                     return Err("Save or discard the new thread first.".into());
                 }
                 fields.drafts.insert(key, words.clone());
                 fields.focus = true;
                 Ok(())
-            },
-        );
+            });
     }
 
     fn of_note(&self, campaign: Uuid, note: Uuid) -> impl Iterator<Item = (Key, &String)> {
@@ -113,9 +109,7 @@ impl super::State {
             let id = threads.acts.of(object(key))?.id;
             Some(Box::new(move |root| {
                 let threads = &mut root.pages.world.threads;
-                let left = threads.acts.of(object(key));
-                left.is_some_and(|act| act.id == id)
-                    && undo(threads, |threads| &mut threads.acts, id).is_none()
+                undo(threads, |threads| &mut threads.acts, id).is_none()
             }))
         });
     }
@@ -277,7 +271,7 @@ pub(super) fn render(
         .name("Thread")
         .placeholder("Link the people involved")
         .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
                 words.clone_into(field);
             }

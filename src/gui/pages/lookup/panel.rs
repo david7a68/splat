@@ -459,11 +459,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if let Some(found) = state.jump.find.current_match() {
         if let Some(campaign) = root.app.campaigns.active_id()
             && let Some(bytes) = found.source.clone()
-            && let Some(snapshot) = root
-                .app
-                .world_notes
-                .texts()
-                .snapshot(campaign, open.file.id)
+            && let Some(snapshot) = root.app.world_notes.snapshot(campaign, open.file.id)
         {
             open.passage = crate::world::Passage::found(&snapshot.words, bytes);
         }
@@ -1077,7 +1073,7 @@ fn card(
     let name_error = lookup.here.create_error.as_ref();
     let destination = match name_error.filter(|error| crate::world::entry_name_error(error)) {
         Some(reason) => Err(reason.clone()),
-        None => crate::world::npc_destination(Some(&index), &held.npc.name),
+        None => crate::world::npc_destination(&index, &held.npc.name),
     };
     let place = reader::creation_place(
         "lookup-generated-place",

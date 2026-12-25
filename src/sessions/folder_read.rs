@@ -93,10 +93,6 @@ impl Known {
     }
 }
 
-fn stamp_of(path: &Path) -> Option<Stamp> {
-    Some(Stamp::of(&fs::metadata(path).ok()?))
-}
-
 #[derive(Default)]
 pub struct SessionFolder {
     folder: Option<PathBuf>,
@@ -184,7 +180,7 @@ impl SessionFolder {
         changed |= self.unlisted != unlisted;
         self.unlisted = unlisted;
         for path in paths {
-            let Some(stamp) = stamp_of(&path) else {
+            let Some(stamp) = Stamp::at(&path) else {
                 continue;
             };
             if let Some(kept) = self.files.get_mut(&path) {
@@ -287,7 +283,7 @@ impl SessionFolder {
     ) -> bool {
         let mut changed = false;
         for path in paths {
-            let (Some(stamp), Some(kept)) = (stamp_of(path), self.files.get(path)) else {
+            let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
                 continue;
             };
             if kept.stamp != stamp || !kept.settled {
@@ -301,7 +297,7 @@ impl SessionFolder {
     }
 
     fn follow_known(&mut self, folder: &Path, now: SystemTime) -> bool {
-        let stamp = stamp_of(&folder.join(NOTE_PATHS));
+        let stamp = Stamp::at(&folder.join(NOTE_PATHS));
         if stamp == self.known.stamp && (stamp.is_none() || self.known.settled) {
             return false;
         }
@@ -495,7 +491,7 @@ impl SessionFolder {
             self.remember_due = true;
             return Err(super::not_saved(&error));
         }
-        self.known = Known::new(stamp_of(&folder.join(NOTE_PATHS)), now, paths);
+        self.known = Known::new(Stamp::at(&folder.join(NOTE_PATHS)), now, paths);
         Ok(())
     }
 }

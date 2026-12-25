@@ -1065,8 +1065,7 @@ fn a_link_card_names_what_its_press_opens() {
     let campaign = shell.campaign().path;
     let write = |path: &str, text: &str| {
         let path = campaign.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        splat_campaign::file_batch::outside::create(path, text).unwrap();
     };
     let note = |path: &str, fields: &str, body: &str| {
         let fields = format!("splat_id: {}\n{fields}", uuid::Uuid::new_v4());

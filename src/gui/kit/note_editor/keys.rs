@@ -450,7 +450,7 @@ impl Ed<'_, '_> {
         let Some(replaced) = replaced else {
             return find::Replaced::Changed;
         };
-        let (edit, count) = replaced.made.unzip();
+        let (edit, count) = replaced.unzip();
         let after = edit.as_ref().map(|edit| edit.after);
         self.edited(edit);
         self.cx.notify();

@@ -40,8 +40,7 @@ fn session(id: Uuid, title: &str, words: &str) -> String {
 
 fn put(root: &std::path::Path, path: &str, text: &str) {
     let file = root.join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, text).unwrap();
+    splat_campaign::file_batch::outside::create(file, text).unwrap();
 }
 
 fn campaign_with(notes: &[(&str, &str)]) -> (tempfile::TempDir, Campaign) {

@@ -1,4 +1,4 @@
-//! Images the DM pastes or drops into a note: where a new one goes, its free name, its whole
+//! Images that the DM pastes or drops into a note: the place, the free name, the write and the Undo.
 use super::file_fault::FileFault;
 use splat::content::art::FORMATS;
 use splat_campaign::file_batch as batch;

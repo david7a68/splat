@@ -1,4 +1,4 @@
-//! Small, lossless edits to one key in `splat_world`. Unsupported YAML stays untouched.
+//! Small, lossless edits to one field of a note. Unsupported YAML stays untouched.
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
@@ -49,12 +49,12 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     Ok(next)
 }
 
-fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
+fn property(entry: &Entry, key: &str) -> Result<&'static str, String> {
     let world = entry
         .fields
         .get("splat_world")
         .ok_or("Missing World properties")?;
-    let flat = match key {
+    Ok(match key {
         "tags" if !entry.fields.contains_key("tags") && entry.fields.contains_key("tag") => "tag",
         "tags" => "tags",
         "aliases" if world.get("aliases").is_none() && entry.fields.contains_key("alias") => {
@@ -67,8 +67,7 @@ fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
                 .ok_or("Unknown World field")?
                 .1
         }
-    };
-    Ok((flat, matches!(flat, "tag" | "tags" | "alias")))
+    })
 }
 
 pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
@@ -77,7 +76,7 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
     if let Some(reason) = super::details::unread(&entry, key) {
         return Err(reason);
     }
-    let (flat, top) = property(&entry, key)?;
+    let flat = property(&entry, key)?;
     let shadows = match flat {
         "tags" => entry.fields.contains_key("tag"),
         "aliases" => entry.fields.contains_key("alias"),
@@ -85,24 +84,5 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
     };
     let stored = (shadows || !value.as_sequence().is_some_and(Vec::is_empty))
         .then(|| formats::flat_reference(&value));
-    let output = splat::content::patch_fields(text, &[(flat, stored)])?;
-    let checked = Entry::parse("World.md", &output)?;
-    let mut expected = (*entry.fields).clone();
-    let (fields, name, after) = if top {
-        (&mut expected, flat, checked.fields.get(flat))
-    } else {
-        let fields = expected
-            .get_mut("splat_world")
-            .and_then(Value::as_mapping_mut)
-            .ok_or("Missing World properties")?;
-        (fields, key, checked.fields["splat_world"].get(key))
-    };
-    match after {
-        Some(value) => fields.insert(name.into(), value.clone()),
-        None => fields.remove(name),
-    };
-    if *checked.fields != expected {
-        return Err("Edit changed another World value".into());
-    }
-    Ok(output)
+    splat::content::patch_fields(text, &[(flat, stored)])
 }

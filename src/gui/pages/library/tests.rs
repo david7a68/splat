@@ -8,6 +8,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::{Exit, Query, Shell};
 use gpui::px;
 use splat::content::creature_filter::{Facet, Filter};
+use splat_campaign::file_batch::outside;
 
 fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
@@ -579,8 +580,7 @@ fn library_form_layout() {
             |shell| {
                 let taken = shell.campaign().path.join("Creatures/Grey hills.md");
                 let text = crate::library::note_text("Grey hills", "creature", None);
-                std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
-                std::fs::write(taken, text).unwrap();
+                outside::create(taken, text).unwrap();
                 library(shell);
                 match packages {
                     true => manage_packages(shell),
@@ -1395,7 +1395,7 @@ fn library_scope() {
     shell.update_and_notify(|root| root.app.library.hold_search(false));
     assert_eq!(ring(&mut shell).as_deref(), Some("Rook Ambry the Elder"));
     shell.press("enter");
-    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(elder));
+    assert_eq!(shell.read_app(|app| app.world_page.at.note), Some(elder));
     library(&mut shell);
     // The open file goes, while the ring is on a row that opens on Enter only.
     let folder = shell.campaign().path;
@@ -1419,7 +1419,7 @@ fn library_scope() {
     search(&mut shell, "Rook Ambry");
     open_row(&mut shell, "Rook Ambry · NPC · In World");
     assert_eq!(shell.page(), Page::World);
-    assert_eq!(shell.read_app(|app| app.world_page.selected()), Some(rook));
+    assert_eq!(shell.read_app(|app| app.world_page.at.note), Some(rook));
     library(&mut shell);
     let conflict = encounter.with_file_name("Sync conflict copy.md");
     std::fs::copy(&encounter, &conflict).unwrap();
@@ -1603,8 +1603,7 @@ fn library_file_fault() {
     search(&mut shell, "Cinder Wolf");
     shell.click(&row);
     let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
-    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-    std::fs::write(
+    outside::create(
         &other,
         crate::library::note_text("Camp watch", "rule", None),
     )
@@ -1797,8 +1796,7 @@ fn remove_package_in_use() {
     let rows = text.split_inclusive('\n');
     let text: String = rows.filter(|row| !row.contains("actor_cultist")).collect();
     assert!(text.contains("[[Cinder Wolf]]"), "{text}");
-    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
-    std::fs::write(&twin, text).unwrap();
+    outside::create(&twin, text).unwrap();
     // An encounter that shares a name and loses nothing, and a group whose creature cannot join a
     // fight yet.
     let note = |id: u128, kind: &str, name: &str, body: &str| {
@@ -4446,8 +4444,7 @@ fn library_navigation() {
     )
     .unwrap();
     let copy_path = shell.campaign().path.join("Spells/Ashfall.md");
-    std::fs::create_dir_all(copy_path.parent().unwrap()).unwrap();
-    std::fs::write(&copy_path, copy).unwrap();
+    outside::create(&copy_path, copy).unwrap();
     let text = read(&path);
     std::fs::write(
         &path,
@@ -5599,9 +5596,7 @@ fn package_to_table() {
     library(&mut shell);
     manage_packages(&mut shell);
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copper Coast".into()));
-    });
+    shell.clip("Copper Coast".to_owned());
     shell.press("ctrl-v");
     shell.capture("package-to-table__01-create-package-location__1200x800");
     shell.expect_unclipped("Create package");

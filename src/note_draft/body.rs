@@ -92,15 +92,9 @@ impl NoteBody {
         (self.done.len(), self.undone.len())
     }
 
-    pub fn place(&self, at: BodyRevision, range: Range<usize>) -> Option<Place> {
-        (at == self.revision && self.text.get(range.clone()).is_some()).then_some(Place {
-            range,
-            revision: at,
-        })
-    }
-
     pub fn place_now(&self, range: Range<usize>) -> Option<Place> {
-        self.place(self.revision, range)
+        let revision = self.revision;
+        (self.text.get(range.clone()).is_some()).then_some(Place { range, revision })
     }
 
     pub fn read(&self, place: &Place) -> Option<Range<usize>> {

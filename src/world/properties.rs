@@ -1,4 +1,4 @@
-//! A plain note's properties stay outside the text editor. Splat reads them
+//! A plain note's properties. Splat reads them once, when the index reads the note.
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::Fields;
 use std::sync::{Arc, OnceLock};

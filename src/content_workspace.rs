@@ -3002,9 +3002,6 @@ impl CopyPlan {
         let shared = self.shared.iter().map(|f| (&f.relative, &f.text));
         for (relative, text) in shared.chain([(&self.relative, &self.text)]) {
             let path = note_path(&self.root, relative)?;
-            let folder = path.parent().ok_or("Missing destination folder")?;
-            fs::create_dir_all(folder)
-                .map_err(splat_content::file_fault::on_make_folder(folder))?;
             entry = Some(Entry::parse(relative, text)?);
             writable(Some(&self.root), &path).map_err(|e| e.note_words(relative))?;
             changes.push(Change {

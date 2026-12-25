@@ -133,13 +133,16 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
 
 /// The first words of a text that has no name of its own, to name it in a list.
 pub fn short_name(words: &str, unnamed: &str) -> String {
-    const LONGEST: usize = 40;
     let mut lines = words.lines().map(str::trim);
     let line = lines.find(|line| !line.is_empty()).unwrap_or(unnamed);
-    let line = line.replace("[[", "").replace("]]", "");
-    match line.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line,
+    start_of(&line.replace("[[", "").replace("]]", ""), 40)
+}
+
+/// The start of a text, with an ellipsis when it goes on.
+pub fn start_of(words: &str, most: usize) -> String {
+    match words.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words.to_owned(),
     }
 }
 

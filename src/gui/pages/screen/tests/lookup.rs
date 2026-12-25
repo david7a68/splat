@@ -1,6 +1,6 @@
 //! The Lookup tile: the window's one Lookup, in the grid in place of the side panel.
 use super::*;
-use crate::gui::pages::reader::entry::assert_quiet_frame;
+use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::pages::world::tests::{compare_stopped_save, whole_line_that_differs};
 use crate::lookup::{Place, SEARCH_NAME};
 
@@ -19,7 +19,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
     );
     shell.type_text("goblin");
     let goblin = shell.lookup_entry_name().expect("the best match opens");
-    assert_quiet_frame(&mut shell, "the Lookup tile");
+    assert_eq!(quiet_frame(&mut shell, "the Lookup tile"), Ok(()));
     shell.capture("screen-lookup__01-entry__1920x1080");
     shell.press("f6 ctrl-k");
     shell.type_text("minion");

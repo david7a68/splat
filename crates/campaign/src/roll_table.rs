@@ -371,8 +371,7 @@ fn header_dice(cell: &str) -> Option<String> {
 pub fn implied_key(rows: &[Vec<String>]) -> String {
     let cell = rows.first().and_then(|row| row.get(1));
     let words = cell.map_or("", String::as_str).to_lowercase();
-    let words = words.split(|c: char| !c.is_alphanumeric());
-    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let words: Vec<_> = splat_content::matching::words(&words).collect();
     match words.is_empty() {
         true => "table".to_owned(),
         false => words.join("_"),

@@ -163,7 +163,7 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
         .into_iter()
         .map(|name| {
             let path = relative(&name)?;
-            let stamp = crate::world::Stamp::of(&root.join(&path))
+            let stamp = crate::world::Stamp::at(&root.join(&path))
                 .ok_or_else(|| format!("Cannot check {path}. The note stays."))?;
             Ok((path, stamp))
         })
@@ -293,12 +293,11 @@ mod tests {
     fn unreadable_boards_keep_notes_they_might_reference() {
         let root = tempfile::tempdir().unwrap();
         let path = crate::world::canvas::path(root.path(), "Bridge").unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let entry = crate::world::note_entry("Places/Élan.md", "Élan", String::new());
         let id = entry.id;
         let target = crate::world::files::Target::for_links(&entry);
         let check = |text: &str| {
-            outside::write(&path, text).unwrap();
+            outside::create(&path, text).unwrap();
             let boards = stamps(root.path()).unwrap();
             check_removal(root.path(), &target, &boards, None)
         };

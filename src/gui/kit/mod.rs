@@ -189,6 +189,12 @@ pub(crate) fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui
     gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
 }
 
+/// The element in an absolute box.
+pub fn placed<E: gpui::Styled>(element: E, at: gpui::Bounds<gpui::Pixels>) -> E {
+    let element = element.absolute().left(at.left()).top(at.top());
+    element.w(at.size.width).h(at.size.height)
+}
+
 pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }

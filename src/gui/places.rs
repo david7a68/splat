@@ -55,7 +55,7 @@ fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>)
 
 fn focus_text(root: &mut SplatRoot) {
     match root.app.page {
-        Page::World => root.pages.world.jump.resume_text = root.app.world_page.selected(),
+        Page::World => root.pages.world.jump.resume_text = root.app.world_page.at.note,
         // Else `sessions::note::opens` places it.
         Page::Sessions if root.app.sessions.gv_templates_shown() => {
             root.pages.sessions.focus_template = true;

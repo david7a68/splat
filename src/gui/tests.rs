@@ -2473,8 +2473,7 @@ fn dialogs() {
     shell.expect_words("Enter a note name without path separators or line breaks.");
     assert_eq!(places(&mut shell), unchanged, "a refused name");
     let taken = shell.campaign().path.join("Spells/Taken.md");
-    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
-    std::fs::write(&taken, "Words of the DM.").unwrap();
+    splat_campaign::file_batch::outside::create(&taken, "Words of the DM.").unwrap();
     super::pages::library::tests::expect_a_taken_name(&mut shell, |shell| shell.type_text("Taken"));
     shell.capture("dialogs__03a-copy-taken__1200x800");
     std::fs::remove_file(&taken).unwrap();

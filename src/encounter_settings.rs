@@ -474,8 +474,6 @@ impl Options {
         let text = splat::content::formats::patch_model(&document.text, &fields);
         let text = text.map_err(in_manifest)?;
         let text = set_in_play(&text, &self.rules.in_play)?;
-        let folder = rule_path.parent().ok_or("Invalid rules folder")?;
-        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         crate::file_batch::apply(&[
             crate::file_batch::Change::text(rule_path, previous.as_deref(), Some(&rule)),
             crate::file_batch::Change::text(

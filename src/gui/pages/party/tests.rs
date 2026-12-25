@@ -330,8 +330,7 @@ fn selecting_a_sheet_paragraph_keeps_words_out_of_notes() {
         .unwrap();
     let at = |dx| gpui::point(words.left() + px(dx), words.top() + px(8.));
     let before = note_words(&mut shell);
-    shell
-        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Stray.".into())));
+    shell.clip("Stray.".to_owned());
     shell.drag(at(1.), at(96.));
     shell.press("ctrl-v");
     assert_eq!(
@@ -1381,7 +1380,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         shell.update(|root, _, _| {
             crate::gui::pages::world::protect(root);
             let campaign = root.app.campaigns.active_id().unwrap();
-            root.app.world_notes.texts().waits(campaign, &note)
+            root.app.world_notes.waits(campaign, &note)
         })
     };
     assert!(waits(shell));

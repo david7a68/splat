@@ -309,11 +309,8 @@ impl Library {
             return;
         }
         let name = draft.shown_name().to_owned();
-        self.acts.done(
-            NEW_ENTRY,
-            design::discarded_draft(&name),
-            format!("Undo discard of {name}"),
-            move |desk: &mut World| {
+        self.acts
+            .discarded(NEW_ENTRY, name, move |desk: &mut World| {
                 let (library, _) = desk.library();
                 if library.new_entry.changed() {
                     return Err("The form holds another new entry.".into());
@@ -321,8 +318,7 @@ impl Library {
                 library.new_entry = draft.clone();
                 library.open_new_entry();
                 Ok(())
-            },
-        );
+            });
     }
 
     /// Make the entry of the form. The form itself says why it waits.
@@ -458,11 +454,8 @@ impl Library {
         if !draft.changed() {
             return;
         }
-        self.acts.done(
-            NEW_PACKAGE,
-            design::discarded_draft("New package"),
-            "Undo discard of New package",
-            move |desk: &mut World| {
+        self.acts
+            .discarded(NEW_PACKAGE, "New package", move |desk: &mut World| {
                 let (library, _) = desk.library();
                 if library.package.creation.changed() {
                     return Err("The form holds another new package.".into());
@@ -472,8 +465,7 @@ impl Library {
                     library.open_package_form(PackageFocus::Name);
                 }
                 Ok(())
-            },
-        );
+            });
     }
 
     pub fn create_package(&mut self, campaigns: &mut Campaigns) {

@@ -711,7 +711,8 @@ impl Reader {
                     return;
                 };
                 let name = link.creation.name.clone();
-                self.discarded(object(campaign, note, "link"), &name, move |reader| {
+                let owner = object(campaign, note, "link");
+                self.acts.discarded(owner, &name, move |reader| {
                     let mut links = reader.texts.links.borrow_mut();
                     match links.entry((campaign, note)) {
                         std::collections::btree_map::Entry::Vacant(slot) => {
@@ -738,7 +739,8 @@ impl Reader {
                 };
                 let name = discarded.name().to_owned();
                 let held = RefCell::new(Some(discarded));
-                self.discarded(object(campaign, note, "text"), &name, move |reader| {
+                let owner = object(campaign, note, "text");
+                self.acts.discarded(owner, &name, move |reader| {
                     let Some(discarded) = held.borrow_mut().take() else {
                         return Ok(());
                     };
@@ -749,20 +751,6 @@ impl Reader {
                 });
             }
         }
-    }
-
-    fn discarded(
-        &mut self,
-        object: String,
-        name: &str,
-        undo: impl Fn(&mut Self) -> Result<(), String> + 'static,
-    ) {
-        self.acts.done(
-            object,
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            undo,
-        );
     }
 }
 
@@ -1146,18 +1134,16 @@ impl Reader {
                 Ok(Some(self.record(&campaign, entry.id, change)))
             }
             Ok(None) => Ok(None),
-            Err(why) => Err(
-                match made.map(|made| (unmake(&campaign, &made, &texts), made)) {
-                    Some((Err(stays), made)) => {
-                        format!(
-                            "{why} {} was made and stays. {}",
-                            made.relative,
-                            stays.reason()
-                        )
-                    }
-                    _ => why,
-                },
-            ),
+            Err(why) => Err(match made.map(|made| (unmake(&campaign, &made), made)) {
+                Some((Err(stays), made)) => {
+                    format!(
+                        "{why} {} was made and stays. {}",
+                        made.relative,
+                        stays.reason()
+                    )
+                }
+                _ => why,
+            }),
         }
     }
 
@@ -1408,7 +1394,10 @@ impl Reader {
         }
         let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
         as_shown(entry, &now, key)?;
-        let place = plan.within().map(|place| format!(" It is in {place}."));
+        let place = plan
+            .within
+            .as_ref()
+            .map(|place| format!(" It is in {place}."));
         let made = plan.make(&self.texts, &campaign)?;
         let place = place.unwrap_or_default();
         let change = Change {
@@ -1571,7 +1560,8 @@ impl Reader {
             draft.state = FieldState::Idle;
         }
         let name = draft.field.name();
-        self.discarded(draft.object(), name, move |reader| reader.put_back(&draft));
+        self.acts
+            .discarded(draft.object(), name, move |reader| reader.put_back(&draft));
     }
 
     fn put_back(&mut self, draft: &FieldDraft) -> Result<(), String> {
@@ -1899,15 +1889,6 @@ impl FieldDraft {
     }
 }
 
-/// The start of a line, for a message about it.
-fn start_of(words: &str) -> String {
-    const LETTERS: usize = 60;
-    match words.char_indices().nth(LETTERS) {
-        Some((end, _)) => format!("{}…", words[..end].trim_end()),
-        None => words.to_owned(),
-    }
-}
-
 /// The Log lines.
 impl Reader {
     fn log_at(&self) -> Option<usize> {
@@ -2106,7 +2087,7 @@ impl Reader {
                 next.unwrap_or_else(|| "Remove the session and day".to_owned()),
             )
         });
-        let log = item.lines.iter().rev().filter(|line| line.in_log());
+        let log = item.lines.iter().rev().filter(|line| line.log);
         let log = log.filter(|line| line.kind != lines::Kind::Heading);
         let from = crate::lookup::NoteFile::of(&item.entry);
         let words = |line: &lines::Line| line.words_in(index, &from);
@@ -2166,7 +2147,7 @@ impl Reader {
                 format!(
                     "Added to the Log for “{}”: {}",
                     item.entry.name,
-                    start_of(words)
+                    crate::design::start_of(words, 60)
                 ),
                 "Undo add Log line".to_owned(),
             ),
@@ -2197,7 +2178,7 @@ impl Reader {
             log.focus = true;
             let part = Part::Log(log.id).key();
             let object = object(log.campaign, log.note, &part);
-            self.discarded(object, "Log line", move |reader| {
+            self.acts.discarded(object, "Log line", move |reader| {
                 reader.put_log(log.clone());
                 Ok(())
             });

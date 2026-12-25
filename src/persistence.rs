@@ -275,8 +275,6 @@ impl Store {
         mut changes: Vec<crate::file_batch::Change>,
     ) -> Result<(), String> {
         self.check_save(data)?;
-        let parent = self.path.parent().ok_or("Invalid settings directory.")?;
-        fs::create_dir_all(parent).map_err(|_| "Could not create the settings directory.")?;
         let mut bytes =
             serde_json::to_vec_pretty(data).map_err(|_| "Could not encode settings.")?;
         bytes.push(b'\n');

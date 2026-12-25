@@ -134,8 +134,7 @@ fn encounter_id(name: &str) -> Uuid {
 
 fn write(root: &Path, relative: &str, bytes: impl AsRef<[u8]>) {
     let path = root.join(relative);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    outside::write(path, bytes).unwrap();
+    outside::create(path, bytes).unwrap();
 }
 
 /// The text must read as a note.

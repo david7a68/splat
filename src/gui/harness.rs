@@ -773,6 +773,11 @@ impl Shell {
         self.cx.read_entity(&self.root, |_, cx| read(cx))
     }
 
+    pub(crate) fn clip(&mut self, item: impl Into<gpui::ClipboardItem>) {
+        let item = item.into();
+        self.update(move |_, _, cx| cx.write_to_clipboard(item));
+    }
+
     pub(crate) fn clipboard_text(&self) -> Option<String> {
         self.inspect(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     }
@@ -844,17 +849,11 @@ impl Shell {
     }
 
     pub(crate) fn selected_world_note(&mut self) -> Option<uuid::Uuid> {
-        self.read_app(|app| app.world_page.selected())
+        self.read_app(|app| app.world_page.at.note)
     }
 
     pub(crate) fn world_caret(&mut self, campaign: uuid::Uuid, id: uuid::Uuid) -> usize {
-        self.update(|root, window, cx| {
-            root.pages
-                .world
-                .jump
-                .editor(campaign, id, window, cx)
-                .caret(cx)
-        })
+        self.update(|root, _, cx| root.pages.world.jump.editor(campaign, id).caret(cx))
     }
 
     pub(crate) fn library_source_open(&mut self) -> bool {

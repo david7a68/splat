@@ -311,14 +311,9 @@ pub fn hook(
 }
 
 pub fn layer(shown: Shown, over: Option<Bounds<Pixels>>, editable: bool) -> AnyElement {
-    let base = div().absolute();
     let base = match over {
-        Some(bounds) => base
-            .left(bounds.left())
-            .top(bounds.top())
-            .w(bounds.size.width)
-            .h(bounds.size.height),
-        None => base.inset_0(),
+        Some(bounds) => super::placed(div(), bounds),
+        None => div().absolute().inset_0(),
     };
     let card = move |widest, tallest| card_box(shown, widest, tallest, editable).into_any_element();
     base.child(layer::passive(&"link-card".into(), card))

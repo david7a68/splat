@@ -563,14 +563,14 @@ fn grips(
     let title = super::title(root, id);
     Some(parts.map(|(axes, at, cursor, name)| {
         let lines = lines.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
             let state = root.pages.canvas.viewport();
             // An arrow that leaves the card keeps its own target.
             if axes != (true, true)
                 && let Some(line) = arrows::hit(&lines, state.point(event.position))
             {
                 let act = arrows::Action::press(event);
-                return arrows::act(root, revision, lines[line].index(), act, window, cx);
+                return arrows::act(root, revision, lines[line].index(), act, cx);
             }
             state.hand.set(Some(Hand::Resize(Grip {
                 revision,
@@ -581,12 +581,7 @@ fn grips(
             cx.stop_propagation();
             cx.notify();
         });
-        let mut handle = kit::h_flex()
-            .absolute()
-            .left(at.left())
-            .top(at.top())
-            .w(at.size.width)
-            .h(at.size.height)
+        let mut handle = kit::placed(kit::h_flex(), at)
             .items_center()
             .justify_center()
             // Another button and the wheel reach what is under the handle.
@@ -1605,13 +1600,8 @@ fn render_card(
     let rect = drawn.rect;
     let c = colors();
     let tint = card.color().map(theme::color);
-    let mut frame = kit::v_flex()
+    let mut frame = kit::placed(kit::v_flex(), rect)
         .id(named("card", id))
-        .absolute()
-        .left(rect.left())
-        .top(rect.top())
-        .w(rect.size.width)
-        .h(rect.size.height)
         .overflow_hidden()
         .gap(XS)
         .bg(c.raised)
@@ -1764,25 +1754,16 @@ fn background(
         arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].index())
     };
     let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
-        let at = root.pages.canvas.tab().unwrap().view.menu_at;
-        let location = layout.position(at);
+        let here = root.pages.canvas.tab().unwrap().view.menu_at;
+        let at = layout.position(here);
+        let site = move || Site { at, pan: None };
         let text =
             kit::MenuItem::new("Add text").on_click(cx.listener(move |root, _, window, cx| {
-                root.pages.canvas.add_text(
-                    Site {
-                        at: location,
-                        pan: None,
-                    },
-                    String::new(),
-                    window,
-                );
+                root.pages.canvas.add_text(site(), String::new(), window);
                 cx.notify();
             }));
         let note = kit::MenuItem::new("Add note here…").on_click(seen(cx, revision, move |root| {
-            let site = Site {
-                at: location,
-                pan: None,
-            };
+            let site = site();
             super::search(root, Placement::Add { site, from: None });
         }));
         let paste = kit::MenuItem::new("Paste")
@@ -1796,14 +1777,7 @@ fn background(
                     .and_then(|item| item.text())
                     .filter(|s| !s.is_empty())
                 {
-                    root.pages.canvas.add_text(
-                        Site {
-                            at: location,
-                            pan: None,
-                        },
-                        words,
-                        window,
-                    );
+                    root.pages.canvas.add_text(site(), words, window);
                 } else {
                     super::error(root, "Copy some text first.".into());
                 }
@@ -1820,7 +1794,7 @@ fn background(
             .item(note)
             .item(paste)
             .item(fit)
-            .at(at)
+            .at(here)
     });
     let right = on_line.clone();
     let context = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -1830,7 +1804,6 @@ fn background(
                 revision,
                 index,
                 arrows::Action::Menu(Some(event.position)),
-                window,
                 cx,
             );
         } else if matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -1846,14 +1819,7 @@ fn background(
         if let Some(index) = press_line(root, event.position) {
             // The name of a group under the arrow had the press first.
             root.pages.canvas.viewport().grab = None;
-            return arrows::act(
-                root,
-                revision,
-                index,
-                arrows::Action::press(event),
-                window,
-                cx,
-            );
+            return arrows::act(root, revision, index, arrows::Action::press(event), cx);
         }
         // The name of a group takes the press for a drag of the group.
         let canvas = &root.pages.canvas;
@@ -2122,12 +2088,7 @@ pub(super) fn render(
         }
         let rect = layout.rect(target);
         Some(
-            div()
-                .absolute()
-                .left(rect.left())
-                .top(rect.top())
-                .w(rect.size.width)
-                .h(rect.size.height)
+            kit::placed(div(), rect)
                 .rounded(theme::RADIUS_LAYER)
                 .border(theme::FOCUS_WIDTH)
                 .border_color(colors().accent)
@@ -2173,12 +2134,7 @@ pub(super) fn render(
         _ => None,
     }
     .map(|rect| {
-        div()
-            .absolute()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
+        kit::placed(div(), rect)
             .bg(colors().accent.alpha(0.12))
             .border(theme::HAIRLINE_WIDTH)
             .border_color(colors().accent)
@@ -2201,23 +2157,17 @@ pub(super) fn render(
             cx,
         ))
         .children(empty.then(|| {
-            kit::v_flex()
-                .absolute()
-                .left(view.left())
-                .top(view.top())
-                .w(room.width)
-                .h(room.height)
+            kit::placed(kit::v_flex(), view)
                 .items_center()
                 .justify_center()
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
-    let is_group = |card: &&Card| card.is_group();
     for groups in [true, false] {
         if !groups {
             plane = plane.children(arrows.take());
         }
-        for card in cards.iter().filter(|c| is_group(c) == groups) {
+        for card in cards.iter().filter(|c| c.is_group() == groups) {
             if matches!(&root.pages.canvas.mode,Mode::Text(v) if v.card.id==card.id) {
                 continue;
             }
@@ -2332,22 +2282,18 @@ pub(super) fn render(
         .on_key_down(
             cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if !event.is_held
-                    && !kit::field::typing(window)
-                    && !root.modal_open(window, cx)
+                let held = key.modifiers;
+                let ctrl = held.secondary(cx);
+                let free = !root.modal_open(window, cx)
                     && !cx.has_active_drag()
                     && matches!(root.pages.canvas.mode, Mode::Browse)
-                    && root.pages.canvas.editor().is_none()
-                {
+                    && root.pages.canvas.editor().is_none();
+                if free && !event.is_held && !kit::field::typing(window) {
                     let menu = board_focus.is_focused(window)
                         && matches!(card_key(event, cx), Some(CardKey::Menu));
-                    let paste = key.key == "v"
-                        && (key.modifiers.control || key.modifiers.secondary(cx))
-                        && !key.modifiers.shift
-                        && !key.modifiers.alt;
+                    let paste = Chord::Ctrl("v").is(&key.key, held, ctrl);
                     // With no card selected, typed words start a card.
                     let typed = key.key_char.clone().filter(|typed| {
-                        let held = key.modifiers;
                         let first = typed.chars().next();
                         first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
                             && board_focus.is_focused(window)
@@ -2380,14 +2326,8 @@ pub(super) fn render(
                         return;
                     }
                 }
-                if key.key == "a"
-                    && (key.modifiers.control || key.modifiers.secondary(cx))
-                    && !key.modifiers.shift
-                    && !key.modifiers.alt
-                    && !root.modal_open(window, cx)
-                    && !cx.has_active_drag()
-                    && matches!(root.pages.canvas.mode, Mode::Browse)
-                    && root.pages.canvas.editor().is_none()
+                if free
+                    && Chord::Ctrl("a").is(&key.key, held, ctrl)
                     && let Some(board) = super::board(root)
                 {
                     let ids = board.cards().iter().map(|card| card.id.clone()).collect();
@@ -2449,13 +2389,8 @@ fn floating(
             .density(Density::Read)
             .on_click(kit::clicked(cx, super::cancel));
         let left = rect.left().min(view.size.width - S - done.width(window));
-        let field = kit::menu::raised()
-            .absolute()
+        let field = kit::placed(kit::menu::raised(), rect)
             .occlude()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
             .border(theme::FOCUS_WIDTH)
             .border_color(colors().accent)
             .child(editor);

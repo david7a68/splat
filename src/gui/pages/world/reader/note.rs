@@ -3,7 +3,7 @@ use super::{Reading, kit};
 use crate::gui::pages::reader::entry::{OnNamed, OnNote, parts};
 use crate::lookup::{ContentIndex, Item};
 use crate::world::Passage;
-use gpui::{AnyElement, IntoElement, ParentElement, RenderOnce, SharedString, Window, div};
+use gpui::{AnyElement, IntoElement, ParentElement, RenderOnce, SharedString, Window};
 use splat_content_ui::note_editor::history::Snapshot;
 use std::sync::Arc;
 
@@ -69,12 +69,8 @@ impl ReadNote {
         for section in crate::library::presentation::reading_sections(body, &item.entry.name) {
             kit::markdown::push_section(&mut words, &section.title, section.body);
             let len = section.body.len();
-            let start = (section.body.as_ptr() as usize).checked_sub(body.as_ptr() as usize);
-            if let Some(start) = start.filter(|start| len > 0 && start + len <= body.len())
-                && let Some(at) = words.len().checked_sub(len)
-            {
-                sections.push((start..start + len, at));
-            }
+            let start = section.body.as_ptr() as usize - body.as_ptr() as usize;
+            sections.push((start..start + len, words.len() - len));
         }
         let snapshot = splat_content_ui::note_draft::NoteBody::new(&words).snapshot();
         snapshot.folds.update(|folds| folds.follow(&snapshot));
@@ -137,9 +133,7 @@ impl ReadNote {
 
 impl RenderOnce for NoteSections {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
-        let Some(item) = self.index.items.get(self.at) else {
-            return div().into_any_element();
-        };
+        let item = &self.index.items[self.at];
         let kept = window.use_keyed_state(parts::child(&self.id, "words"), cx, |_, _| {
             None::<(crate::design::memo::Revision, ReadNote)>
         });

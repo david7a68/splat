@@ -235,7 +235,7 @@ impl Splat {
     pub(crate) fn save_texts(&mut self) {
         self.readers().into_iter().for_each(Reader::save_fields);
         self.sessions.flush();
-        self.world_notes.texts().flush_for_close();
+        self.world_notes.flush_for_close();
         self.timeline.save();
     }
 

@@ -587,8 +587,8 @@ fn own_items(
     cx: &Context<SplatRoot>,
 ) -> [kit::MenuItem; 4] {
     let [edit, follow, remove] = items(revision, index, id, None, cx);
-    let reverse = cx.listener(move |root, _, window, cx| {
-        act(root, revision, index, Action::Reverse, window, cx);
+    let reverse = cx.listener(move |root, _, _, cx| {
+        act(root, revision, index, Action::Reverse, cx);
     });
     let reverse = kit::MenuItem::new("Reverse").on_click(reverse);
     [edit.key("Enter"), follow, reverse, remove.key("Delete")]
@@ -617,9 +617,7 @@ pub(super) fn items(
         ) {
             item = item.rule_before();
         }
-        item.on_click(
-            cx.listener(move |root, _, window, cx| act(root, revision, index, action, window, cx)),
-        )
+        item.on_click(cx.listener(move |root, _, _, cx| act(root, revision, index, action, cx)))
     })
 }
 
@@ -632,7 +630,6 @@ pub(super) fn act(
     revision: Revision,
     index: usize,
     action: Action,
-    _window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     let Some(board) = page::board(root).filter(|board| board.revision() == revision) else {
@@ -751,10 +748,10 @@ pub(super) fn target(
         }
         list.at(at)
     });
-    let click = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-        act(root, revision, index, Action::press(event), window, cx);
+    let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
+        act(root, revision, index, Action::press(event), cx);
     });
-    let press = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+    let press = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
         let action = match card_key(event, cx) {
             Some(CardKey::Menu) => Action::Menu(None),
             _ if !event.keystroke.modifiers.modified() && event.keystroke.key == "enter" => {
@@ -766,30 +763,21 @@ pub(super) fn target(
             Some(CardKey::Remove) if selected && !event.is_held => Action::Remove,
             _ => return,
         };
-        act(root, revision, index, action, window, cx);
+        act(root, revision, index, action, cx);
     });
-    let right = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+    let right = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
         act(
             root,
             revision,
             index,
             Action::Menu(Some(event.position)),
-            window,
             cx,
         );
     });
     let rect = line.label;
     // Keep the Tab stop at the source. Draw the label after all the cards so
     // a short gap at Fit cannot hide half the words under the next card.
-    let at = || {
-        kit::h_flex()
-            .absolute()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
-            .rounded(theme::RADIUS_CONTROL)
-    };
+    let at = || kit::placed(kit::h_flex(), rect).rounded(theme::RADIUS_CONTROL);
     let target = at().id(key).on_key_down(press).children(open);
     let mut label = at()
         .id(named("edge-label", &id))
@@ -839,9 +827,8 @@ pub(super) fn bar(
         let revision = layout.revision;
         let index = line.route.edge;
         let buttons = ACTIONS.map(|(label, icon, action)| {
-            kit::IconButton::new(label, icon, label).on_click(cx.listener(
-                move |root, _, window, cx| act(root, revision, index, action, window, cx),
-            ))
+            kit::IconButton::new(label, icon, label)
+                .on_click(cx.listener(move |root, _, _, cx| act(root, revision, index, action, cx)))
         });
         (line.label, (None, Vec::from(buttons)))
     } else {

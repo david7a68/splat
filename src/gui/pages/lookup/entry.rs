@@ -1,5 +1,4 @@
-//! The entry Lookup shows: Lookup's own `world::Reader`,
-//! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
+//! The entry that Lookup shows, compact, drawn by the same view as World's reader.
 use crate::gui::pages::reader::entry;
 use crate::gui::pages::world::reader::{Host, lookup_header, render_reader};
 use crate::gui::theme::{L, READER_MEASURE, S};

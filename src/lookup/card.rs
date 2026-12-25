@@ -375,8 +375,5 @@ pub fn first_words(item: &Item) -> String {
 }
 
 fn shorten(line: &str) -> String {
-    match line.char_indices().nth(FIRST_LINE) {
-        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
-        None => line.to_owned(),
-    }
+    crate::design::start_of(line, FIRST_LINE)
 }

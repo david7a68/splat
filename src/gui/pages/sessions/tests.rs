@@ -3702,8 +3702,7 @@ fn words_beside_a_page_go_into_the_note() {
     shell.press("delete");
     shell.click("Undo delete Long rest");
     let before = note_words(&mut shell);
-    shell
-        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Stray.".into())));
+    shell.clip("Stray.".to_owned());
     shell.press("ctrl-v");
     assert_eq!(note_words(&mut shell), before, "Undo is a page action");
     let blank = page_blank(&mut shell, Corner::BottomLeft);
@@ -4725,8 +4724,7 @@ fn interrupted_entry_names() {
     shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Location name · The Three Crows · ");
     let location = dir.join("Locations/The Three Crows.md");
-    std::fs::create_dir_all(location.parent().unwrap()).unwrap();
-    std::fs::write(&location, "Outside").unwrap();
+    outside::create(&location, "Outside").unwrap();
     shell.press("enter");
     shell.expect_contains("already exists");
     shell.replace_in("Location name", "Four crows");

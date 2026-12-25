@@ -7,6 +7,7 @@ use super::facts::Fact;
 use super::*;
 use crate::content_workspace::{CampaignDocument, Catalogue, CopySource, note_id, patch_fields};
 use splat::content::creature_filter::{Facet, Filter};
+use splat_campaign::file_batch::outside;
 use splat_content::recovery::Drafts;
 use splat_content_ui::copy_dialog::{CopyDialog, destinations};
 use splat_content_ui::persistence::Campaign;
@@ -84,8 +85,7 @@ impl Bench {
 
     fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
         let file = self.file(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, bytes).unwrap();
+        outside::create(file, bytes).unwrap();
     }
 
     fn read(&self, path: &str) -> String {
@@ -1205,8 +1205,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     // This folder of the campaign has its own file at the path, so the path leads to that one.
     let sub = bench.campaign.path.join("Sub/By path.md");
     let own = sub.with_file_name("Creatures/Großer Röt.md");
-    fs::create_dir_all(own.parent().unwrap()).unwrap();
-    fs::write(&own, rule("Their own")).unwrap();
+    outside::create(&own, rule("Their own")).unwrap();
     let theirs = rule("By path") + &format!("See [Röt]({coded}).\n");
     fs::write(&sub, &theirs).unwrap();
     let links = links.map(|(path, words)| (path, rule(path) + &words + "\n"));

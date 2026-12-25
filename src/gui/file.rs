@@ -14,7 +14,7 @@ pub(crate) struct Warning {
 impl Warning {
     fn words(&self, app: &crate::Splat) -> Option<String> {
         match &self.issue {
-            Ok(edit) => edit.words(app.world_notes.texts(), self.file.path()),
+            Ok(edit) => edit.words(&app.world_notes, self.file.path()),
             Err(words) => Some(words.clone()),
         }
     }
@@ -33,9 +33,7 @@ impl SplatRoot {
             Ok(url) => {
                 // The note's unsaved words go to the file before another editor opens it.
                 let unsaved = match file {
-                    OpenFile::Edit(path) => {
-                        self.app.world_notes.texts().prepare_external_edit(path)
-                    }
+                    OpenFile::Edit(path) => self.app.world_notes.prepare_external_edit(path),
                     OpenFile::Show(_) | OpenFile::Folder(_) => None,
                 };
                 #[cfg(not(test))]
@@ -72,7 +70,7 @@ impl SplatRoot {
             .detail(line)
             .dismiss(close);
         if let Ok(edit) = &warning.issue
-            && edit.can_retry(self.app.world_notes.texts())
+            && edit.can_retry(&self.app.world_notes)
         {
             let (campaign, note) = edit.owner();
             message = message.action(Self::retry_text("file-retry", campaign, note, cx));
@@ -89,7 +87,7 @@ impl SplatRoot {
         kit::Button::secondary(control, "Retry save")
             .key("Ctrl+S in text")
             .on_click(kit::clicked(cx, move |root| {
-                root.app.world_notes.texts().save_now(campaign, note)
+                root.app.world_notes.save_now(campaign, note)
             }))
     }
 }

@@ -370,23 +370,14 @@ impl ExternalEdit {
     }
 }
 
-#[derive(Default)]
-pub struct WorldNotes {
-    texts: Texts,
-}
-
-impl WorldNotes {
-    pub fn texts(&self) -> &Texts {
-        &self.texts
-    }
-
+impl Texts {
     pub fn reader(&self) -> super::Reader {
-        super::Reader::new(self.texts.clone())
+        super::Reader::new(self.clone())
     }
 
     pub fn link_uses(&self, campaign: Uuid) -> Vec<DraftUse> {
         let mut uses = Vec::new();
-        for (&(owner, source), draft) in self.texts.links.borrow().iter() {
+        for (&(owner, source), draft) in self.links.borrow().iter() {
             if owner == campaign {
                 uses.push(DraftUse::of(None, Some(source), ""));
                 if let Some(place) = draft.creation.place {
@@ -571,29 +562,10 @@ impl Texts {
         self.with(campaign, id, |text| text.draft.body.word_count())
     }
 
-    pub fn headings(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-    ) -> Option<(Snapshot, crate::note_draft::headings::SharedHeadings)> {
-        self.with(campaign, id, |text| {
-            (text.draft.body.snapshot(), text.draft.body.headings())
-        })
-    }
-
     pub fn own(&self, campaign: Uuid, id: Uuid, place: Place, words: String, caret: usize) {
         self.with(campaign, id, |text| {
             let caret = Some((caret..caret, false));
             if text.draft.body.own_words(words, caret) {
-                text.changed(place);
-            }
-        });
-    }
-
-    pub fn edited(&self, campaign: Uuid, id: Uuid, place: Place, words: &str) {
-        self.with(campaign, id, |text| {
-            if !text.draft.body.same_words(words) {
-                let _ = text.draft.body.own_words(words.to_owned(), None);
                 text.changed(place);
             }
         });
@@ -842,17 +814,6 @@ impl Texts {
         let drafts = store.drafts.iter();
         let labels = drafts.filter(|draft| draft.label.as_ref().is_some_and(is_name));
         labels.map(|draft| draft.path.clone()).collect()
-    }
-
-    pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {
-        let store = self.store.borrow();
-        let dirty = store.unsaved(campaign);
-        dirty
-            .map(|text| {
-                let words = text.draft.body.as_str().to_owned();
-                (text.id, text.relative.clone(), words)
-            })
-            .collect()
     }
 
     /// The unsaved texts of a place that no reader can show, and whether each file is gone.
@@ -1110,12 +1071,12 @@ impl Texts {
         self.store.borrow_mut().checked = None;
     }
 
-    pub fn disk(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.with(campaign, id, |text| text.draft.disk().map(str::to_owned))?
+    pub fn edited(&self, campaign: Uuid, id: Uuid, place: Place, words: &str) {
+        self.own(campaign, id, place, words.to_owned(), words.len());
     }
 
-    pub fn fail_writes(&self, _campaign: Uuid, _id: Uuid, code: Option<i32>) {
-        crate::note_draft::FAILING_WRITES.set(code);
+    pub fn unsaved(&self, campaign: Uuid) -> usize {
+        self.store.borrow().unsaved(campaign).count()
     }
 }
 
@@ -1320,11 +1281,11 @@ mod tests {
         let event = || (pending.writes(), pending.poll(Instant::now()));
         let first = event();
         pending.edited(campaign.id, id, Place::Lookup, "Unwritten.");
-        pending.fail_writes(campaign.id, id, Some(28));
+        crate::note_draft::FAILING_WRITES.set(Some(28));
         let warning = pending.prepare_external_edit(&path).unwrap();
         let reason = warning.words(&pending, &path).unwrap();
         let refused = (event(), fs::read_to_string(&path).unwrap());
-        pending.fail_writes(campaign.id, id, None);
+        crate::note_draft::FAILING_WRITES.set(None);
         pending.flush_for_close();
         let changed = crate::lookup::Changed::note(campaign.id, relative);
         assert_eq!(

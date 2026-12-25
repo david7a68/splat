@@ -1,4 +1,4 @@
-//! Typed World properties. A list of names is edited on one line. Links to
+//! Typed World properties: how each value reads, its links and the note that a new link makes.
 use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field, world_type};
 use splat::content::{
     links::{Inside, LinkText},
@@ -61,7 +61,7 @@ text_fields! {
     Image: "image", "Image", "E.g. Art/Harbor.png";
     Visibility: "visibility", "Visibility", "DM only, Known to party or Partially revealed";
     Relationships: "relationships", "Relationships", "Mentor of [[Mara]]; Owes [[Rook]]";
-    Status: "status", "Status", super::edit::STATUS_HINT;
+    Status: "status", "Status", "E.g. alive";
 }
 
 impl InlineField {

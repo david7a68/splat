@@ -46,7 +46,6 @@ pub mod key {
         TRACKER_FORMS = "tracker-forms";
         CANVAS_TEXT = "canvas-text";
         WORLD_ANSWER = "world-answer";
-        WORLD_ANSWERS_KEPT = "world-answers-kept";
         WORLD_FORM = "world-form";
         WORLD_NPC = "world-npc";
         WORLD_READER = "world-reader";

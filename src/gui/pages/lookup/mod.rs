@@ -84,7 +84,7 @@ impl WrittenView {
             Self {
                 lines: lines.collect(),
                 key,
-                scroll: super::world::reader::recent(scrolls, visit, 32, Default::default),
+                scroll: super::world::reader::recent(scrolls, visit, 32, Default::default).clone(),
                 excerpt: None,
                 long: note.text.lines().nth(12).is_some()
                     || note.text.len() > 12 * MATCH_LINE_WIDTH,

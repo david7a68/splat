@@ -3011,8 +3011,7 @@ mod tests {
             "Recordings/session/audio.wav",
             "Recordings/session/audio.transcript.md",
         ] {
-            fs::create_dir_all(old.join(path).parent().unwrap()).unwrap();
-            fs::write(old.join(path), path).unwrap();
+            splat_campaign::file_batch::outside::create(old.join(path), path).unwrap();
             files.push((path.into(), path.into()));
         }
         // A note that Splat cannot read moves too, also from a subfolder.

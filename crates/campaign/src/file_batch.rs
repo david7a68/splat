@@ -679,6 +679,11 @@ pub mod outside {
     pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         std::fs::write(path, bytes)
     }
+
+    pub fn create(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+        std::fs::create_dir_all(path.as_ref().parent().unwrap())?;
+        write(path, bytes)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

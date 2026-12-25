@@ -651,8 +651,7 @@ mod tests {
         let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
         let write = |path: &str, text: &str| {
             let path = root.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            splat_campaign::file_batch::outside::create(path, text).unwrap();
         };
         fs::create_dir_all(&dir).unwrap();
         let last = note(&dir, 1, "The Road", LAST);

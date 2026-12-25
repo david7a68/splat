@@ -1,6 +1,7 @@
-//! A note as lines: one list item, one paragraph or one table row each. A line that links to
+//! A note as lines: one list item, one paragraph or one table row each.
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
+use splat::content::links::with_edits;
 use splat::content::written::{self, Fenced, bullet};
 use std::collections::HashMap;
 
@@ -142,33 +143,21 @@ pub struct Line {
     pub heading: Option<String>,
     pub label: Option<String>,
     pub text: String,
-    lower: String,
-    links: Vec<String>,
-    targets: Vec<String>,
+    pub(crate) lower: String,
+    pub(crate) links: Vec<String>,
+    pub(crate) targets: Vec<String>,
     pub(super) markdown_paths: Box<[String]>,
     pub bare: bool,
     pub task: Option<bool>,
     /// The task or the question of a list item, and the line of the note that it is on.
     pub open_box: Option<Box<(usize, Task)>>,
     pub(super) reminder: Option<Box<str>>,
-    log: bool,
+    pub(crate) log: bool,
 }
 
 impl Line {
     pub fn names(&self, lower_name: &str) -> bool {
         crate::matching::names_lower_word(&self.lower, lower_name)
-    }
-
-    pub(crate) fn lower(&self) -> &str {
-        &self.lower
-    }
-
-    pub(crate) fn links(&self) -> &[String] {
-        &self.links
-    }
-
-    pub fn link_targets(&self) -> &[String] {
-        &self.targets
     }
 
     pub fn resolved_targets<'a>(
@@ -220,10 +209,6 @@ impl Line {
         found
     }
 
-    pub fn in_log(&self) -> bool {
-        self.log
-    }
-
     pub fn words(&self) -> String {
         match &self.label {
             Some(label) if self.text.is_empty() => label.clone(),
@@ -261,12 +246,7 @@ impl Line {
 
     pub fn snippet(&self, names: &[String], width: usize) -> String {
         let words = self.words();
-        let names: Vec<String> = names
-            .iter()
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .collect();
-        let at = crate::matching::first_found(&words, &names).map_or(0, |found| found.start);
+        let at = crate::matching::first_found(&words, names).map_or(0, |found| found.start);
         crate::matching::cut_around(&words, at, width)
     }
 }
@@ -299,7 +279,7 @@ pub(super) fn item_words(line: &str) -> Option<usize> {
     list_marker(past_quotes(line)).map(|rest| line.len() - rest.len())
 }
 
-fn separator_row(line: &str) -> bool {
+pub(super) fn separator_row(line: &str) -> bool {
     line.contains('-')
         && line
             .chars()
@@ -350,19 +330,12 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
 
 fn without_marks(raw: &str, names: &HashMap<String, String>) -> String {
     let text = written::shown(raw);
-    let mut linked = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (range, embed, target, words) in each_link(&text) {
-        linked.push_str(&text[copied..range.start]);
-        copied = range.end;
-        if !embed {
-            linked.push_str(said(
-                &words.unwrap_or_else(|| super::link_words(&target, names)),
-            ));
-        }
-    }
-    linked.push_str(&text[copied..]);
-    let text = link_words(&linked);
+    let links = each_link(&text).into_iter();
+    let edits = links.map(|(range, embed, target, words)| {
+        let words = words.unwrap_or_else(|| super::link_words(&target, names));
+        (range, if embed { "" } else { said(&words) }.to_owned())
+    });
+    let text = link_words(&with_edits(&text, &edits.collect::<Vec<_>>()));
     let chars: Vec<char> = text.chars().collect();
     let mut output = String::with_capacity(text.len());
     for (at, &c) in chars.iter().enumerate() {
@@ -441,25 +414,17 @@ fn split_label(raw: &str) -> (Option<String>, &str) {
 
 fn bare(raw: &str) -> bool {
     let text = written::shown(raw);
-    let links = each_link(&text);
-    if links.is_empty() {
+    let links = each_link(&text).into_iter();
+    let edits: Vec<_> = links.map(|(range, ..)| (range, " ".to_owned())).collect();
+    if edits.is_empty() {
         return false;
     }
-    let mut rest = String::new();
-    let mut copied = 0;
-    for (range, ..) in links {
-        rest.push_str(&text[copied..range.start]);
-        rest.push(' ');
-        copied = range.end;
-    }
-    rest.push_str(&text[copied..]);
-    rest.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .all(|word| {
-            ["see", "also", "and", "or", "the"]
-                .iter()
-                .any(|filler| word.eq_ignore_ascii_case(filler))
-        })
+    let rest = with_edits(&text, &edits);
+    crate::matching::words(&rest).all(|word| {
+        ["see", "also", "and", "or", "the"]
+            .iter()
+            .any(|filler| word.eq_ignore_ascii_case(filler))
+    })
 }
 
 fn task_prefix(words: &str) -> Option<(bool, &str)> {
@@ -575,10 +540,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             original_stamp: stamp,
         }
     };
-    let close = |found: &mut Vec<Line>,
-                 open: &mut Open,
-                 (heading, log, above): &Section,
-                 names: &HashMap<String, String>| {
+    let close = |found: &mut Vec<Line>, open: &mut Open, (heading, log, above): &Section| {
         if let Some((kind, raw, first, start, last)) = open.take() {
             found.extend(
                 line(
@@ -620,16 +582,16 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
         let text = past_quotes(shown);
         if code.holds(offsets[number] + shown.len() - text.len()) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             continue;
         }
         if text.is_empty() || text.starts_with("[!") {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             header_row = false;
             continue;
         }
         if let Some((level, words)) = heading_of(text) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             let name = plain(words);
             let is_title = name.eq_ignore_ascii_case(title.trim())
                 || (level == 1 && found.is_empty() && heading.0.is_none());
@@ -658,7 +620,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             continue;
         }
         if text.starts_with('|') {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             if separator_row(text) {
                 if header_row {
                     found.pop();
@@ -680,7 +642,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
         header_row = false;
         if let Some(rest) = list_marker(text) {
-            close(&mut found, &mut open, &heading, names);
+            close(&mut found, &mut open, &heading);
             let question = match task_prefix(rest.trim_start()) {
                 Some(_) => source.find('[') == shown.find('['),
                 // A comment before the marker became spaces.
@@ -711,7 +673,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             None => open = Some((Kind::Paragraph, text.to_owned(), None, number, number)),
         }
     }
-    close(&mut found, &mut open, &heading, names);
+    close(&mut found, &mut open, &heading);
     let mut equal = HashMap::<Task, Vec<&mut Task>>::new();
     for (_, task) in found
         .iter_mut()
@@ -843,7 +805,7 @@ mod tests {
         assert_eq!(found[4].heading.as_deref(), Some("Ties"));
         assert!(found[4].links.contains(&"the ledger".into()));
         assert!(found[5].bare && found[3].bare && !found[1].bare);
-        assert!(found[7].in_log() && !found[5].in_log());
+        assert!(found[7].log && !found[5].log);
         assert_eq!(found[8].task, Some(false));
         assert_eq!(found[7].task, None);
         let (at, task) = *found[8].open_box.clone().expect("the open question's box");
@@ -852,7 +814,7 @@ mod tests {
         assert_eq!(ZAREL.lines().nth(at), Some(line.as_str()));
         assert!(line.starts_with("- [ ] Does Zarel know"));
         assert_eq!(found[7].open_box, None);
-        assert_eq!(found[5].link_targets(), ["Tournament", "Undercroft"]);
+        assert_eq!(found[5].targets, ["Tournament", "Undercroft"]);
         let (_, editor) = crate::world::edit::split_text(ZAREL, "Zarel Second").unwrap();
         let snapshot = crate::note_draft::NoteBody::new(editor).snapshot();
         let (_, marked) = look.search_excerpt(&["horn rings".into()]).unwrap();
@@ -872,14 +834,14 @@ mod tests {
         assert_eq!(&repeated[span], "A bell rings.");
         let examples = lines("Ask [[Ira]] %% [[Spy]] %% or `[[Esen]]`.", "");
         assert_eq!(
-            examples[0].link_targets(),
+            examples[0].targets,
             ["Ira"],
             "only visible links connect notes"
         );
         let id = "00000000-0000-0000-0000-000000000007";
         let only = lines(&format!("[[{id}]]\n\nA smith.\n\n- [ ] [[{id}]]"), "");
         for line in [&only[0], &only[2]] {
-            assert_eq!(line.link_targets(), [id], "a link with no words");
+            assert_eq!(line.targets, [id], "a link with no words");
         }
         assert_eq!(summary(&only), "A smith.");
         assert_eq!(plain_lines("| 3 | x ^2 |\nRain. ^r-1"), "3 · x ^2\nRain.");
@@ -888,8 +850,8 @@ mod tests {
         let body = format!("%% Private\n\n- [ ] Ask [[Spy]].\n\n## Log\n%%\n\n{task}\n");
         let visible = lines(&body, "");
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].link_targets(), ["Ira"]);
-        assert!(!visible[0].in_log());
+        assert_eq!(visible[0].targets, ["Ira"]);
+        assert!(!visible[0].log);
         let (at, found) = visible[0].open_box.as_deref().unwrap();
         assert_eq!((*at, &*found.words), (7, task));
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);
@@ -929,7 +891,7 @@ mod tests {
         assert_eq!(summary(&found), "The capital of Kaun.");
         let logged: Vec<_> = found
             .iter()
-            .filter(|line| line.in_log())
+            .filter(|line| line.log)
             .map(Line::words)
             .collect();
         assert_eq!(logged, ["Log", "Day 2", "Burned."]);
@@ -984,13 +946,7 @@ mod tests {
             "# Hob\n\n## Log\n\n- One.\n\n```\n## Log\n```\n- Two.\n\n## Notes\n\nKeep.\n"
         );
         let found = lines(&second, "Hob");
-        assert!(
-            found
-                .iter()
-                .filter(|line| line.in_log() && !line.bare)
-                .count()
-                == 2
-        );
+        assert!(found.iter().filter(|line| line.log && !line.bare).count() == 2);
         assert_eq!(
             add_log("# Hob\r\n", "One.").unwrap(),
             "# Hob\n\n## Log\n\n- One.\n"

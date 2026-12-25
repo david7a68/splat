@@ -5,7 +5,7 @@ use crate::lookup::{ContentIndex, NoteFile, Written, WrittenIn};
 use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::{Go, files::note_by_path, texts::DraftUse};
-use splat::content::links::fold;
+use splat::content::links::{Inside, fold, with_edits};
 use splat_content_ui::library::{LISTED_NAMES, name_list};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -61,19 +61,16 @@ fn outdated(book: &Book, at: usize, title: &str, label: &str) -> bool {
 }
 
 fn links_for_event(body: &str, book: &Book, at: usize, title: &str) -> (String, usize) {
-    let (mut out, mut copied, mut count) = (String::new(), 0, 0);
+    let mut edits = Vec::new();
     let (event, day) = (&book.events()[at], book.shape().days[at]);
     timeline::each_reference(body, |start, end, id, label| {
         if id == event.id && label.is_some_and(|label| outdated(book, at, title, label)) {
-            out.push_str(&body[copied..start]);
-            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
-            out.push_str(&timeline::reference(event, day).replacen('|', bar, 1));
-            copied = end;
-            count += 1;
+            let bar = Inside::of(&body[start + 2..end - 2]).bar();
+            let link = timeline::reference(event, day).replacen('|', bar, 1);
+            edits.push((start..end, link));
         }
     });
-    out.push_str(&body[copied..]);
-    (out, count)
+    (with_edits(body, &edits), edits.len())
 }
 
 /// What the last session depends on: the campaign, the notes and the Timeline, the read of the

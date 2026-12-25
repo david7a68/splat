@@ -1015,8 +1015,7 @@ fn a_row_is_deleted_renamed_and_planned() {
     // A plain note has the old name too, so a link by that name can mean the place. The dialog and
     // Undo both keep the name.
     let place = campaign.path.join("Places/Old Mill.md");
-    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
-    std::fs::write(&place, "The old mill by the river.\n").unwrap();
+    splat_campaign::file_batch::outside::create(&place, "The old mill by the river.\n").unwrap();
     std::fs::write(&session, with("[[Old Mill]]")).unwrap();
     reload(&mut shell);
     let old_mill = std::fs::read_to_string(&mill_file).unwrap();
