@@ -5,7 +5,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.5"
++version = "0.3.0+splat.6"
  build = "build.rs"
  publish = true
  autolib = false
@@ -461,7 +461,18 @@
      /// Overrides the display scale factor for tests.
      #[cfg(any(test, feature = "test-support"))]
      pub fn set_scale_factor(&mut self, scale_factor: f32) {
-@@ -6636,6 +6705,7 @@ impl Window {
+@@ -6590,7 +6659,9 @@ impl Window {
+         let old_modality = self.last_input_modality;
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            PlatformInput::MouseMove(_)
++            | PlatformInput::MouseDown(_)
++            | PlatformInput::FileDrop(_) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+@@ -6636,6 +6707,7 @@ impl Window {
              PlatformInput::MouseDown(mouse_down) => {
                  self.mouse_position = mouse_down.position;
                  self.modifiers = mouse_down.modifiers;
@@ -469,7 +480,7 @@
                  PlatformInput::MouseDown(mouse_down)
              }
              PlatformInput::MouseUp(mouse_up) => {
-@@ -7689,6 +7759,7 @@ impl Window {
+@@ -7689,6 +7761,7 @@ impl Window {
          self.on_next_frame(|window, cx| {
              if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                  if let Some(bounds) = input_handler.selected_bounds(window, cx) {
