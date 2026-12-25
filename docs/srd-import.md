@@ -86,7 +86,7 @@ cross-setup containment cycles. Missing optional dependencies are allowed.
 Unknown Splat properties are retained with a warning; non-Splat metadata is retained.
 
 This checks structure only. Nested mechanics, ownership scopes, selections, expression types and
-rule compatibility have no validator, so the report says `executable_entries: 0`.
+rule compatibility have no validator.
 
 ## Reproduce the import
 

@@ -153,16 +153,7 @@ impl RollLink {
 
     pub fn from_destination(destination: &str) -> Option<Self> {
         let encoded = destination.strip_prefix(ROLL_LINK)?;
-        let mut json = String::with_capacity(encoded.len());
-        let mut rest = encoded;
-        while let Some(at) = rest.find('%') {
-            json.push_str(&rest[..at]);
-            let code = rest.get(at + 1..at + 3)?;
-            json.push(char::from(u8::from_str_radix(code, 16).ok()?));
-            rest = &rest[at + 3..];
-        }
-        json.push_str(rest);
-        serde_json::from_str(&json).ok()
+        serde_json::from_str(&super::links::percent_decoded(encoded)?).ok()
     }
 }
 
@@ -192,7 +183,7 @@ fn digits(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-fn signed_number(text: &str) -> Option<(i64, usize)> {
+pub(super) fn signed_number(text: &str) -> Option<(i64, usize)> {
     let sign = text.chars().next().filter(|c| "+-−".contains(*c))?;
     let negative = sign != '+';
     let start = sign.len_utf8();

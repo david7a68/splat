@@ -1556,13 +1556,13 @@ pub fn package_line(raw: &str) -> PackageLine<'_> {
     }
 }
 
-struct TaskParts<'a> {
+pub struct TaskParts<'a> {
     enabled: bool,
-    name: &'a str,
-    id: &'a str,
+    pub name: &'a str,
+    pub id: &'a str,
 }
 
-fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
+pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
         Some("[ ]") => false,
@@ -1592,11 +1592,6 @@ fn listed_task<'a>(item: &'a str, seen: &mut BTreeSet<String>) -> Result<TaskPar
     Ok(task)
 }
 
-pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
-    let task = task_parts(item)?;
-    Ok((task.enabled, task.name, task.id))
-}
-
 struct PackageTask {
     name: String,
     id: String,
@@ -1604,10 +1599,6 @@ struct PackageTask {
     enabled: bool,
     selection: Value,
     tick: usize,
-}
-
-fn package_tasks(text: &str) -> Vec<PackageTask> {
-    task_lines(text, None)
 }
 
 fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask> {
@@ -1712,7 +1703,7 @@ fn tasks_of(
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
 ) -> Vec<PackageTask> {
-    let mut tasks = package_tasks(text);
+    let mut tasks = task_lines(text, None);
     tasks.retain(|task| match (task.id.as_str(), id) {
         ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
@@ -1734,7 +1725,7 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    let mut unknown = package_tasks(text);
+    let mut unknown = task_lines(text, None);
     unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);

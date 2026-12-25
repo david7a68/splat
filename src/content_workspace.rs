@@ -1002,11 +1002,12 @@ fn resolve_requires(entry: &mut Entry, links: &content::formats::Readable) -> Ve
 
 /// Flag the lines of the campaign's package list that name no package.
 fn flag_packages(entry: &mut Entry, names: &content::formats::Readable, source: &str) {
-    use content::list_formats::{PackageLine, package_line, package_section_lines, package_task};
+    use content::list_formats::{PackageLine, package_line, package_section_lines, task_parts};
     for line in package_section_lines(source) {
         if let PackageLine::Item(item) = package_line(&line.value)
-            && let Ok((_, name, "")) = package_task(item)
-            && names.package(name).is_none()
+            && let Ok(task) = task_parts(item)
+            && task.id.is_empty()
+            && names.package(task.name).is_none()
         {
             let words = "Package name not found or ambiguous".into();
             entry

@@ -375,13 +375,10 @@ impl Facets {
     }
 
     fn add(&mut self, facet: Facet, value: String) {
-        if !value.is_empty() && !self.has_exact(facet, &value) {
-            self.values.push((facet, value));
+        let value = (facet, value);
+        if !value.1.is_empty() && !self.values.contains(&value) {
+            self.values.push(value);
         }
-    }
-
-    fn has_exact(&self, facet: Facet, value: &str) -> bool {
-        self.values.iter().any(|(f, v)| *f == facet && v == value)
     }
 
     fn add_words(&mut self, facet: Facet, text: &str, known: &[&str]) {

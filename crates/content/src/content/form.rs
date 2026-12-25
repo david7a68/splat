@@ -3,7 +3,7 @@
 use super::challenge;
 use super::creature_filter::{RARITIES, SIZES, TYPES};
 use super::layout::{Cell, Document, Table, replacement};
-use super::stat_blocks::{self, ABILITIES, ABILITY_HEADERS};
+use super::stat_blocks::{self, ABILITIES, ABILITY_HEADERS, signed};
 use pulldown_cmark::HeadingLevel;
 use serde_yaml_ng::{Mapping, Value};
 use std::ops::Range;
@@ -207,10 +207,6 @@ fn cell_place(text: &str, cell: &Cell) -> Range<usize> {
     let start = text[..cell.range.start].trim_end_matches(blank).len();
     let end = &text[cell.range.end..];
     start..cell.range.end + end.len() - end.trim_start_matches(blank).len()
-}
-
-fn signed(number: i64) -> String {
-    format!("{number:+}")
 }
 
 fn number(words: &str) -> Option<i64> {

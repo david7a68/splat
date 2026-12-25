@@ -1,5 +1,7 @@
 use super::creature_filter::DAMAGE_TYPES;
-use super::dice_text::{D20, DamagePart, RollLink, ability, damage_kind, dice_at, plain_dice};
+use super::dice_text::{
+    D20, DamagePart, RollLink, ability, damage_kind, dice_at, plain_dice, signed_number,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caster {
@@ -13,15 +15,8 @@ impl Caster {
         let at = words.find(" to hit with spell attack")?;
         let head = words[..at].trim_end();
         let start = head.rfind(['+', '-', '\u{2212}'])?;
-        let digits = &head[start..]
-            .trim_start_matches(['+', '-', '\u{2212}'])
-            .trim();
-        let value: i64 = digits.parse().ok()?;
-        Some(if head[start..].starts_with('+') {
-            value
-        } else {
-            -value
-        })
+        let (value, length) = signed_number(&head[start..])?;
+        (start + length == head.len()).then_some(value)
     }
 }
 
@@ -248,9 +243,8 @@ fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
                 .as_deref()
                 .is_some_and(|kind| named.iter().any(|named| kind.eq_ignore_ascii_case(named)))
     }) {
-        let Some((dice, flat)) = split_flat(&part.dice) else {
-            continue;
-        };
+        let flat = part.dice[1..].find(['+', '-']);
+        let (dice, flat) = part.dice.split_at(flat.map_or(part.dice.len(), |n| n + 1));
         let Some((n, s)) = dice
             .split_once('d')
             .and_then(|(n, s)| Some((n.parse::<u32>().ok()?, s.parse::<u32>().ok()?)))
@@ -261,11 +255,6 @@ fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
             part.dice = format!("{}d{s}{flat}", u64::from(n) + extra);
         }
     }
-}
-
-fn split_flat(dice: &str) -> Option<(&str, &str)> {
-    let at = dice[1..].find(['+', '-']).map_or(dice.len(), |n| n + 1);
-    Some((&dice[..at], &dice[at..]))
 }
 
 #[cfg(test)]

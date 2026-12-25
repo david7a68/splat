@@ -26,12 +26,7 @@ fn answer(line: &str) -> Result<String, String> {
             // YAML permits keys that JSON cannot represent. Refuse just this request.
             let fields = serde_json::to_value(fields)
                 .map_err(|error| format!("Cannot return note fields as JSON. {error}"))?;
-            serde_json::to_string(&serde_json::json!({
-                "fields": fields, "id": entry.id, "key": entry.key,
-                "name": entry.name, "kind": entry.kind,
-                "inventory": entry.inventory, "inventory_containers": entry.inventory_containers
-            }))
-            .map_err(|e| e.to_string())
+            Ok(serde_json::json!({"fields": fields}).to_string())
         }
     }
 }

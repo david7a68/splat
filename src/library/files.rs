@@ -123,7 +123,7 @@ fn with_lines(path: &str, text: &str, id: Uuid) -> Option<(String, bool)> {
     let name = heading.map(str::trim).filter(|name| !name.is_empty());
     let name = name.or(Path::new(path).file_stem()?.to_str())?;
     let mut lost = properties(id, name, kind, None);
-    let written = content::stat_blocks::data_roots(kind);
+    let written = content::stat_blocks::roots(kind);
     lost.retain(|key, _| {
         let in_table = key.as_str().is_some_and(|key| written.contains(&key));
         !in_table && !fields.contains_key(key)
@@ -177,7 +177,7 @@ splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {v
     if !starter.is_empty() {
         fields.extend(starter);
         table = content::stat_blocks::render(&fields, kind).expect("starter stats");
-        for key in content::stat_blocks::data_roots(kind) {
+        for key in content::stat_blocks::roots(kind) {
             fields.remove(*key);
         }
     }

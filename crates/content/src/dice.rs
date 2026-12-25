@@ -22,11 +22,10 @@ enum Keep {
     Lowest(u32),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Roll {
     pub dice: Vec<i64>,
     pub total: i64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<usize>,
 }
 

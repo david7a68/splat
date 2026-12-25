@@ -141,7 +141,7 @@ fn write(root: &Path, relative: &str, bytes: impl AsRef<[u8]>) {
 /// The text must read as a note.
 fn write_note(root: &Path, relative: &str, text: &str) {
     write(root, relative, text);
-    Entry::parse_generated(relative, text).unwrap();
+    Entry::parse(relative, text).unwrap();
 }
 
 fn note_text(path: &str, id: Uuid, kind: &str, name: &str, fields: &str, body: &str) -> String {
@@ -677,7 +677,7 @@ struct Fights<'a> {
 impl Fights<'_> {
     fn creature(&self, file: &str) -> Entry {
         let text = fs::read_to_string(self.module.join(file)).unwrap();
-        Entry::parse_generated(file, &text).unwrap()
+        Entry::parse(file, &text).unwrap()
     }
 
     fn runs(&self) -> PathBuf {

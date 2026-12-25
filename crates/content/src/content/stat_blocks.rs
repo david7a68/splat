@@ -93,7 +93,7 @@ pub(super) fn form_rows(kind: &str) -> Vec<&'static str> {
 pub fn owns(kind: &str, character: bool) -> bool {
     !character && ["creature", "spell", "item"].contains(&kind)
 }
-fn roots(kind: &str) -> &'static [&'static str] {
+pub fn roots(kind: &str) -> &'static [&'static str] {
     match kind {
         "creature" => &["splat_creature", "splat_stats"],
         "spell" => &["splat_spell"],
@@ -117,9 +117,6 @@ pub(super) fn headers(kind: &str) -> &'static [&'static str] {
 }
 fn stat_section<'a>(source: &'a str, kind: &str) -> Option<Section<'a>> {
     Document::new(source).section_at_level(section(kind), Some(HeadingLevel::H2))
-}
-fn stat_table(source: &str, kind: &str, head: &[&str]) -> Option<Table> {
-    stat_section(source, kind)?.table(head)
 }
 
 fn stat(map: &mut Mapping, key: &str, value: i64) {
@@ -189,7 +186,7 @@ fn text(map: &mut Mapping, key: &str, value: Option<String>) {
         map.insert(key.into(), v.into());
     }
 }
-fn signed(n: i64) -> String {
+pub(super) fn signed(n: i64) -> String {
     format!("{n:+}")
 }
 fn val<'a>(fields: &'a Mapping, root: &str, key: &str) -> Option<&'a Value> {
@@ -1366,10 +1363,6 @@ fn reject_owned(extra: &mut Mapping, root: &str, flags: &mut Vec<Flag>) {
     }
 }
 
-pub fn data_roots(kind: &str) -> &'static [&'static str] {
-    roots(kind)
-}
-
 pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     let at = offset_events(text, Options::empty())
         .find_map(|(event, range)| {
@@ -1603,7 +1596,7 @@ pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
 }
 
 fn raw_cell(entry: &Entry, names: &[&str]) -> Option<String> {
-    let table = stat_table(&entry.body, "creature", headers("creature"))?;
+    let table = stat_section(&entry.body, "creature")?.table(headers("creature"))?;
     let row = table.row_any(names)?;
     row.get(1)
         .map(|cell| cell.value.replace("\\|", "|"))
@@ -1626,15 +1619,7 @@ fn without_printed_record(body: &str) -> String {
 }
 
 pub fn comparison_body(entry: &Entry) -> String {
-    let mut body = entry.body.to_string();
-    for root in roots(&entry.kind) {
-        body = body.replace(&format!("path={root}_extras "), &format!("path={root} "));
-    }
-    body = without_marked_stats(&body, &entry.kind);
-    if entry.kind == "creature" {
-        body = fold_printed_stats(&body);
-    }
-    reading_body(entry, &body)
+    reading_body(entry, &entry.body)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

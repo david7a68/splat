@@ -1,5 +1,5 @@
 //! Changes an encounter roster slot or encounter group member builds in to a creature.
-use super::Entry;
+use super::{Entry, stat_blocks::signed};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeSet;
@@ -212,10 +212,6 @@ fn change(
         }
         _ => Err(invalid()),
     }
-}
-
-fn signed(value: i64) -> String {
-    format!("{value:+}")
 }
 
 fn shown_change(change: Change, base: Option<i64>, format: impl Fn(i64) -> String) -> String {
