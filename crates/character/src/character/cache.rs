@@ -52,9 +52,6 @@ impl Cache {
         if bytes.len() as u64 > MAX_CACHE {
             return Err("The character cache record is too large.".into());
         }
-        if path.exists() {
-            read(&path, &source.campaign_id, &source.character_id)?;
-        }
         store(&path, &bytes)?;
         Ok(path)
     }

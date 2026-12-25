@@ -643,9 +643,9 @@ fn party_line(sheets: &[&EntitySnapshot], now: &[CurrentHp], connected: bool) ->
     });
     let hp = sum(hp.collect()).unwrap_or_default();
     let one = now.iter().all(|one| one.from == now[0].from);
-    let from = now[0].from.words().filter(|_| one);
+    let from = now[0].from.phrase().filter(|_| one);
     let mut parts = vec![match from {
-        Some(event) => format!("Party · HP {hp} after {event}"),
+        Some(from) => format!("Party · HP {hp} {from}"),
         None if one => format!("Saved sheets · HP {hp}"),
         None => format!("Party · HP {hp}"),
     }];
@@ -1678,5 +1678,30 @@ mod tests {
         rests(&mut party, Some(&rested));
         let why = undo(&mut party).expect("the rest is newer");
         assert!(why.ends_with("Current HP changed since then."), "{why}");
+    }
+
+    #[test]
+    fn hp_that_the_dm_set_is_from_the_party_page_and_not_after_it() {
+        let record = crate::test_support::sheets::sample_sheet();
+        let mut party = Party {
+            campaign: Some(Uuid::from_u128(100)),
+            ..Party::default()
+        };
+        party.set_own(record.definition.splat_id, Health::Hp, 20);
+        let line = party.next_fight(&[&record]).unwrap();
+        assert!(line.starts_with("Party · HP 20/62"), "{line}");
+        assert!(
+            !line.contains("after the Party page"),
+            "the line says that the HP is from the Party page, which is no event: {line}"
+        );
+        let glance = Glance {
+            hp_from: HpFrom::Page,
+            ..Glance::default()
+        };
+        assert_eq!(
+            glance.hp_source().as_deref(),
+            Some("from the Party page"),
+            "the party bar says where the HP is from"
+        );
     }
 }

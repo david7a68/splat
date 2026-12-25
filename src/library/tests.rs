@@ -960,6 +960,22 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
     assert_eq!(bench.library.open_name(), Some("Oath"));
 
+    // Another entry at the path comes and goes before the Undo.
+    assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
+    bench.frame();
+    create(&mut bench, "Oath");
+    assert_eq!(bench.undo("Undo create Oath"), None);
+    assert!(!file.exists());
+    let next = bench.library.acts.next(false).expect("the delete").id;
+    let why = design::acts::undo(
+        &mut bench as &mut World,
+        |desk| &mut desk.library().0.acts,
+        next,
+    );
+    assert_eq!(why, None);
+    bench.frame();
+    assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
+
     // The file as the DM saw it, or no delete.
     fs::write(&file, crlf + "Outside.").unwrap();
     assert!(bench.library.delete(bench.at("House/Oath.md")).is_err());

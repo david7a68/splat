@@ -773,6 +773,7 @@ impl CampaignContent {
         if same.is_none_or(|open| open.id != active.id || open.path != active.path) {
             (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
+            self.kind = Section::All;
             self.reload(ctx, campaigns);
         } else if self.refresh_pending || self.modules != campaigns.modules() {
             self.reload(ctx, campaigns);
@@ -1510,7 +1511,8 @@ impl CampaignContent {
             Act::Undo(id, _) => *id,
         });
         let receiver = ctx.background(move || {
-            let destinations = || crate::content_workspace::destinations(&campaign.path, &modules);
+            let destinations =
+                || crate::content_workspace::destinations(&campaign.path, campaign.id, &modules);
             let records = match &campaign.dndbeyond_campaign_id {
                 None => Ok(Vec::new()),
                 Some(remote) => crate::hermetic::character_cache()
@@ -1518,15 +1520,14 @@ impl CampaignContent {
             };
             let done = match (act, &records) {
                 (Some(Act::Undo(_, applied)), _) => Some(Change::Undone(applied.undo())),
-                (Some(Act::Apply(chosen)), Ok(records)) => {
-                    let to = destinations();
+                (Some(Act::Apply(chosen)), Ok(records)) => destinations().ok().map(|to| {
                     let applied = campaign_package::apply(&campaign.path, &to, records, &chosen);
-                    Some(Change::Applied(applied))
-                }
+                    Change::Applied(applied)
+                }),
                 _ => None,
             };
             let check = |records: Vec<_>| {
-                campaign_package::check(&campaign.path, &destinations(), &records)
+                campaign_package::check(&campaign.path, &destinations()?, &records)
             };
             (done, records.and_then(check))
         });

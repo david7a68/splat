@@ -59,6 +59,8 @@ pub struct Destinations {
     campaign: Option<Uuid>,
     entries: Vec<SharedEntry>,
     keys: Keys,
+    /// The chosen packages that Splat could not read whole. An entry that is not found can be there.
+    unread: BTreeSet<Uuid>,
 }
 impl SharedEntry {
     fn label(&self) -> String {
@@ -73,16 +75,21 @@ impl Destinations {
         };
         for p in packages {
             let Ok(folder) = crate::content::read_folder(&p.path) else {
+                d.unread.insert(p.id);
                 continue;
             };
+            if !folder.errors.is_empty() {
+                d.unread.insert(p.id);
+            }
             let mut owners = folder
                 .entries
                 .iter()
                 .filter(|e| matches!(e.kind.as_str(), "campaign" | "package"));
-            let Some(owner) = owners.next() else { continue };
-            if owner.kind != "package" || owner.id != p.id || owners.next().is_some() {
+            let own = |owner: &&Entry| owner.kind == "package" && owner.id == p.id;
+            let (Some(owner), None) = (owners.next().filter(own), owners.next()) else {
+                d.unread.insert(p.id);
                 continue;
-            }
+            };
             let owner = PackageOwner {
                 path: p.path.join(&owner.path),
                 id: p.id,
@@ -132,6 +139,11 @@ impl Destinations {
         }
         d
     }
+    /// The campaign chooses these packages too, and they are not on this computer.
+    pub fn and_away(mut self, packages: impl IntoIterator<Item = Uuid>) -> Self {
+        self.unread.extend(packages);
+        self
+    }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
         if let Some(id) = self.campaign {
             return Ok(id);
@@ -153,6 +165,11 @@ impl Destinations {
         self.entries
             .iter()
             .any(|e| e.selected && Some(e.owner.id) == r.package() && e.entry.id == r.id)
+    }
+    /// The campaign does not choose the package of this route now, or the package has no such entry.
+    fn left(&self, r: &Route) -> bool {
+        let read = r.package().is_some_and(|id| !self.unread.contains(&id));
+        read && !self.holds(r)
     }
     fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
         let entries: Vec<_> = self
@@ -952,7 +969,7 @@ fn return_groups<'a>(
 ) -> BTreeMap<&'a String, Vec<String>> {
     let mut returning = BTreeMap::new();
     for (key, route) in &manifest.routes {
-        if route.kind == "rule" && route.package().is_some() && !destinations.holds(route) {
+        if route.kind == "rule" && destinations.left(route) {
             returning.insert(key, route);
         }
     }
@@ -1317,7 +1334,7 @@ fn check_with(
                 p.note = local(r).map(file);
             }
         } else if r.path().is_some() && local(r).is_none() && p.blocked.is_some() {
-        } else if r.package().is_some() && !destinations.holds(r) {
+        } else if destinations.left(r) {
             p.change = Move::ToCampaign;
             let id = campaign_entry_id(owner, key);
             let path = note_path_for(&r.kind, &r.name, id);
@@ -2512,5 +2529,47 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_package_that_cannot_be_read_keeps_its_definitions() {
+        for case in [
+            "two manifests",
+            "a manifest that does not parse",
+            "a note that does not parse",
+            "no folder",
+            "not on this computer",
+        ] {
+            let (campaign, _shared, folder) = campaign_with_listed_rod();
+            let root = campaign.path();
+            let records = [with_words()];
+            save_sheet(root, &enabled(&folder), &records[0]);
+            assert!(sheet_requires(&records[0], root, WAND), "{case}");
+            let manifest = folder.join("Package.md");
+            let broken = "---\nsplat_schema: [\n---\n";
+            let mut chosen = None;
+            match case {
+                "two manifests" => {
+                    fs::copy(&manifest, folder.join("Package (conflict).md")).unwrap();
+                }
+                "a manifest that does not parse" => fs::write(&manifest, broken).unwrap(),
+                "a note that does not parse" => {
+                    let note = Destinations::target(&enabled(&folder), PACKAGE, WAND)
+                        .unwrap()
+                        .path
+                        .clone();
+                    fs::write(note, broken).unwrap();
+                }
+                "no folder" => fs::rename(&folder, folder.with_extension("away")).unwrap(),
+                _ => chosen = Some(none().and_away([PACKAGE])),
+            }
+            // The campaign still chooses the package.
+            let chosen = chosen.unwrap_or_else(|| enabled(&folder));
+            let rows = review(root, &chosen, &records);
+            assert!(
+                rows.iter().all(|row| row.change != Move::ToCampaign),
+                "{case}: {rows:?}"
+            );
+        }
     }
 }

@@ -2597,6 +2597,54 @@ fn a_removed_note_comes_back_and_never_over_another() {
     }
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
+
+    // Splat makes another note at the path and takes it back before the Undo.
+    for (mut desk, noun, source, copy) in [
+        (
+            Desk::patrol(),
+            "group",
+            "Encounter Groups/Patrol.md",
+            "Encounter Groups/Patrol copy.md",
+        ),
+        (
+            Desk::arena(),
+            "encounter",
+            ARENA,
+            "Encounters/Arena copy.md",
+        ),
+    ] {
+        let active = desk.active.clone();
+        let shown = |desk: &mut Desk, path: &str| {
+            let ledger = desk.ledger();
+            let at = ledger.row_of(&format!("{noun}:{path}")).unwrap();
+            match &ledger.rows[at].kind {
+                RowKind::Group { note, .. } | RowKind::Ready { note, .. } => note.clone(),
+                _ => panic!("a note"),
+            }
+        };
+        let duplicate = |desk: &mut Desk| {
+            let note = shown(desk, source);
+            desk.page.list_act(ListAction::Duplicate(note), &active);
+            assert!(desk.holds(copy));
+            desk.page.back();
+            desk.read();
+        };
+        desk.page.back();
+        duplicate(&mut desk);
+        let words = desk.text(copy) + "\nThe captain limps.\n";
+        desk.write(copy, &words);
+        desk.read();
+        let first = shown(&mut desk, copy);
+        desk.page.list_act(ListAction::Remove(first), &active);
+        assert!(!desk.holds(copy));
+        desk.read();
+        duplicate(&mut desk);
+        let name = Path::new(copy).file_stem().unwrap().to_str().unwrap();
+        assert_eq!(desk.undo(&format!("Undo copy {noun} {name}")), None);
+        assert!(!desk.holds(copy));
+        assert_eq!(desk.undo(&format!("Undo delete {noun} {name}")), None);
+        assert_eq!(desk.text(copy), words);
+    }
 }
 
 #[test]
