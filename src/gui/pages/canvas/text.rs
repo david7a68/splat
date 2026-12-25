@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 use uuid::Uuid;
 
+pub(super) const CHOOSE_FIRST: &str = "Choose what to do with the text card draft first.";
+
 #[derive(Default)]
 pub(super) struct Drafts {
     editor: Editor,
@@ -363,6 +365,7 @@ impl State {
         let Mode::Text(mut v) = std::mem::take(&mut self.mode) else {
             unreachable!()
         };
+        self.error.take_if(|why| why == CHOOSE_FIRST);
         if let Some(wrote) = v.card.wrote.take() {
             v.card.at = None;
             if let Some(tab) = self

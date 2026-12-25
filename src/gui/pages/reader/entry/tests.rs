@@ -741,3 +741,42 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     }
     assert!(damage > 500, "{damage}");
 }
+
+/// Words below the data that Splat wrote are part of the note, whatever section comes before it.
+#[test]
+fn the_words_below_the_data_show_for_each_kind() {
+    let mut shell = Shell::new("reader-words-below", Seed::Empty);
+    shell.expect_index();
+    let data = "> [!note]- Splat data (edit in Splat)\n> <!-- splat:yaml path=splat_parameters -->\n> \n> ```yaml\n> cast_level:\n>   type: integer\n> ```\n";
+    let generated = "<!-- splat-generated-sha256:0 -->\n";
+    let described = "## Description\n\nThe air glows red.";
+    let sourced = "## Source text\n\nThe air glows red.";
+    let ruled = format!(
+        "{sourced}\n\n## Rule\n\n<!-- splat:values path=splat_rule -->\n\n| Field | Value |\n| --- | --- |\n| ` mechanic ` | ` test:ember ` |"
+    );
+    let spell = format!(
+        "## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n| School | Evocation |\n\n{described}"
+    );
+    let creature =
+        format!("## Creature\n\n| Field | Value |\n| --- | --- |\n| AC | 12 |\n\n{sourced}");
+    for (kind, body, below) in [
+        ("spell", &*spell, data),
+        ("spell", &spell, generated),
+        ("spell", &ruled, data),
+        ("item", &ruled, data),
+        ("creature", &creature, data),
+        ("rule", &ruled, data),
+    ] {
+        let id = uuid::Uuid::new_v4();
+        let written = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Ember\n---\n\n# Ember\n\n{body}\n\n{below}\nBest from above.\n"
+        );
+        let entry = Entry::parse("Ember.md", &written).unwrap();
+        show(&mut shell, READER, vec![entry]);
+        let words: Vec<_> = shell.visible_words().collect();
+        for kept in ["The air glows red.", "Best from above."] {
+            let count = words.iter().filter(|words| **words == *kept).count();
+            assert_eq!(count, 1, "{kind}: {kept}: {words:?}");
+        }
+    }
+}
