@@ -124,6 +124,6 @@ last_charge:
 >   allowed:
 >   - carried
 >   - wielded
->   attunement_requirement: spellcaster
+>   attunement_requirement_text: a Spellcaster
 > ```
 

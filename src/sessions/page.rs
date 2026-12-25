@@ -2382,4 +2382,30 @@ mod tests {
         sessions.selected = id;
         assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
     }
+
+    #[test]
+    fn use_the_rest_with_no_note_left_gives_no_empty_warning() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, _book) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        // Splat cannot add its properties to a list, so this note is left over.
+        let left = folder.join("Session 2 - Mill.md");
+        fs::write(&left, "---\n- a list\n---\nThe wheel stopped.\n").unwrap();
+        fs::write(folder.join("Session 3 - Bell.md"), "The bell rang.\n").unwrap();
+        sessions.refresh();
+        sessions.use_old_notes();
+        let offer = |sessions: &Sessions| {
+            let mut offers = sessions.acts.newest_first().flat_map(|act| &act.offers);
+            let found = offers.find(|(label, _)| label == "Use the rest as sessions");
+            found.map(|(_, run)| run.clone())
+        };
+        assert!(offer(&sessions).is_some(), "one note is left");
+        // The DM removes the file in another program.
+        fs::remove_file(&left).unwrap();
+        sessions.refresh();
+        offer(&sessions).unwrap()(&mut sessions);
+        let why = "No note is left to use as a session.";
+        assert_eq!(sessions.acts.refusal(), Some(why));
+        assert!(offer(&sessions).is_none());
+    }
 }

@@ -482,7 +482,10 @@ impl Sessions {
         let body = without_own_heading(body, note, self.campaign_names());
         Some(Written {
             title: note.label(),
-            detail: format!("Session note · {}", note.date),
+            detail: match &*note.date {
+                "" => "Session note".to_owned(),
+                date => format!("Session note · {date}"),
+            },
             text: words_to_read(body).into(),
             place: WrittenIn::Session(note.id),
         })

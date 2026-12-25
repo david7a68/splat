@@ -3,13 +3,13 @@ use crate::gui::icons;
 use crate::gui::kit::{self, Button, OnAct, flex_row, v_flex};
 use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeFace, XXL, colors};
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, Img, IntoElement, MouseButton, ObjectFit,
+    App, ClickEvent, Div, ElementId, FocusHandle, Img, IntoElement, MouseButton, ObjectFit,
     ParentElement, Pixels, Point, RenderOnce, SharedString, Size, Styled, StyledImage, Window,
-    anchored, deferred, div, img, point, prelude::*, px, size,
+    anchored, deferred, div, point, prelude::*, px, size,
 };
 use gpui_component::FocusTrapElement;
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -32,8 +32,7 @@ impl Viewing {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let read = image::image_dimensions(&path).ok();
-        let read = read.filter(|(width, height)| *width > 0 && *height > 0);
+        let read = size_of(&path).filter(|(width, height)| *width > 0 && *height > 0);
         let size = read.map(|(width, height)| size(px(width as f32), px(height as f32)));
         let (frame, close) = (cx.focus_handle(), cx.focus_handle().tab_stop(true));
         window.focus(&close, cx);
@@ -52,6 +51,18 @@ impl Viewing {
         // The frame does not hold Close before its first layout.
         self.close.is_focused(window) || self.frame.contains_focused(window, cx)
     }
+}
+
+/// The size of the picture as it stands: a phone stores an upright photo on its side.
+fn size_of(path: &Path) -> Option<(u32, u32)> {
+    use image::ImageDecoder as _;
+    use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
+    let (decoder, turned) = kit::portrait::decoder(path).ok()?;
+    let (width, height) = decoder.dimensions();
+    Some(match turned {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
+        _ => (width, height),
+    })
 }
 
 #[derive(Clone, Copy, Default)]
@@ -114,9 +125,17 @@ impl Lens {
 
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
+fn unreadable() -> Div {
+    kit::secondary_text("Cannot read image.")
+}
+
+/// The whole picture, or words that say why there is none.
+pub(super) fn whole(path: PathBuf) -> Img {
+    kit::portrait::image(path, |_| None).with_fallback(|| unreadable().into_any_element())
+}
+
 pub(crate) fn picture(path: PathBuf, fit: ObjectFit) -> Img {
-    let failed = || kit::secondary_text("Cannot read image.").into_any_element();
-    img(path).size_full().object_fit(fit).with_fallback(failed)
+    whole(path).size_full().object_fit(fit)
 }
 
 pub(super) fn viewer(
@@ -230,7 +249,7 @@ pub(super) fn viewer(
             })
             .on_mouse_up(MouseButton::Left, move |_, _, _| up(None))
     } else {
-        pane.child(kit::secondary_text("Cannot read image."))
+        pane.child(unreadable())
     };
     let close = Button::quiet(child("close"), "Close")
         .focus_handle(&viewing.close)

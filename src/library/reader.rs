@@ -520,16 +520,23 @@ mod tests {
         };
         for (name, expected) in [
             (
-                "plate_armor",
+                "equipment/plate_armor",
                 "Heavy Armor; AC 18; Strength 15; Stealth Disadvantage; Weight 65 lb; Cost 1500 GP",
             ),
             (
-                "breastplate",
+                "equipment/breastplate",
                 "Medium Armor; AC 14 + Dex (max 2); Weight 20 lb; Cost 400 GP",
             ),
-            ("shield", "Armor (Shield); AC +2; Weight 6 lb; Cost 10 GP"),
+            (
+                "equipment/shield",
+                "Armor (Shield); AC +2; Weight 6 lb; Cost 10 GP",
+            ),
+            (
+                "items/wand_of_fireballs",
+                "Wand, Rare (Requires Attunement by a Spellcaster)",
+            ),
         ] {
-            let path = format!("definitions/equipment/{name}.md");
+            let path = format!("definitions/{name}.md");
             let text = splat::content::definitions::source_file(&path).unwrap();
             assert_eq!(facts(&Entry::parse(&path, text).unwrap()), expected);
         }

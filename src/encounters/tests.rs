@@ -2758,7 +2758,9 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     desk.page.creature_mut().unwrap().fields.hp = "21".into();
     desk.page.save_creature();
     let view = desk.page.creature_disk().unwrap();
-    assert!(view.differences.is_err() && view.draft.ends_with(&mine.body));
+    assert!(view.differences.is_ok() && view.draft.contains(&mine.body));
+    let draft = Entry::parse("Scout.md", &view.draft).unwrap();
+    assert_eq!(draft.stat("max_hp"), Some(21), "the new body had no table");
     assert_eq!(desk.text("Scout.md"), outside);
     desk.page.close_creature();
     desk.write("Scout.md", &saved);

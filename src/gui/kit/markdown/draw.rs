@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
     FontStyle, FontWeight, Hitbox, HitboxBehavior, Hsla, IntoElement, ObjectFit, PaintQuad,
     ParentElement, Pixels, Point, SharedString, StrikethroughStyle, Styled, StyledImage,
-    StyledText, TextLayout, TextRun, UnderlineStyle, Window, div, fill, img, point, prelude::*, px,
+    StyledText, TextLayout, TextRun, UnderlineStyle, Window, div, fill, point, prelude::*, px,
     size,
 };
 use std::borrow::Cow;
@@ -1037,8 +1037,7 @@ impl Draw {
         let mut column = v_flex().items_start().gap(S).pb(S);
         for parse::Figure { path, control } in figures {
             // A row keeps no height until its image is there.
-            let resource = gpui::Resource::Path(path.as_path().into());
-            let image = window.use_asset::<gpui::ImgResourceLoader>(&resource, cx);
+            let image = kit::portrait::load(path, None, window, cx);
             if image.is_none() {
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
@@ -1049,7 +1048,7 @@ impl Draw {
             let focus = self.focus("figure", *control, path, window, cx);
             let (kept, opener) = (self.kept.clone(), focus.clone());
             let opened = (path.clone(), name.clone());
-            let image = img(path.clone()).max_w_full().max_h(TALLEST);
+            let image = viewer::whole(path.clone()).max_w_full().max_h(TALLEST);
             let image = image.when_some(shown, |image, size| image.w(size.width).h(size.height));
             let figure = div()
                 .id(self.part(format!("figure-{control}-{}", self.version)))
