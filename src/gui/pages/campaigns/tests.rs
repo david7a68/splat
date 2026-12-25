@@ -1219,7 +1219,7 @@ fn list_formats_campaign() {
 
 #[test]
 fn another_campaign_opens_its_packages_with_all_kinds() {
-    let mut shell = campaign("slop-bug-package-kind");
+    let mut shell = campaign("campaign-package-kind");
     shell.expect_campaign_content();
     shell.click_starting("Creatures ");
     let kind = shell.read_app(|app| app.campaign_content.kind);
