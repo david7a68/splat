@@ -46,6 +46,16 @@
       done
       return 1
     }
+    # Format changed files only (scripts/fast_fmt.py). Other options and folders keep Cargo's own.
+    if [ "''${1:-}" = fmt ] && [ "$PWD" -ef "''${DEVENV_ROOT:-/}" ] && [ -f scripts/fast_fmt.py ]; then
+      plain=yes
+      for option in "''${@:2}"; do
+        case "$option" in --all|--check|--) ;; *) plain=no ;; esac
+      done
+      if [ "$plain" = yes ]; then
+        exec ${pkgs.python3}/bin/python3 scripts/fast_fmt.py "''${@:2}"
+      fi
+    fi
     if cargo_test "$@"; then
       if [ "''${SPLAT_GUI_GPU:-}" != 1 ]; then
         # GPUI prefers a hardware OpenGL adapter even over software Vulkan.
