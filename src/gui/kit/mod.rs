@@ -185,6 +185,12 @@ pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
 }
 
+/// The element in an absolute box.
+pub fn placed<E: gpui::Styled>(element: E, at: gpui::Bounds<gpui::Pixels>) -> E {
+    let element = element.absolute().left(at.left()).top(at.top());
+    element.w(at.size.width).h(at.size.height)
+}
+
 pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }

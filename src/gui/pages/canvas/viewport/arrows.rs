@@ -781,15 +781,7 @@ pub(super) fn target(
     let rect = line.label;
     // Keep the Tab stop at the source. Draw the label after all the cards so
     // a short gap at Fit cannot hide half the words under the next card.
-    let at = || {
-        kit::h_flex()
-            .absolute()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
-            .rounded(theme::RADIUS_CONTROL)
-    };
+    let at = || kit::placed(kit::h_flex(), rect).rounded(theme::RADIUS_CONTROL);
     let target = at().id(key).on_key_down(press).children(open);
     let mut label = at()
         .id(named("edge-label", &id))

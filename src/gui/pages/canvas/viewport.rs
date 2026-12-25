@@ -581,12 +581,7 @@ fn grips(
             cx.stop_propagation();
             cx.notify();
         });
-        let mut handle = kit::h_flex()
-            .absolute()
-            .left(at.left())
-            .top(at.top())
-            .w(at.size.width)
-            .h(at.size.height)
+        let mut handle = kit::placed(kit::h_flex(), at)
             .items_center()
             .justify_center()
             // Another button and the wheel reach what is under the handle.
@@ -1605,13 +1600,8 @@ fn render_card(
     let rect = drawn.rect;
     let c = colors();
     let tint = card.color().map(theme::color);
-    let mut frame = kit::v_flex()
+    let mut frame = kit::placed(kit::v_flex(), rect)
         .id(named("card", id))
-        .absolute()
-        .left(rect.left())
-        .top(rect.top())
-        .w(rect.size.width)
-        .h(rect.size.height)
         .overflow_hidden()
         .gap(XS)
         .bg(c.raised)
@@ -1764,25 +1754,16 @@ fn background(
         arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].index())
     };
     let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
-        let at = root.pages.canvas.tab().unwrap().view.menu_at;
-        let location = layout.position(at);
+        let here = root.pages.canvas.tab().unwrap().view.menu_at;
+        let at = layout.position(here);
+        let site = move || Site { at, pan: None };
         let text =
             kit::MenuItem::new("Add text").on_click(cx.listener(move |root, _, window, cx| {
-                root.pages.canvas.add_text(
-                    Site {
-                        at: location,
-                        pan: None,
-                    },
-                    String::new(),
-                    window,
-                );
+                root.pages.canvas.add_text(site(), String::new(), window);
                 cx.notify();
             }));
         let note = kit::MenuItem::new("Add note here…").on_click(seen(cx, revision, move |root| {
-            let site = Site {
-                at: location,
-                pan: None,
-            };
+            let site = site();
             super::search(root, Placement::Add { site, from: None });
         }));
         let paste = kit::MenuItem::new("Paste")
@@ -1796,14 +1777,7 @@ fn background(
                     .and_then(|item| item.text())
                     .filter(|s| !s.is_empty())
                 {
-                    root.pages.canvas.add_text(
-                        Site {
-                            at: location,
-                            pan: None,
-                        },
-                        words,
-                        window,
-                    );
+                    root.pages.canvas.add_text(site(), words, window);
                 } else {
                     super::error(root, "Copy some text first.".into());
                 }
@@ -1820,7 +1794,7 @@ fn background(
             .item(note)
             .item(paste)
             .item(fit)
-            .at(at)
+            .at(here)
     });
     let right = on_line.clone();
     let context = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -2122,12 +2096,7 @@ pub(super) fn render(
         }
         let rect = layout.rect(target);
         Some(
-            div()
-                .absolute()
-                .left(rect.left())
-                .top(rect.top())
-                .w(rect.size.width)
-                .h(rect.size.height)
+            kit::placed(div(), rect)
                 .rounded(theme::RADIUS_LAYER)
                 .border(theme::FOCUS_WIDTH)
                 .border_color(colors().accent)
@@ -2173,12 +2142,7 @@ pub(super) fn render(
         _ => None,
     }
     .map(|rect| {
-        div()
-            .absolute()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
+        kit::placed(div(), rect)
             .bg(colors().accent.alpha(0.12))
             .border(theme::HAIRLINE_WIDTH)
             .border_color(colors().accent)
@@ -2201,12 +2165,7 @@ pub(super) fn render(
             cx,
         ))
         .children(empty.then(|| {
-            kit::v_flex()
-                .absolute()
-                .left(view.left())
-                .top(view.top())
-                .w(room.width)
-                .h(room.height)
+            kit::placed(kit::v_flex(), view)
                 .items_center()
                 .justify_center()
                 .p(theme::L)
@@ -2449,13 +2408,8 @@ fn floating(
             .density(Density::Read)
             .on_click(kit::clicked(cx, super::cancel));
         let left = rect.left().min(view.size.width - S - done.width(window));
-        let field = kit::menu::raised()
-            .absolute()
+        let field = kit::placed(kit::menu::raised(), rect)
             .occlude()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
             .border(theme::FOCUS_WIDTH)
             .border_color(colors().accent)
             .child(editor);
