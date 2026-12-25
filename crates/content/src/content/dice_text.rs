@@ -495,7 +495,7 @@ pub fn paragraphs(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
 }
 
 fn named_items(paragraph: &str) -> Option<Vec<&str>> {
-    let marked = |line: &str| ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+    let marked = |line: &str| super::written::bullet(line).is_some();
     if !marked(paragraph) {
         return None;
     }

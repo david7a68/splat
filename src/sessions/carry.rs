@@ -6,7 +6,7 @@ use crate::{
     content_workspace::patch_fields,
     design,
     sessions::{
-        ActFault, Headings, Kind, Note, PlanLine, add_below, bare, body_of, headings, inserted_in,
+        ActFault, Headings, Kind, Note, add_below, bare, body_of, headings, inserted_in,
         list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -151,19 +151,17 @@ fn to_come(
             }
             waiting
         } else {
-            matches!(&entry.line, PlanLine::Task(task) if !task.done)
+            entry.line.as_ref().is_some_and(|task| !task.done)
         };
         if !keep && unread.is_none() || entry.at < copied_until {
             continue;
         }
         match entry.line {
-            PlanLine::Task(_) => {
+            Some(_) => {
                 copied_until = crate::sessions::item_end(&source, entry.at);
                 lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
             }
-            PlanLine::Links(_) => {
-                lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
-            }
+            None => lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned()),
         }
     }
     (lines, waits.map(str::to_owned))

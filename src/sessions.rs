@@ -33,6 +33,7 @@ use splat::content::{
     Entry,
     links::{self, Inside},
     uses::link_spans,
+    written::bullet,
 };
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
@@ -551,12 +552,7 @@ pub fn notes_part_start(body: &str) -> usize {
 
 pub fn bare(line: &str) -> &str {
     let line = line.trim();
-    let item = || {
-        ["- ", "* ", "+ "]
-            .iter()
-            .find_map(|mark| line.strip_prefix(mark))
-    };
-    task_parts(line).map_or_else(|| item().unwrap_or(line).trim(), |(_, words)| words)
+    task_parts(line).map_or_else(|| bullet(line).unwrap_or(line).trim(), |(_, words)| words)
 }
 
 /// Puts `block` at the end of the section that `place` finds, else under a new `heading`.
@@ -889,12 +885,6 @@ pub fn insert_in_plan(body: &mut String, words: &str) -> Result<Range<usize>, No
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlanLine {
-    Task(TaskLine),
-    Links(Vec<String>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskLine {
     pub at: usize,
     pub line: String,
@@ -1010,10 +1000,7 @@ fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize
 }
 
 fn task_parts(line: &str) -> Option<(bool, &str)> {
-    let rest = line
-        .strip_prefix("- ")
-        .or_else(|| line.strip_prefix("* "))
-        .or_else(|| line.strip_prefix("+ "))?;
+    let rest = bullet(line)?;
     let (done, words) = if let Some(words) = rest.strip_prefix("[ ]") {
         (false, words)
     } else {
@@ -1023,7 +1010,7 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
     (!words.is_empty()).then_some((done, words))
 }
 
-pub fn plan_lines(body: &str) -> Vec<PlanLine> {
+pub fn plan_lines(body: &str) -> Vec<Option<TaskLine>> {
     plan_entries_in(&headings(body))
         .into_iter()
         .map(|entry| entry.line)
@@ -1051,7 +1038,8 @@ impl PlanLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
     pub at: usize,
-    pub line: PlanLine,
+    /// The task of the line, when it is one.
+    pub line: Option<TaskLine>,
     pub links: Vec<PlanLink>,
 }
 
@@ -1060,8 +1048,8 @@ impl PlanEntry {
         use splat_session_records::encounters::PlanForm;
         let links = self.links.iter().map(|link| link.name.clone()).collect();
         match &self.line {
-            PlanLine::Links(_) => PlanForm::Links(links),
-            PlanLine::Task(task) => {
+            None => PlanForm::Links(links),
+            Some(task) => {
                 let leads = task.words.trim_start().starts_with("[[");
                 let lead = each_linked_name(&task.words).into_iter().next();
                 let lead = lead.filter(|_| leads);
@@ -1103,18 +1091,15 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                     link: span.start + link.start..span.start + link.end,
                 })
                 .collect();
-            let line = match task_parts(line.trim_end()) {
-                Some((done, words)) => {
-                    let (words, _) = crate::timeline::checks::marked(words);
-                    PlanLine::Task(TaskLine {
-                        at: block.number,
-                        line: line.to_owned(),
-                        done,
-                        words: words.trim_end().to_owned(),
-                    })
+            let line = task_parts(line.trim_end()).map(|(done, words)| {
+                let (words, _) = crate::timeline::checks::marked(words);
+                TaskLine {
+                    at: block.number,
+                    line: line.to_owned(),
+                    done,
+                    words: words.trim_end().to_owned(),
                 }
-                None => PlanLine::Links(each_linked_name(line)),
-            };
+            });
             Some(PlanEntry {
                 at: block.number,
                 line,
@@ -1137,18 +1122,12 @@ pub enum NewName<'a> {
     File(&'a str),
 }
 
-impl<'a> From<&'a str> for NewName<'a> {
-    fn from(name: &'a str) -> Self {
-        Self::Name(name)
-    }
-}
-
-pub fn rename_links<'a>(body: &mut String, old: &str, new: impl Into<NewName<'a>>) -> bool {
+pub fn rename_links(body: &mut String, old: &str, new: NewName<'_>) -> bool {
     let named = |new: &str| {
         let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
         crate::world::rename_links_with(body, named)
     };
-    let (renamed, count) = match new.into() {
+    let (renamed, count) = match new {
         NewName::Name(new) => named(new),
         NewName::File(path) => crate::world::relink(body, old, path),
     };
@@ -1156,11 +1135,7 @@ pub fn rename_links<'a>(body: &mut String, old: &str, new: impl Into<NewName<'a>
     count > 0
 }
 
-pub fn rename_links_in_file<'a>(
-    path: &Path,
-    old: &str,
-    new: impl Into<NewName<'a>>,
-) -> Result<bool, String> {
+pub fn rename_links_in_file(path: &Path, old: &str, new: NewName<'_>) -> Result<bool, String> {
     let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
     let mut renamed = body.to_owned();
@@ -1763,19 +1738,11 @@ fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
     listed
 }
 
-pub fn rewards_with_xp<'a>(
-    notes: impl IntoIterator<Item = Option<&'a str>>,
-    fight: &dyn Fn(&str) -> bool,
-) -> Option<bool> {
-    for note in notes {
-        if let Some(block) = outline(note?)
-            .iter()
-            .rfind(|block| !block.review && fight(block.id))
-        {
-            return Some(block.xp.is_some());
-        }
-    }
-    None
+pub fn rewards_with_xp(text: &str, fight: &dyn Fn(&str) -> bool) -> Option<bool> {
+    let blocks = outline(text);
+    let mut blocks = blocks.iter().rev();
+    let block = blocks.find(|block| !block.review && fight(block.id))?;
+    Some(block.xp.is_some())
 }
 
 pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
@@ -1898,7 +1865,7 @@ mod tests {
         // The DM's own words about the fight are no award. An award that moved still is one.
         let nested = "## What happened\n- [[Timeline#^t-a|Bridge]]\n  - the captain escaped\n";
         assert!(listed_loot(nested)["t-a"].review && listed_loot(b)["t-b"].review);
-        let newest = rewards_with_xp([Some(nested), Some(a)], &|_| true);
+        let newest = rewards_with_xp(&format!("{a}{nested}"), &|_| true);
         assert_eq!(newest, Some(true));
         let added = with(nested).unwrap().0;
         assert_eq!(added, format!("{nested}\n{new_heading}"));
@@ -2006,15 +1973,15 @@ mod tests {
         let story = "- [[Timeline#^t-3|Three]] the captain escaped";
         let both = format!("{without}{with}{rest}");
         // The last block of a note is its newest; an event's line is not a block.
-        for (notes, expected) in [
-            (vec![Some(story), Some(with)], Some(true)),
-            (vec![Some(""), Some(without), Some(with)], Some(false)),
-            (vec![Some(&both)], Some(true)),
-            (vec![Some(rest), Some(without)], Some(false)),
-            (vec![Some(""), Some(rest)], None),
-            (vec![Some(""), None, Some(with)], None),
+        for (note, expected) in [
+            (story, None),
+            ("", None),
+            (without, Some(false)),
+            (with, Some(true)),
+            (&both, Some(true)),
+            (rest, None),
         ] {
-            assert_eq!(rewards_with_xp(notes, &fight), expected);
+            assert_eq!(rewards_with_xp(note, &fight), expected);
         }
         let by_hand = with.replace("1,250 for 3 at 0 HP · 250 each for 5", "900 by agreement");
         let xp = &listed_loot(&by_hand)["t-1"].xp;
@@ -2130,15 +2097,15 @@ mod tests {
             ),
         ] {
             let mut words = body.to_owned();
-            assert!(rename_links(&mut words, from, to));
+            assert!(rename_links(&mut words, from, NewName::Name(to)));
             assert_eq!(words, expected);
-            assert!(!rename_links(&mut words, from, "Other"));
+            assert!(!rename_links(&mut words, from, NewName::Name("Other")));
             // The same in a note that is not open.
             let front = format!("---\nsession_title: '[[{from}]]'\n---\n\n");
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("Session 1.md");
             fs::write(&path, format!("{front}{body}")).unwrap();
-            assert!(rename_links_in_file(&path, from, to).unwrap());
+            assert!(rename_links_in_file(&path, from, NewName::Name(to)).unwrap());
             let written = fs::read_to_string(&path).unwrap();
             assert_eq!(written, format!("{front}{expected}"));
         }
@@ -2882,9 +2849,8 @@ mod tests {
                     !headings(&scened).code().iter().any(|code| code.contains(&at)),
                     "a scene written outside every code block"
                 );
-                proptest::prop_assert!(plan_lines(&scened).iter().any(
-                    |line| matches!(line, PlanLine::Task(task) if task.words == "A scene")
-                ));
+                let mut tasks = plan_lines(&scened).into_iter().flatten();
+                proptest::prop_assert!(tasks.any(|task| task.words == "A scene"));
             }
             let mut inserted = body.clone();
             if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
@@ -2997,9 +2963,10 @@ mod tests {
     fn a_task_line_of_the_plan_is_a_scene_line_and_changes_alone() {
         // Each line as the plan reads it. A line in a code block is no plan line.
         let listed = |body: &str| {
-            let lines = plan_lines(body).into_iter().map(|line| match line {
-                PlanLine::Task(task) => format!("{} {} {}", task.at, task.done, task.words),
-                PlanLine::Links(links) => links.join(","),
+            let entries = plan_entries_in(&headings(body)).into_iter();
+            let lines = entries.map(|entry| match entry.line {
+                Some(task) => format!("{} {} {}", task.at, task.done, task.words),
+                None => Vec::from_iter(entry.links.into_iter().map(|link| link.name)).join(","),
             });
             lines.collect::<Vec<_>>().join("|")
         };

@@ -231,7 +231,8 @@ impl Sessions {
         }
         let text = draft.map(|draft| draft.body.as_str());
         let text = text.or_else(|| self.folder_read.body_of(note));
-        let usual = rewards_with_xp([text], &|id| book.is_played_fight(id))
+        let usual = text
+            .and_then(|text| rewards_with_xp(text, &|id| book.is_played_fight(id)))
             .or_else(|| self.folder_read.prior_xp(note, book))
             .unwrap_or(true);
         self.rewards.usual_xp = Some((key, usual));

@@ -202,7 +202,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         && (restored || !shows_kept_tab(root, &tile))
         && tabs::can_leave(root, &tile, window, cx)
     {
-        select_tab(root, &tile, tab, window, cx);
+        select_tab(root, &tile, tab);
     }
     if let Some(turned) = root.app.screen.turned.take()
         && root.app.page == crate::Page::Screen
@@ -449,13 +449,7 @@ fn current_tab(root: &SplatRoot, key: &TileKey) -> Option<TabKey> {
     Some(key.with(&selected(root, key, tile)?.id))
 }
 
-fn select_tab(
-    root: &mut SplatRoot,
-    key: &TileKey,
-    tab: Option<String>,
-    window: &Window,
-    cx: &gpui::App,
-) {
+fn select_tab(root: &mut SplatRoot, key: &TileKey, tab: Option<String>) {
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
@@ -470,7 +464,7 @@ fn select_tab(
         tab_hidden(root, &old);
     }
     root.app.screen_kept.select_tab(campaign, key, tab);
-    root.place_lookup(window, cx);
+    root.place_lookup();
 }
 
 fn pinned_entry(
@@ -701,7 +695,7 @@ fn show_link(root: &mut SplatRoot) {
     }
 }
 
-pub(crate) fn lookup_host(root: &mut SplatRoot, _: &Window, _: &gpui::App) -> crate::lookup::Host {
+pub(crate) fn lookup_host(root: &mut SplatRoot) -> crate::lookup::Host {
     use crate::lookup::Host;
     if root.app.page != crate::Page::Screen {
         return Host::Free;

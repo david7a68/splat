@@ -865,7 +865,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
 
 /// Follow the live heading before the window takes its UI-state snapshot, including
 /// edits made in Prep. Reading a different draft never moves the live position.
-pub(super) fn follow_play(root: &mut SplatRoot) {
+pub(crate) fn follow_play(root: &mut SplatRoot) {
     let state = &mut root.pages.sessions.planner;
     let campaign = root.app.campaigns.active_id();
     if state.campaign != campaign {

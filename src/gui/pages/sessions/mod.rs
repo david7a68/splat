@@ -18,7 +18,8 @@ mod session;
 pub(crate) use session::navigate;
 mod templates;
 pub(crate) use crate::sessions::NoteView;
-pub(crate) use note::{edited as note_edited, stepped as note_stepped};
+pub(crate) use note::{edited as note_edited, init, stepped as note_stepped};
+pub(crate) use planner::follow_play as poll;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -90,10 +91,6 @@ pub(super) fn rename(root: &mut SplatRoot) -> bool {
         None => sessions.gv_edit_details(),
     }
     true
-}
-
-pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    note::init(root, cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,10 +211,6 @@ pub(crate) fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool 
         cx.notify();
     }
     leaves
-}
-
-pub(crate) fn poll(root: &mut SplatRoot) {
-    planner::follow_play(root);
 }
 
 fn acts(root: &SplatRoot, id: &'static str, cx: &Context<SplatRoot>) -> Vec<AnyElement> {

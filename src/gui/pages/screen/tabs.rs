@@ -72,7 +72,7 @@ pub(super) fn show(
         if !can_leave(root, &key.tile, window, cx) {
             return false;
         }
-        super::select_tab(root, &key.tile, Some(key.tab.clone()), window, cx);
+        super::select_tab(root, &key.tile, Some(key.tab.clone()));
     }
     true
 }
@@ -102,19 +102,13 @@ pub(super) fn add(
 ) {
     if can_leave(root, key, window, cx) {
         let new = New::tab(&key.tile, kind);
-        let added = put(root, &key.grid, new, window, cx);
+        let added = put(root, &key.grid, new);
         taken(root, added);
     }
 }
 
 /// Add a tile, or a tab in front of the others, and answer the tile that shows it.
-pub(super) fn put(
-    root: &mut SplatRoot,
-    grid: &str,
-    new: New,
-    window: &Window,
-    cx: &gpui::App,
-) -> Result<TileKey, String> {
+pub(super) fn put(root: &mut SplatRoot, grid: &str, new: New) -> Result<TileKey, String> {
     let key = TileKey {
         grid: grid.to_owned(),
         tile: new.tile().to_owned(),
@@ -124,7 +118,7 @@ pub(super) fn put(
         let before = super::current_tab(root, &key).map(|tab| tab.tab);
         let shows = Some((key.clone(), before));
         root.app.screen.add(grid, new, shows)?;
-        super::select_tab(root, &key, Some(tab), window, cx);
+        super::select_tab(root, &key, Some(tab));
     } else {
         root.app.screen.add(grid, new, None)?;
     }
@@ -151,7 +145,7 @@ pub(super) fn remove(
         }
         let next = root.app.screen.remove_tab(key);
         if let Some(next) = taken(root, next) {
-            super::select_tab(root, &key.tile, next, window, cx);
+            super::select_tab(root, &key.tile, next);
         }
         focus(root, &key.tile, window, cx);
     }

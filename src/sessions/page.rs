@@ -99,13 +99,6 @@ pub enum View {
     Templates,
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Agenda {
-    #[default]
-    Closed,
-    Open,
-}
-
 pub struct Plan<'a> {
     pub targets: Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
@@ -282,7 +275,7 @@ pub struct Sessions {
     pub confirm_delete: Option<super::RecordingShown>,
     pub confirm_again: Option<processing::Replace>,
 
-    agenda: Agenda,
+    agenda: bool,
     travel: journey::Travel,
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,

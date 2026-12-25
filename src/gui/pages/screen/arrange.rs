@@ -198,7 +198,7 @@ pub(super) fn set(
     state.arranging = on;
     root.app.screen.arrange(on);
     super::tiles_hidden(root);
-    root.place_lookup(window, cx);
+    root.place_lookup();
     match on {
         true => begin(root, window, cx),
         false => done(root, window, cx),
@@ -1161,7 +1161,7 @@ pub(super) fn tile_actions(
             let act = on_grid(cx, &key.grid, true, move |root, window, cx| {
                 let split = root.app.screen.tile(&source);
                 if let Some(new) = split.and_then(|tile| placement::split(tile, side)) {
-                    let done = tabs::put(root, &source.grid, new, window, cx);
+                    let done = tabs::put(root, &source.grid, new);
                     if let Some(new) = super::taken(root, done) {
                         focus(root, &new, window, cx);
                     }

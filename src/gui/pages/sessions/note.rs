@@ -278,7 +278,7 @@ pub(crate) fn stepped(
     root.app.sessions.gv_note_snapshot()
 }
 
-pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let this = cx.entity().downgrade();
     root.pages.sessions.note.typed_keys =
         Some(cx.intercept_keystrokes(move |event, window, cx| {

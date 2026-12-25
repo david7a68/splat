@@ -299,7 +299,7 @@ window: GPUI multiplies the scale of the screen by it, so `window.viewport_size(
 a page does nothing for it. The touchpad speed (Settings → Campaigns and account →
 This computer) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
-On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
+On Session, `PanelState` tracks the left panel and `agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
 the list open. Every view uses the same left column and splitter. The two full
 editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same

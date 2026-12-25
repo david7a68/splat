@@ -627,7 +627,7 @@ impl SplatRoot {
         // Lookup can be open. Escape there comes back to where the DM is now.
         kit::pane_step::returns_here(window, cx);
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
-            self.place_lookup(window, cx);
+            self.place_lookup();
             self.app.search_lookup();
         }
         cx.notify();
@@ -644,8 +644,8 @@ impl SplatRoot {
         }
     }
 
-    fn place_lookup(&mut self, window: &Window, cx: &App) {
-        let host = pages::screen::lookup_host(self, window, cx);
+    fn place_lookup(&mut self) {
+        let host = pages::screen::lookup_host(self);
         self.app.lookup.host = host;
     }
 
@@ -699,7 +699,7 @@ impl SplatRoot {
 
     fn trackers_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modal_open(window, cx) {
-            self.place_lookup(window, cx);
+            self.place_lookup();
             pages::trackers::toggle(self);
             cx.notify();
         }
@@ -1230,7 +1230,7 @@ impl Render for SplatRoot {
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));
         }
-        self.place_lookup(window, cx);
+        self.place_lookup();
         places::keyboard(self, window, cx);
         kit::focus::note_focus(window, cx);
         #[cfg(test)]

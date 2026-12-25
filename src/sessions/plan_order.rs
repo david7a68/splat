@@ -81,7 +81,7 @@ impl Item {
 
 /// Whether `line` starts a list item at the line's start: `- `, `* `, `+ `, `1. ` or `1) `.
 fn is_item(line: &str) -> bool {
-    if ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark)) {
+    if splat::content::written::bullet(line).is_some() {
         return true;
     }
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();

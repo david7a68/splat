@@ -1,4 +1,5 @@
 use super::field::SearchEdit;
+pub use super::menu::open_popup as open;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, target};
 use crate::gui::icons;
@@ -12,10 +13,6 @@ use gpui::{
 };
 use std::ops::Range;
 use std::rc::Rc;
-
-pub fn open(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
-    super::menu::open_popup(id, window, cx);
-}
 
 pub const PAGE: usize = 8;
 

@@ -316,7 +316,7 @@ pub(super) fn add(
         let mut zones = zones(&scene, kind.as_ref());
         zones.swap_remove(best(&scene, &zones, kind.as_ref()))
     });
-    tabs::put(root, grid, zone.new_tab(kind), window, cx)
+    tabs::put(root, grid, zone.new_tab(kind))
 }
 
 #[derive(Default)]
@@ -649,11 +649,11 @@ fn pin(
         (Some(key), Some(tab)) => {
             let words = chosen_words(root, &shown, &key.tile, &tab, &kind);
             chose = Some((words, super::Leads::Tab(key.with(&tab))));
-            super::select_tab(root, &key, Some(tab), window, cx);
+            super::select_tab(root, &key, Some(tab));
             key
         }
         _ => {
-            let key = tabs::put(root, &shown.grid.id, zone.new_tab(Some(kind)), window, cx)?;
+            let key = tabs::put(root, &shown.grid.id, zone.new_tab(Some(kind)))?;
             if !on_screen(root)
                 && let Some(to) = super::current_tab(root, &key)
             {

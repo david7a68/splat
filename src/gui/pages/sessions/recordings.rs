@@ -549,22 +549,12 @@ fn marked_event(
         )
 }
 
-fn show_in_folder(_root: &mut SplatRoot, audio: &Path, _cx: &mut Context<SplatRoot>) {
-    let found = audio.is_file();
-    let path = match found {
-        true => audio,
-        false => audio.parent().unwrap_or(audio),
-    };
-    let Some(url) = crate::gui::kit::file::file_url(path) else {
-        return;
-    };
-    #[cfg(test)]
-    _root.opened_files.push(url);
-    #[cfg(not(test))]
-    if found {
-        _cx.reveal_path(path);
+fn show_in_folder(root: &mut SplatRoot, audio: &Path, cx: &mut Context<SplatRoot>) {
+    if audio.is_file() {
+        cx.reveal_path(audio);
     } else {
-        _cx.open_url(&url);
+        let folder = audio.parent().unwrap_or(audio);
+        root.open_file(&kit::OpenFile::Folder(folder.to_owned()), cx);
     }
 }
 
