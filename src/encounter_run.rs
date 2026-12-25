@@ -4628,41 +4628,6 @@ mod tests {
         assert_eq!(health(&run, 0), (Some(41), 5), "after a rest");
     }
 
-    /// The first form of a mark has the DM's number as a list, and does not know the sheet.
-    #[test]
-    fn a_setup_opens_with_the_first_form_of_a_number_of_the_dm() {
-        let id = Uuid::new_v4();
-        let (last_fight, rest) = (carry(0, id), carry(1, id));
-        let rows = rows_of([hero(id), creature()]);
-        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        run.starting_hp(vec![(0, CarryHp::Both)], &last_fight);
-        let campaign = stored(&mut run, dir.path());
-        run.play(Command::Damage(0, 5));
-        run.follow_party(&last_fight);
-        run.changed();
-        run.save().unwrap();
-        let path = run.path().unwrap();
-        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        let first_form =
-            |at: &serde_json::Value| serde_json::json!({"after": at["after"], "page": at["page"]});
-        for value in file["party"]["0"]["values"].as_array_mut().unwrap() {
-            let own = &value["own"];
-            assert!(own["at"].is_object(), "{own}");
-            *value = serde_json::json!({
-                "shown": value["shown"],
-                "at": first_form(&value["at"]),
-                "own": [own["hp"], first_form(&own["at"])],
-            });
-        }
-        fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
-        let mut run = Run::open(path, campaign).unwrap();
-        run.follow_party(&last_fight);
-        assert_eq!(health(&run, 0), (Some(4), 0), "the DM's number stays");
-        run.follow_party(&rest);
-        assert_eq!(health(&run, 0), (Some(41), 0));
-    }
-
     /// Without HP the hero cannot fight. The row comes back absent, so that Edit can set it.
     #[test]
     fn a_hero_who_left_without_hp_comes_back_as_a_row_to_correct() {
