@@ -472,23 +472,34 @@ impl Overrides {
             push("Side", base.side.clone(), side.clone(), false, false);
         }
         if !self.conditions.is_empty() {
-            let mut all = base.conditions.clone();
-            let before = if all.is_empty() {
+            let before = if base.conditions.is_empty() {
                 "None".into()
             } else {
-                all.join(", ")
+                base.conditions.join(", ")
             };
-            for condition in &self.conditions {
-                if !all.iter().any(|c| one_condition(c, condition)) {
-                    all.push(condition.clone());
-                }
-            }
-            push("Starting conditions", before, all.join(", "), false, false);
+            let after = self.starting_conditions(base).join(", ");
+            push("Starting conditions", before, after, false, false);
         }
         if let Some(note) = &self.note {
             push("Note", "None".into(), note.clone(), false, false);
         }
         rows
+    }
+
+    /// The conditions with the changes. A changed level of Exhaustion replaces the one before it.
+    /// The name alone, as a press in the grid gives it, says no level and keeps it.
+    pub fn starting_conditions(&self, base: &Base) -> Vec<String> {
+        let mut all = base.conditions.clone();
+        for condition in &self.conditions {
+            match all.iter_mut().find(|c| one_condition(c, condition)) {
+                Some(there) if !same_condition(condition, "Exhaustion") => {
+                    there.clone_from(condition);
+                }
+                Some(_) => {}
+                None => all.push(condition.clone()),
+            }
+        }
+        all
     }
 
     pub fn table_bonuses(&self, base: &Base) -> Vec<String> {
