@@ -5958,7 +5958,3 @@ adds 1d8 per slot above 4; Counterspell uses a Constitution save and does not
 expend the interrupted slot; Tiny Hut blocks spells of level 3 or lower; and
 True Polymorph retains the specified Hit Points and grants Temporary Hit Points.
 Source citations are attached to those definitions above.
-
-Validation: 84 of 84 assignment keys present; all source hashes match; all
-canonical entry references resolve; all contract inputs use the closed type
-vocabulary. No assigned entry is classified as informational.

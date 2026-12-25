@@ -9820,38 +9820,3 @@ Class start and progression sections link to existing class and feature definiti
 The 2024 text for travel gives land vehicles normal pace selection on p. 12 and all vehicles their listed speed without pace selection on p. 192. Each note retains its own stated scope; a later policy decision must choose which section applies to a travel procedure. No contrary rule was silently removed.
 
 Creature-type labels have no inherent behavior, but they are typed because other effects use these labels for eligibility. Flavor, organizational headings, and open-ended advice without a rule operation are informational. All explicitly numerical effects, costs, durations, random outcomes, and prerequisite choices are machine-readable.
-
-Accounting: 144 specified, 30 informational, 174 total. No assigned note omitted.
-
-Informational notes:
-
-- `dnd2024:rules/social_interaction_roleplaying`: roleplaying_advice.
-- `dnd2024:rules/exploration_adventuring_equipment`: equipment_use_examples.
-- `dnd2024:rules/exploration_interacting_with_objects`: object_interaction_introduction.
-- `dnd2024:rules/combat_ranged_attacks`: ranged_attack_introduction.
-- `dnd2024:rules/choose_a_character_sheet`: record_format_advice.
-- `dnd2024:rules/create_your_character_imagine_your_past_and_present`: character_history_prompts.
-- `dnd2024:rules/create_your_character_step_5_character_creation_details`: character_sheet_completion_introduction.
-- `dnd2024:rules/level_advancement_tier_1_levels_1_4`: tier_1_narrative.
-- `dnd2024:rules/level_advancement_tier_4_levels_17_20`: tier_4_narrative.
-- `dnd2024:rules/classes`: class_heading.
-- `dnd2024:rules/bard_becoming_a_bard`: class_becoming_heading.
-- `dnd2024:rules/cleric_becoming_a_cleric`: class_becoming_heading.
-- `dnd2024:rules/monk_becoming_a_monk`: class_becoming_heading.
-- `dnd2024:rules/ranger_becoming_a_ranger`: class_becoming_heading.
-- `dnd2024:rules/sorcerer_becoming_a_sorcerer`: class_becoming_heading.
-- `dnd2024:rules/character_backgrounds_parts_of_a_background`: background_parts_heading.
-- `dnd2024:rules/character_backgrounds_background_descriptions`: background_descriptions_heading.
-- `dnd2024:rules/feat_descriptions`: feat_organization.
-- `dnd2024:rules/feat_descriptions_general_feats`: general_feat_heading.
-- `dnd2024:rules/equipment`: equipment_heading.
-- `dnd2024:rules/adventuring_gear`: adventuring_gear_introduction.
-- `dnd2024:rules/gameplay_toolbox`: gameplay_toolbox_heading.
-- `dnd2024:rules/magical_contagions_curses`: heading_or_narrative_introduction.
-- `dnd2024:rules/magical_contagions_cursed_magic_items`: heading_or_narrative_introduction.
-- `dnd2024:rules/magical_contagions_2`: heading_or_narrative_introduction.
-- `dnd2024:rules/environmental_effects`: heading_or_narrative_introduction.
-- `dnd2024:rules/poison_purchasing_poison`: poison_availability_advice.
-- `dnd2024:rules/combat_encounters_troubleshooting`: encounter_design_advice.
-- `dnd2024:rules/combat_encounters_cr_0_creatures`: encounter_design_advice.
-- `dnd2024:rules/combat_encounters_unusual_features`: encounter_design_advice.
