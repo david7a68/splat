@@ -248,38 +248,3 @@ success:
 | --- | --- |
 | ` speaks ` | ` ["common"] ` |
 | ` understands ` | ` ["common"] ` |
-
-#### Stat block conventions
-
-<!-- splat:yaml path=splat_rule/parameters/stat_block_conventions -->
-
-```yaml
-attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-save_dc: supplied_total
-damage_mode_choice:
-- fixed_average
-- rolled_dice
-condition_source: self
-multiattack_child_economy_cost: 0
-multiattack_child_resource_costs_retained: true
-spellcasting:
-  default_level: spell_minimum
-  spell_slots_expended: false
-  required_materials: available
-  casting_time_at_least_one_minute:
-    uses_normal_casting_duration: true
-    magic_action_each_turn: true
-    concentration_required: true
-geometry_assumptions:
-  chooser: gm
-  supplies:
-  - range
-  - visibility
-  - line_of_sight
-  - area_membership
-  - reachable_locations
-  - unoccupied_locations
-  - terrain
-  - plane
-  - form_appearance
-```

@@ -2097,8 +2097,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "a7e69582ce92ce8614f5b2db752f46ee3cbd214b07d0a5bed1148b4b5541f1ab",
-      "sha256": "ab7519c4389a2a690ccc44133020fe8998cedc3a8b6af4f4674f100677622205"
+      "specification_sha256": "72ee7ffb9901485f71ea29f016e38a5a2e68394992d332efef5f364a5aba0579",
+      "sha256": "11764966124d25d87c79655b3467f6f83310525a07c0cdb1e47945f147afa43e"
     },
     {
       "key": "dnd2024:creatures/adult_black_dragon",
@@ -2117,8 +2117,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4807db352c6ffe9eb9cbcc9e859fbfc0dbacb83a27c8950cc179bd4f61058a97",
-      "sha256": "c98d10fe9518f9b545310074725dde7dc3c6039aade377f86cd2cf6f981bf22c"
+      "specification_sha256": "46a1353037064735225ba4c2a33669b81f65117b91b473678c4bd65c7b32f3b0",
+      "sha256": "64af2f143903708ab21b2829ecd73f05e607fed7c8a10a02afb5024329cd5b9f"
     },
     {
       "key": "dnd2024:creatures/adult_blue_dragon",
@@ -2138,8 +2138,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "23f9db20aa25df14700f830204ca48a417f5d898c4b51f0d6954929ad30a9429",
-      "sha256": "164b2dda533e44013653658295d27f1236a467408eb5b81458fb1da14605db6b"
+      "specification_sha256": "c0abb40a3012bd7c7f1192a60d493f263fdf191d665fa68a1d912b262aed75a0",
+      "sha256": "cb52e9242e4c20f76678fa81bdb8dfc246800148fb66e30a0de2eb0848483b83"
     },
     {
       "key": "dnd2024:creatures/adult_brass_dragon",
@@ -2159,8 +2159,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3bef17eab28e30d281ecfd24ede3335dc57c2d838758ca89d2f04ed6e6253d83",
-      "sha256": "c178cd8aaa9d3a041f4079adb6d8b5d258eacddb94542b5e6f6359167f38eb68"
+      "specification_sha256": "92f955ce69bdaedb47c42676fca2cf01e2a38ca2c34f074d0231915c31580c1c",
+      "sha256": "d43c608ae04489d9574bb1bbfb52ff5900e3d005d94f8aa0bfd5ce5872867e29"
     },
     {
       "key": "dnd2024:creatures/adult_bronze_dragon",
@@ -2180,8 +2180,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "fbff1c3f6cf5fd8255b6bac84f07137c010aba9f0a6e7dfb6375981385e00814",
-      "sha256": "387f4fa6b11912d6de3ad5273926975e50d00d87b66e85e29a8ce7f9bf665be3"
+      "specification_sha256": "c1faa714d2dc58eb688fd67ba4f589fb3a11a82658f7a49ccae002b537699cc9",
+      "sha256": "aa99dac1b79d8da7933654c0e644cdc6131a8ad2e3c578409e3b55f4b1d28116"
     },
     {
       "key": "dnd2024:creatures/adult_copper_dragon",
@@ -2201,8 +2201,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "d7c17220535c26f0cf1e3b15950c0fbb03e089f78b14b3b18791d0a611562bdf",
-      "sha256": "bcb74137886a037a06b35f431e9876e315d9e10bb47717f391f7d3c4c568bc14"
+      "specification_sha256": "a8eadbb6c6286dba9da928d6048a8fa3815090ad42b4e4ccafcc55987aca9bcc",
+      "sha256": "0844981b19b971374272d607001aac7668ba916299d18baafec090b551dddf0a"
     },
     {
       "key": "dnd2024:creatures/adult_gold_dragon",
@@ -2222,8 +2222,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "1fae016768aaf6ac569bf96a79e38eb56f7b78eccad59de9c4a9100ad96eca54",
-      "sha256": "ba71175cb8514f643a3415c153aee1e3ff0c86b8185f7f4c8a51d0960825cecd"
+      "specification_sha256": "c6992bf37e1aa802392f7d1d585f41f4ad4dc9a9ac5e8b93d0fce34f8dc18e54",
+      "sha256": "cb7392706f6522a83c6f958e71c99d7027ca09d5a3da713a2468210ac751a0e1"
     },
     {
       "key": "dnd2024:creatures/adult_green_dragon",
@@ -2242,8 +2242,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "7fd2bb15682bf7655ddcbfab5092e2b1a9d60ad4b40193af2130306d78ac1c43",
-      "sha256": "75b7b942b4b7f6fd6df517292f2af3dd3e48648a6efc7e480cfcee56f96ea886"
+      "specification_sha256": "019f943f5ff5454ecfb42daa871f8405a757873373844a0d70518696e97f1346",
+      "sha256": "b72999853e30c531d284f3983995c17ccae298488c3837365b34c57629c3436f"
     },
     {
       "key": "dnd2024:creatures/adult_red_dragon",
@@ -2263,8 +2263,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "8d9d3fc19dafe098a17b34fc953964b153aa15579ad10608d0757107f9c93da1",
-      "sha256": "df305d1b750fcc89c055dd5edad74505dbe823d67c9b2ac51e432758bef49d43"
+      "specification_sha256": "557e1ef90fea3789383faa9fcad28b3bb1f1a8f1ce21221711e3739229ab2d36",
+      "sha256": "84ca9b158c9ca4ec9a10a9d687422b91e13a8fbc9fbd15093c34105b2cb20a23"
     },
     {
       "key": "dnd2024:creatures/adult_silver_dragon",
@@ -2284,8 +2284,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "74ed0d9e39d879f1ce58a6428dd55a295b330d9b3002e41fc11be9357f57812b",
-      "sha256": "afe8b2331a3688f20767bc1085f8019a5006eb94badcb9388f608fc10f19662d"
+      "specification_sha256": "3b0e9af37f06b04a5a114bc468eced28ed2066873acb9e3f7525048aed096dc6",
+      "sha256": "fffc0114c63dc93ba4806cf080e9fb4548ad96ef27c2b949b783ab403b58eca6"
     },
     {
       "key": "dnd2024:creatures/adult_white_dragon",
@@ -2304,8 +2304,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "d91be7c8766700e2610693afd932d7a2b487c5d5105555c5a3ebacd9a1deb378",
-      "sha256": "1b38e8d1182348f22e491f5789702eec963edb8976f90be8b4bc2973691f9f43"
+      "specification_sha256": "82b9fa3143f604991ef5a51b7cfb3938dbd20f033ba1b335ce4d16fd88f61bfe",
+      "sha256": "ee7c1267d10291c012069e9b5c34e616dc81a80f4e5847cb12911927472b44bb"
     },
     {
       "key": "dnd2024:creatures/air_elemental",
@@ -2325,8 +2325,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "04662fe97a3ce8f87a31f8641717b93c083fe3f600cb78995869135b0ae8f9f2",
-      "sha256": "18153876820a677ad10b7ff47002e497a8bc4fc985f5cb5615217cf5c574c372"
+      "specification_sha256": "be63d48e2012046cdcb0fbb97d2567e10d1b6a786e5aca91565a792d445f7d00",
+      "sha256": "e1e87a747d77b46922e174660203abc6fa302d345d7f48068a5dd06475a2af8f"
     },
     {
       "key": "dnd2024:creatures/allosaurus",
@@ -2345,8 +2345,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "079155d2cf367eec2465bd78d0e4eacfd5cabce729e1215c0cf22dce8f57ff71",
-      "sha256": "b08a39a1f84547b1db3f011e2d262fb9e2415e84733d4e500314b34fb556591e"
+      "specification_sha256": "45a91cc28aad2ec67eecd8ca742a08c6dff7afb07575e34a0cc66306aface023",
+      "sha256": "133806ce17d00bc1c2acf1e21730c03bccc8f3a64f7fd749b9029f7e42ccc453"
     },
     {
       "key": "dnd2024:creatures/ancient_black_dragon",
@@ -2365,8 +2365,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "69a25afaf4a7f30cdfa4096d7596f8bdf27d2b9596fa481a0b9bc2e422bdd295",
-      "sha256": "8f39d27f29119518aee2b9766424beeb94b2736815578e071cb894dc58c5d517"
+      "specification_sha256": "b4b391539e06d4609918f2f6f375b2f973dc01724b721c69f8ca98e93689fb09",
+      "sha256": "1b6c6131631688b62630dbe36d7a2e9975e03aea49d4369a060c1702121ccfca"
     },
     {
       "key": "dnd2024:creatures/ancient_blue_dragon",
@@ -2385,8 +2385,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "0095c282d06d4170a805d9cf001f8dd8465e196b1d6ec2e88b8c8b50e814c60b",
-      "sha256": "39783c3deac178a42d98aeec6a9b1a796748c36053c1e339eeb13b4648994054"
+      "specification_sha256": "d60fa57f1128da127eb8176337848398c911d164e1201002170f2e9223e764d5",
+      "sha256": "cae87e34de0995f420ca35733292bf7350c07c1951573af12226fdabf40f147f"
     },
     {
       "key": "dnd2024:creatures/ancient_brass_dragon",
@@ -2405,8 +2405,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "b72ee6efe852c860759c949ce1cfad637d9da3e299bc9cb8ff67d7eb69e686c9",
-      "sha256": "c1e271b8d389a654c29e42e31058217d765cdfdf3fbe301f7a9702f80080c6b8"
+      "specification_sha256": "0b57689a3b97abeb2e59b413d9d5e5cfadbeb450cdbfd058b48c8883fdf5ad02",
+      "sha256": "e0754c9935ca37f2de9a02a6174f6526955d2ed779df445d0fe33a6e47288e5a"
     },
     {
       "key": "dnd2024:creatures/ancient_bronze_dragon",
@@ -2425,8 +2425,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6d8c8016238c7246254604be22bc62bc3eb7ae8c34c2bd0eedb0f035eddd6a61",
-      "sha256": "e22201b5ce282cd243560673b8073bb53132f26d452dc0d4fdf5f5fb12b51ed7"
+      "specification_sha256": "f65eb93eb3804f40ad7ea514199c9f2a0c0e4318f7f9ed0ad4074ae4a8a6403a",
+      "sha256": "e66191f260fa506243f21b5acb0c2c38cd818e407ec7add2e0add252caf0214d"
     },
     {
       "key": "dnd2024:creatures/ancient_copper_dragon",
@@ -2445,8 +2445,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "89279c16d161db3549b7c379ea4884997b44869593a5b0b5b7245dcf61efc7e5",
-      "sha256": "bca0cd3c8f6b6c42bf0414d971f94c781bf294bf7e01d5378c8943c84c4468d5"
+      "specification_sha256": "e22b3ab6850c460f15236816a026978cdd4d6d6a8ee149a0f63b364cf72aa6ab",
+      "sha256": "02058fb4ec683f99671c1a41124dce9d736a7688190522a6b95b5e0cf01604c6"
     },
     {
       "key": "dnd2024:creatures/ancient_gold_dragon",
@@ -2465,8 +2465,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "18aefc021ba46156e8513ba57227343eb8dd016381f6b3ae1b439cbfe47cadec",
-      "sha256": "cc1ead60064b407051d363eaa52d600285971e415f967aef976df91102b51caf"
+      "specification_sha256": "b67198620a80df112353c280e04579dba37f80b8f731a3ecf7892477f53c7ecb",
+      "sha256": "d0d6a15ae00902306ffef787ff0bb32c8906849241802bff6199dc8c229aeb32"
     },
     {
       "key": "dnd2024:creatures/ancient_green_dragon",
@@ -2486,8 +2486,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "d6f540f0e1da84ae12b9fdb0415eba9e02ca634d132ad08a4fcbcb44b5b18f8f",
-      "sha256": "46755ca779b3a3961049e6ab98e68f7485098a6ed7e00dee2b0e06e30402b0d5"
+      "specification_sha256": "5e2660f2bf7f7704d4f7173946f0581c7d20ec46c49c89ae7780f4462f4f6615",
+      "sha256": "0c28469a362a048449d7d075be167662f6628e0509b92ec99303df90a253ecae"
     },
     {
       "key": "dnd2024:creatures/ancient_red_dragon",
@@ -2506,8 +2506,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "1e2e77fe2ac8b2df13a900de670e90ebbac45505baf87a497c1d6c0df54949c9",
-      "sha256": "a374241a072cafb21477bb9242dc08cb5687847e3374b71489c5186eac30c337"
+      "specification_sha256": "94a757338dd09ae866a2507605817f2661d2c1ab69a74aa580b698d0e725c9dc",
+      "sha256": "502d765e417aa7ba6b749eb999f7ac3bc11ca1e58ae7b9da4816f0ca879074d8"
     },
     {
       "key": "dnd2024:creatures/ancient_silver_dragon",
@@ -2526,8 +2526,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3ca538801f0520b4b4a6994ff798a38f3d8f3b915ac7c9753d9371db4f083b4d",
-      "sha256": "caffb361e0557e6db0cadab7684c9c03fb37e487eeb3cb7f4e4c776de1c81cc5"
+      "specification_sha256": "0c1dfeada36b756c6ea62f7f374c3fef4482cf120f71878b3ff050bb6660afeb",
+      "sha256": "d9fe1469491fa2777b731b5533d996d307a4b6f6ae7015c4d64866e74b42699d"
     },
     {
       "key": "dnd2024:creatures/ancient_white_dragon",
@@ -2546,8 +2546,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0b42fa0f67f3726ed9e7b02168f71036fa69317bd5a13a70c04f6aeb6ca4122f",
-      "sha256": "53a9436f594cd270691e24ed73d0ce833396e8d688cb3e91f42ed789eb8d491f"
+      "specification_sha256": "ae433309d1e57116078fbcaa200cd996d0ccfed802d72762fd07c5a29b875880",
+      "sha256": "1260fbadeb5242b96d0908e4f83a93b113a762e5d7c523d64767d98600c1085b"
     },
     {
       "key": "dnd2024:creatures/animated_armor",
@@ -2566,8 +2566,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "baba1dc018380f369a568c7b5459a036e7ff9372c94bf01077e8eb34a427f806",
-      "sha256": "7f29f4478da676b78321fe92dd59191b0eb592fe52bd52e5cd2d4f8e2ddc44e4"
+      "specification_sha256": "1bd0cdbdbaea9154728ec713b2387b0369add97b7cff5e2db115c9b65f179b00",
+      "sha256": "0b03f3ecc0fe7712fc15f4a2c680d25b8624c4c0463203b5616dda024c2d5e02"
     },
     {
       "key": "dnd2024:creatures/animated_flying_sword",
@@ -2586,8 +2586,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "317b3468631f9f13df60c0d5b74b157a0b75db3016622b2f9bc407866efa34f3",
-      "sha256": "60bcea32e1412397cedc5163cfc5250b9ff27ecbcb3cf946237d7f6daf47fa46"
+      "specification_sha256": "edf7ea089fd83b72dace9b8f4c1e5f21b6349fd95cd42fa59fc3e7100c375cf9",
+      "sha256": "1304ee659253b037ddd010eb20880e6109b2ef44565a85829e0447571fcc7775"
     },
     {
       "key": "dnd2024:creatures/animated_object",
@@ -2606,8 +2606,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "852e06dd216661c43d344bcf4d9269ed7d869e756bf43d60c34e7a14cef9a4e0",
-      "sha256": "afe99c540218741730f49a0020e526b60837e50f69db3dc9de7b93f5a15ea6b0"
+      "specification_sha256": "c10ab20b1a24475844269e72ef3b96a8526aaf2ea322290c59a40b7f8190ad58",
+      "sha256": "6ae27847b02f4f775b2cd58f7d260cab579fecab558c3e22ef82d455f12ffd32"
     },
     {
       "key": "dnd2024:creatures/animated_rug_of_smothering",
@@ -2626,8 +2626,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "540021eff47997dabd133917df88548787de69c238acb04f3395a24f7cb88d54",
-      "sha256": "2fa6a7a648f616c7d3cc98c44226a10da79ee515c219cc743856d5e2ef8fffa1"
+      "specification_sha256": "d307089cc7381e961c381d9baf9073b9c26069df79d6942e5afc8c3d114af751",
+      "sha256": "32e545774a89a6ca18046d6d2b8dabad7e4b9adec498fcfa10476971379abf1e"
     },
     {
       "key": "dnd2024:creatures/ankheg",
@@ -2646,8 +2646,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "51eab6275c690b8c53aa5a569a5a041a3d95d06b1268f31738b766c0ab067f81",
-      "sha256": "8bf275f53504f2d9a45ec7235f918d2dbedf07faef2cf61a897dd4226580b286"
+      "specification_sha256": "89c539271ce1bd8f94d5875e117265c8e24515bf046b8baaaa9d90c52012fa2b",
+      "sha256": "8b1372f8da0cdc86bcc3408fe757f90c41251e1a546e1736440a73d57ecbd7d4"
     },
     {
       "key": "dnd2024:creatures/ankylosaurus",
@@ -2666,8 +2666,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "d903cf3ea7bd619826376e62e1f0f031fa314fdd9aa89d0289618631e65e2a88",
-      "sha256": "7aa167dc8cfc9d369ea5a5283288df78873fd7d3eb63a451698e21597b0559d2"
+      "specification_sha256": "0fe74efa52cd5b9448c90b297ae11a1a513ca574b7dcca6be586fedde5b91778",
+      "sha256": "8c357c2b1e0feed5fb3a671467fb94be9019a71920d60fafc71e343f9224f30b"
     },
     {
       "key": "dnd2024:creatures/ape",
@@ -2686,8 +2686,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "ed6b450a5a59a80bad552306e269ff09db0b8799e9257470abc2855bf8b35cd3",
-      "sha256": "c4643eae30e7701ee3d4ddbc6f8ef18f9bf6e871fb17f14f12b51cb36166b400"
+      "specification_sha256": "8633802482e62a0bafc3e5422ba0e22a3a62580589b2300fe56205f6423d98c2",
+      "sha256": "9892d23c16e2dca1f81f2c06c059515b962f7215fc34df053462d47625a98815"
     },
     {
       "key": "dnd2024:creatures/archelon",
@@ -2707,8 +2707,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "a3f173adee5a39bcd50af8dc6034e80e973bdb7da2272bc9f7692c1645db4ff8",
-      "sha256": "7e076f6b88e703f1a60e0522d5e9b07dbb26219d33cd4a058cbb5e1f2e227399"
+      "specification_sha256": "8dd49127abdefc514a25b8be3bbd87d1b3b179202c77341e5479c44931f822db",
+      "sha256": "80be3f5d2787e7960a87b274066df8f29396d58e2b8981560ac247c332888125"
     },
     {
       "key": "dnd2024:creatures/archmage",
@@ -2727,8 +2727,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "5caf0f8ce29e03572c654c7c95bd0efe25c4c4d3a3bcda8357c195f5facb43a4",
-      "sha256": "e0e3b1f442c851502e8635c56cc5d65929be59d63449acc0ee48e01c6a8f5c49"
+      "specification_sha256": "3ac8d84c201bee56a5e28073b92769ca74188f01afcd8cb07f4f84e279623b8b",
+      "sha256": "797f8866e971c965412c198df016ce5afd7d0d422f4b02433ae4dc26bdf90fcc"
     },
     {
       "key": "dnd2024:creatures/assassin",
@@ -2747,8 +2747,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "c085e1f946835f7a487c5d80abd277f21a80889e52bff4a92c23244578367a6a",
-      "sha256": "ca25fc882ea6628e4df98dc54c9188de7aa1c8cf62b2b0ae1267c09748ea8016"
+      "specification_sha256": "e8fdfe8a8933436b2b4c344aad1a5763f5a18421671d01a623cd9b89f658e2f8",
+      "sha256": "cdc983ed77bbed69adf99d246cd4e44ae5fb3214c9f6ba0c7c932a1a1e9df61b"
     },
     {
       "key": "dnd2024:creatures/avatar_of_death",
@@ -2767,8 +2767,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "a2b958436bca695d1b6ff5c7b3a1815d2bd8dbd21257a150ef0c12c3e7f5f42b",
-      "sha256": "b64775b04133db54f871f1e4314e39c87ae3cbd771a304e57d1c4652f5bfeb71"
+      "specification_sha256": "e105375f0d1ac4971f90293810906bcbc3b41e0d641aa2e002c033c974257273",
+      "sha256": "1ceb7ed7dc77886253b6557fcadb33affbcc072cbcad962584c43109caf355de"
     },
     {
       "key": "dnd2024:creatures/awakened_shrub",
@@ -2787,8 +2787,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "1aed5ad0311a2414facd24ce50b96fc3ddd9c0025837d1a20035c2b64449799b",
-      "sha256": "dd47edd9db680100f2223318666f563525bf96869b414adff980bb9960e0bbea"
+      "specification_sha256": "7f8ee29521dc4bcc0f9f92ffbd721a7d20b2fee44f210fd9cad934ce698c40b1",
+      "sha256": "91452ed2c7282cedac5132413b3f0b1f9e6a7c8fc7a4b6a518fb3ee6e2f96302"
     },
     {
       "key": "dnd2024:creatures/awakened_tree",
@@ -2807,8 +2807,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "83edb4bc1c139140b551a7a27ad0be014cfd64c64917aa5978e160e24f33a1ff",
-      "sha256": "887237aaaf494a360854664902ed72bc34d7d0dc70adb2fc06e5680507971a6b"
+      "specification_sha256": "acd5555fbe36ce2f40317098593a1bbe0cf14cfa5fcddef1c78ddaa6d9465a02",
+      "sha256": "14b14781af49beb40c18564be66edb42722e356ae83d264ddffb84b2bd79758f"
     },
     {
       "key": "dnd2024:creatures/axe_beak",
@@ -2827,8 +2827,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "8180d86cda1773ae18cf30d09c48a8088aabb04e13cbd5de49eb8a8658399a78",
-      "sha256": "49ded5d5447f41a45fee8c5982657221755dd1ceb15e9e865a0360c9a87c7def"
+      "specification_sha256": "afbc64858f21ad7ee13e867cdde85ca3b93d260ff30d0131b45bb32e0de366bb",
+      "sha256": "6fa4bd308c9a92b0b10c205591419fb73f4151cfa7842ac3a445653d0a9fac2d"
     },
     {
       "key": "dnd2024:creatures/azer_sentinel",
@@ -2847,8 +2847,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "41c9b0d30a92fe3410641ee1e0ac02acde31f7b201ee7c70e8148dca41d9c80c",
-      "sha256": "89ab59bca7b06203edf296a1222c88f53fa816be92a04a7d74d78ce4536776a5"
+      "specification_sha256": "cf8e5aa720b403caf3fe3ead65b8c181dbafcddb97d81b5fef243140709c69a3",
+      "sha256": "cb2fd96bd1e0dbc8222351ea627ec688baa154d79f80018d2d5090979f1ab997"
     },
     {
       "key": "dnd2024:creatures/baboon",
@@ -2867,8 +2867,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "99f259074af7351c235a76d75e028c90f9da0078a10cf75cd3643cece7d4cb8c",
-      "sha256": "60a1430e60e96d32135b2778e14631f8660bd27bc829cc0ff9a22f15084a1600"
+      "specification_sha256": "d95496ba39483a1081ffbc5705b3ed789a95b8753ae01a7ded3bc721014302b6",
+      "sha256": "3884fa51286d4608a986b7fdd4433f3429706c7c6d5adf2215a698a5cf734b25"
     },
     {
       "key": "dnd2024:creatures/badger",
@@ -2887,8 +2887,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "5263a2cdd3aa60ed665639bc6b3d782bb0c067f6e3cbb32cfc146723c4661375",
-      "sha256": "3407260872841e37def1bdfb4a7458b2e0a63fc2647949f2a2efdc146f90ca4b"
+      "specification_sha256": "a603a9b097f999a5f65b2d7ce5fc0bfe5c115895a16fa004630ed17bdaceea51",
+      "sha256": "435ac152bc69e05269db902f5d9f4d0d91d74f46973ce9e500af584a8a46c604"
     },
     {
       "key": "dnd2024:creatures/balor",
@@ -2907,8 +2907,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "cbfaede510f9556e3c6a201a83822335dcce63f1ba37f30266419479882ba194",
-      "sha256": "047649cffed3c73a70daf9c8c4e23b442541279dae5b39e6b5ec582086bd1f08"
+      "specification_sha256": "eaa9019551680766337bc776938e74afad350c290a812be51a1bf7d39680c2fb",
+      "sha256": "40a3d72297ef4ce1acf0689b72a248a6460f3072484bdd1b1883092d9d1d76e4"
     },
     {
       "key": "dnd2024:creatures/bandit",
@@ -2927,8 +2927,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "272feed45a907d6eec5e278eb7285607aac1a47831023cb84c898b14b6d116c8",
-      "sha256": "ddaebd1bc6459f28028e393ec6c72c30ebee6e71e48d45226ae30bc279a6cb8a"
+      "specification_sha256": "d495f749d3d1b65d7efd474f2f3c8581a9a9f6c832af0030bfe20468bddde6cd",
+      "sha256": "df20e01f7fa4cdf0dc5092fec124f487ea581c14324cd3d666a2dd9d75fc5436"
     },
     {
       "key": "dnd2024:creatures/bandit_captain",
@@ -2948,8 +2948,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ed0eeb1e614b82973797bfe32e0fe05dd0e940f021695dc6a356651ff2c4b334",
-      "sha256": "964a77560471e97a693b856a340b957594b26b7171657f42ab9cdc95e6760e1d"
+      "specification_sha256": "e3fdb4a911254f110b97821b65d3ea9a15d6734e35c618e00be544692f1087ec",
+      "sha256": "eb6887ddf958392c58e8a70cacc9753099e5826c12d2cdaf487e909881ef8a8e"
     },
     {
       "key": "dnd2024:creatures/barbed_devil",
@@ -2968,8 +2968,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "1ae86e46bf18dea7af3376e7c78e7ac3130b3f0f1b29eeb4a96d184f3d14b57e",
-      "sha256": "7781b242a27d937b0feb5238c3488d585403ed03452ee9861ac3a20de6dd68fd"
+      "specification_sha256": "7d2ffbd6b84b67f13522fc4f8fa340fb3465127998e2b19a380029d5eea6a51f",
+      "sha256": "3c22a4b7b2634a5acb5468fcded2bc33f135f9742faf606cac857aa999143a3e"
     },
     {
       "key": "dnd2024:creatures/basilisk",
@@ -2988,8 +2988,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "eeb1869e47aed4e7358eb4b26cb266343bccd1e981c1098a21c0865ab4401412",
-      "sha256": "feb28fa5ccb5294ee68ef49c5e852a839385d39f95b3ef7d7b12b835e5887327"
+      "specification_sha256": "82e5719c114410290a0cb7b831a65006b4975788ff0c33d959ae8d8a13f46961",
+      "sha256": "72b2d6ee3f3b742f112ce1ad1c8130379d84246878af8e22126d2fe6ce8e8901"
     },
     {
       "key": "dnd2024:creatures/bat",
@@ -3008,8 +3008,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "611904867cfa58f510f544432c753342e7e17ed0df69cd8719d1dfc92c50d23e",
-      "sha256": "025479562fa7d270ff98b6dd887eb50460654d036677ad60c63a9370d07cf04a"
+      "specification_sha256": "b7445b4669778063d8e2c776e329cb9d4819e362d00464625e5193004f1362eb",
+      "sha256": "d97dffdd484597c8e51ea0cb8c3b4934232dc23e011e15f6ed8f0ac8cbd6af72"
     },
     {
       "key": "dnd2024:creatures/bearded_devil",
@@ -3029,8 +3029,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a85df2b7b5023b324ab31dae44b842022888d191c8548634cd0350acab07eb1b",
-      "sha256": "d49a45557f9a35bb4777346b54e6f6cb3cdb60aea807bae66a99c169ce6bc963"
+      "specification_sha256": "226802aa3b940ba6718ecb79386c4d8d4160d3e656dc6c563ca4416aaddb7fc2",
+      "sha256": "e8463f838dd3b4cbaecf804195e97a13ffb02a9b265f615198558253c5f2a8ef"
     },
     {
       "key": "dnd2024:creatures/behir",
@@ -3049,8 +3049,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "3901f735ad00c11f78c17904e3544056ada91bcff39b1977aa0615c763b7add9",
-      "sha256": "fa21ce629fe93b2c51acd48bdc6c01ca4545fa37b49380afa071608c32fd4cc9"
+      "specification_sha256": "e06a95164840a1b6b607498411b33af16bdc022f49aef4261ab95d731610b6d2",
+      "sha256": "cf08ddd2bbe638f32c9c76aee544fa09a52aa5a4034a4af4251a0c0fc242d776"
     },
     {
       "key": "dnd2024:creatures/berserker",
@@ -3069,8 +3069,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "af58e6c9bb7062a3f3f53a40dff0b25e7f764dc4fcc31c854065f482413df305",
-      "sha256": "d94e8dd5eecb9dc7a377de645376fc2b1fe3aeada7dbe941d8b40941f95069af"
+      "specification_sha256": "40ddf0e151046a4e0df14f40565e99ad050b85cd387b1ddfc8a9999dfede1098",
+      "sha256": "03566c693a3b5c7b839b690dcf88896d405b9f2eeb70ae8eff56c068df98f6b6"
     },
     {
       "key": "dnd2024:creatures/black_bear",
@@ -3089,8 +3089,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "473bfe879507c360ac75b4ec1ccd7fcb18ed0debab78b38af6f8bbe89ba51bb0",
-      "sha256": "6e8daaf1dbec2703b847d8b5e3f661ff8d832fa10efa6e767d90bda90a41acbe"
+      "specification_sha256": "4463ae3fade05aefbdf325700476d12d60b8e654a3f21d26883d1a3561c3bee7",
+      "sha256": "7402dca565cccb904673b59f2ea21088d18aa1e03efc430c5ecabe0821b98872"
     },
     {
       "key": "dnd2024:creatures/black_dragon_wyrmling",
@@ -3110,8 +3110,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "a4fcc20330fc2c1506d0f0d66a16cb327cd8d382ab98a65cf9b4b4f6347ea0b6",
-      "sha256": "ca4cf0b8e2325f50a4fdcbf7db030f69c3715ac0fd31b91e6d997942f617ee20"
+      "specification_sha256": "6b1ffbe354fb55ab10725cdc188a51df71bb89d5b2bbd69fe559db83c3b30b91",
+      "sha256": "8cb4ae90bcf62e7e00c7e3f4ea6d0f49393e45254bae252243852d2d80374aa0"
     },
     {
       "key": "dnd2024:creatures/black_pudding",
@@ -3131,8 +3131,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "104f588213b5fa513ac52ed4f3a663dde8e75a13173aeb17f0d97ee4ddf6eb09",
-      "sha256": "86f3d707a40c44b13c78870b19408f4160c42771e3af731f4cd018d61231fb98"
+      "specification_sha256": "7a51d989759e679a8828414aae573a9b6b71fccb31019d30a058cd7d14b9b9b1",
+      "sha256": "a0b6e341c3373b14c2cdb65f991c7a83efa07201d2d1202e038a67dbeec682f7"
     },
     {
       "key": "dnd2024:creatures/blink_dog",
@@ -3151,8 +3151,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6b2fc55af81c67da06a444168e74e119c0d9a93f377e7f01133fa5ec2469e3b4",
-      "sha256": "e18a717034e5ed634abf808e96cde1b6e34cf5b4ad1c8d2202eb07f84516f46f"
+      "specification_sha256": "af304f0b0aa77986e5378e807e1c5107cd48e6f79811a7701b70f3466813bec6",
+      "sha256": "e13e23fbfaf06b12dc13c5efa6e3fff7d9d0e21bb01b29903de0befb261d3af0"
     },
     {
       "key": "dnd2024:creatures/blood_hawk",
@@ -3172,8 +3172,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "8b63967bf3b3153d2c0b89a89f0810a5aba2ea30516dd8bbc51c7dbb001841c1",
-      "sha256": "0422d33a628523bf06d3131930339f71f0eadef6acfe076409e16be9d7f01848"
+      "specification_sha256": "78d5151e50080fa5bea703a506a0357d66a6d3e00ce352953b75b631dad52189",
+      "sha256": "65f866691c8edf4d3fd2b47e99c2ba9583a2e170b03aae3fe02adca9a535c052"
     },
     {
       "key": "dnd2024:creatures/blue_dragon_wyrmling",
@@ -3192,8 +3192,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "c4095590e68092f7bdc9fe65b807a8454054a33ec1db3523c740719cb1ca0ad7",
-      "sha256": "9d15378ca8723c03dce665068a650564a8aa4b093e100f13ca2b61acbdbb28ac"
+      "specification_sha256": "15fb1d0959fade52c61a90522fe67d4574ccb88a5093590dc096036152fa53fd",
+      "sha256": "955d45fbe8f20588240cf85bd3216107977f2917ba321de37eda8e6498688cbc"
     },
     {
       "key": "dnd2024:creatures/boar",
@@ -3212,8 +3212,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "fb1cd95bf7542080da0dcc38155ccaf788f06f734ef1c79b1c571b81f9b848f5",
-      "sha256": "5ea77cf967e77099a48808516b588e2cff3d6045a5ad96e14c119fe6de3ad523"
+      "specification_sha256": "f350085d1b5ef13a9cf11f7608e00f2e8a832d1070f74e71e36564a70067c535",
+      "sha256": "b79d958449c4c3e81a06a5e4d100d5a0b3cd219a83a3c07f57d315476d2adb56"
     },
     {
       "key": "dnd2024:creatures/bone_devil",
@@ -3233,8 +3233,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "fd9fc1e793dbabf555606ccb9fd32921d48127ac1af9ff6976e47f9e6a204010",
-      "sha256": "7385ee33001766d716748d4cf114fad6a43128b009c23b7e4d4e89d6079c6c82"
+      "specification_sha256": "98e31f113523be3a306143b04432f56d676b5b12b3a3c0e50d35ee4c95fb035f",
+      "sha256": "e3c2f2b13748913f33efbb4ed10846b2dbc6e8500339ac84a4276b58117e6c77"
     },
     {
       "key": "dnd2024:creatures/brass_dragon_wyrmling",
@@ -3253,8 +3253,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "32eec09e4f3e66bf2783bf71fee15437162c89984a6e9cba12ae5a1977a06097",
-      "sha256": "3deb86a00634494083c77687ef05ace1ba39a373f514ec1ae5282fbd5f407b0e"
+      "specification_sha256": "273df304f174e30045afb1147143b17d510df1a8e1c759382e8d72a85c8aa25e",
+      "sha256": "3db555ab21e725fe9ee97f03ca4e1db210fc973f45fe8f9b2ae76da81162801b"
     },
     {
       "key": "dnd2024:creatures/bronze_dragon_wyrmling",
@@ -3274,8 +3274,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "d52846f5a48efd8ad7bd2f7e29ce1221e730ac5437fe4c0318115ce680a30891",
-      "sha256": "6cbddfb055a1c9b5bfaa5b87683c3f45f5b9bb79e96496106f33bcde4d76906d"
+      "specification_sha256": "6ceec94cde2588b093ef0e4be39cacfdddc989b92d160ee93bcc7f5ece5c63b6",
+      "sha256": "4c787f5000d2b6872e92da6cf42fa693e7fe0cfe5539e853b00d28bb6f709078"
     },
     {
       "key": "dnd2024:creatures/brown_bear",
@@ -3294,8 +3294,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "07041940699ab6a1d7c3b4ab9a480c8174d16a6d51766a014f3525c4eaf3c12f",
-      "sha256": "ce791452a3041c3835a278845f79e51ee1345b0385249d1f9c1efd13afeb8a93"
+      "specification_sha256": "d66744feb2e4a8bdb14f8d104006cee68b0f67a27a402e92a6ffe0bacaa70428",
+      "sha256": "6186355ef700ef24f90072df51ab6c3cdc68176717d0bc8dde8d426e3d994d54"
     },
     {
       "key": "dnd2024:creatures/bugbear_stalker",
@@ -3314,8 +3314,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "f6a17641a703b74db1876296e1bee2410ddc9a8420899fbc7aa8adff6b51020d",
-      "sha256": "412f9589cc43ae569ba49f684fd97999239e30999eafcb752c616b14d7fe05cb"
+      "specification_sha256": "cdbd21e4a1871a5e02bd7093f42204069c800b60a4272c1693539805fb36e250",
+      "sha256": "fd418822d39f09120904208ac45ee18a4c29f4615f9ea3471a22b0e52bc06c9f"
     },
     {
       "key": "dnd2024:creatures/bugbear_warrior",
@@ -3334,8 +3334,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "124194e5b2ceffc146ce4edbeaf6253e8fc49d7f619ebc52d59b9e88029c0c23",
-      "sha256": "5601e477e1968fab0ba128b1ee98e862174c7a437b6da373b8a94591e0ef1f70"
+      "specification_sha256": "c5d5898ab8158556d5d30af512930fc49102fc0d55b0d79ed35d747a77dd4905",
+      "sha256": "9d7e91b73f684e9e3d7c3285a76198db5e4936eede4d99d5846663e38b03242b"
     },
     {
       "key": "dnd2024:creatures/bulette",
@@ -3354,8 +3354,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "42a2a4b59b241f27a49638ec37daf73303760d11b784d8da989d79283006666a",
-      "sha256": "9af78f53395897ff3c9fd506a070d50124746db8866ebc3f28b05e59af9309a0"
+      "specification_sha256": "aad4c9acb5c48887d86c9b01c37579247caf28acaeb3374a9dfb3f924e9a2722",
+      "sha256": "bf50e0eb5c175d3af432942163460d77a33f93f017a8cf71bb69001e63b74f38"
     },
     {
       "key": "dnd2024:creatures/camel",
@@ -3374,8 +3374,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "b3f2fedf49c1f688ba7206f186c7055919292944b6e291535aeb4fa6ac609218",
-      "sha256": "ec8e23b7b2bb2f93bdba04f45c4fa5e69dde4cd9628e3529159f320d4e544a0a"
+      "specification_sha256": "d30c9359f75205f938228c703788507b0a5edc73e9e89077edcb328a5547a405",
+      "sha256": "410b1d88d9a7e928b00164cc9dbd088f7d8b36b7042b3f3ffe6683cce8d613fa"
     },
     {
       "key": "dnd2024:creatures/cat",
@@ -3394,8 +3394,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "937ffc2df4ac3e1572e3773eec06975b95d64b0ad757a35412d7c1a46231a051",
-      "sha256": "cfafc456a081b96f8180f458957f052a334f438b35b42f13a8284f6b6a8a7659"
+      "specification_sha256": "5550cbc6ca2024448e5f69ba044aa95eb5ec4afbea78047920293862041064b0",
+      "sha256": "da0e0409d52793e78c776c5fcca7844021ae82b586f38393f76269055b1ab3fd"
     },
     {
       "key": "dnd2024:creatures/centaur_trooper",
@@ -3414,8 +3414,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "76d02d68ec0d79c77d2923dc512f1df90baca105e9b39784a7f1b25e33781078",
-      "sha256": "4b56d4f88577e0cdd54e1625019e455820323c6cfa2dd2209c1a629329bf85af"
+      "specification_sha256": "083c2b5d97549e1b79a983f438a93f3e4f6e08f5d6cc94ac42202d404938af51",
+      "sha256": "d07770929119ba5d8ed64c826d1b86e9ea051e4e1608569e234db49230c29413"
     },
     {
       "key": "dnd2024:creatures/chain_devil",
@@ -3435,8 +3435,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "33509ff1c5cde2f1889937afb68450ee6be6cbb501b3e5bf41c33ea4eb441803",
-      "sha256": "669639191d5edfbf10ea22495a110a6a426243f24e448ea042a8524173151838"
+      "specification_sha256": "116affe711ae275ee44fb9dd4aac41c6bb15ea92377d3b9d7d1640dc28d5be6e",
+      "sha256": "1f7420b0c5514a220ff6da493057e1a02e5dffcea4eaf21c51782dfca77d1bb3"
     },
     {
       "key": "dnd2024:creatures/chimera",
@@ -3455,8 +3455,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "8569326a5e3368bd0f557b12fc8ffbac78808864610965cafea18ad0e4803f50",
-      "sha256": "0d4d79eba34b6e691df15517d0dc8b2a1f9e2e1801ece207f043ffe32cbf1df9"
+      "specification_sha256": "8bb0c053524698d54b99802c8aa93e3e12a7bb40f0224079391c987b736f3100",
+      "sha256": "a1195b828876e125626afbf4c798765b79b0286860da7ed8b68303455073b2ec"
     },
     {
       "key": "dnd2024:creatures/chuul",
@@ -3476,8 +3476,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "70e41d1350f2989ad173dce68f90e68f8e40975134091a0677b68ca4282d77db",
-      "sha256": "45a71ae6652f02a7d6ed10118c09d1f1b385e2e951a15f9c907031ea591494b4"
+      "specification_sha256": "92428f0d729579622516710880ea5a5235963db56326917d28b94e744adf8316",
+      "sha256": "b4483855ce230977955a9dc7f314c8ff662df1b5b7324ebae8920978ae005b2b"
     },
     {
       "key": "dnd2024:creatures/clay_golem",
@@ -3496,8 +3496,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "cbe30e59a5b63bc51f435137b3acc14b1ca4aabb8306e447e8986b8d0a274830",
-      "sha256": "4cca7b36822d6218d4d4a542c39ccce4c8846cb5bb5539bd95ccc4874a22aebd"
+      "specification_sha256": "df2257dcde286391f446185ee0041c77356d04d693a2ad4a7327180a825fa14b",
+      "sha256": "84fec4955ff8c74fcb3aaf55e78920f99ca91868a0fbdd05f798064c2aa90847"
     },
     {
       "key": "dnd2024:creatures/cloaker",
@@ -3516,8 +3516,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "d8d215ff364f3d1d6f11f8b4476bee1dcc72d85f86f3bd7076f66ce30df0ec08",
-      "sha256": "7c5b66957320d438b328b8e25176f88ddebe89e2f21fa53c3e2ad77b94c641b4"
+      "specification_sha256": "69661fdc921fded3ee5cb730706b2a49d9536171b9e6e72360e06660c4df7a1c",
+      "sha256": "8140766dee5855835f11c4375e3b6de836f210747896d44cdf4dbca0a530f806"
     },
     {
       "key": "dnd2024:creatures/cloud_giant",
@@ -3536,8 +3536,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "73d3e2b292bbfeb299e9998d6a748c1f62342f5b80b8154d456802769593c498",
-      "sha256": "45cafceb1c66164b9b68e79d6265e336d942f3f87421578ffb5ccb98f9f89394"
+      "specification_sha256": "adc487139d6a8b15a57b6fab7f42dfec97a6e39bb71572b7d04ffcd8b66d6c41",
+      "sha256": "c59e52233b9543250261336241f27c27abae8d5d262ce5fba4824c3aae78afba"
     },
     {
       "key": "dnd2024:creatures/cockatrice",
@@ -3556,8 +3556,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "659e09d3a8a67931cdbce3e4552e3562d086f4f5764933c8411b17f324e70b2e",
-      "sha256": "0105bbb2aeae33845d1270b9a401ff852a72bf83beefe13df1d64239491ab116"
+      "specification_sha256": "8deff8c5f652acf05026bbfcfdb1af3f6180f46b0c9a0886ff8e1b9260e64c84",
+      "sha256": "d318432453e3476e02e71b7651647b05a3ccbbf953eb675fda895733b187386c"
     },
     {
       "key": "dnd2024:creatures/commoner",
@@ -3576,8 +3576,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "c97b24b2c652aad129d057a6e28cd6d3f5e2318f53da4592c2570e5f91396435",
-      "sha256": "adf5e45bbe0d1343eb7e36713548cb1d9ba30ad6347884dad33c92f4cd4db1ee"
+      "specification_sha256": "998fe02c4e3ca2e11cbe6dccbd90d59a448d93dc62067ed1bf8afddf60f4b66f",
+      "sha256": "c80734aefbce62c632276cdca10f54ccb3d9060f2a61bf4fbe4b471e7e05052a"
     },
     {
       "key": "dnd2024:creatures/constrictor_snake",
@@ -3597,8 +3597,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "974e4644db3603b21e254882b8df6ff1797674b3ed635b0a6882c3a6b7876233",
-      "sha256": "02b4f6610f151d33e738809299e0bb73228e386ce576d521ad7c2d755dd4b76e"
+      "specification_sha256": "2bef508e3a937e89e40703a89b1239cf7bb3e8e4790423b2dcf29028eeb8a40e",
+      "sha256": "b19533d7661db9c6ee117397b54a97acaecad1d03efcba30518d6f0ed427fa8f"
     },
     {
       "key": "dnd2024:creatures/copper_dragon_wyrmling",
@@ -3618,8 +3618,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "43418dbbd81865a35618c6772b8b626f4e55db1e3057e39d52c71b337eec7778",
-      "sha256": "3d1c58c6c798f05aba4a22a431d64090e70d7ad2a9190d60738e30afa4413c36"
+      "specification_sha256": "a031cdc645ef9767c7e4fae3719d9c01405dac91346db86a43af53be5bd0cc60",
+      "sha256": "0bb738f82ab465d42bd82c4d38e8efc143182fd3d8036f674205184bae2603b8"
     },
     {
       "key": "dnd2024:creatures/couatl",
@@ -3639,8 +3639,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "34adbd4d526234f8b79ead28ec7ed705ebcbd268fa3597b9ad757ee847da26d3",
-      "sha256": "f82756fdd18525421443bc917184a167a587059ad28b8dfa9c0339d36621fc27"
+      "specification_sha256": "211f7d4ff746e6fd8c4085d9445ad2307d744f8ccd6f7e4ed78305d4c82aaeb8",
+      "sha256": "1e3abc5181740baf2052834c66154931dd623061ac3dd5c262eb564a1b1f3891"
     },
     {
       "key": "dnd2024:creatures/crab",
@@ -3659,8 +3659,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "644a82931dc48a8e5d66a8be475fb5334ae7a557ee48cd10f3ed1903ca7fa948",
-      "sha256": "3c06d63ecf13d9c2aa4b816c3b38f991984c076f1bff2ac4eb764382effd3356"
+      "specification_sha256": "19ddfbdf63cc2cb505a369d4d257416379c69bfd5cd2bb2681b52b81212f84ce",
+      "sha256": "b6e193557dd14a8344d500924a293ce72f04d6b7baf571e9eb67add081ee385a"
     },
     {
       "key": "dnd2024:creatures/crocodile",
@@ -3679,8 +3679,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "30d39a865dca906c854c521ba707724aac8862c7c84156e322f6e526a80b7265",
-      "sha256": "8c1cc4d94544a6e75e51301496f6c301f8547b7ed77e90c531e5ae159583ef15"
+      "specification_sha256": "73a5dec8a216c4f6c76141a55d48459c68fbced58a3dea9362652974a9355886",
+      "sha256": "4ae2536dd0bb9cf4f1275a898a357fa7d57f3ef53e12ac6f2ecd8c914a54a0ed"
     },
     {
       "key": "dnd2024:creatures/cultist",
@@ -3699,8 +3699,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a76526b6bd9ca81a42ed7484f2388d9111230f6c3b93fd9b9fe24f27e183d5e6",
-      "sha256": "c92e785bf394863a8b3c6d840ba5bd1ee0d9525d7d19b59e12534b4f1b63fa00"
+      "specification_sha256": "1051c61e9cf20d1f7359cb104e2a5434893b0070e68037cba374a0260aaab292",
+      "sha256": "032e11377fc9baaeae0e135b8f1579713744554f52088cb06c1aa979e7411dd4"
     },
     {
       "key": "dnd2024:creatures/cultist_fanatic",
@@ -3719,8 +3719,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "4a80b04e090de25d60e23e85bb8de87e626e88983331d5bb92224f12eb51b456",
-      "sha256": "b5b495d7b96384908832d606225085212c3c883a40f2ac8032f9635a6b559e84"
+      "specification_sha256": "1082586ba567aaa2769bb489739c5707e203454145005103544b87808f4d4418",
+      "sha256": "ace7019b374a516656b7ab35d449210f8f521d786a12f9bf63db1af4b728bd38"
     },
     {
       "key": "dnd2024:creatures/darkmantle",
@@ -3740,8 +3740,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "b56a3e79bd938cd1dbf8f4dad843c3d5d1dad9ea95709d8786ee11a5c010f67c",
-      "sha256": "efd2e11986898b23d2da048badab79db8693336e13887475bf21ccc2935aa85e"
+      "specification_sha256": "b6be5c33a36e4e79939204a59c1414e963fe63f5eb426e42826a637943490e72",
+      "sha256": "0c3b919695ec16d530e06811ec491def22fba2bbcbd5fe83741707d057205ef3"
     },
     {
       "key": "dnd2024:creatures/death_dog",
@@ -3760,8 +3760,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4233cba1a03aef1d16222f146a3a0a93d7b428bb94a43fe9f467a2fae2094cbc",
-      "sha256": "90b6121e3315776f407cd2ca9b2bc8e4cf9db31eaa39eb4607922bd2b77e57f8"
+      "specification_sha256": "323bc807a4f90ae32c9e8f60543c67b00287452ffc61ced87b350d34fcc90ca5",
+      "sha256": "5d79aa724e0ea0e4d5e0903e9d57dd2083e1b16b7d722a464f0fca4d75eade26"
     },
     {
       "key": "dnd2024:creatures/deer",
@@ -3780,8 +3780,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b08f41fe7e93bdf4c88832ce571b45ef6d78ec00f8f10440249e93078d8aeae4",
-      "sha256": "16587cc46db4166d5da6176e73978b93bec9398436220badbcc1536ff3a08d44"
+      "specification_sha256": "841ab8e1cbc3ca974774f0dffa09ef6b90e53a57bfe90faad04586c38d372ca2",
+      "sha256": "3ab259a23bbee620e0318b116e43c7a4b38224cc562950149c3599d09d5dab84"
     },
     {
       "key": "dnd2024:creatures/deva",
@@ -3800,8 +3800,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "fad2806cce26465392e8faff877baecdb15071b311ebcb9d57da50991d7908b4",
-      "sha256": "429262eb7eb4443be0a9e349e79d80689e65979e4dd4318961dfb8eb02c1481a"
+      "specification_sha256": "112ec0a39c8acfbe6e098e8b487fe69c75ee5f651401843c65c17176fb6c89dd",
+      "sha256": "26fc8305160962a2f19dc85387db882694b28766f0a0f38ff8a6cc36021fa178"
     },
     {
       "key": "dnd2024:creatures/dire_wolf",
@@ -3820,8 +3820,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ba3608bbd2c4b3abac0a03c4340f188909ef66a5a667d3c84f0245fdfadc1aea",
-      "sha256": "fe615f49b8a75b31f02cd70b5e13f94bc506fe5213c111d304a689c2a958ae64"
+      "specification_sha256": "7a2eb18bdccd784416dcfc8cb4cff56f020d3646da0fabc609054e1d287cd53e",
+      "sha256": "29a3a88b3e1687afda35386b1e760fdcbb17215f8bc256c068211a8392fa1d0e"
     },
     {
       "key": "dnd2024:creatures/djinni",
@@ -3840,8 +3840,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "bfbd7eba6efded9146c749dfa7ada50eb0a7b1e8f9d06b3ba997fcd5ec3d2e23",
-      "sha256": "a0e46d7e5a95d72110121a0ecd935c01d48755a5b601bc0bc69ada16023a52a4"
+      "specification_sha256": "f2be7f4cf2cd5c59e9bd237f9ce20306f2761b93e4bfa6ec18ac25fcb5d6dddc",
+      "sha256": "994403e3d2fed87af20cb91ffb17ae69e61f6fea7168a24225c6a21b357a4dea"
     },
     {
       "key": "dnd2024:creatures/doppelganger",
@@ -3860,8 +3860,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e758ed2888bdade44cb3eda676e69cb5bbb6538f178284f3c31f49da1be421f1",
-      "sha256": "dc492d102fc580a23a76d090aa713ae7d33f4ecf365cdb354dd90317e7699379"
+      "specification_sha256": "e3273763373faac42bdd9b3d0cca624b7cb0680a133a8c1f647271eb3a66905d",
+      "sha256": "cbad077dede64f8192bfd5b007a830ccf77716d3768a2d2ffa197298577e9f77"
     },
     {
       "key": "dnd2024:creatures/draconic_spirit",
@@ -3880,8 +3880,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "e725dc7e611c4d4dac046314b81d54bdaa5e830058c02d48b4754b82e91d94b0",
-      "sha256": "b12743db4233abe76def90b1c02299bec8b260e844a15e5c3bd5b080086aa6bb"
+      "specification_sha256": "7b9b1ac4d3fb48fd53500497df2cc0b75a56d619039a6a214ee0f98162c745a5",
+      "sha256": "efa581018eafc4f7cdaa78adb6cca86af8fb07aa275fe50f3afdf2da0b9eb4cc"
     },
     {
       "key": "dnd2024:creatures/draft_horse",
@@ -3901,8 +3901,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "8a5fbb3218f745e03d83c953d88c035d33d81b8c32bd8a3acddbd1f4e6ff5dd2",
-      "sha256": "ed48553229888ff67f9d59e70597516660c459cf9e68f127d92d3ad8eed24fa4"
+      "specification_sha256": "bcb5b8a15a2f45a93bf86099278be0c084de2b7b9a40e51db0cbffae82f3dcb3",
+      "sha256": "b9c45f2449d1e3a91d0b259e2001ec8fcf1644c263dab2f502e827821bfafe96"
     },
     {
       "key": "dnd2024:creatures/dragon_turtle",
@@ -3921,8 +3921,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "28c1a9d50c086a7ccc3c9efd973114784d888b48e24630f2b919123dac3e682f",
-      "sha256": "d46df650cfa9f2952bae8cec4d5993708a0d274e0ccedcb4473a7e1f00718ea5"
+      "specification_sha256": "ed4a23bc99db95bd38392941d03ee329189f665013b426e4018559ad012d995c",
+      "sha256": "ca3d40def7fe19331b969bc42f01e0077d703d69ac34f541845ac5b45fd1bddf"
     },
     {
       "key": "dnd2024:creatures/dretch",
@@ -3941,8 +3941,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0cd89233f5a6a42a69a991e559c1562290026fd0473decc7dc500be356350202",
-      "sha256": "670baf670c2092cca6000e211b55b569ebd092fbae3d9a4c1d5da4630008fd76"
+      "specification_sha256": "09a6cfc54c3f073c7ed28691e9decde61bc6a40fb33d4611a8b9c48286d8b1b8",
+      "sha256": "c24683540e03929c769f72238cc27386624791af08ffe3f15087558b5873a3be"
     },
     {
       "key": "dnd2024:creatures/drider",
@@ -3961,8 +3961,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b24f23d1f6d08af57417cfcf7daa7d80777701e7b2c4f6cd1d1f6f23f0579ffd",
-      "sha256": "19de26faa2b7723bc13b80ff0e62758ca411fb105d74c6a49c8f64f5202e2615"
+      "specification_sha256": "d8df8a7eb4e2a146512162cc81a5779a50bf85a933790315ce758e99e8641536",
+      "sha256": "12b117d2d9aa5f1dd0c33917a41aef81360eef36b8a11912ea8c84b5fdd95350"
     },
     {
       "key": "dnd2024:creatures/druid",
@@ -3981,8 +3981,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "5f7aaf85ee9473ac91160d2e8f7dff9da3a2c90fdd3b9442f3aee495f8d39328",
-      "sha256": "53cabf78d507d8b2ab460f1a156bfe6c51f28e39f723b4795b618485439db3bb"
+      "specification_sha256": "cb94043aedab0be94bbca778fb970ef68306e35c356e736fb44678ce3a98a792",
+      "sha256": "1013fb57f494a2f3988e007c726d77273ba1c5822c469948f920a1c0175ee152"
     },
     {
       "key": "dnd2024:creatures/dryad",
@@ -4001,8 +4001,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6c595df40b427bdf4f50fec0c62ce7a6c2fa7b74101c1e12cfe52d71f741a799",
-      "sha256": "0530f28ca1f37f6311942c7ad936faf64123f3040d363dcc411e698ee922586c"
+      "specification_sha256": "4fc688be35ad0f0133d169c6bbb81564a9e6812c1d16eaaed676f94b21ac8453",
+      "sha256": "41b9485208d3757a46dba0c0575dfa767db1d246a2f86536d067c3600bfb43e9"
     },
     {
       "key": "dnd2024:creatures/dust_mephit",
@@ -4021,8 +4021,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "1ebc4d66c8172f6fbbe1fe74f1fae0e485b8b1b683fecd69bd4ef7f458d08c89",
-      "sha256": "c075f2e33a6b09d48980b2409c3c67bc3fa6847d3c87ee415d85e3e2bffaddf7"
+      "specification_sha256": "2a78a533e83d8cf6a58fb5a8298b07ba72127ade135c5b4e25130b92fb798dab",
+      "sha256": "5a9d9bf6c970a9165ba59fe69adfa2cc8c6c8f8c75b78d6ce844c347543f652d"
     },
     {
       "key": "dnd2024:creatures/eagle",
@@ -4041,8 +4041,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "848aad3a31c6826670078ece44240d95c9b9e74a89bdb5e41ad41272ea02a3f5",
-      "sha256": "17e695fb106b594617db9fa730627c701f12a441f44d33587e77c6dfe3295dad"
+      "specification_sha256": "3c958064f50303733796ab8440ce1028ce10ff5e692069239ecdf0d62f402982",
+      "sha256": "888a28e81ffbd7dcb03d639a670964be2414aac0086c51edfbc2037cdecaeaf2"
     },
     {
       "key": "dnd2024:creatures/earth_elemental",
@@ -4062,8 +4062,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "80422bd3b71b876f3098c8ae1302498a6f32db9f913f0a476b3d3a8c9f484fd3",
-      "sha256": "0561a0f8371da9ad0de64eadf6a81bde93c95c5d964b2c4e6bb1399d3859f085"
+      "specification_sha256": "066418ed782ca68bf43b4438bda1a1a96b25da4c0d597a2497fee9106e11a050",
+      "sha256": "965bcd8c99ccab94944f08e5da56d4e2f1a444697bc9aa7eb0a4f442e0044000"
     },
     {
       "key": "dnd2024:creatures/efreeti",
@@ -4082,8 +4082,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "cf45e423cf0b3c9551979441d31275196c2bf632876da8241108ec58de6a563c",
-      "sha256": "fae5959a7f61cc9e0ac97e4ad70e185c8e8230f85e105bec3b68d9268bb2c119"
+      "specification_sha256": "1e7be363ac19a6dcb7304609bbf38d8af646fce8be5d05cc19d87a012f39b05f",
+      "sha256": "df16c23e166317f543b68ba9f39085e57f4fa58532bc56df2f0423aa6d3534aa"
     },
     {
       "key": "dnd2024:creatures/elephant",
@@ -4102,8 +4102,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "42772941fb6bbf7b5b4d52455b4f49bd0c96788268e7c644005e6f042724dd91",
-      "sha256": "9632aa5be6e19ae540928889206656ff77407e8555d779b0df7f405d365c0a8c"
+      "specification_sha256": "d0fdb734307e0acc14e4065a59c426fe5401caf7a87ee250edf65b9acb8a20e5",
+      "sha256": "ad91e3e85e5e5a93b35d1a0a1ae4bbafaddcf5916b11c568d53b8a985b044185"
     },
     {
       "key": "dnd2024:creatures/elk",
@@ -4122,8 +4122,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "fe24890fd9e0543bc580ebc762455acfa7a6cb29d7e1d0246b49b032e20dc5b4",
-      "sha256": "7c8b85475a997dae8b95978430451064fb550a3d240bdef9dc5a98c07d7c5203"
+      "specification_sha256": "0758d500eebe8f4658018a6023cfa8acd2083f9d5603f22a733cb3bec8f91676",
+      "sha256": "875dbd3fd911516fd68c80ec5e9a5d053e0f77e95e0ee75400c060ca65333e79"
     },
     {
       "key": "dnd2024:creatures/erinyes",
@@ -4142,8 +4142,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "0d4e8272b6d27b27b85ffb39c310ca242b034af8bbf088f32d40940e14b8d3aa",
-      "sha256": "bed901834cf9202b2ccbd6dc20598de8dd2b75e93d53c6a5cea86c6920715301"
+      "specification_sha256": "6d6cb89e6a1267109b866987d33803b1760db0f9ac3bd2b1a608083ea8343981",
+      "sha256": "a42778e61efbb6b04685b036e0ed5f78233f23ceadd5395b740dbd0a3b94d7c0"
     },
     {
       "key": "dnd2024:creatures/ettercap",
@@ -4162,8 +4162,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ead7d6ca1bc5189d6fba2fe4e8a377c907ff60cad8f29797e18dbf680181346d",
-      "sha256": "0748e8a6a8a127dd811049c03657faafa95d68cf770e1c5905f1a59d6e410f06"
+      "specification_sha256": "a992044636cf50f4066339e8949ea48cb5ceb3fea3e76af08b0451ae0efe9893",
+      "sha256": "689afa6e0f3ce439a142ee833e1972a03bb59512a918ac9131667da20f59b34b"
     },
     {
       "key": "dnd2024:creatures/ettin",
@@ -4182,8 +4182,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "e4757675ffc0b3dc11d8919633f4dc2f971dd9afd3b8e029ab6af5e333cc94a4",
-      "sha256": "96c5d814bb6b22641c4bd2f8407975cbc0e2da64672293472bf813db1911fdde"
+      "specification_sha256": "a064d58be7dc63f33d410c1760298b176226a0c5b1b8268f8e7c8397ccdc26e6",
+      "sha256": "e0a3bd4a3448b856afb7264f229119baf5febdc5b2c0ec0e35ca17b3b3e24c4f"
     },
     {
       "key": "dnd2024:creatures/fire_elemental",
@@ -4203,8 +4203,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b38e33a69d5f334f0bfdf49c166a052cb135c50127205cda380368e3e46a5257",
-      "sha256": "86b18cfd396f68ee552837defd74c92075400a58631b667108df9c6ece56d4c6"
+      "specification_sha256": "66777db911e89762804bd6e10eda00768a213d925a8a50f6a63dc4fb5f3a5e9d",
+      "sha256": "709a286394678a971735cd2d68ac8739cfdc138685e38417a138333320a5e328"
     },
     {
       "key": "dnd2024:creatures/fire_giant",
@@ -4223,8 +4223,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ccbc0cbc726b8efb3ac510acd31bdb91da63850dd284573d95d2b53af835aa51",
-      "sha256": "4ba8ffd61f14129c019a81167dbd3cdd0a0dd3170f1ed714c9d0381a439dc54b"
+      "specification_sha256": "48637c68ec96cee25eb813b024afcec42fbe05e1ec00ac4c49f4025a9eeecb7f",
+      "sha256": "965586aa217b507f3ee5f09db9629dbff5fa342cdf8d90d6642b891afab8441c"
     },
     {
       "key": "dnd2024:creatures/flesh_golem",
@@ -4243,8 +4243,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4a2732d033b2e95ac89d61a2e2bc3bc7b3d0c055f26e43067ac8947c8ffee9c2",
-      "sha256": "3de3a0f20f7ce0c58a92962a348659525fe76a10da1c76b729fb78f10bc191e5"
+      "specification_sha256": "3daa319147a1557e6afacda2526690085a9ebce7fa61a4f6b54eb8cff1361bf3",
+      "sha256": "97001346f471c5a8c5b7575099eb459d123df21c0daee4bfcc41b22d3bf6e128"
     },
     {
       "key": "dnd2024:creatures/flying_snake",
@@ -4263,8 +4263,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "d4ecbb20fc82e704e7d3200a496d8fe1b77ea2552b95c6d3e7d3652231b87c0c",
-      "sha256": "fe0bcaa1df395c14d1c7e8f8c8c979b11e7dfcb66e28fe009c8da9229b447a56"
+      "specification_sha256": "3e71e6eafd836ec78123a262a20d658b9881cc4be363f3701c68ffec2d88699b",
+      "sha256": "28b7f4ff79a4a4fcbca314cacd3e692b87cc3e10da2d2d006618bb6b87a88e38"
     },
     {
       "key": "dnd2024:creatures/frog",
@@ -4284,8 +4284,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "46658ef076af799f867774a9a61d7da49b856f8834e5685d39c47a94d0dc22b2",
-      "sha256": "7e0da523d52cccfbfe0b84b4ed1bed31f437eab255404a0d61f74800f96897a9"
+      "specification_sha256": "b2943e58a596e768ff4eee8fe1f8261041452c0e84aea5f08f7aece48057dd4d",
+      "sha256": "62e88aa1ca81bd39a8f16be5387f88a199cc4942b2b82f5f4fc934c04b49be0d"
     },
     {
       "key": "dnd2024:creatures/frost_giant",
@@ -4305,8 +4305,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "beb090d174c9961b729e5464abfea36729cd3d4d656a9f7277fbfddec25c5249",
-      "sha256": "1f93904f93287aa2d9afa84a49f21f201a6dfc2aa1bbe3a664e6d2c56e8da8bd"
+      "specification_sha256": "2673484e76b9acd8dd4e84b21f34df05463328a2dd83c7c83bcbb6291db4e91d",
+      "sha256": "83e7cba34a4fd6b48d71a85a0770dca3792f056a11af7e9975e5f5f37b456069"
     },
     {
       "key": "dnd2024:creatures/gargoyle",
@@ -4325,8 +4325,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "d5f89ea5d60237e710cfb3fd8a0bbc4ab7e4dfc07c17e0a705c245c0581dbfb3",
-      "sha256": "7c7c9b704a420f3296473aa240b0d27392191b23349ce804eed243014c1ddbad"
+      "specification_sha256": "b5bc456646e6b862ed1aada31ac75647dd4f5ec95fcb1803bcac80c355af9da2",
+      "sha256": "c35c71972e90bc380bc7f6c821c44afe61a543ec5f6d798effa3ff73714002f9"
     },
     {
       "key": "dnd2024:creatures/gelatinous_cube",
@@ -4346,8 +4346,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "7b896f27af42419dd99ba9caeb91d42e3624e1821ca65606bf0ef677fc9922d0",
-      "sha256": "e53798ca5b0c3c68e71efb0b7783562b33a01ed9322f6a488be6e5f84dba8d8a"
+      "specification_sha256": "d8412f7f1448fd19b0b555837a747bea63d2b476c8b9a353fadf7be89a66fd2b",
+      "sha256": "82dc688c1f8bf1122f21ea64ca683eec598bcd9ed64cb7bfd8e1e599cebf8705"
     },
     {
       "key": "dnd2024:creatures/ghast",
@@ -4366,8 +4366,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "cb07e48bba5d3ce3db3b0ba8bb1e40929cadc8916081956bec6643c4f3b815e5",
-      "sha256": "491ba08216ace73980f9c2327d58c991c584b807de8a65f9a08dc026acf7f597"
+      "specification_sha256": "7693abb4dc4c727e0a8f4efecab2adab20c2cb0c5d7e6fcf1116e77cdf797787",
+      "sha256": "b683c1b1027188488cebf63ec9942f27d35b886eb0654933ca90f0d14872259b"
     },
     {
       "key": "dnd2024:creatures/ghost",
@@ -4387,8 +4387,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "758596da01c0eba7ecb4ff617193b35bcf44960623de8fa0df225934f26db2a2",
-      "sha256": "177702cf3c71a69d06417988a92d3a5ce9173f07ad7ac110740c75e6cb017606"
+      "specification_sha256": "db1ca62997491a78c209f03952fede9d8c966f1d7b8332145f0b97cf89c4baa5",
+      "sha256": "e1e084b0c9bbf9eebee890a17206317ecc6814cf59b1c556959d35e2dda42d27"
     },
     {
       "key": "dnd2024:creatures/ghoul",
@@ -4407,8 +4407,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "5d37f62784f1d409583d037c6d5522f1aadafe7ed585838a0cec743f2493e1d5",
-      "sha256": "a78a06c5474f3192d714b96b3d70923edb3cdf9bc8f6034a9867584bd1bca9c3"
+      "specification_sha256": "4d433355e721331ca260012bd5c8242d1e479ecf585725d379650ab211275d97",
+      "sha256": "f1e2cffb5cc57abd9b253e2cd85bd6546d01d5f25375cbbfb7a2b5f263feaa4f"
     },
     {
       "key": "dnd2024:creatures/giant_ape",
@@ -4427,8 +4427,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4588f1b12e5a78e977768bf2b8e7eeb7f4d8d8675a8096d3bf8997ac08872115",
-      "sha256": "145cfdb424bfa083f3c539ccb7d00ffa9f32ab0274ae717e391adef62f64e7b9"
+      "specification_sha256": "9ce499465ec0c020792b7412c63669ab1a1b140b1cedbb6bda76f4e38cb2924a",
+      "sha256": "09d870c90e103d0fb084aa5404878c27b42d08c948148b2fcc36fca6428b8a4b"
     },
     {
       "key": "dnd2024:creatures/giant_badger",
@@ -4447,8 +4447,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b5ea5b4209ff48b6a52c9961425d6fc00099772514fc6f9693696e7b64b2cb26",
-      "sha256": "e5c96485555bae60bc23a9c9c3b231021c287d6e7e254fc991a619cdab648c22"
+      "specification_sha256": "fa6cc47de81422107ae8e359ee342717b096c704afc6946bc2dc847dc90b9bad",
+      "sha256": "599320ec06ea78167a932f3c4f8be42c6d36d69af774641c6e48e84b6c996beb"
     },
     {
       "key": "dnd2024:creatures/giant_bat",
@@ -4467,8 +4467,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e660a1bd5df1e942e67bba395f9edec3df74209a9194cd0fbfe24c09c5220a4f",
-      "sha256": "911948fa62ffd07086c9c64096a9f3d4442b2994b9ba99fd4525a4f7b35874da"
+      "specification_sha256": "7fb96e2e35ac2b418e7666ba3f056ab2dc68f4db6d6b08d849902389497a8dae",
+      "sha256": "6059ef876d11334de416f90fcdd028e59049475052bbf9883781657b9c6add61"
     },
     {
       "key": "dnd2024:creatures/giant_boar",
@@ -4487,8 +4487,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "93195b71720564a46fd2dc2ed2445ded4e85f4342b85f08fe0ae14ae5beab579",
-      "sha256": "76a37b08dbbd0e6b10a315d75f3c5136202abad7b991c46ffddb2ad616b6b6e5"
+      "specification_sha256": "c44eca1f7d3386e259c07b44219673d26e80caf8a5f4048837e12175017159b2",
+      "sha256": "a02bc891bf9a79f0b5991df17c0bfede668d34a8ef9f37d9f3d4f53bcc6a4fd0"
     },
     {
       "key": "dnd2024:creatures/giant_centipede",
@@ -4508,8 +4508,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "ad897845bffc2ef51b06c101c73f9de94ae33e12ef6c77388b5fc6aad27d02be",
-      "sha256": "5777f92106aca28ddb099f14128ea1250373f5ce234283ecdbdc019819cbb434"
+      "specification_sha256": "c8d26c05a624b69a12ecef59077645b960f50024845ed6f22f5dcc624448cde0",
+      "sha256": "255afcba80a853181d9bf3ae5ef28f0bc4a835729295f601e5f0fbc578834f92"
     },
     {
       "key": "dnd2024:creatures/giant_constrictor_snake",
@@ -4528,8 +4528,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "545bdb64ef65c87ff6fb09746a97616333222bc7d6b5f6c5c776243b2ff88038",
-      "sha256": "8ebb52155198607828150e0bdd40fd82971cbde1aa05941227674faed4e307fd"
+      "specification_sha256": "6ff8a83794b453b4ce8ba09870171e38db4726b27c511a0dfbee1c41165f4389",
+      "sha256": "f1161b951168714a72d3c71359c8fba9fe309846681bbd45db0639a51b9e1ff0"
     },
     {
       "key": "dnd2024:creatures/giant_crab",
@@ -4548,8 +4548,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "eae2445427117e99d136f24a32e39327bff1afeccd8b8f7e5bb7a30894f758d6",
-      "sha256": "0e1731efebfcda4e7e7733fc34d93fd013953a1b47b5eea91518c4eaa2c26d4c"
+      "specification_sha256": "1b3b70207ea42d8d7951b2d6f1cab766c15d9f67eb5a9a13918f6c83eb946342",
+      "sha256": "eb4c12608b1bffd99f942102db22cb80fbe56209bc26a90d94aeabfdcf04eeff"
     },
     {
       "key": "dnd2024:creatures/giant_crocodile",
@@ -4568,8 +4568,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "43f3a8ffead9afd355310b85e4a6903bcfae82be2381d5313787c3a8892fbd5e",
-      "sha256": "b45f27a2d189cbac81fb12c60a7775925d288f29a2eb5747e3ab1216ea1abf13"
+      "specification_sha256": "a2c32045b2814371d702749ba9bfb8d80cdc50c2ec4f4bf150d9990f5d96ed52",
+      "sha256": "173ec1b511c249bc9807a00ba7105f0091b516ba8904b895144da45392f0d895"
     },
     {
       "key": "dnd2024:creatures/giant_eagle",
@@ -4589,8 +4589,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "c86e1f31fc9d8fd9f799986c8e246aa0c064f57efeb925a468708d25276a8e17",
-      "sha256": "0c8e63499152493fd5b754e71618c2b24b5426474d8c6a9861c4662c90aba9d7"
+      "specification_sha256": "1955b29a0bc7fb5221a351cb53468f84c32f81e95f8f8602d6e20d8a0cf2dfe1",
+      "sha256": "0d779682740f6efd596d47d3a75db518266e0f247d43e1a6036af50427a85846"
     },
     {
       "key": "dnd2024:creatures/giant_elk",
@@ -4609,8 +4609,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "fcf9828753b43f6758f466b3125a7b9bf62fecd244a75e1e74db4bc4161f2838",
-      "sha256": "d6192392640e5f96a292b012658798e169e9e1d66685256e98a2eca384552470"
+      "specification_sha256": "4a32ccb902dd9cdc9e13120a2e4088a60cd6c8c18b527d6e2e498adda44b1249",
+      "sha256": "3d8e5f00b69f10da5f2520f23d8da2d6bbd6c3f7a99b6168bc2541e10ecb6b52"
     },
     {
       "key": "dnd2024:creatures/giant_fire_beetle",
@@ -4629,8 +4629,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "56fb473eb85b604c558561c03185b41f0d53502309af46655f930d367a1d498a",
-      "sha256": "201a4f8b2508d85cc0f98e0295931637728444e6d537e930999696eb69fe5996"
+      "specification_sha256": "8151c787d97a9e94b0ec6e4b0dffa43da62cb17d03ed5a6ce8cb78778ae1cad9",
+      "sha256": "6351c77237ee6bda77b35eea62262781120725ed94700ed0ddca0b6f0739a962"
     },
     {
       "key": "dnd2024:creatures/giant_fly",
@@ -4649,8 +4649,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "61d43af892121cc2cad1ea155208bead648bea595b4708a07e4364f461405efe",
-      "sha256": "375d27b43c86ed9b1c3e780b2b38e9e3824baae5d851d5a9dca4032487c1402b"
+      "specification_sha256": "010cf3f678ee345a7e6a23b0ee7e20b3375e1e88763142e924000cf3d574d995",
+      "sha256": "2eef54a68b2d88a9e239e4bf69d9939e58859933b2509498fde1e868313ac6e5"
     },
     {
       "key": "dnd2024:creatures/giant_frog",
@@ -4669,8 +4669,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "892291b8201f106e232d4e54c6a1aff5d3a337999ffd27c77732c0ec69469094",
-      "sha256": "d1f1b57bd7375bc45de4a4e5e78d0c6475999cb65efa569c3acb0b2570baf8d4"
+      "specification_sha256": "1c9605fbf5dda575d4e41e2d9e8c014c116561dc9eb5c1202867a9a3bd9f957d",
+      "sha256": "3f95b7e759c853291b63a72eb00874b1d4862449a493c33a317a33a815310f31"
     },
     {
       "key": "dnd2024:creatures/giant_goat",
@@ -4689,8 +4689,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "97668f5eebba5e44202ff1dee11122262c56d022b2b14d857f83e6f0d974a6ca",
-      "sha256": "a021e59e771147dbff6ff77fc7fad062a2e3d11baab194232f0336ca84ae0eb7"
+      "specification_sha256": "fb4a9054a620c679548d7cea3133422f4640c44a75c3341bcb65956139b5faf8",
+      "sha256": "fb39e524287ab1ca2353ee6c1cdb9cdfc3541dab69d4154e6404f3ec66895fde"
     },
     {
       "key": "dnd2024:creatures/giant_hyena",
@@ -4709,8 +4709,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3122c3b4c9935958906c79c8782f1d78aa2627b47f631be13c8160f3d4bb493d",
-      "sha256": "ef8caffd8d9c20edbdf14e244cfbe8e5b59621adfdbac272f6ce236753cf2dc3"
+      "specification_sha256": "dec650ecbc394a5a3677908735c6f4406239fb1a6c139e74146220d238221f08",
+      "sha256": "0a6f077bd425b209996a5feb44214ba3519d9f27c3c19c071490b9e7dfadfad0"
     },
     {
       "key": "dnd2024:creatures/giant_insect",
@@ -4729,8 +4729,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ebcea3a7bf0c17f0a30cd1292c7d0cc5bd8efdcac82c345067ed5de1af8fe09b",
-      "sha256": "134c5bfbdfc0a945a5099cd0da6cbfa65b83fcceca9b0b10bbf14be2ecf7492f"
+      "specification_sha256": "a6cf94be95c748dd39b803559869bbb1d47ffd37fb216ce6f12cd6b114dd437f",
+      "sha256": "92f7a0dc3633b42db9adee3580f93de652c9651b2a8948de150cb3ffc9f5842a"
     },
     {
       "key": "dnd2024:creatures/giant_lizard",
@@ -4749,8 +4749,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f50fb8ad6ba233cdddbd9307299676b9abee67697f6536cdb29dc84c16aa2b3c",
-      "sha256": "7fc8be35a7de3b6d12c9f18746f47eda32f590138a94e1ae1da1744f162da04a"
+      "specification_sha256": "7ddad08917464623803e619e11ed3b02f6a2a9756c1f352c01f8030102b84069",
+      "sha256": "c9a2ae8f1345c2f6e9f9f6a3d74db31be2019aeb8a342c0761eb2fabc9fe3ba3"
     },
     {
       "key": "dnd2024:creatures/giant_octopus",
@@ -4769,8 +4769,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "08ecc93c2e2b80f5ee4a4be8f544f379b2b68c44e738216956811eeb41eb83f2",
-      "sha256": "1ef40e44c6de2fa0cf6999cccbdebd778d8c4ca0b0af0b6f70de027637875741"
+      "specification_sha256": "5a1701ee0c632e3c71578727a6cc26d7a7cf8ad269a6d7a84599f0413aefa750",
+      "sha256": "dbec96c71fdeb58af234305627e480c0bf17c035df197a9a079a78cbe4e53d43"
     },
     {
       "key": "dnd2024:creatures/giant_owl",
@@ -4789,8 +4789,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "e227d5ec8e9189484d1ef4ebe0c868ad7810c8008b57940b4073fe83bf8212f6",
-      "sha256": "61376c222f99e21fd9e39f30db101889ddf567a6fbb5ba397c67fb1f7409b9d5"
+      "specification_sha256": "db4afb65eae051e26e28347faef2859f7d44a843c29c40ea7c475070191ee45d",
+      "sha256": "3f9002bc4c5a7656b8a67010155818e044aa8644d099a8d637e4ec1442e4726b"
     },
     {
       "key": "dnd2024:creatures/giant_rat",
@@ -4809,8 +4809,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "7a319c573a5bd0134c47f9c843251b39f4f9b6244f21fa1649c65c74e9579880",
-      "sha256": "52cd20c1b773b1e609e1cfc7619a40619386b724de51b5edd02458abe4fceaf6"
+      "specification_sha256": "afbf1d17b2346749312d1d8a96f11bce0a35a5d9812a38c26a61509c110321aa",
+      "sha256": "0dd71558628c893a359f73149fb91b9e2cc28faa8ded06d73f99aa1853fc4720"
     },
     {
       "key": "dnd2024:creatures/giant_scorpion",
@@ -4829,8 +4829,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "1fc5a8022879c7b9442f68a4853991dcaa6931b528a3d3b5878ea0ac60d177ad",
-      "sha256": "048bd615a60ade9f006142a94faf6eb538ad20607cef7e8085a8f68a8baa725c"
+      "specification_sha256": "0928efe90df7aee72a5885a63584fe96152c4be1376bffc5350b64b437370b6a",
+      "sha256": "ff969167185c57da9fb69649caab07f7e3e89f3ba99f144e06e203742bf630f2"
     },
     {
       "key": "dnd2024:creatures/giant_seahorse",
@@ -4849,8 +4849,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "cfb2e45be232aba43a8b58757e81a3d635e6cca2063ba12707ba0726837aa4b3",
-      "sha256": "11dd3152d101fc2ee6072d3591767a1bb3e1c69d884b8e7bbf31e9dcb7e48985"
+      "specification_sha256": "3c098d3518437ee62b10bbb467361f59e32f555e5a768fefe376711a3121292e",
+      "sha256": "0e075e7962beb152731b7778e994ad44f253e04665f87b616269b0380ef8d5a4"
     },
     {
       "key": "dnd2024:creatures/giant_shark",
@@ -4869,8 +4869,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "3e620e879231ea00f23e739541a3773935bd4dba922a68f7ec39477296a4a185",
-      "sha256": "4bc98c5880d615976ab99799dbd099eec47fc9544d68f2df4472e8110f8f694c"
+      "specification_sha256": "2df57cc78422fbd9e62fea294c0fb761634bf1502659507449d3837f65223921",
+      "sha256": "4a8197caffe30776a3d36c78c251f990367c21cbfe4d65543907340fd5b9a1e5"
     },
     {
       "key": "dnd2024:creatures/giant_spider",
@@ -4890,8 +4890,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "39030ea49ecaca99b4c915021c42d3072d7a0f1388cb654b6ff64d9b4f68ca72",
-      "sha256": "355cd063820468df6edea2a2ee7a6339aa6d08484ea3cabba044f72878a60fb8"
+      "specification_sha256": "c3ba39c29dcb8e80647f74fae2f1664161acfafa8a4ab019b5a7ef68af638762",
+      "sha256": "af6eec6b790a3e3d534531ba502c284e1c90e9fb7b1179509d2626331a70be04"
     },
     {
       "key": "dnd2024:creatures/giant_toad",
@@ -4910,8 +4910,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "44ab3cce913c01f6a3077daac81ed611fbf00dab9f12246d9dc90a886be7ea7b",
-      "sha256": "92ae9214110adeb9fea04ed061bef6502f5065df2090420dc10aab3f434b3e09"
+      "specification_sha256": "6369dac61141666593ed186c4cc0ad8b3000014518b86497e1ff881370f5ae4b",
+      "sha256": "4ecdd4b5f523f563798141b427f84dfd1689d719ddd42dfedecb93ededee2e9e"
     },
     {
       "key": "dnd2024:creatures/giant_venomous_snake",
@@ -4930,8 +4930,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "80f0d0f492610523159adcc270f9c0b60202292bff460acf2b550dca7c3a0d50",
-      "sha256": "c96f7aeb952ec3e25091446f1a6a9aabe327cac40b7ba26b9c7854655b1ae4c6"
+      "specification_sha256": "91f5793fc67335ef2425ac3bc4f03a8a2923e7351f7b6f45a1c48553f996ac5a",
+      "sha256": "1a6cccf8fab272d32d4d105c0a9ea856e2b44db18a1cea49261aa8d1a7b7e5be"
     },
     {
       "key": "dnd2024:creatures/giant_vulture",
@@ -4950,8 +4950,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "23ce3a0578ce5fb5a222ada2bb1579462445021168db91a4bf4b1e4da916f711",
-      "sha256": "d46848b2d710c4c57dd17713f4ba6433d9680e5e7a7d599acff01e88bb481ea2"
+      "specification_sha256": "fb88fb966e7164e89e4dddc8b28964bcc04572d4104e12f41d1d0a4661ab9e13",
+      "sha256": "af02d964faec2c1102b784d92a6c268d0d23f914b3b631bcd2729e5339b5a25b"
     },
     {
       "key": "dnd2024:creatures/giant_wasp",
@@ -4971,8 +4971,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "07b6d63a1860685004d304ec1523b44323b4e684bdd4b059a9e44cbd962ad8d8",
-      "sha256": "d75c536188fd1e5ca82b8ab7b56b28f288810940b8eba8d556ccf79b0a9be294"
+      "specification_sha256": "efc07c57cbbe626310f2d8f4d540d5c1dab6ed4ffc03c233e16e60ad047c07ec",
+      "sha256": "9fea0605c394da14b837f7d701980a5ee8bf736be01b5ed0fd18c886015476aa"
     },
     {
       "key": "dnd2024:creatures/giant_weasel",
@@ -4991,8 +4991,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f92dc63736c8aa07bf032f8ac5dc288be7205673064aafbc85b362adcbbfe4d4",
-      "sha256": "99f6577227c1f5f6382d725b6a7dc44945c1aeeb761b955e3eb113e586edf65a"
+      "specification_sha256": "e5ffa42feb5e64d88181e65b2ae53c42b14521165bebc596f91aab7f4b9e0c26",
+      "sha256": "77d44698bda821a5817a73b326fd4916a1e93e037b5932ed6c34b29fb437b982"
     },
     {
       "key": "dnd2024:creatures/giant_wolf_spider",
@@ -5011,8 +5011,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "27873964e8496b82a7d4dd9ef0dbe281cc17a0edcc9b23cd169eef2c4efb64fa",
-      "sha256": "b9282048a0957b9e98158250d2c15c8a7e8506297a2ed6f1d22c2300489bb124"
+      "specification_sha256": "41891e261fb0c7196838a0bacd944523e5e38775d95784a658cd832b14613cc0",
+      "sha256": "58da6ac88c3e0029aec38bda26cd732b288363c18c50a3a45f49d65fe36a3549"
     },
     {
       "key": "dnd2024:creatures/gibbering_mouther",
@@ -5031,8 +5031,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "5a19c19620b1f79ad0951cbbc2981d26ae6cbf36442ea95cbc33ae4ddb70a5e6",
-      "sha256": "52de648351aa108bb41db5ad96df9e64413634f1587c7f2de1d9a75daa556da6"
+      "specification_sha256": "ee121648b4f22aaaa4187b2eeae2dbc963d92a73d5c266c890842be2fd459d9f",
+      "sha256": "291a95a67e29521b9e251fb63680a65115d14ebaf8e5abd0cd56f0811811f9d8"
     },
     {
       "key": "dnd2024:creatures/glabrezu",
@@ -5051,8 +5051,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "41180a6797aaf91b8e0ada87721041921f88af853cf0e9144e1c814b89c57192",
-      "sha256": "4f7ace7bdb221429d7c9266a60c87f18157b33ec6f1f40859ce21719127f698b"
+      "specification_sha256": "15b793734c7bd645ddc9758f5b2221417c5d21abc2e7b6ff68175f799838e6cc",
+      "sha256": "91810fbeecd958d0967afe1e5e34b1a145b9068a772d10ebae20fe72b1c69550"
     },
     {
       "key": "dnd2024:creatures/gladiator",
@@ -5071,8 +5071,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3f47ece7dca4809d05aeddc4818dde75961bad30ce59cd97c329d6db6d80cad6",
-      "sha256": "e6ebf901ce926de822344638d8ade84f482f88bc9a1fb6e607caf769df366461"
+      "specification_sha256": "796e5af88aa8fc2b17f209d591ec63c9c6c6b1f46c2d6867f69cc37309d56fe6",
+      "sha256": "6658c2eb40d00af603c43cdb2b11068269bea130977de24fb985605f8eee147e"
     },
     {
       "key": "dnd2024:creatures/gnoll_warrior",
@@ -5091,8 +5091,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6130c7e6d2d8bc957420014bd25df0ab9c3e47df3c4e95f70ffa295371f31390",
-      "sha256": "5bcfd5d9d13ded89bef452bfc6cbdf143bff7f9b4946456860b3407623fd38a0"
+      "specification_sha256": "98793ca0fbd4c8d5fa46a3d47f9d62acc18f67204e749d12a1d771d562f0b45e",
+      "sha256": "40edce3e649b20d7c1f8ac2edd20361340c0375ec774743a2f2dc9800afd27fe"
     },
     {
       "key": "dnd2024:creatures/goat",
@@ -5111,8 +5111,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "94d02dbb8fc74af491b0fcbbb90620a02b653a36b38fed7bf1f6e463da7618fb",
-      "sha256": "54e789bce54a7b7e8e32ba984bf44c1f6d65c4a16026e44f16839b04c504930b"
+      "specification_sha256": "8280e54cf2046b19dafc1a7f693e737365de6c757f729f846ae8f3ab1c4124c8",
+      "sha256": "e8edd8706cca2433a98d4a6e134d83f7485f2fecfbfb2029f3fdc9dd8d77b817"
     },
     {
       "key": "dnd2024:creatures/goblin_boss",
@@ -5131,8 +5131,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "93a20cac2f47030fc04ba803228ae56488763403283585350b3144b0104b1f2a",
-      "sha256": "6a3bf25f339c70c29ccbd2a14b891104275dbfcc441350c30425aaaeb45bb393"
+      "specification_sha256": "840d37419ae884e5cdc6573eaa36aaa68235a12898f43ab34af52a8e6d064014",
+      "sha256": "9dfb597ae0b90e06eaa8b76f5e209d38ff5368ebc7a9abcd43588f63052b415b"
     },
     {
       "key": "dnd2024:creatures/goblin_minion",
@@ -5151,8 +5151,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6a6f4ed00d653ef10c537c3077ca7686261151e4ba027f7e7d4358f2b17d5377",
-      "sha256": "5da03d7742962de4b65dc91b4dc15e580fe594d26f988468ca85661fef1f967d"
+      "specification_sha256": "08031a479a8b39a921c6a2dc6bdd67fc183cb05dda45a5319e034a4e3bf98404",
+      "sha256": "e9a473ea89b727b0d3bc740843e005f3caa05f2b29b27949f6daf70ea247334d"
     },
     {
       "key": "dnd2024:creatures/goblin_warrior",
@@ -5171,8 +5171,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "0ce4ba804a8b1883bb55d339821b30120eb1bafb62d7b594dd02ab1520a22cfb",
-      "sha256": "03387cfc5ed5ee15fd259d063759170416b79260878f83847f75269e69f7b2e2"
+      "specification_sha256": "18d8b287c7f731d06058dfafd2a3c7e5d175610f548bffa835e7290377d9bf27",
+      "sha256": "fe5549a75b12f7efde5e2101370b478fdc49f8054795b42325f227c99439b38d"
     },
     {
       "key": "dnd2024:creatures/gold_dragon_wyrmling",
@@ -5192,8 +5192,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e7611cdbdd4ebf53c2892fc5d3857feb8784c07c0fe1582805e0a792f0b44a10",
-      "sha256": "5260a90c51b8b957ea55b5a2f6211e211b4b465c7df77e27e91e112712774688"
+      "specification_sha256": "c7a93d4c3d764953078773a92915f199f77e9314ca3f2778e861ca27272afcb9",
+      "sha256": "6d231ee5432099ee976e9378e3ae3408d218fd2550ed4ecc87d6add0be6e7c52"
     },
     {
       "key": "dnd2024:creatures/gorgon",
@@ -5213,8 +5213,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ac1f1a5c896ae6c23fafdd5b17e617a409df1ca70716c8f5a7b685937f3babe2",
-      "sha256": "a0081c0d21f1be9d83947f3bf55e08f4e98c765fe0c27568146a6293b226647b"
+      "specification_sha256": "998f5f75695151d584219279805fbb7bdb5d975f79b40173cae7f9aa3dbb1807",
+      "sha256": "ce6c68d7a88641c6b0d934c1a2e6032c40cd13ccd051934e0e5f0e7691922ce3"
     },
     {
       "key": "dnd2024:creatures/gray_ooze",
@@ -5233,8 +5233,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "4696894c5e6807404e950d9f70169530929bb0eaf2ab256a772002e7f6b51b26",
-      "sha256": "47115ffa2117a713f03520771df6ef16eea9daeeb9848e640212cfeea89ea2da"
+      "specification_sha256": "3cfcf9bb1fba1952b1e00343a896b7e51ab01d64510f82561956880d26d11d6a",
+      "sha256": "ba494b2e9b618dbcd9463fb62d78937b05d9f0961074b790f1e4ccfbcfd42f4c"
     },
     {
       "key": "dnd2024:creatures/green_dragon_wyrmling",
@@ -5253,8 +5253,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "73521f1f07f16014e9a73d9ded81c765305eafed85d03a6fe3daa838801bf4b2",
-      "sha256": "6dacb3ad202f4c2650e1fb858a1d0462e706c6e45fafab14c59d39516124f866"
+      "specification_sha256": "a1040f3d95012afa3a7a182f4104cd50e2cd851414757882ca85029ad60cd077",
+      "sha256": "e5be6cf11010846e9077dc47b1babeff73634df5d6c75c3d27bab998a1ff069c"
     },
     {
       "key": "dnd2024:creatures/green_hag",
@@ -5273,8 +5273,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "23ecf85b5e6a286d5c60e9e245ca076c7810a9d738102cd76172d9e89295b17d",
-      "sha256": "72dd274e57480f3f3701f0fe9fbffcbff9f4d15484bd19f8aa6108ac6a0e3a3b"
+      "specification_sha256": "fb2d4b2478f5ac79d05417150e4f9e1bc9791bac893a61b6b5da9da4b5513835",
+      "sha256": "b0d4548ba813d6598b456f7c4f10f7e5f71e7bb11ec2ffed9ed2e54dab9de61a"
     },
     {
       "key": "dnd2024:creatures/grick",
@@ -5293,8 +5293,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "788666f2f414807ec7dc8a8665db6e09ab6ecf01f10fc04a447e84566558b82a",
-      "sha256": "9a0bc146d7ac53d85242ac3f18a5b50f4e960eff499432473637a5d5c47832e5"
+      "specification_sha256": "232af0062ff16f08fd3e003eae8989df91fbdc313e2042b0a468f51c66c273ef",
+      "sha256": "4724eb929be2b10da5625f9545a4db04b8055bdde32489edf3057876d99b119d"
     },
     {
       "key": "dnd2024:creatures/griffon",
@@ -5313,8 +5313,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "1c86f4de356c73c52aea3b36f56abba256ef103f919b4214ec75cc0c543e2921",
-      "sha256": "0d8a3b5a246902ed2e26db8a33bea5c945b92f332a2747918e571a1b898d149e"
+      "specification_sha256": "158a741059810dff47c4f1733a1007d877495d67d56c16579b2fa21c08052ce4",
+      "sha256": "ace044a83dceab516513a423f1550f6b92e3f5c3a46f1977835e975602c621fb"
     },
     {
       "key": "dnd2024:creatures/grimlock",
@@ -5333,8 +5333,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0248a2581e8b1aac4e2d1d3672a123d90784d51c8486632507c43b63c62b5509",
-      "sha256": "83b8f9ffb459af20bab1ea99af2ff10eb3fd9253ce1055d97f9f6affa57955b5"
+      "specification_sha256": "488e3bcb0437b07bef84047a7aca7bf802eeac15610ee241d0390da13d23a85f",
+      "sha256": "377d1cfdae86475f651805bcb66abf296e183201ae13aefbe33fbbe87d8df4cd"
     },
     {
       "key": "dnd2024:creatures/guard",
@@ -5353,8 +5353,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "59a926fb2a76d6e88278a32ef7c0caea1d3b80328a1719fd7bb7ac705646f8c2",
-      "sha256": "2b5b499f74c774cb616e0aa853c539fe461dbda980b2801fe34bbb806f8f2ff6"
+      "specification_sha256": "ecbf75bc13aadc57913166c8a50ebb4d348f5e7cf14d523091e62e4ceba4a28d",
+      "sha256": "a1527ee6655d7db67fea09eb8d16739a88e566a536ff5c8b1ced74048119cf2b"
     },
     {
       "key": "dnd2024:creatures/guard_captain",
@@ -5373,8 +5373,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "d05659b9b9478c53294ed185c6791fa6959ccf2529000416f4c71216591c9cf3",
-      "sha256": "793f5378603482b65753a1bed3892a20b0398cc764400e74638270966e461e1f"
+      "specification_sha256": "0233a4a2c089ac158747725310ba3502638f75a2f7b49976406f2a5b72c18378",
+      "sha256": "43d9de601f20c7a15fa81e7cecbbb6c862454579902c2dd829888bebf1e2265d"
     },
     {
       "key": "dnd2024:creatures/guardian_naga",
@@ -5393,8 +5393,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "5519d253cfd57d0a7eef985d722fb4d6671262a82f1182d4f7228e3932797eaf",
-      "sha256": "b3ec2d91cf9992b2eacaef24a9c2d9bd33c4e63f1922cb0ab0cf2865d89d432b"
+      "specification_sha256": "bd7181ce60561010c273c300c61167aada26235e10b7f34be900a3a2d126eecd",
+      "sha256": "b5795c21a22d529a11da927210c4d095dc7426975ead9fa02b36d90a2c686dea"
     },
     {
       "key": "dnd2024:creatures/half_dragon",
@@ -5413,8 +5413,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "abd111d9d25d616e2f9693f62151d40dddb27b988abe9a0a21523604fbd3cc22",
-      "sha256": "96c48abefb3e278d8a74064f05e76ae84f15e6b7a769f0d40fd713ad5d90592a"
+      "specification_sha256": "1e5b9e1429d63041aa78f64e5b40bf9198b282de77f24f62bb99f765764e1831",
+      "sha256": "ca0508eb3c0a513ed032fa1ea7aa7be25006ee96215c0d12ef294bb013e2e277"
     },
     {
       "key": "dnd2024:creatures/harpy",
@@ -5433,8 +5433,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "b8a89ed589cd8c0e341f0048c4487f73931cc5b79dafa654fcfc5c5d3881cf99",
-      "sha256": "aa7f1e968d6fd578b3ffe3b73647188872c2ba924d70f1ac3ef61bc5c6cf1b5f"
+      "specification_sha256": "d49c95a2c44c828e4977d8fed22b28a36b17e824be013c83ec7e02b53baa20b2",
+      "sha256": "1ed8d80ed9d12a53de8e73179ab8b5443e5afa2c86227405db155eb9c63f0805"
     },
     {
       "key": "dnd2024:creatures/hawk",
@@ -5453,8 +5453,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "8be7f7c4eebf85be577410b62db8cbaf8bc769eefa0bfa09b9a08db32afa0519",
-      "sha256": "e2490f2d5a560ba6ab51dc12b684ca503f455e87be02af91ece2f8b24d04d886"
+      "specification_sha256": "f77b4cfc534a542b77e539d7c47a97d1ba8c8595875b70d18c9c15377ac2f926",
+      "sha256": "7c10f3a6ffb5d7bbc92a99ba3acb555bfbdee9402eef8a637595883ba75e11b9"
     },
     {
       "key": "dnd2024:creatures/hell_hound",
@@ -5473,8 +5473,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b042e4b440a302589cf8671e26fa1aeca3b838277063f365c17922a95187ce2d",
-      "sha256": "268b84672704a3360b1826cc61122521ca8a97317f1462ec89936055a9fb8be7"
+      "specification_sha256": "33ece0a6c727508e8a2f71f75045c8e1c9347a5cadab857e21b153a759286655",
+      "sha256": "18744689216f465a29da2f7d8802205606a613226577e4875a217ba4ff9b5686"
     },
     {
       "key": "dnd2024:creatures/hezrou",
@@ -5493,8 +5493,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e5edbb4878c86a60996bc781cde0277b74b103e06a27120b40208061ea487ec0",
-      "sha256": "68fcd8a9a706d7ddc0a63f8e8174bc6df456b3d2ff43bbc03065c0b83270ad11"
+      "specification_sha256": "fc15b23f8f66582e7821772ba547afae0eaf93c89f1c939ff323efa1e70bdf81",
+      "sha256": "925d89b16b700bea69325ed1c97aef540e8b5994016721ce8b33fa0b85464d26"
     },
     {
       "key": "dnd2024:creatures/hill_giant",
@@ -5513,8 +5513,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "46749aff97be7f622d2a620b8944b5b4733e0339121eb13cc88e985eb0659e4a",
-      "sha256": "362209096c33a1c4fa01ced8560f23b0c3228af2cf34452bf6aeb9bd23821494"
+      "specification_sha256": "e6096d7ee7b1a8fb7acd6f68b0f696f14b8663712d41ffdd2b2f3a3b4cf45120",
+      "sha256": "1d57f94e48ab07113cf97c3791a16c72740582e00e656d6bf16129d1b70ab47e"
     },
     {
       "key": "dnd2024:creatures/hippogriff",
@@ -5533,8 +5533,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "2a3802a4db5f49d2afc62031da4042f64f8231e82e3d967f9b154ce855297926",
-      "sha256": "4e8682fa247642d3cdf524602286791da3985690afeb604e94384f4e795ac14b"
+      "specification_sha256": "96804712a10c94ca9755f01dfcf94bf52e0953f77e5cab2afe39ea8a3cd32b0f",
+      "sha256": "6c0993ad61272579a235d5ed67d3ffa790278c00e24e3b6cd203f10773c47665"
     },
     {
       "key": "dnd2024:creatures/hippopotamus",
@@ -5554,8 +5554,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "579e32c207f9491198de7038122f02ada335948e187ceeb570053cabdfad9685",
-      "sha256": "cf46233697a1f4afe4acf99b53e1f7468ea82681de15af4f16d2b08427e8730c"
+      "specification_sha256": "050aedb193a1465af887aa36d5870abf40105ea703a88cd59b9809268b6ffc05",
+      "sha256": "9e10cd95389ecbefa8c714ea70bd254f08a99d8eb0fce600846ee6f4a7c91f4f"
     },
     {
       "key": "dnd2024:creatures/hobgoblin_captain",
@@ -5574,8 +5574,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "62a2b9e361b37c77a0e55eae1fa01e3e6b29125c27dd649fdc32d983405d753a",
-      "sha256": "1ade6f7fc5de808c6503ef388a80fcd6a680faa79db3a309a07e817f7decaf6c"
+      "specification_sha256": "2e8d919856b247700eccc404c21a6316e506a66dbb9933c16bdfeaa8a89b35a4",
+      "sha256": "d59af1ac1214fb88809bd82b59e2121fb229f644bf1bda3c385362ac19461405"
     },
     {
       "key": "dnd2024:creatures/hobgoblin_warrior",
@@ -5595,8 +5595,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "56a115ec779a151d69c0a508fd5e312810cdd8f807bf92424089a8dfeabe04dd",
-      "sha256": "b7b54a5d333d118647815c2698efd2175f7d73789e6936839f6e37c6a096fdc1"
+      "specification_sha256": "22bdca9849e05725f5b2e45c3ac1dc47be38de6f74c7559b9394e0f327bfd5ed",
+      "sha256": "28bf13b91b2bfd2a30af95eac0b32e17d69d38258204bb2f3b04f7e59c0a87ea"
     },
     {
       "key": "dnd2024:creatures/homunculus",
@@ -5615,8 +5615,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "c90b6d1b973f3fd9e857803fb7855c18ba79834690c2d8e95e01f2f382200871",
-      "sha256": "bc4160c7df2aeb1f938138143a48a4f5a65ac630b1594577f6b538c5aae1ddf1"
+      "specification_sha256": "f2ab08da324050271bafacaaaf9c385a52670d67b38ec3a5a0829236a9c031a0",
+      "sha256": "2e1b55241df47493d5f8835e1b707bb67e48fe57e210972cc7abdbd53a707865"
     },
     {
       "key": "dnd2024:creatures/horned_devil",
@@ -5636,8 +5636,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0a50a8fb224de70d87cd2d15f5e0fb45e5ccf7b3947cf258c8bcff4044e84945",
-      "sha256": "65bf417abd801b4fabccd96bb75fea3f065d0c8a34abab1404d0859de2eb8984"
+      "specification_sha256": "a8af90777331a004af49fe6380d10ccd67f40486e58faa8fe38630f663a87b0a",
+      "sha256": "ccafc26d207ade8d42c7d8f80135a3ae5034c6775c832ce74250ee081674890f"
     },
     {
       "key": "dnd2024:creatures/hunter_shark",
@@ -5656,8 +5656,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "4d1522338ca3839f7d7883392d046d5c74c4506ccbf7d150af77ae9d80aa84dc",
-      "sha256": "916b8de371cfddc323bb4c3c851a9f738e3d9f8dbe829e484d5cd88a7033a3a1"
+      "specification_sha256": "a16d72317b63d6cf7a0b771fabb57c5c58467420a680d2a7bcc68d65f1da487c",
+      "sha256": "4eb1306f66a8de68015acd6806dbd1ca63e1cb5dd52ed6f122e699aa37944762"
     },
     {
       "key": "dnd2024:creatures/hydra",
@@ -5676,8 +5676,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "2dcb12cc711b5815cace2b5daa0ff62950c72179d3370551353c0e5741f35f67",
-      "sha256": "0dd12d3e9f5a3b63c4ebe7c7f7a644475319a04e69e8029cb33028ceb274f545"
+      "specification_sha256": "4da1ba37c16cb73f2907201eebc37392b55ab6d27edfcbd19d408fadf7040901",
+      "sha256": "d6a3b9dfbdac607ee85546389d30e97f4c4ad9a9a34b2084ef172d4e48761108"
     },
     {
       "key": "dnd2024:creatures/hyena",
@@ -5696,8 +5696,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "93ee18d8b9336fdec5ed4d5a16546a7336a3321d38cec7315720e9dd42de6d81",
-      "sha256": "0e095f16534b8fd2230a87bc00632bf48ab51489fd76e5529a6f769503031d1f"
+      "specification_sha256": "fb359bfa3de82345ec405d81f52d3cb46e8b6689cbede124a256b672c3b942a6",
+      "sha256": "00ca8b92a46897ae08f8d83f72b4fc6dc47ea2e1ec61710a706389c1f9307974"
     },
     {
       "key": "dnd2024:creatures/ice_devil",
@@ -5716,8 +5716,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "84cedb0ef0089dc5aaf6b6fdbc1ec9dbf7c8572a7d10e7cf85bb08867c1404df",
-      "sha256": "10cced142ef47798a2545dd24ecc53151d245821cab6553f805d98eaf654cae1"
+      "specification_sha256": "0d644c1b08bb3140c2bf216cb4438ca471d7315bd372eeab9e859737cd008313",
+      "sha256": "c8d8d82ddec314ffb09cf6d566fd99cf33e8c3529242dc527df06728de017e00"
     },
     {
       "key": "dnd2024:creatures/ice_mephit",
@@ -5736,8 +5736,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "fc219b28c39c140a09c1f6165877dc66df573ce6e52416f45a72cffd26151326",
-      "sha256": "7e321137d9a64a06fe586551354e74542390016f48c20e76ddcd3ed08da66a32"
+      "specification_sha256": "62cfc88628b35dd40d0e239042e7a7211494e2e723709ce4063019dd165a2260",
+      "sha256": "e2dd30285e0a1e6560909fc4e0e7a67f063e16fc78af7621a46cc7a6fdd32fb0"
     },
     {
       "key": "dnd2024:creatures/imp",
@@ -5757,8 +5757,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "8089a8bfd7f7c9f197a3b831b71c87b63d40e1b9e0218e09719adb1f56db02e8",
-      "sha256": "49f2ee403de386ee3a07af80175812db0613bd0d88ddbf236be8056dc8a52590"
+      "specification_sha256": "009b71f6ec0feb2342e786fbde02413e694c34039f983035726aa62340ea255e",
+      "sha256": "12f86cbb94f8a663feafa06b584a0624341ea547b371b0328d7852804d01e5e4"
     },
     {
       "key": "dnd2024:creatures/incubus",
@@ -5777,8 +5777,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "e5b5e5258373c8366560ea6acd17bb2754b9d056a55b1a0605b3bff185ca7982",
-      "sha256": "f53799eaa6bfb2d4b6129f2ad57faa83c195c99b5be9e591760b3891868e10fc"
+      "specification_sha256": "afef226544678b06a36585506872d9bfcb28b1ded42b6ce27c9c74adf2eec193",
+      "sha256": "97dea0dfc131b8bb4a4800c4effd3012985b8c2e301f6a35cefdb199ad42b252"
     },
     {
       "key": "dnd2024:creatures/invisible_stalker",
@@ -5798,8 +5798,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3193d397bba5db5ddde00f25225410e40c0083e98c7ead145e5d1465b7d79838",
-      "sha256": "63d8f187a660eb80b8d2650c820dc1a97bb5207ed54d8f2fa19f225068626afd"
+      "specification_sha256": "98b75f27390d8e8ce4238cc2b7c68a384c1a3226024c153f61b9aa6cf4657871",
+      "sha256": "0189d7e54ee1ba8326ebebbb915078551d45c42826d1b753a99eaafb1e1be774"
     },
     {
       "key": "dnd2024:creatures/iron_golem",
@@ -5818,8 +5818,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "e8ccf38f322712e78deb2d8cbf03e969b5641690627173f82686072983df1141",
-      "sha256": "de6ac36b83662d6b46a286e31672f7a7044ac7d4e21a91a97c94e2d2f7fc0e86"
+      "specification_sha256": "34ab252d5c623aa3c6f1649a8b4452580206bb9079721fe5ea1a5e59e0a64f57",
+      "sha256": "ebfbf97af5b1f8bc64d6f6a33f71b42f4580316771a1def53f8fa1e55560edd8"
     },
     {
       "key": "dnd2024:creatures/jackal",
@@ -5838,8 +5838,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b5e8c1f03f0e6760b24d15e1668988e064c20eaa3ecaf4da6ff213a0f9eecc49",
-      "sha256": "db9d46b5f75aa65c4ebe2904537f4c70ec179c56af2d0b40325215ac7f35f968"
+      "specification_sha256": "12204382c38c7512cbedc54c5d2b16da3196fe112fbe982cb65c67c4950dfb9d",
+      "sha256": "6f1cb1e481ca0504a4a2d4a1b3b38946a2c007be487115a3639ff1b3ed3b51fa"
     },
     {
       "key": "dnd2024:creatures/killer_whale",
@@ -5858,8 +5858,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "772961961e95bf059ab3dfcef6c09ce7ea32055be0e767cbda5d15654c26cfab",
-      "sha256": "5351bcc5a7461247ea60d1accbc4f6b021d2dace8d4e78b1a673fb61759ef5c2"
+      "specification_sha256": "a00b780bc58e484f341a51f7c610a4032ae4f822f77a78ae21476bb5c941d4b7",
+      "sha256": "347287aeaaa7c87a71eba10ee6a4a178f26aab77a6a358effa921a248f6b372f"
     },
     {
       "key": "dnd2024:creatures/knight",
@@ -5878,8 +5878,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "3ae6ca819b7ad9fe35e648ccc4542c9d18303d2c67adf8f1d2710a48ab35fe09",
-      "sha256": "ada3c57a0730bb7e1aece1d4db4d0c29ffbd60b6064e2807c6c4518316783bca"
+      "specification_sha256": "cfc7331f1a48505c385ba495e4095b41e870e8da624ac6cd92d7aa8bb57dabbc",
+      "sha256": "e56922ad2d3c6a7f67ca562d0cb3e4b65fc26788d75533b391b4237534e41126"
     },
     {
       "key": "dnd2024:creatures/kobold_warrior",
@@ -5898,8 +5898,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "2692f0a9409fe9c24b19e3b964a718a1c8c37390963e2bc6b5d6c9df3454a2cd",
-      "sha256": "9c75a65809c939efeb2e9560a2732956357c040d227049beb2bd6af99e2d8d1f"
+      "specification_sha256": "e4d73bae24116dfb24f72c8cdc51656cd772f6309897993bf102d29769a76a42",
+      "sha256": "7a435935f2a4235caab11dcbf78e29d198d2f820efa240dc2896c8b3107f7ea2"
     },
     {
       "key": "dnd2024:creatures/kraken",
@@ -5918,8 +5918,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "84494b44555acd6867c5f055760d4c2844e6b58a4e3e59d42560b92975d920d2",
-      "sha256": "822a424817be3faa642350e03a8f58aa550b8cc8ffa49c45bb332f5c6df353f6"
+      "specification_sha256": "682db0f3de7cc34a086a93e2def28c24ecd87481a12a366b22cd2251bd95a3e9",
+      "sha256": "6fcf17d30722e6252cae51bee09796c7613289086a23a093b7b3655ccf07452d"
     },
     {
       "key": "dnd2024:creatures/lamia",
@@ -5939,8 +5939,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "862b303e89bde5f5b8f4d30b661b1ca568d1c8bcf178b5e9ac9165a0d2218e55",
-      "sha256": "d577619180cf14bacc75c225387fa426e6e45c3e2672bae3a29ab6c270e71deb"
+      "specification_sha256": "ee40f3da9f84dc0f1bedf6c36c5fba2a4b4b055c76cef5d71faf495758b41a6b",
+      "sha256": "d92a7771eda97eedfca4c51d145bb9a567f4f4356834326e4dcff3dc2655050b"
     },
     {
       "key": "dnd2024:creatures/lemure",
@@ -5959,8 +5959,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "8c867d45c2dead7b6d3f4cf074158f5d297ac8e22b784395c492d69cd005cb9d",
-      "sha256": "1605bf2cbd4c676ff997ae622931cf17f6b4e630be18206887e350eba426bc1c"
+      "specification_sha256": "df72929164a387291a023c5c1d2ddebfca10581060c8071149c11cf314aabc81",
+      "sha256": "db13419a6690d5dfbf17ef732e5ae9f83c723efdc88f465790fee81763e08546"
     },
     {
       "key": "dnd2024:creatures/lich",
@@ -5979,8 +5979,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "6d5bdc97eda8d43896298fbbddbb4b17983fdf5340257fbf4ab1346cdfc2c94d",
-      "sha256": "c6997a906c0d21b8dbd733d64323e2c177f42fccdd917f4d75ab46b8bd6eb019"
+      "specification_sha256": "5634f5ff734ec8f4bff49e52ecf23b9ed0f680f07863987c4b1cb1d728bd4488",
+      "sha256": "54b8dd760ca4ce7bad3fa3de5b2e01b621e9be6d793d9ed3baeebafc95658d18"
     },
     {
       "key": "dnd2024:creatures/lion",
@@ -6000,8 +6000,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "fd10c637a58a86a4efedf99341ed1d69d147c94395e2eeee250a198ebf9fe741",
-      "sha256": "775c5afa318bbf425345dc82a0593b337214133f12249621270821d5e01f40cc"
+      "specification_sha256": "dc2cd260dfadbce18eba5525089addb5297fb3987c310128d757845f3a72d052",
+      "sha256": "3b83c3cf1ac5b79b34f85b8518912fa82694d324f235ba6d5595497ae00b1cc3"
     },
     {
       "key": "dnd2024:creatures/lizard",
@@ -6020,8 +6020,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "0d4cff74ddc0b3e792601701b5534d6b14cb3e99bec2a38cbdca1a1e8e3abac3",
-      "sha256": "a4721a3f5fb7202012c56eb0153784ada978ccd82d49f9bcb815914977669b24"
+      "specification_sha256": "aaa39b8f8042e5245a71d905bfc9967b7abc5496ee4ccae9b7d85ad87f0027e4",
+      "sha256": "5de1972cbffb2834004a09536344e38bfb9d7ea87e02cd3455eefc917cfd78ae"
     },
     {
       "key": "dnd2024:creatures/mage",
@@ -6040,8 +6040,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "492fb066e8a43e621f86db991fea854899adbe15543983e923e9a26d3ee61891",
-      "sha256": "c5defb764de36f1139be99a72ba5ec5c588d0a2e0066545ba843dfb9cdadea89"
+      "specification_sha256": "e635e93fe3d111981caddfb6e65fefd4a9147eaa1240133c9a82ff15b82abe3a",
+      "sha256": "10a7bc93de259e3bbf5c183421ba9855cae72c596138dfa338f0027997dcc247"
     },
     {
       "key": "dnd2024:creatures/magma_mephit",
@@ -6060,8 +6060,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0fe0855767ee3b019067b310adc412ea636c07f855716384f12924c9070f88d1",
-      "sha256": "fa422189aee08cda2ef9505fbe6bab0e554ee5d106daf2c083c1e295f83ac58f"
+      "specification_sha256": "9bbc061f7ba44d59b6bc166275d04619f11f50e4b13362c8373a5524b0b7c1e7",
+      "sha256": "ca8551b5ba91c724e70134db9b0584f8ef2190a8a2d8c8ee4d8f9a82ebce23e2"
     },
     {
       "key": "dnd2024:creatures/magmin",
@@ -6081,8 +6081,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "43b34d760bc3474b4973712b0f8f2db60ca2fee58daeb746342578e7ae6acfbf",
-      "sha256": "50634f19c24dbf0be7b240868153735a91d0a948c65d7b340015e654607bdb9d"
+      "specification_sha256": "d0cf76644a82d324bf7a29f544f0208a5412026b300df077ac5fa2437de93452",
+      "sha256": "6ab23b865d8ad08b9e4ba0660dc244c55b236aa6844e4d43689408bcff777a57"
     },
     {
       "key": "dnd2024:creatures/mammoth",
@@ -6101,8 +6101,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "fda9ae97f197d32647e94e5e03de33f47a87395d9f066d1f3ad87cadcf69075a",
-      "sha256": "938c924249a15979e169749275c45df113f15172ac3de6ff7f6a82e31528c7ef"
+      "specification_sha256": "6616eb0d3546fb5de1cba3a053d1ca816c5be324f6fb998249cc78722e66a1cb",
+      "sha256": "c4f32aff2887b6d8362a9a3285743d6cf7fd6b661e858355277f4a0f92c0e1a6"
     },
     {
       "key": "dnd2024:creatures/manticore",
@@ -6121,8 +6121,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "55116f53751e2e53d061b556d1099df6a8feb7cda6513712657f82db4c2bf19e",
-      "sha256": "9482345e975454a3307ec5bf769a0492b35df81f206df54d5195c6abdb54d3ef"
+      "specification_sha256": "2bf33a580592411f2d8d9e574e509b100890a841b798312817f67210a75b12b3",
+      "sha256": "08bcb2aa69f8995ac54f4398753cd4f472783b991d7f9b978f768c3f8a15a4f0"
     },
     {
       "key": "dnd2024:creatures/marilith",
@@ -6141,8 +6141,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f15d6fa1b08a44891c0b83d56ed3ae8b93bca7407a105ca6a4b88ec0705a86cd",
-      "sha256": "1d2bc2c091a02b2e3cb25c5a279f322f65882db53284915f6badd735d5f28a58"
+      "specification_sha256": "3d70ed8364aea2791579f570e0ef2b7c2b8d2c7ca258cd93cc3f252676939746",
+      "sha256": "b8fd94be2830f068be951657161430b134d49d4e936eaa778f95427948aaf54a"
     },
     {
       "key": "dnd2024:creatures/mastiff",
@@ -6161,8 +6161,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "1fc102f6e2f8f0633c7b9b7d7e054763c6a10660ddce7207e8527de500d49f06",
-      "sha256": "add88d6dfd320fa0819991e08a0cbf8d3179ba5de03ad2e712da18dfa29c28cd"
+      "specification_sha256": "78eff9c9b3cd2c88573e4bd0713c99ae494ed12de12a3f5ab4f027e385f5d71b",
+      "sha256": "956f7f667a7a6c8127e3c4ee043b3118bdd4f807b253c34223e9fa6b41c22386"
     },
     {
       "key": "dnd2024:creatures/medusa",
@@ -6182,8 +6182,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "83dd0cfa787ac3ca71035288299a0d4fc6bbb59b9679cb1a57c7662bff9f4977",
-      "sha256": "a64464476e97686a1ddf22daaff6d7fe0b1e0db9f06129dccb49539bf6606db8"
+      "specification_sha256": "57599c86798cebfcef43bb6ed4571d168de46ad71b70f8dd117d2c3ae5310c37",
+      "sha256": "3686fcee41e28aebee6ea8f939f81e09340396dd4f6559c1ec3c7a8cc8ff3d92"
     },
     {
       "key": "dnd2024:creatures/merfolk_skirmisher",
@@ -6202,8 +6202,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "4bd231df586a1bd0fb77023b17469894a030d1c15dad5c8916c49aaa9486c058",
-      "sha256": "570d6e7737289a2b909a0b32175a3c540546aedf2fa91a771719f4fad63d7cb7"
+      "specification_sha256": "e48cd0271aabee8ea1d5d70af92f0ebfc82136f74b63d2b46f1d2da742f6b312",
+      "sha256": "b6dcc11f2b8f5e099c785ebe8638b979e4e50be406293b924a47562b2d77d15a"
     },
     {
       "key": "dnd2024:creatures/merrow",
@@ -6222,8 +6222,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "375df6bb168f2c5762da38c7a82c85db9d3043a642961d87924fc1b1f5bd3e75",
-      "sha256": "9f364d3989b53810d081c216a5945e4a3b0c5d1907b428ff3ee446e74e452e63"
+      "specification_sha256": "c69a0bed5eae071300698587777351b8be77603b7767f51eb0808a28a9a79e71",
+      "sha256": "cd9e6fba537bc3f7ec1288bcea851320dcc1884af1ca297c7d61215a90d9b32c"
     },
     {
       "key": "dnd2024:creatures/mimic",
@@ -6243,8 +6243,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "41457b2b3b9aa12670ab6bfd78b33c3d3d07fdc2680140938b61e3cb8d893b9d",
-      "sha256": "27737bf60dbf2e1196bb91ebe015ff8157e0892d3cbc13c2affeaf20751455f7"
+      "specification_sha256": "94775f81695570e6bbb07a953cc67657d67d00337a6cd3118b548fd5ac005ba8",
+      "sha256": "82c1ec9d4ed6ecab9312ed5306aad33f047dccfbe2dcc73bbfd1820d882e8722"
     },
     {
       "key": "dnd2024:creatures/minotaur_of_baphomet",
@@ -6263,8 +6263,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "d78b09504c1629bef47b4b3faf912c9eff20883754d26c5ba340527562202d78",
-      "sha256": "6a9a07e1c1b1bf4b9dcdc23668f71cc72c8b82b173267e334aa090c659cadfc0"
+      "specification_sha256": "2cc9346cb525f96989e222470de25ea561fa4aefed6994ff3eaed49f2f708aa6",
+      "sha256": "432913e1a18dcbdeaef9140c1799bebe0436589bc69f399ebfbb433355d64d63"
     },
     {
       "key": "dnd2024:creatures/minotaur_skeleton",
@@ -6283,8 +6283,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "be08ed118772f8f94f6fe1f95be2944e40d8ab91907356b5db18f335906a5585",
-      "sha256": "0bfb5c825c651e71a32a33437e2b55d266860d22d7620f201b69f9787f6088ec"
+      "specification_sha256": "5223f3d01d864f8cf973d21d12b912e1c09bea944159cc980e588b41ccee44d2",
+      "sha256": "8b3b153a9d60e0a24e9b99d813e7a85274bed6c9feb2e41b1b65495ff3398a9d"
     },
     {
       "key": "dnd2024:creatures/mule",
@@ -6303,8 +6303,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "449a2c7f74b8d6761c5fc5159ecd22f35674c7e7c3463bda98bf0af06022044f",
-      "sha256": "7de109db352c8324f6aae6afa039df6c5a75488542b7bac20f59525523f2e5a1"
+      "specification_sha256": "88249d625570edb5495fd6e14de0e5be022439401f1428903c478d169f64a1e7",
+      "sha256": "38ed5a818c3cb36c5226fda0baa537c43e574ff32bc47ce4bfa8832050f2bbd2"
     },
     {
       "key": "dnd2024:creatures/mummy",
@@ -6323,8 +6323,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f1117d757bdd119b750a8f232c051fa617df465128738628c73749bad33fefb6",
-      "sha256": "e4e68dc82bbaa30351ed2032780ee81ef721305d225bfe30743fd1292dbc16a9"
+      "specification_sha256": "acdb6822a68f0a342df333a6d8a2e570e730fcb653f482ab9bb6036480815598",
+      "sha256": "d738af65ca63bd1db1b2242878c8c31dfc7c5b5f42658a0b2d3d6b38e05ebb86"
     },
     {
       "key": "dnd2024:creatures/mummy_lord",
@@ -6344,8 +6344,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "c21ae26ee2dec533224038675153be06ab29d7ceec8f8a5e94dccec6f0030abb",
-      "sha256": "c88648f2b210c5959b77c38b628ae2ec5d4dd2ff7c5bf567bb486bb83decbae7"
+      "specification_sha256": "cce29c85c8c7485c1d22f3025c80881f6a881363cf3fa168f464b763c070acbc",
+      "sha256": "3be8b7675fcdc2036dc7ebc9580b33c6df238d581c7017aeb01fb614def1bd6c"
     },
     {
       "key": "dnd2024:creatures/nalfeshnee",
@@ -6365,8 +6365,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ad2428df9e265f5d92b1f96e3b906c92acaf8178b40785f2f7ddc8019a0ab0ee",
-      "sha256": "d0d23f21ef6e72a8f6f3152aec036598ca374cec01e693b116e4dcf7fcbfcbe8"
+      "specification_sha256": "25a39e233cb793f53d1e75ec095ade94e914fcba2c7c0100be5ada21234666a2",
+      "sha256": "24656073e086f87edf540df9c693b256c6127abd5d4a8769d75024c4e78619a7"
     },
     {
       "key": "dnd2024:creatures/night_hag",
@@ -6385,8 +6385,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "409dce9a37700408ffa3a2f4a5015a5a240102c18dcf6e91a0a10c7b97ec6e34",
-      "sha256": "ab3788876a531a6ea58af624464d26f26229906457be0905e39973ad16a5ada4"
+      "specification_sha256": "618afe5ae1f1c890a14f076a68460e57b4b92f41df8ea123ebd0a5e00e789465",
+      "sha256": "348e3767c05d21a9117eb5a89a3fcf711f632e74926770454b37a7063c3c5269"
     },
     {
       "key": "dnd2024:creatures/nightmare",
@@ -6405,8 +6405,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "953dfa3372d4a835071ac1998d65b3b45d80ce04dbebd99a1972f74e8b99e76f",
-      "sha256": "397ab3c1ecc28908a70b36376cf381cebe83dcadd9c02159894d515939e7bcbd"
+      "specification_sha256": "2c1a45cf49a37787afe831abda10764a80cfa440719ac6d68d20096cf0e3a044",
+      "sha256": "58bf9ccad32ba558f7b60d579b5d6aa0fcbee2c4315e821ea9754db7398c19ac"
     },
     {
       "key": "dnd2024:creatures/noble",
@@ -6425,8 +6425,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "aa512ef2f72e27ed53de7d3684be6a9d492ba23d14ee7fb6e1c0c7f4998ac5e3",
-      "sha256": "8c4744800c4ae4b8fcc6aa8c956e4589bb9d839ac72d90a002b0e5d2f1527d4a"
+      "specification_sha256": "377e7fbf162992ef1b7a462ee39d289878c7b11faeb948f21c34d5aa0a04666c",
+      "sha256": "e70c88be6adadcc432b649f6b4f0bc4534d4cff7767b20783ebeb14fa6b9cd5d"
     },
     {
       "key": "dnd2024:creatures/ochre_jelly",
@@ -6445,8 +6445,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "90ed12c5a7468cf860dde110c95444aa9700b232c5b5c9e265ecf6b98a0fac38",
-      "sha256": "01947513616ff92ed58f0500403bd022ae2e02296a5fd5993f4da336f37edc88"
+      "specification_sha256": "ece02db33ca86626d78d8998c269010f4389571bcd716f00cbdfcffdb0901758",
+      "sha256": "51304cdd9e1622516d7f8d9261d751a590d81c1b4ea85ce9cbe0d16b094d919d"
     },
     {
       "key": "dnd2024:creatures/octopus",
@@ -6466,8 +6466,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ecbc9d32cf0eeb1786f6d27750d8d51f0d5bb9186ba07ceec46af4f6989d6068",
-      "sha256": "e798c79f64f5ff7c8037f15774e5cd29f975dd26ba976c8663fadd26e74c7481"
+      "specification_sha256": "8b51eb1c3a01b5f4ed4f20021305811c85786b364a0bc1a1fc0919af879fa18c",
+      "sha256": "7f37052dd30c85e81719fb05aef579540251102214a42453c0715d942d104437"
     },
     {
       "key": "dnd2024:creatures/ogre",
@@ -6486,8 +6486,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "cb8fc2ec07b205ba942c82ec4211887c31fa6193a6f81bcd4354258affd96ece",
-      "sha256": "e75e7ff02dda98c730b546b8e3d48ca0c7f430c78f51664fdeace978c0ee95b3"
+      "specification_sha256": "aa32ec72a530d1aeaa898a904ab03d7fe12b190ac68bce6591a367f8ed8a6fe0",
+      "sha256": "a2cf677a2b1d6eb58d17bf8e1c3bab88c933157cacf56ed4946f91b42fcd39cf"
     },
     {
       "key": "dnd2024:creatures/ogre_zombie",
@@ -6506,8 +6506,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f03682e7684a2b6d6a68b22725bf998ccdb73deb29143704e1a00cd1d6c8a76f",
-      "sha256": "253466b69bc34b71e6c761ec4ad25920eb7693c109fe1b90739dec964fbdf760"
+      "specification_sha256": "1a3e0fc73ebcc1ce5c34e5d735a5c6e6ffd365fe48782b2436fe19e899b1d664",
+      "sha256": "2ff1a7455b5f98c639fbd3c72627c08bf573b83bc89d8baf3cf075361d894242"
     },
     {
       "key": "dnd2024:creatures/oni",
@@ -6527,8 +6527,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "71e5a982b436e37a6bf785a1f6e6a7de5588b3d07787196c7ce1c1f488772ba0",
-      "sha256": "acb83a90b031ecb98008cb3742b4611a2b6bd50020c52587c2f3905d5dc14030"
+      "specification_sha256": "f012bbc411b01881bb46109c3ae50e5cc390aad3302c92352854ee769a89b8a3",
+      "sha256": "104da54e64146d66d1a4396c94c7b1f6988d158c485169d324614d4c788364b3"
     },
     {
       "key": "dnd2024:creatures/otherworldly_steed",
@@ -6547,8 +6547,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "cf1d74e48d5143df5ebbc071384d047de9824f1d20de4941b706de5cfa2ce6fb",
-      "sha256": "06ab4517d8b55521c6fbae10217f981286949c4c49afa6dfc2f8bdd1a0059d6c"
+      "specification_sha256": "940102353ef443fe93010573a24d2a1ea51ec06dd0792d54ccdbc518fd301094",
+      "sha256": "9ccef8f60514edb6bcfe9c3345fcec4c090a39ffd205204cb5c845c57e65e31d"
     },
     {
       "key": "dnd2024:creatures/otyugh",
@@ -6567,8 +6567,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "25aeefe2c8dea2932167faf6be9850ef91a4e6b436c95f87d4bacec8fa75e392",
-      "sha256": "e808aac192644002ab5c4ca082594b44dae6049c48496ff5ba83f953bd50a124"
+      "specification_sha256": "c96cb6723bf109e198fa91d5f1d09c3868113e779a7aeedf39e6d273f5598536",
+      "sha256": "0dd75e9367d13f9ed45cab0e4de563ac00d72243e1de51035bfa0b0a065b33af"
     },
     {
       "key": "dnd2024:creatures/owl",
@@ -6587,8 +6587,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "28189b7b571a60f46d09e1db1b8b3ff06c3f448a2e96e64058216a05fa6fe435",
-      "sha256": "21c4c1074c9bf12cab4b98687a7ef8ed487077bfc1a6bc1fdc30de2d3b616420"
+      "specification_sha256": "0b2395b56005ef349e4a5520d44a61fa5f424e8268da6377a790720b93af22a0",
+      "sha256": "8ca43310617a18219ac14fa781063216f862845910a3f8b5dcf820f1a91ea2a9"
     },
     {
       "key": "dnd2024:creatures/owlbear",
@@ -6607,8 +6607,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "9867c91482c35516d372731a7d3bb8d85bc8731bcb6cf867d57e330c7ab1e4f5",
-      "sha256": "2dbb74f398f743c0d878cbd11494865392aa62ee312e207dec4a8332514d8824"
+      "specification_sha256": "dd5d9cd8cc3f02c99395527c5d24f05cf2b4a739d3607f74df36abe39e1a92da",
+      "sha256": "b5fd7b21d19bb1e9d34c8046d29eb88c4c9a86d86e3564385a4e40a1ea7528e2"
     },
     {
       "key": "dnd2024:creatures/panther",
@@ -6627,8 +6627,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "9991ff0624346b27045ecf6fc0e28d84d94353c77bebf11819f5a8a85dd255ed",
-      "sha256": "5a32be39d6009d87f7aadc6c0b3dd6cdea7ac9c16dcfe03c7a245d7d5b16aed9"
+      "specification_sha256": "c78b96f6a077de19931199067165e9c8062bf91edffaeb4b44b3cdae4dad0efa",
+      "sha256": "742d01960b375ba90e4b8afeaece6d9b3523a094dabbf50b2887a8c09f07c0fe"
     },
     {
       "key": "dnd2024:creatures/pegasus",
@@ -6647,8 +6647,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "d8580ea186312c47ef70e713e95b35a4f71e512dddba271dc3aca6ed2d08dd1b",
-      "sha256": "9ff128a8f4300839cc12ebd4d18375fc895e7c7386fd5ae0ddc963efb121d259"
+      "specification_sha256": "d6f7dda413e87bcf99377f6cb51ee81ebee898f9727eca478f4cf0bc4be16a44",
+      "sha256": "e3c805833bb9cfa6cbdb811ccf29d1ff271a85a4d7253caf2985a4c6e3e9139f"
     },
     {
       "key": "dnd2024:creatures/phase_spider",
@@ -6668,8 +6668,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ee44c6850cbf24e8b548df203552a46b39ef8b6cb21766155678e8077813a480",
-      "sha256": "372bc09131a567e4daedb36ccce28d684f55cb5ce1c03a24cd15dacd0aaea5c2"
+      "specification_sha256": "48ecd17091bbb8c525e660d823e61e41d0d8f2046dd9a2d2e52fbef20d9e2182",
+      "sha256": "ed88204c62c793249daae9c8a6803b74ea19ac5d0fc691162dd0b630cbee5ab7"
     },
     {
       "key": "dnd2024:creatures/piranha",
@@ -6688,8 +6688,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "1c0e959c2d353df4697cf6c811f24a4e83164f89595f002089eee67820e05fba",
-      "sha256": "ee040e1082ef634df6f874ae7d85820b20a97dd96a487754fedf14c0369f136c"
+      "specification_sha256": "b5cea8f042e8009cebe86eaee8ca82bad4b2b642d5ada82753c1091281507c5d",
+      "sha256": "e6f29015e319b5fdf89bbd9a4c71411baaadcee7ac627f8601cb0ec42edd4fba"
     },
     {
       "key": "dnd2024:creatures/pirate",
@@ -6708,8 +6708,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "3bafb8a2c3401e0fc6931150fc8d0ae8d0b29abd127d62a083f85615ede1c561",
-      "sha256": "d836bc0be199cda593805aaa112fba7af606a5cf83cc3342f335e024f5579db1"
+      "specification_sha256": "7b724f13d626492341e474f4b10896aac8690d5b070b6e75c123d85a3283af87",
+      "sha256": "2fccb3969b67fe743b87f85b90e9e37181b8d8e019d3fcfe364dbdd416facc46"
     },
     {
       "key": "dnd2024:creatures/pirate_captain",
@@ -6728,8 +6728,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "c669ba03876b1a0a3606a35c777413dfcbce2b1d5522434b470a06c4cd187f9c",
-      "sha256": "f108e8e43263ba54f65e4518e978ec0ab6b8bdce4012b361ae846a612a5ab1df"
+      "specification_sha256": "ad80f996d5f00a0bc6a75eda714d79de1259b17861a8ad5eca8ce22e03ff7da9",
+      "sha256": "da640b4a59019d6c44b58087817d5b4b8390d1385692e444cd7b1bf4ae0d5d9d"
     },
     {
       "key": "dnd2024:creatures/pit_fiend",
@@ -6749,8 +6749,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "7481b36bbccf663e3efdd22749caae8052cb707dc23b650fa90b93fd16ef3d39",
-      "sha256": "56dfcd46e08b51e57150c5a776c504bb94f2fd147134b3b626eee994fde33612"
+      "specification_sha256": "8852d8f9da024aa9e0db9e840740a56353c517b43813509bc62ea7cf8c8b012b",
+      "sha256": "a2bf5947f8070a66d247bc0b5e863afe4f4c7148e70ca3cde37dab17a4cafcfb"
     },
     {
       "key": "dnd2024:creatures/planetar",
@@ -6769,8 +6769,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "be5cc93790d7f75d8e012ae8261ac2104d768aeac389a4ac524e67be9a308247",
-      "sha256": "9231d7ede7e6f7a738109ab79c5f4003f963d93b3ca69887b619efe30ce71e20"
+      "specification_sha256": "57919b06fed06d5196e6d3e69ee3b62b10e0a64e11886f19d43cc77acc2eee64",
+      "sha256": "3f6918b983d4fbd50b29b50868290f3cbffdc8c0a0ffd772c163b1e197de7d05"
     },
     {
       "key": "dnd2024:creatures/plesiosaurus",
@@ -6790,8 +6790,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "96da81ad99abefae8d9f7a39fd0a80fbf4df67e048c293f1592509d9b4ea25a1",
-      "sha256": "e09ed2b23901766e8e4660675914a34094b4e7495796586f8d357d24008635aa"
+      "specification_sha256": "43f3ad89a923ee390993ec55b4e40b323080a1a16129a527713db67416bd312f",
+      "sha256": "e3fe069f06f601c49bcad8a41baaf6fef514113c6e5460f863aca19a42377301"
     },
     {
       "key": "dnd2024:creatures/polar_bear",
@@ -6810,8 +6810,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "81833d1795b3f5b1e30c39e092e4d6aa679440a6cdef309fa2ee456a64428b43",
-      "sha256": "18f106c73f140e82ebb2c4523cd21a64a365a142942460e7e9fecadbb6807a76"
+      "specification_sha256": "74f049f13bd431440e66a8aef8538ea45196d5ab6e333b07616b702c89089be1",
+      "sha256": "9871fbeff72db6945f358392d66e51579e61a7f3464faafdb962f823312dcb10"
     },
     {
       "key": "dnd2024:creatures/pony",
@@ -6830,8 +6830,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "d1a338b1fae6bdc27d304ed2c5ef3ab77737bd0ffce8d243daa3c4015239d382",
-      "sha256": "792122422fd75445baf8ebc620ea974c70dc3d614e582af2f2313b96199b35d1"
+      "specification_sha256": "5ed623ecd91e9127bf240b71fb10f767699cd6cd51d27e18502575eeb925a223",
+      "sha256": "d1467428f8f402a0158f81a3a15746e631267f281d9a720f3d8d58986f8e2dc0"
     },
     {
       "key": "dnd2024:creatures/priest",
@@ -6850,8 +6850,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "288973fe93451df95360cd1629d4736061f9e2d01f64eeba4f2063093a5cf9d5",
-      "sha256": "812aabb195022830cf8a6e3b42379a441ddbbd1f330cba7ec87794f7093dd3bc"
+      "specification_sha256": "3bfbd8994c79102a9d8e5661fc0a15ce52d1cc3cdeb24d1e4a44e11846ef311f",
+      "sha256": "1362b100ecdab9b81a23a2847b71a2921e81dd9eae8b406b8b6f8ddc20f9772d"
     },
     {
       "key": "dnd2024:creatures/priest_acolyte",
@@ -6870,8 +6870,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "0b6c200a7e85f583e2cae3dc7c58d02363dbc8fedd1f505df68707ed4d070951",
-      "sha256": "9d1f7f8ad01605c337017b766d6dbc57e57788327897dcc82969f6f62671f36d"
+      "specification_sha256": "e8f59b213b8338c7c98889992ea37def9a0ffbef66232f38849c4b442695575c",
+      "sha256": "8e921bd12548cf7e4d802bd8f5178ce47ad4d79762f12491201542eb958500fe"
     },
     {
       "key": "dnd2024:creatures/pseudodragon",
@@ -6890,8 +6890,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "09633417b03f327869166831314c4255a9194846082101f8140804277f8cc0fe",
-      "sha256": "5bc8f26f37ac8f9f42dd3da5ffe3aec3c6117e91b174ce0cc0fb23811d8911eb"
+      "specification_sha256": "8c83b60e366669d5f8f21831d50b5d696d9a9cca8b770d24d821a0d681f554d0",
+      "sha256": "043e752c450088eb60542ac206d8a19b4e7ab4f0e3c03a2328f521a9be2b72db"
     },
     {
       "key": "dnd2024:creatures/pteranodon",
@@ -6910,8 +6910,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0f846e2637dd7ee4d64bfb245d01109fb052ec008cb4830fff955f9fcc26d229",
-      "sha256": "2d241646de7308656f6d5534fae0e36c98ed743b63bde1c0ec981b71de617eee"
+      "specification_sha256": "7fa0dc41f4f1118af39aa674a37f16c06a6e29c1ef87d174a62ce23272e5ca27",
+      "sha256": "9c16bb61dda69866d3379c6295f17da2bc0ef11c37f1f59ed4d7cea7018c4e3d"
     },
     {
       "key": "dnd2024:creatures/purple_worm",
@@ -6931,8 +6931,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "44bdb748ee7ce0ea738b6f4e4cb128a69bf5d344a3c6a9dd8afaa23d8bc4d724",
-      "sha256": "9df50d6042b3f6d9f9dd1cef0fa3eab325b06b447dd94a0414d3679dd94a7934"
+      "specification_sha256": "8e0f35648148dae73fb7e301cd10b5a39c7c3e911468306c3a2793caa1cb98b2",
+      "sha256": "1bbd2791fb6073d4fb6083db6a5fa75960ee6d8ea94347af5b34c9dd5889638d"
     },
     {
       "key": "dnd2024:creatures/quasit",
@@ -6951,8 +6951,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "1bcf57289435ac6f05ec98913a78a36c7bfc72648983de1020eb96dcf7982fbd",
-      "sha256": "7cc09e2fd54921a7b95a7672ccab8a0ae853fefaf2f551d3244f80cf39b6a733"
+      "specification_sha256": "e8912d7aeb85cf2bd449055b62d34cd048982182254e6fa6ff24b58cf669ea40",
+      "sha256": "7d64765d5f8bfc595046b6f90bfd2487bad0826e53487d122601869aa8086a06"
     },
     {
       "key": "dnd2024:creatures/rakshasa",
@@ -6972,8 +6972,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ef8c061c3255cf42cc6d5d76dba181f00bb53ea9fc3660a22495c07f823326af",
-      "sha256": "3dffd6691361cf31c7096f7d38788801d5fa389aefce706c168b4f7be02914f9"
+      "specification_sha256": "3b5269f7e2dcedfcebeff7d6d5a32775f0db077a1f6189fc788f703b33acf68d",
+      "sha256": "06e61d0123e2a915f9694b3a6b777ff646fad8ca54468b84bf24ac7b6625457e"
     },
     {
       "key": "dnd2024:creatures/rat",
@@ -6992,8 +6992,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "e8d33a6a6a81b0777202ce57ff5bd8431b168d1a54db678499f80c8313ae3697",
-      "sha256": "c77812adc1c536b19052bdd6e937032b7562c8029cafdff3978bdc717e2d5580"
+      "specification_sha256": "054db87858bfe8281493eb2dbac21fb4aba8b5e3fc8f013919c4c1e6b77d31aa",
+      "sha256": "0d6698570fa9489f433f8fab42dc9e3b798ac9812e136e4a1cbb8b539927fcaf"
     },
     {
       "key": "dnd2024:creatures/raven",
@@ -7012,8 +7012,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ec7dd754c3a204af0d12a0b684fd26a6ca6ca70e0f73d2ed17943f9026ce9b3f",
-      "sha256": "19f0f378299efeedfa7233a6fa6f8d8d0660c80d79b378a0884b7c421098efbe"
+      "specification_sha256": "a2c88a1b0a21a833d61d7d912505b25d7d31c4696c9c420092e63ccfc656d058",
+      "sha256": "bad6affb772c3e20be9726096ea9e9f67dcd8017a1ab263580eb6eaa66a57bbd"
     },
     {
       "key": "dnd2024:creatures/red_dragon_wyrmling",
@@ -7032,8 +7032,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "7f77616278b7cac5b9ed31bd257e002d296dbaf470edce8376f01dfd2936194b",
-      "sha256": "b9a9c29e5288bc6ddb98ad7c2bf539add55c5528fcd91b6be564f5980c5c4152"
+      "specification_sha256": "e5b6592c42c16d522fcb3d2da2e9b73118b92317a71afeffd1ae09ec0927ef6d",
+      "sha256": "39dc28fcb83e2cd329e1c43607ea4a42e554bfb7dfcff27680aebc4105764b14"
     },
     {
       "key": "dnd2024:creatures/reef_shark",
@@ -7052,8 +7052,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "ac53b8213bb6faffa5cdfa9d44576a206a5f1a1832e6960e951694f56a4badc9",
-      "sha256": "860bf93e2b39d6ce5158bc2d4c278e9288692fbc9cd8871f4b341c983e4f9364"
+      "specification_sha256": "d5246651941c19bcbe9bb6b88e487f34413182421eaeaf47688c8cdcf263cff0",
+      "sha256": "425d0ba1d9000e380946ccadd535ffe33962600985419d5a106eb8124cbf15eb"
     },
     {
       "key": "dnd2024:creatures/remorhaz",
@@ -7073,8 +7073,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "8c451028c6f2696ce86787c06f3f03f4219371b6e679ec3905bb54bb3bda477b",
-      "sha256": "fcb4ec559c70a506069983a4be351cf71702f564c2979ea488024388089d4eeb"
+      "specification_sha256": "8809bb218cc4a6e756d3d62492f0170529c78ec408e68000e4c126bfc8486a14",
+      "sha256": "e4c2afe4e132d72830c337ef91129160bb5d6dc277832be19de16a2d6f32b745"
     },
     {
       "key": "dnd2024:creatures/rhinoceros",
@@ -7093,8 +7093,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "9352e8b0bf280f39bc18014f8ffb97ec8c1f7d70e38ca79c036de20732386d01",
-      "sha256": "e95b9e0a39f0a62f86221682dd48567900b3f805e6d84a487116c22a1b12e864"
+      "specification_sha256": "71a7f003599cb45f1765e1d955acf8e2a0bd0cc15358632d0b0a6d0b88feae8d",
+      "sha256": "b876bd0b16983e563c5c511090e8784e7a1a17a76d09297f0b3625d16096b341"
     },
     {
       "key": "dnd2024:creatures/riding_horse",
@@ -7113,8 +7113,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "2e7a363a237a828a3a36bb665e0fa7e86fa727f7677615fad4803529c221cfb8",
-      "sha256": "707f9fa32d6c678c9ee955c550b8ed3409f2355d4c6efea260bfa083e627b7ad"
+      "specification_sha256": "9dc533f6ffe74a29777f917b514283085a35c93b9027fb5ee4319b894d7a8ce3",
+      "sha256": "f9bfca5b92d75f8b233833e7db0e452c52166976461a936e86f6c0dc5a7c3b2c"
     },
     {
       "key": "dnd2024:creatures/roc",
@@ -7133,8 +7133,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "af576e8176ece30bce564d46eef0a0093450e68b7605adb04299bbc13973ba49",
-      "sha256": "fe4c8e4078faff7842e6a6a06342a7ee4985ae89728342f0999150e0c853cb0d"
+      "specification_sha256": "5059600a0ecf8ad9e8fc694a9dadcdcd9003cbc54cde2758ceb71fe054d7371e",
+      "sha256": "e1b90d2dcf59d014b69899b329708078c6be941d978882929e3533ffde496a6d"
     },
     {
       "key": "dnd2024:creatures/roper",
@@ -7153,8 +7153,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a37cbaa3072645b13b7708ad43abc68b8813a6b652e91a153bd7de44e9c252e8",
-      "sha256": "de19fb807dfc0ad6930c278c4109c8a3e861ab10f5fbc174d83a4c6d13c3e1be"
+      "specification_sha256": "af85f3fa310d96a294000b238ad55182a61da8f7327d0903ef7dadc4ec65921d",
+      "sha256": "773ff6619a3bdb93ba9a7df961e68c529cc202d43bfdfe0aee0143394e38b227"
     },
     {
       "key": "dnd2024:creatures/rust_monster",
@@ -7174,8 +7174,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "3cffc7420c4764802ba47b7b0f5b1213fe6e89878973b9b76d7ee8a31ca901ac",
-      "sha256": "f8c20e95d2b0a080261b18ae694ee93f22ed27a7b6e8f2bccaa80e50c904027c"
+      "specification_sha256": "278eb2b1bf1debb714ed43129ec85e5bc241db932bd59973400f7d26bf6f6447",
+      "sha256": "19343c925a5efacebf4e145f16196e2c8f3e02b2e46c276634afc5619991b754"
     },
     {
       "key": "dnd2024:creatures/saber_toothed_tiger",
@@ -7194,8 +7194,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ed0f3475f5ab1385b720f6f63d64edc012975e5fc68cea285da80dd109393a6b",
-      "sha256": "ee564074c85f262535706e06dc3f8aaf09bbd6a2936f96d64ad15c224569ed42"
+      "specification_sha256": "08b3d08d07360b4fb111d67d764e4f96d61672bf775a06d34d3b8493052c9eba",
+      "sha256": "37de6556f8c2f75481581c9a4ce81c2d2a49c007235317fdae7dc55dc36e0b5b"
     },
     {
       "key": "dnd2024:creatures/sahuagin_warrior",
@@ -7214,8 +7214,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "26fae793abc1f4177793340c858a8eccd9c31896fa335b9a4f2a3d722803d551",
-      "sha256": "82117490c3d65a8f83b54e335fe7d2628a9e629bfc4270b909d8f9e02737bf82"
+      "specification_sha256": "e8af445fa241e6966bc050fa0252b50797b44eac36fd10bf8a8e4e5d476d2478",
+      "sha256": "07af5c3004f008f79f35cafae71cc42585f889be057c9e4d4628511508e3f500"
     },
     {
       "key": "dnd2024:creatures/salamander",
@@ -7234,8 +7234,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b2f80b9a2521520fca758254d3aa7fb72d14d40f26594ffb7a4b163412837122",
-      "sha256": "2decd31c03d959ba31cbc237b800a80f2f8b4dc1ab06b4ea252eb1f4b099fb6a"
+      "specification_sha256": "bda39d7ac5feaa86c83eb3b8c44dc5a99c8a3afec9608e2e5a068a49f5034757",
+      "sha256": "b2108d73e866158454c8be994707ff292f5742826639df672da0730debb37d3a"
     },
     {
       "key": "dnd2024:creatures/satyr",
@@ -7255,8 +7255,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "d8792b42f2efdd86bdf31c1e42f460f110774eff5344c73b47aab4a68d637d3a",
-      "sha256": "b2345c5e584bf8114afb72dcd38ca6b6ea447af02a11ffee52485e0977b88ba2"
+      "specification_sha256": "7f2b664ae88a1300b55f8df905bd8b30538d1dd1c05dce8c23141648e69bbfa2",
+      "sha256": "3a92efe9d6add51b406739283eae0621451bd8e55b2d0b360d7370088917c49c"
     },
     {
       "key": "dnd2024:creatures/scorpion",
@@ -7275,8 +7275,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "72987b075412a3bd94e753e9918a36fecb170b6ffe12d879b4fe59b976fd3fd9",
-      "sha256": "33a712e833823541d6fea4fd740c892db787f8e7f3604902e545e7fd621b871b"
+      "specification_sha256": "fa3f93acc2c13628e725275cba9e743eeb4d5a88359f95348d8cc1998d1cc931",
+      "sha256": "2240ae157fc91606769c6caf262d446e2995d258d2a6c031218d13905b144912"
     },
     {
       "key": "dnd2024:creatures/scout",
@@ -7295,8 +7295,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "14598e67f3ca636530ab38f889e509bd121328dc03d151daea31c7fbf64b9b9a",
-      "sha256": "eecffab3b7fad88308934e0a9a48c937939c32d34332caf6eb841b587b011255"
+      "specification_sha256": "808c4e2b58e1a1884a7c71577b013de3d19493386d89fbf8d67f4dbea0eae703",
+      "sha256": "ae738fba13bd81408d687dc582b8fd9e7adf4f8dd619c2cc46740f7dc8cd332f"
     },
     {
       "key": "dnd2024:creatures/sea_hag",
@@ -7315,8 +7315,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "65daf84868ff7ae19c316e70f3527417fb69edbded256f9d6f9d5be9eef6e422",
-      "sha256": "42dda2b9bf4c1eeca742369f2f3d6dc8bf88ca3d25d07d5ece1cf6345034d9ef"
+      "specification_sha256": "f7866781d7880e201197a582fed74ec00ffc4eaf5e91b9fe3f1d38eedc00c98d",
+      "sha256": "950ed248f9e375ad0065c1f0d09ecc3f1c156627198536008e2cffb279db2a78"
     },
     {
       "key": "dnd2024:creatures/seahorse",
@@ -7335,8 +7335,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "bc088873d967af8ea902dcb441b3396dd88b9c3eb909843d0f71b76cdbc786ca",
-      "sha256": "635de98bdfa05ddf41156d2e89b77d76813414fe760713002604c24d60c97628"
+      "specification_sha256": "887d3c4af5babdfde7f48dc6aa59897a0ef24d1770656c3a1e7985435631e53c",
+      "sha256": "ce42f73373a3b6e6c619a39c57d18c42a683cb69fdde308bb850e5ef4cbd1df9"
     },
     {
       "key": "dnd2024:creatures/shadow",
@@ -7356,8 +7356,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "c6c9d9bb68e307a767e02012af7fa48169dddc3a95d9ef78414fe0bc01dac0f8",
-      "sha256": "cea30f58abd92b0c071fab3577e6498ff235a9775760e3c50c1ec3487616ad54"
+      "specification_sha256": "d1d1d12c24c03086308abe8a42f6f1c0f5ecaefcf83b9527547f8154fe05798c",
+      "sha256": "9b938ca487d9aadb72c73450308974f4f07bdca3dec82045504cf43f4c229a29"
     },
     {
       "key": "dnd2024:creatures/shambling_mound",
@@ -7376,8 +7376,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e6bd5afd077a2505f08c1d234ad54c901ebd92f5bd25403d9016868594b7e5e0",
-      "sha256": "e086fa21a9690ec41499fdd94ca1b8c2317f517aa6fe508dfa728dad855aac63"
+      "specification_sha256": "14b56d83ccc8063caa4d6b5e58e9f169d11684796596b8f3045d23608a27306c",
+      "sha256": "a46391b047a342215a70286b42ddf924910fcca9bdebfe0d58e0882dcd98b73d"
     },
     {
       "key": "dnd2024:creatures/shield_guardian",
@@ -7396,8 +7396,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4d7f43019784ee96d412a95f3b2d2677ed7e2fee000567b454558402c5038e49",
-      "sha256": "457e68e146ae35edc47823611340dd308e4372d9c628a1d8a16b8ff19a90e305"
+      "specification_sha256": "1743f03bb9288086b7012b59169b400d01d73888b89c2f0d1d7256a34a5cd32b",
+      "sha256": "ae1b3b336b92c8fdcb57026a4d23d6f8ba4dfc2b046f2e2cbb16916ad6c64b9c"
     },
     {
       "key": "dnd2024:creatures/shrieker_fungus",
@@ -7416,8 +7416,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "df0f2c05fc374d5fe7b7bb2e45ef129d619b4f43b5927352d4a023a6b3e029f1",
-      "sha256": "c63f0d67b7749c07bf86a9fea639e8bd57f9a0867ca9c8d9dfbeeaf8b85789a7"
+      "specification_sha256": "c7e19ed1fc21c32cf92ae982bff82719897919ac6e54b1a74fb4680e1876d1e5",
+      "sha256": "e9b5c458bd125b1174dcc4fe4e922f64aa83ef1a197d507483359d2de123ea85"
     },
     {
       "key": "dnd2024:creatures/silver_dragon_wyrmling",
@@ -7436,8 +7436,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "d84662282b2bf29f94ef93c0de67d01005859e9aededa295076d526a8b69cd19",
-      "sha256": "ba8787ca6873493ed4a0883d3c9396bcb3dd48f11c2826a473ef48d2eacaf7f9"
+      "specification_sha256": "076f4e5e613a61cb324dfedb45f111bf33a687f02393ecd971c743097cd2a797",
+      "sha256": "500c843fa7e14f259b0bfc7c4ac1accb65803d5e5f75d11cb8349e5349358aa8"
     },
     {
       "key": "dnd2024:creatures/skeleton",
@@ -7457,8 +7457,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "3a7f0ba2a99a5f25d08ea9cf490229745bde1770906ed0d6e82518aef9377a10",
-      "sha256": "c09d719a3dd79bace13e7d773c6cf14feb2f89ebfb7dcb23d5892a22cde182c3"
+      "specification_sha256": "931b22218132efc073c702754689e1f2108c243c7ed6862c907f6f9817c54882",
+      "sha256": "7af59a943af7888d247994ab53b4678c50bbadc86f2dbae21acd3f715397284d"
     },
     {
       "key": "dnd2024:creatures/solar",
@@ -7478,8 +7478,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "51fa7708d2b8504c883a61dbb0ea4878fdf315fb14f3c1ed3d8c7cd54a16bd2d",
-      "sha256": "852ccf351751b0174131f60806865d06d605c37f9528375003820e9e071744ed"
+      "specification_sha256": "cf69d137a06f785c0352f3b375d31bf20dd0763d45c46b1f01e9e89dafbcbc30",
+      "sha256": "e6c4d332476416a29bced2a3681e8b010e8df81608f2cc68b2098f1b994f0d65"
     },
     {
       "key": "dnd2024:creatures/specter",
@@ -7498,8 +7498,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "0698dfe602bd3afb9e7f9429fbc77886fc42f4fc106e7e8d9f67620c0ddb95b1",
-      "sha256": "33ba4f01bbfc37f54a1c85971a57ba18f52d06b2159774158dac1f127f1f31e4"
+      "specification_sha256": "ca966a73dea5bfbfed971f038c5003b2db6acab180e75fa3069875e3d287397a",
+      "sha256": "e49514243ca41bae7f61462705315fe7d58f2f5e8344f9722cd665d687901168"
     },
     {
       "key": "dnd2024:creatures/sphinx_of_lore",
@@ -7519,8 +7519,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "7e4a712aceadf45f8c31ceca50fba2c596b594d5a6a827ab1273275f01b66a16",
-      "sha256": "0cc3b43705bd8b766b79525119b93844a30ac0ea0713477f50d3298e6305e8a3"
+      "specification_sha256": "d7405b2ca4aa747da069e6f1480b08e4977379e6cf6aaf3bdd8da73be613e082",
+      "sha256": "6f3c2c87f86392267a2a45309c28e438ea62550f62809000bf82e21d6593d479"
     },
     {
       "key": "dnd2024:creatures/sphinx_of_valor",
@@ -7539,8 +7539,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "41309ebafa6e7c6e46f1192355c67a027b3f2bce7f4a54644dfb7c630b01537e",
-      "sha256": "f49cb9516c01a4b0cc750e5ba2d1efcf98fca227ec35e098af4c31ee65de7291"
+      "specification_sha256": "c13f03ee58b906a10b7d1e2c92c7b437125e557523a819e53eef3a69c72bead7",
+      "sha256": "40d7de67d8cd127786a14d3dd90b107d06b2635543eec9ade5da9b3f7e58adc0"
     },
     {
       "key": "dnd2024:creatures/sphinx_of_wonder",
@@ -7559,8 +7559,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "bfbdeaeb72a26e2472da9c5100bab0821a4a1f9627953ae66aad9aeeb20a2d28",
-      "sha256": "77624a80c91c9f7a35ee85271f793eac0f2ded07d23fcdf3c0529c9e498e6fda"
+      "specification_sha256": "039f825e08b10599c267ede1f904a90980776ece1f3ae88df07c6b83aa4a6639",
+      "sha256": "9ab179255b28a09dd574523756d3de6b5fe398ab2d80c7590c082395a8a573d6"
     },
     {
       "key": "dnd2024:creatures/spider",
@@ -7579,8 +7579,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "f829da7826fb3d9f1f31309cb4bd5575c058095b4d7aa1525fd1fce613962825",
-      "sha256": "eeaa327346bc82091eba25fb644b4ecddad7b04e0d0848e3b04a21b38070611d"
+      "specification_sha256": "1032f4e0e31f5c758bd90d2b9c86bed658168869c5d95090fee33f6d223aac19",
+      "sha256": "9aa42569b7ced926686a01fb4f3715c167a1539602857c5b700cdc272e09dcf0"
     },
     {
       "key": "dnd2024:creatures/spirit_naga",
@@ -7599,8 +7599,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "b4f7d215a1490b51d12b4b1e7ffd107c9eccd44adf050fa6be0999dda73eb653",
-      "sha256": "75918311bb05a34b2a993757b23765d2814b7aaa267b2bc3a1f0409cbd3e3d93"
+      "specification_sha256": "3810532903ec4cff1bf3b49a1be439f37e50a238e24fc942201a817d3fc67f82",
+      "sha256": "6d55db175da197fcc130fcb25b28b4e4d1a1805de135da47d28883c2962358cb"
     },
     {
       "key": "dnd2024:creatures/sprite",
@@ -7619,8 +7619,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "891df46fb18bb58aa3a50091a1a3f3c44186b1b1e470f4e80f65fa9bf14d393e",
-      "sha256": "cc24b9beca171e74dbd50e68064ece00c398ed9d5f9232de81eea010c6561121"
+      "specification_sha256": "45a5b8ee9432f70b3235b8cbd6b859d35e3c0d5a1a9a2a60e97399c9bbbf3947",
+      "sha256": "998908bd403e7b452efdd68bc60693c274b02fdfabca990c77c1f3436d7913f6"
     },
     {
       "key": "dnd2024:creatures/spy",
@@ -7639,8 +7639,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "7984798f1118d9f1b5a94948b555c99a9b4a18dbaacd596389bab2e0080fe945",
-      "sha256": "4376bd854753b3c662367778d9467dc19f90534d9a6575e857fd2daea5eccadf"
+      "specification_sha256": "1839150c40d156361eccef38ad37dcec53578053dbd675a22fe41541b1e87953",
+      "sha256": "c61d505bbf165834ad78990f75d76e1747993474f20890deeb25ec203577272e"
     },
     {
       "key": "dnd2024:creatures/steam_mephit",
@@ -7659,8 +7659,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "4a0ed32a1e61b9b881f04eee140c3db39c00a1dbc70c68e5d397fa73b5df35ca",
-      "sha256": "846975138eee5c823da725bd9e50b345193e2cbeb4c42b1ea1b9cd86ca6fa71a"
+      "specification_sha256": "d940b07e470dbcec5bedd0618ee3eb9f02d10d1e3a340b751c59a54eb3ede472",
+      "sha256": "ae3eb3d0f7fe7e0fc359b37af703d366791d64589b2f3cdb2fbbb455a288519d"
     },
     {
       "key": "dnd2024:creatures/stirge",
@@ -7680,8 +7680,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "652cd03ea62f7958501329f3ba75ad970ae50a64a84fef10aedca1ad8275203a",
-      "sha256": "48d9021eedcc77da73c27345978f4826e21eb2bcb4ee078276af8103e90347c4"
+      "specification_sha256": "b1cdde61866a5ff5885da41161a97e525153298661e09b6e6e4af4f6d18363ca",
+      "sha256": "68448f8a89e997da4e22e5a26994b27502e915f5fef06c29071e71349c82aa90"
     },
     {
       "key": "dnd2024:creatures/stone_giant",
@@ -7700,8 +7700,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "f10807a2c94021cec414dd1c12d887dfab7c89d4cb6dad6c0018c0f70858fc6a",
-      "sha256": "de500d3c8154bb1d5f9bd2f7df898fedc860aec5f6e2d880c223aa78a847e129"
+      "specification_sha256": "100cf9f3d2fe15ceb2b24f8465b185e91b0e11d296bcc0eb57087c4766c1e2a5",
+      "sha256": "109ad2c4abc04b1be4b4e40e01458248430ed3251c63be26366e7046a4905c18"
     },
     {
       "key": "dnd2024:creatures/stone_golem",
@@ -7720,8 +7720,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "e893b9bc79ab2109d844a8c54afd89187b2c13c81116d02b131251cb64986a18",
-      "sha256": "6734835c1affd4f9290777cff2d18475afaab86fbbe8a3e7a4fd8ddde8e37cfe"
+      "specification_sha256": "877c9472c53a99fefffe11f93bbc44ce24af428c0df13fe3b23427c2b0b9ac7a",
+      "sha256": "9650c3f46c5a485730644fc2873aa0cb4eabfb4b82ef77b296bb4b6fe85a3588"
     },
     {
       "key": "dnd2024:creatures/storm_giant",
@@ -7741,8 +7741,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "6f03a4a2978c6bf0f9d09ff856a9eb995157f7839c62972ba38030c6060c75d2",
-      "sha256": "5947c03da392ebeb2602049135d9a2d9cccd5774b4ec57e5fe343c2c46b33b34"
+      "specification_sha256": "e3f45bbedc69447e98ba9103ab135e9423d20c9007e45b144e7d51f750ea9c83",
+      "sha256": "fe62e88c20c6b5f191bae6132f875652703e575dae3433b984fcd7ff1256cbdd"
     },
     {
       "key": "dnd2024:creatures/succubus",
@@ -7761,8 +7761,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a853c22b7912972d95e49e010823661bfde8e60ef35a8fefb4a7eae641e0d8eb",
-      "sha256": "6f779ea955433b5a1e27b13484fe38fc85c566296f68efc48659745e698b8058"
+      "specification_sha256": "34b4477368be19ad7ab02fc711b70c7f6869efc10de9717453da0e1ac05f9bbb",
+      "sha256": "42ae474db47bb57a3b5a9c13c1c189f4e2d4b4f06ef5960047236cdfdf0c3130"
     },
     {
       "key": "dnd2024:creatures/swarm_of_bats",
@@ -7781,8 +7781,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "28392e42f793623540631fca090ed30d732645a6bd256f97ddcc660ab1b98de5",
-      "sha256": "9ee84b90f5f98171e60bfa4a25cb5207adf5c03f21091331f21bf731a89f8826"
+      "specification_sha256": "98aa83cea4c498dedb8b37fd013be8a6be17d2c894b92ef3f7209a2da985ca9c",
+      "sha256": "181d52bfb3f437a6d51433b0e1a39ed052ac6a91f06e5c2badbc1386337492da"
     },
     {
       "key": "dnd2024:creatures/swarm_of_crawling_claws",
@@ -7801,8 +7801,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "68a6f0124b19a6f38646b9a0d7299944b506960bf97ccea7d41681f80f01ce47",
-      "sha256": "a3c8048e35f0b9140aac2017a806f37d7f634195cdd459fdf012614a27bee894"
+      "specification_sha256": "1cc2f32ba67ea03ba3b9b75a3bc9779d5d677481a4da4bc3a00e56a4db0d2075",
+      "sha256": "86767a11a0996acf04c8372e1895d7c223838d513c25d7b170ffe9a5f10db0b8"
     },
     {
       "key": "dnd2024:creatures/swarm_of_insects",
@@ -7821,8 +7821,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "8e7bc87f675d3c054e7da567d6d0516a5e69a88af0b97ab9c10d1c1da4570293",
-      "sha256": "6360909418f222af18777b686230eabc4ea4a2477234c7083ef165db87e5c65c"
+      "specification_sha256": "48394100df5d0f25c9bdec03f40c69d2e27c7da506218f6779f7863340fe6e5a",
+      "sha256": "652c53e9bdde43dfdd9a82ff87aef12c14e00a2f437fcaa87d1f1d7c80ebb971"
     },
     {
       "key": "dnd2024:creatures/swarm_of_piranhas",
@@ -7841,8 +7841,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "fa6d6d9505d1ce3c8160db762300c8f02c24e2859d7aa8d49a33ef6fa79e5f8a",
-      "sha256": "b883b6db65a5b41969f41010d1d56113736853ece82e5a221171af350c66eb3f"
+      "specification_sha256": "95acb5851398a3f468e04aded4720619709a2b4a5aff4d45bbe3656885fe913e",
+      "sha256": "966a90b2869ce41e52c071cd38093ca0166770bc57e8638ef7342032eb1ae455"
     },
     {
       "key": "dnd2024:creatures/swarm_of_rats",
@@ -7861,8 +7861,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "86f6ec27d1c43c06db1af5a4598832b0ac349964dfe76c725e14a061ed9b422b",
-      "sha256": "6521be5497019c1ecd90d47086ab4d9b811ef95af6eb6e88998eb0cd7150e536"
+      "specification_sha256": "83eb05909e2fec03504baa6e82019ec5c038370316d8c241f5422dae36dac9a5",
+      "sha256": "608daf89f5224280ae2cbe92822d822e45bedeec0cf154e3eebad4fe00a23cd2"
     },
     {
       "key": "dnd2024:creatures/swarm_of_ravens",
@@ -7881,8 +7881,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "4227564f242380799da45f3a75f70557676e9ed2137f372a88bbfcdc93c78338",
-      "sha256": "bb6ab60739e35bea048c9a775c1e090ecc63bbf13d47bc2a8651ba4c0581c09a"
+      "specification_sha256": "65a817aad03e93452cdb487eaba8be1ae4e4165fb0a584ac16cf89adb9cd20a9",
+      "sha256": "c744b5c4115077031d53062b51292d263397fe56cb374011c7ccb27224070e42"
     },
     {
       "key": "dnd2024:creatures/swarm_of_venomous_snakes",
@@ -7902,8 +7902,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "5828c290693a79b8f15821dc62b150a1324134e1e358d8fa20b737b893c68ff0",
-      "sha256": "7f335500a1cc4f16219e6903ed7a41b27a94c6835809acd5bbb56a861dc7d0c6"
+      "specification_sha256": "11cf8c1608b07705a8254897a66e46efd087cef7c2a2982b3524caf642878a42",
+      "sha256": "334accb543b12b93ea56315527bd2fff897858ba33781e7bbd801810f4faacc9"
     },
     {
       "key": "dnd2024:creatures/tarrasque",
@@ -7923,8 +7923,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "2ef354162cbda5002385a5797b6fc0383a1aafb6cc5b67033151c2096efab8cd",
-      "sha256": "a3bf1ed449316e95dc1e986ae65b6fd6c105bc16627a61105baaa1bc2ad95041"
+      "specification_sha256": "72f2de798db743ed9d86e1cb528ac48af5c47a5d01a628cdb13bb0f6f58a2bfc",
+      "sha256": "3e579f05dfe0916e7bde3acd1d8c18e0c3ffed312d6affd29b83138c8e84e90a"
     },
     {
       "key": "dnd2024:creatures/tiger",
@@ -7943,8 +7943,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "6545fa1bf6ecf13f17387aedb59d649f070c921f87cd6f33c920589b38bfaf37",
-      "sha256": "22bfcaffbb6f625331f605442ddd50e64b3f1f55f4b9927d4181bb2aee8979a9"
+      "specification_sha256": "b609206af4be31e5953e83fffa0f9dba09967d904ef6a27fa4e4ebc84fedc5d1",
+      "sha256": "ec1eb9f94543a47c14da0936e7450e8a9cc21ae3838934cfc2a8afe6bb99fc20"
     },
     {
       "key": "dnd2024:creatures/tough",
@@ -7963,8 +7963,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "c6730f5d6da51419e1db2cb0937257a83531bedf0466d556d2ff859e9939c686",
-      "sha256": "7a5a0df732ad878008edb3f160322c92a806e3d22816042d98fd7d8bff852c38"
+      "specification_sha256": "0f011fa1ff7f6a21525bd8ec25f62d9163e5f76ac94b5251e1f7367bb2f264b4",
+      "sha256": "b9e73a50c64658afabc11e9b12e676d2fb182467e2488d41411b6c16285c95c5"
     },
     {
       "key": "dnd2024:creatures/tough_boss",
@@ -7983,8 +7983,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "4a68d9af6baecdfe0a4966c47e2eb97d135c100860f2d40fbf896203cfb79900",
-      "sha256": "b2b5abe202d4486a1f54d6aaabcd2be39922af936c0376662dc0bbdc1c2d38eb"
+      "specification_sha256": "e981a52d38a0c9b2a73cd1ba2d9b1042eba00dfaace3b68909d459c7cba6c292",
+      "sha256": "5f50376e1e62f02b33d24fe71b97fc13a9c2ca13f731e4ce9e4af71b9f9c0221"
     },
     {
       "key": "dnd2024:creatures/treant",
@@ -8003,8 +8003,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "3f6a4fc15c9f2fd7a43569f943c28ffcbfa254720f371c4b5496c9d712c1d701",
-      "sha256": "c5f947903da43c40067e475ba142a947d78b105554042b7ace17beb8e3a309ec"
+      "specification_sha256": "25cac84aa5b0629563d6705e8a4a30e20b344d36d43a01c284a5a4de3bb7c7bf",
+      "sha256": "bd9dccf8887c81ca2aab1bff9c876653f186324d04d9b71b41efab60dc679886"
     },
     {
       "key": "dnd2024:creatures/triceratops",
@@ -8023,8 +8023,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "badacc8197291ee8a4dbfe76cd67b4e49a97bda7821b31fb3bcaeffcc710b182",
-      "sha256": "461b7e7eb2d92698e858d62c872d33848238f7c531cfe72ef60b0b178285b393"
+      "specification_sha256": "0a52e97407bb188c9024e16cc0758a4ee8a80f93b7ea6ac55cd51c0e8091c61b",
+      "sha256": "38379998ccca801dd084ce73e3d7cc7b72be28e7293d499b940970670b01f327"
     },
     {
       "key": "dnd2024:creatures/troll",
@@ -8043,8 +8043,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "ba93c4809c45f3f3027664d1f09b75326f955eb76bc4436d82d165c480f1290d",
-      "sha256": "8b378406cbaa9f9246ab8ccd2cf633471059be45b696d64d34805e237c0660c3"
+      "specification_sha256": "b521857d879cd81cd350f687e3f1b4225586da837ed4eaa9a724b7fe6b8fe6cb",
+      "sha256": "267378586b06507b9a0cd7170d7356f832453802fa43fe3d5a46c5cc08da7ec9"
     },
     {
       "key": "dnd2024:creatures/troll_limb",
@@ -8063,8 +8063,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "7466ecf68046ffd5c2816aef7cec4f92c3695c96aad2177323a33e112cd1504f",
-      "sha256": "cf3c11f0d8741507cd05dfa82abc70f5999ca82705af09b70c90280a0da0b60a"
+      "specification_sha256": "a4e888807b0100741f083b8086b01c6cb8ea5ab65d00de558bc841e1bf7849bb",
+      "sha256": "ca43a793a6f176b8c0d0baa687a93fda75ce36adfc7843f9f6cfeb976b3e3a53"
     },
     {
       "key": "dnd2024:creatures/tyrannosaurus_rex",
@@ -8083,8 +8083,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "640e349d1b257a536de899e8b9ef628d7d906e3392d3828f99a3246a3bdaa499",
-      "sha256": "dc4cdf808b9c483b0664f6f04a041e026e8ab80d95927f5077bc7e17ff89c5b2"
+      "specification_sha256": "c405c4084b0a74768f6948c24d7ccf610112b413edfb5bd98733e0eacda8743e",
+      "sha256": "618d93c7a199f3fb179fe78bf8f46f010fc408a36725a494dd3ad25159d5fcd7"
     },
     {
       "key": "dnd2024:creatures/unicorn",
@@ -8103,8 +8103,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "2736d449227560174406b069c3afaa8e85a6b65e9fd08ee78d10e65418070156",
-      "sha256": "4a81035c60b89e169ecd04f59f4c47c97fc1746a55e530a3743cc559c65923dd"
+      "specification_sha256": "6be4573d667ff02ccd621e31b400b399b0119cd5cbd1eea4c3196d2d936ab38a",
+      "sha256": "9da1bcaff91fcf97f5dc9cfb3cd440eaf1bbed985635d321b1d311e679e674f3"
     },
     {
       "key": "dnd2024:creatures/vampire",
@@ -8124,8 +8124,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "ddab6130ac927468cef7466c7b2218478f75c53be2aea3cacd06be0011b0564d",
-      "sha256": "73ad704fc59bf197240c0a43703b1eaa684baec4fd0e140a58dc03dcd2513d9a"
+      "specification_sha256": "d5442be589928dfc7b4631da825eb749269e58d3623a8caf39190c08b9496817",
+      "sha256": "0ee521db7a6cc402d1f95911af2763b8095c2f8d6a085b7402debece69053b2b"
     },
     {
       "key": "dnd2024:creatures/vampire_familiar",
@@ -8144,8 +8144,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "45595087ce050dadeb9a0d58c6c015b0a6c21d3b466235fa6c75e4ae57b0e5b7",
-      "sha256": "a635fee5d738117c30e42032a52fefa6dd95c9fcd7cba5f6645aecddb6ec993c"
+      "specification_sha256": "7943b31652758f23ed90a4613d41c3600b3822255f103b00c62fd3ce728cbaf2",
+      "sha256": "cb26b061a86bba2ea373f6ef007908e56e7cfb6e85c16eae24a5ac94ab2bea28"
     },
     {
       "key": "dnd2024:creatures/vampire_spawn",
@@ -8165,8 +8165,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "911df1a329c618feeebc74d2840604d4cb78e4e1a9dd72bd2e3378e732bb53e9",
-      "sha256": "8fc997655193c6480f18df242878a604df77d18900b4a2df3ff714bfceec5d46"
+      "specification_sha256": "1ff0d74b92677933b5eaf8e9241fbf7cd30d7db2aa0857fdad6ebbcb26980026",
+      "sha256": "ba706063cc905b2a8f9628acf7aab64babbf5fc7a90b812c2dffab5d3a5614b1"
     },
     {
       "key": "dnd2024:creatures/venomous_snake",
@@ -8185,8 +8185,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "42f1359e7dfe637d8afb2a7eecb3a782037f843dafb45bcf5053072684cc6598",
-      "sha256": "808a247ab0e11f53f552f6e0dfc494afddc63c1c6c2e53484d94cb974718bfbf"
+      "specification_sha256": "a8368bd60d30b04f3eb90f3a59947e0c7dbb14e1b5f6faa62542de6d3146e3b3",
+      "sha256": "e73de144934c278b47be5be9dff5fc563dd629d193d0fc1bc0a4a3460271dbee"
     },
     {
       "key": "dnd2024:creatures/violet_fungus",
@@ -8205,8 +8205,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "5985ff1e1722c2926bf853f6a633ffdd1b1e930e44ce8bcaa3bebde6c58bb6d5",
-      "sha256": "70d25eeded177a46b4eea152f4e679149570e6087b1fb13f308ea33b5156c08e"
+      "specification_sha256": "b27a1535a185b6caae80ff508ac294919a3187188be679d37ec3e4f074d7e809",
+      "sha256": "6db7e3fcbc5f7b1e9ba5d0506656af7182f0fcd84f2e695706637ca485bf5680"
     },
     {
       "key": "dnd2024:creatures/vrock",
@@ -8225,8 +8225,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e70cc75683b732b346ee5e30501dff3915942fdd731409ccbc74a02bf3785e7e",
-      "sha256": "d53f8e16df32cf0d93722e867c758c44d1192037c78bc6a08e04c307178152e2"
+      "specification_sha256": "0283c94cd50ba9fea1571b24aa48e4b8328194a8460607e07eb0482cb7a61c84",
+      "sha256": "991df106aff89002343d793cf6453b7cfcdf30fc88156eae2971e540e0f3cd29"
     },
     {
       "key": "dnd2024:creatures/vulture",
@@ -8246,8 +8246,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "9996cd68f43768ce36d7ab88f50f5f03607a1d44cea70d0668cc6c7c87774291",
-      "sha256": "f86505340ae28c041fbbab0f0a1231e24a62cd5c379f16f117a78a4ba64fbf77"
+      "specification_sha256": "2972c5e5ecc722ce9cdc57f8d2d30fba9bc97933b59a43702774952a618beeef",
+      "sha256": "a2353f6c7efa8e5001e920b970395e26a9119707db2d4cfda19c8563e8476cae"
     },
     {
       "key": "dnd2024:creatures/warhorse",
@@ -8266,8 +8266,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "7eb8a8db180dd7bf420b272409f1da182196961e909c6ec883ab4643de6af0e0",
-      "sha256": "92277af2c02ba547926f811d5bff9932b4c7622eb5c764b4e383318bd831c77c"
+      "specification_sha256": "6ec5447a694911355ce0b6a046a1400dea8283d4080a3afb83d2b45f3a017db9",
+      "sha256": "0841e1e6c12f7da00ffe816c34d47bf5f05a241f2e32937400119aac6f07f199"
     },
     {
       "key": "dnd2024:creatures/warhorse_skeleton",
@@ -8286,8 +8286,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e69f2a0f97b6c2bb54a9fff50789cff8bbb447e0bb8082685bafeb4ed5a1b55e",
-      "sha256": "1ab0bb5b8123da0b32a0b29bbddc2efb0b55a33a9e9818d5578b75e52eedd912"
+      "specification_sha256": "3d30d230ec8ce7fef0aef3f2166c96d4662c9d992e516c5afff4ff614384dceb",
+      "sha256": "c6875e63d197bd7bcb4d3681a2873adf7f3b4ece626f93b5695aa336c4c121cc"
     },
     {
       "key": "dnd2024:creatures/warrior_infantry",
@@ -8307,8 +8307,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "e6e9087a117ae5a55818f63d2b787dbeb8d5f52be84b64300474fc4561b55a30",
-      "sha256": "929ad5b6959c7ef8dafd22e026616107878c39181c7f8df78ca3249e495e9bed"
+      "specification_sha256": "5abc527d2397498bba8c9f7967cf993684967984fd0608d65c420fa0ec614b83",
+      "sha256": "45fbdbe827317178a5cba2eb091875c364977bf5b0f7ac1dfda48edcb9cfa2ae"
     },
     {
       "key": "dnd2024:creatures/warrior_veteran",
@@ -8327,8 +8327,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "bdb1b957f8d6916a1a2ca07095e4b5a6f4f46264588a980cfd2cf906e96bca31",
-      "sha256": "84bf34a20a75d18fcf2dded0f733cb2e9538dca9b285ef64a833e4d512f3807d"
+      "specification_sha256": "37ab19d29936b4145dd17a6ac93d89fbac1a1052b6c68e89b58ccecb15ae6274",
+      "sha256": "05de8ddc2ff12455f32ba070d044e1e18130113a689b55a6d91c457b901292b8"
     },
     {
       "key": "dnd2024:creatures/water_elemental",
@@ -8347,8 +8347,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "c0dc7672293e95f5c6b402c15ce1b3538b67d4ba34ccf8f8d47539ff606302a6",
-      "sha256": "4a75909dfe0e9045c7af6008878b30b42a2759530feacb95e88133b590d05bd5"
+      "specification_sha256": "d77a69b0b641dee7b56a89ef021c9f83902bb12acad1663e6d2ef9a179907ac0",
+      "sha256": "e25d3ff78d7fc53c09cd925bb51e7f17e5778d90eb758955b26410ef6529c716"
     },
     {
       "key": "dnd2024:creatures/weasel",
@@ -8367,8 +8367,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "2c88e2303a5bb1dd2c92287975b985cc82f1949e702d83985940a34c2444595d",
-      "sha256": "820289dce543bdffd9bce1d8a9427349b6c40eae1ad14b1e44be6dee9ab6f914"
+      "specification_sha256": "ee0557793b847284fe6fdc668e09fd7d8fbe855c557f32f3d7ad8d2cf37972f0",
+      "sha256": "73a86bfaa5fada162b33419d76068d8c721b2c61f5db73019890013294b87eb5"
     },
     {
       "key": "dnd2024:creatures/werebear",
@@ -8388,8 +8388,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "9b4d61c5be560c6c4b8b719f596bcbc182efdc7eeadf1b8fedb758c95dac473b",
-      "sha256": "2b1c8c7e4a991e32a78bf9310b4e043f88a6ac3bb42e0757f661cd07a8d13f4e"
+      "specification_sha256": "cae1c87eed40dfe0fb7891a44a7492bd775de39e6ebe2082face8b25f6edb71e",
+      "sha256": "a376d0d062022b15554af0f6a7ab224a770472fe5c01689918233dd9208b54f9"
     },
     {
       "key": "dnd2024:creatures/wereboar",
@@ -8408,8 +8408,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "a9b26d976e1b5a1066bda34a172e17d968a655af7cbce8bbdb7e114f13a57da4",
-      "sha256": "27ebfab3336cd5ad8484737faa70959297c57bee58f0d098a0d1738e768efc3e"
+      "specification_sha256": "1a73127d09175af4bb1a00afda6263fd4240a836c54ab26c936bc86af2b5745b",
+      "sha256": "10f8e7f9e6fb236b143ca51f6688a6bb456b18cfbb1bb5436a0298de638fb166"
     },
     {
       "key": "dnd2024:creatures/wererat",
@@ -8428,8 +8428,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "0dbb5d372045d26c55fe94e5135e510f709b645e2f08175f77327a2c84d1cf16",
-      "sha256": "fa1fa3c0cdd78ab899d20c56d75d89fc003718354355b8c7f8fe7291cbf0e3cc"
+      "specification_sha256": "e50695cfd3ff245f2adf5d57d3922188a6ad036ffb3191fe29ac35234991b2f7",
+      "sha256": "bda977a560f12d6a8f653fe29bfe185a0ea079bd15b7755e00ea72c0e350620a"
     },
     {
       "key": "dnd2024:creatures/weretiger",
@@ -8448,8 +8448,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "68ff2666a930972f74211979974a283ec1a92dcc5275451b9a44c4bc739a9ddc",
-      "sha256": "682a13ba7c04989848fd880850e4e272131a3416544fd8e4f75fa4c3204ff9ea"
+      "specification_sha256": "a832f046259454b836dacd2e5e2d6ae5569d64877e120143b72a6533eb6d0406",
+      "sha256": "8f248bc9b44024af0e7cf4ba855fa12a2e7d85cb5d487a671732e12b326bbc9b"
     },
     {
       "key": "dnd2024:creatures/werewolf",
@@ -8468,8 +8468,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "bef8d00e7593a68417d65681c4319401e0d0a109ddc53535f5152b48f0a806aa",
-      "sha256": "91df3cf9bdac22e01a11a0ee0ea0410aa2ceacac9ac514579b3dcc28d7a53c34"
+      "specification_sha256": "320f87d53cd9db44a6451f6ffdac7fcdcc2e25ddca1df3c3928b35ae8b354871",
+      "sha256": "7caeba0b333498188a721a24d911d49997e0a3e3194ea0d9a38c95720e9e9b92"
     },
     {
       "key": "dnd2024:creatures/white_dragon_wyrmling",
@@ -8489,8 +8489,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "49918d7de05083325c943152d30f5daa7ddcea9921cff75677f91573c0e9be0a",
-      "sha256": "0b248bb7ecd439369e7bab52c0c1425a02718ef92ee05636a4d717dc7f6d7b63"
+      "specification_sha256": "9a907703b927d1f3e5786881d217c3371f08335c38389506093315846a130ab2",
+      "sha256": "b9e5dfe49e8f4d13aa03f7147369f68d0a61d4149f8ff3f2934051572aaf4108"
     },
     {
       "key": "dnd2024:creatures/wight",
@@ -8509,8 +8509,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "f5ec5785d6d0a3037329a2c5a8d3b23bc876db134cb596d54481ebc7e9ee1ab6",
-      "sha256": "f08ebafdf0c6a4f07fa07bcad6129f6fe80fe863f4df657dc668e12e9488babe"
+      "specification_sha256": "34735d6cafee3892c91fd6fe05737b4e4e1cc49b0dc2df72270c392a7e7df366",
+      "sha256": "e5c031cfd86a346de25e8680b973de7fdf6c8567afc6a862cc061e503ae183c7"
     },
     {
       "key": "dnd2024:creatures/will_o_wisp",
@@ -8530,8 +8530,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "5d3a1dda47f48dfb5b8b0a3c7a8485bf2fe08f7cbdd8b5890baf718e3eb481ba",
-      "sha256": "f53171cb4a2a007e2d330e4b95303d3af1bca887c0033ec4733c116d214c40a1"
+      "specification_sha256": "0249473af31b2f865bde8e5eb20fe9afeda2341597bbf494b88305f9ed79a41c",
+      "sha256": "c24245d8d1df22be716d2c83858e3635e1f524c5354de71b6d454de839f9923e"
     },
     {
       "key": "dnd2024:creatures/winter_wolf",
@@ -8550,8 +8550,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a72cbd3d93a79a2716abfb60ad8dfa3b321695e67d441b346e2b7a7b44e46d26",
-      "sha256": "2e71558dcb6b9ecc354d9b81a4dfd3d73651d6803bdd32e3db15d1375aa55e03"
+      "specification_sha256": "5b6cac0af52928faeaa649234d189c337cbb2218875cd9c9fa0e8312c3869b57",
+      "sha256": "6d8836ed5ab1e9c494e43ae261ab9a2313cd6e0c075b227b0702b81068c33a1c"
     },
     {
       "key": "dnd2024:creatures/wolf",
@@ -8570,8 +8570,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "e494562629705c1d9f00cd9a8fced7e480f62a05df1ed8184211ca02bd92e257",
-      "sha256": "03729c94b2fa41c5970d0fe2592f6ac8e849da44e30b73fad9d49856f6ee9347"
+      "specification_sha256": "418f53f63ad83efbdcb1db5041a5759db6c4f93448525a9d789a50b6ab3d56b1",
+      "sha256": "bcddba3f3a3774eb6cddd1485ff88b24b5f7b469a37621a3c2d6738213d54dab"
     },
     {
       "key": "dnd2024:creatures/worg",
@@ -8590,8 +8590,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "fc3ea3ab7338d9dfc563795d0faa876c2a18359f99146adefad0957c8eae7329",
-      "sha256": "e921faf204a7bbc87e16537735662200d493f1fabc1fba20beefb6a5559cc4a1"
+      "specification_sha256": "d20c14f70584173c2fbe19219ff045d74283437c9af74a61a1847b4ba3b76411",
+      "sha256": "69652ae681824965021bb9d16a34126fb2c639675f8efd3feb83b2c2def63fac"
     },
     {
       "key": "dnd2024:creatures/wraith",
@@ -8611,8 +8611,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "5470b3ec9a29e8894d41dc263f0e028b63fabfdcd976c13fc76474a320ff088e",
-      "sha256": "8b084b19c39260801b3b2cff7c9a7ddae69f6606d883ca6a43cc0f81b0dd32e4"
+      "specification_sha256": "9aba4e434fef3807c7bd55cd66eb07b429f9fb8e33e249e1062e911a349663f5",
+      "sha256": "f3aaba5e399ea03e1efd35b18d2acbda8af145b9e815bb9ba0aa02c1074db4d7"
     },
     {
       "key": "dnd2024:creatures/wyvern",
@@ -8631,8 +8631,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "6961b5bea6f53c2a3a0575ccd4e4b0a0a1d9010e7cd219a3dfa56bba46f1285b",
-      "sha256": "b02c5fcecc8c9dd64465f83341bb4dbb3b4845741f99635bdcc503a7fe2530e8"
+      "specification_sha256": "d93971d14e7a3fd34f87baac8a00fc8473a7dedd1fd1f61b60f2f26069251843",
+      "sha256": "3d27856a60114d929a5e1c8e9c0a11654f92fa435dd52d67a84b60c740ee58ae"
     },
     {
       "key": "dnd2024:creatures/xorn",
@@ -8651,8 +8651,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "2c13d092ff71e98906ea61ddc10f4b74d9c37da461a302795184fddb9c1cc30e",
-      "sha256": "23a1e3851a6f7e8549793d5d35ec94f688ef0e6a41fb99645b4b3bf701d7ce26"
+      "specification_sha256": "684296547bd17b7027c74f1a7d2be5b053de39fa9c259a8765e3042b04360cfd",
+      "sha256": "8f6c155f3bbcfa1ec6e9a964f5e705f840817a0a9aa46ce2247bea09ebd6381a"
     },
     {
       "key": "dnd2024:creatures/young_black_dragon",
@@ -8671,8 +8671,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "dcb0dbc03c4050fdc84ac2b4bfd55bfd2e2787bc1e2f7055fa850fd2de1b580e",
-      "sha256": "c0d472437e8a55b069eb76952cc42804c5b58aa351c2aea4e8533ce151bb622b"
+      "specification_sha256": "c34eb8cfe911cc42fb143578a85708c3ef6a364aa477060be231cec705698136",
+      "sha256": "1d8924cc68e8c233fe1f32ea2b83ea538c5fc57f48d3e4fd5281a4f33c638a22"
     },
     {
       "key": "dnd2024:creatures/young_blue_dragon",
@@ -8691,8 +8691,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "be6c4e19609d6965b0f62160b19e622ee339b624f59f2aacb1f5d42949170b95",
-      "sha256": "9b8870535e66a61377c1f82f6f1729b40c6b0a9bbd165cd231800a478304eb71"
+      "specification_sha256": "22d46fb1e8fda8a8e1f971a06024c9a164b325a7dddb8792032bff70617b0d1c",
+      "sha256": "4f844d92b80b14224804a34a38a678f5eeff2dd618841940755e901575f3514a"
     },
     {
       "key": "dnd2024:creatures/young_brass_dragon",
@@ -8711,8 +8711,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "a7fda370ca6660e00a4bec3d0632353f0c9265bc62f5e307e77fca4b3e8ca220",
-      "sha256": "23b962900bba86717ddbcc65ae8afd0614137f2833c4b9177579afeb28273185"
+      "specification_sha256": "9d6350d8b4ee8a63fde1eaac96830bd706ab860a1411c2e6c85bd9b718875708",
+      "sha256": "a194a2ea25d8217454fc92063f25fa7e876419fa30be318f5d9e18526657308d"
     },
     {
       "key": "dnd2024:creatures/young_bronze_dragon",
@@ -8731,8 +8731,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "3bbc6d0475a0cad363467244977db2f9f6af7c1340cf0e4ac92c888e1958330a",
-      "sha256": "e27f32340d84c863c82f1c693a6bf0f3df421f7c05bbd334b6ce89f3fa02ae97"
+      "specification_sha256": "712d222f6d9fa73601f5f49333dc9356b9ef13b1b4169cb96cc699af16f08e64",
+      "sha256": "adf87c43a2051258c0cb11cba31f4c3373d7dcb4cef03aa33fad577c1d583160"
     },
     {
       "key": "dnd2024:creatures/young_copper_dragon",
@@ -8751,8 +8751,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "d785f351a3b3cd23372885a98872632f1e75469910b544fc492f0a26bbd1d298",
-      "sha256": "9917dd7240d6e540dd6c4acbf8e83ba01d0a5540174e4ed5d21b6bda4afa5550"
+      "specification_sha256": "36a2b5f8f4c6a592c3b47fe2192bd0c1f2d4844ca90881da6796f6f8c3050efa",
+      "sha256": "5aceecd833b7dd7d0a55430b6e2a7f2e44631652642a82c2d7eb52c0f19444c0"
     },
     {
       "key": "dnd2024:creatures/young_gold_dragon",
@@ -8771,8 +8771,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "e66988ff01cd73f1fbb2bb90c518bffca1f6acf2981b35040a7e51b8d6ed0169",
-      "sha256": "ea74c7836ed1be98a10c00ed99273fd5833d5e759981e91897456e5aea727618"
+      "specification_sha256": "69a87e0d28029fa0c8be07c378ee52f69a0a47a005b8e52e62792aa070b5126c",
+      "sha256": "2b4179563fa0d12dc68725831f15ce94de2f8db1029b2b00dd9a016093c6ea24"
     },
     {
       "key": "dnd2024:creatures/young_green_dragon",
@@ -8792,8 +8792,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "a5fec5f35a4fce554903843a95ea42a9b54d98e5cb075f5398ef7daa53fc231f",
-      "sha256": "9531dfabf0f4a74b806e0231710fd04b591eb296c0e206d79048d18b7d8bd4e5"
+      "specification_sha256": "d4bef9016060d162b8bff1b8a5366f464b9007a0387356be7052054931b84625",
+      "sha256": "a1d8220f2cbd456c9216c073b75f66de25de6e7d98829c5940f0eb58b0125029"
     },
     {
       "key": "dnd2024:creatures/young_red_dragon",
@@ -8812,8 +8812,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "582962080b4ab1c0a9fda5319c70999c4160670d2441da3732e70e22260001cc",
-      "sha256": "d7e57646793ea38018e552401b0559931368446149d2c96f73aae52547fd1fff"
+      "specification_sha256": "1e6b0c5ac660c2699c84ae667e76a261f12bd9633ee236b07726d64b778abe5c",
+      "sha256": "6dd0d6d21ee32b27ff058898255cf2034312d570291c67fb11f9647d9e7ec960"
     },
     {
       "key": "dnd2024:creatures/young_silver_dragon",
@@ -8832,8 +8832,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_1.md",
-      "specification_sha256": "f0a93421c514d9aea947e02c498ce33a6629819ac8ae41f0439d0c44ebff6e5d",
-      "sha256": "7be3031ce6e329e9ce462bf886f63d5657bd51d5af8ce7dc538e78252e865471"
+      "specification_sha256": "1468aa846b5ed0f5525df863ea8d1cff4338038a34d969a323a240038fa1ee5a",
+      "sha256": "b19673332f0f2f7d5f0f0b4633712a9c18cffef86e484151cf155e4e798b01e3"
     },
     {
       "key": "dnd2024:creatures/young_white_dragon",
@@ -8852,8 +8852,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_2.md",
-      "specification_sha256": "52cf42c4019108193e550802a07812d9b94bf2c983321aa449317135468ea8d3",
-      "sha256": "17df7da58ba9dcf51d35732a6cb332753f07c1ec52c79f1d7d03d1b4922908e8"
+      "specification_sha256": "15f2d3bf6d7b34f37e7cd6a772431f6066788662f32e82f3ba8667d6e075df90",
+      "sha256": "14f11c670a6494e72b51351cce61abe6f27a9ece80408176b40075705ca3b024"
     },
     {
       "key": "dnd2024:creatures/zombie",
@@ -8873,8 +8873,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/creatures_3.md",
-      "specification_sha256": "649eb2d94691541e4be5d44881b811a1b22a80b5f1ec0adc83762b3dad0893d7",
-      "sha256": "4cb32893be6d694af5514f34e2f635a11dd01973c04e9d16d8062deadc9643dc"
+      "specification_sha256": "63252fbb21b8d1be4b2889e8d3a72f64bd0aa0b9801e7717b953e855657c9582",
+      "sha256": "4edf0915db0e575a3252020ae2901d635b0462bdcdcaf252216506cf805db3a2"
     },
     {
       "key": "dnd2024:spells/acid_arrow",

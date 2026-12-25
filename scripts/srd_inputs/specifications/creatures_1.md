@@ -239,28 +239,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_aboleth
       inputs:
@@ -565,28 +543,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_adult_brass_dragon
       inputs:
@@ -892,28 +848,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_adult_gold_dragon
       inputs:
@@ -1214,28 +1148,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_adult_silver_dragon
       inputs:
@@ -1348,28 +1260,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_allosaurus
       inputs:
@@ -1661,28 +1551,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ancient_brass_dragon
       inputs:
@@ -1996,28 +1864,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ancient_gold_dragon
       inputs:
@@ -2333,28 +2179,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ancient_silver_dragon
       inputs:
@@ -2448,28 +2272,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_animated_flying_sword
       inputs:
@@ -2598,28 +2400,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ankheg
       inputs:
@@ -2709,28 +2489,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_archelon
       inputs:
@@ -2853,28 +2611,6 @@ definitions:
               stat: summoner.proficiency_bonus
             languages:
               stat: summoner.languages
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_avatar_of_death
       inputs:
@@ -2948,28 +2684,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_axe_beak
       inputs:
@@ -3043,28 +2757,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_badger
       inputs:
@@ -3184,28 +2876,6 @@ definitions:
             - common
             - thieves_cant
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_bandit_captain
       inputs:
@@ -3275,28 +2945,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_bat
       inputs:
@@ -3381,28 +3029,6 @@ definitions:
             speaks:
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_berserker
       inputs:
@@ -3557,28 +3183,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_black_pudding
       inputs:
@@ -3711,28 +3315,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_blue_dragon_wyrmling
       inputs:
@@ -3882,28 +3464,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_brass_dragon_wyrmling
       inputs:
@@ -4046,28 +3606,6 @@ definitions:
             - common
             - goblin
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_bugbear_stalker
       inputs:
@@ -4142,28 +3680,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_camel
       inputs:
@@ -4335,28 +3851,6 @@ definitions:
             - infernal
             understands: []
             telepathy_range_ft: 120
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_chain_devil
       inputs:
@@ -4532,28 +4026,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_clay_golem
       inputs:
@@ -4654,28 +4126,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_cockatrice
       inputs:
@@ -4817,28 +4267,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_copper_dragon_wyrmling
       inputs:
@@ -4928,28 +4356,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_crocodile
       inputs:
@@ -5066,28 +4472,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_darkmantle
       inputs:
@@ -5258,28 +4642,6 @@ definitions:
             speaks: all
             understands: []
             telepathy_range_ft: 120
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_deva
       inputs:
@@ -5438,28 +4800,6 @@ definitions:
               count: 3
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_doppelganger
       inputs:
@@ -5627,28 +4967,6 @@ definitions:
               dialects:
               - aquan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_dragon_turtle
       inputs:
@@ -5817,28 +5135,6 @@ definitions:
             - druidic
             - sylvan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_druid
       inputs:
@@ -5913,28 +5209,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_eagle
       inputs:
@@ -6039,28 +5313,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_elephant
       inputs:
@@ -6234,28 +5486,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ettercap
       inputs:
@@ -6385,28 +5615,6 @@ definitions:
             speaks:
             - giant
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_fire_giant
       inputs:
@@ -6494,28 +5702,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_frog
       inputs:
@@ -6687,28 +5873,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_gelatinous_cube
       inputs:
@@ -6835,28 +5999,6 @@ definitions:
             speaks:
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ghoul
       inputs:
@@ -6932,28 +6074,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_bat
       inputs:
@@ -7061,28 +6181,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_constrictor_snake
       inputs:
@@ -7179,28 +6277,6 @@ definitions:
             - language: primordial
               dialects:
               - auran
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_eagle
       inputs:
@@ -7254,28 +6330,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_fly
       inputs:
@@ -7368,28 +6422,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_hyena
       inputs:
@@ -7509,28 +6541,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_octopus
       inputs:
@@ -7649,28 +6659,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_scorpion
       inputs:
@@ -7800,28 +6788,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_spider
       inputs:
@@ -7914,28 +6880,6 @@ definitions:
             speaks: []
             understands:
             - common
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_vulture
       inputs:
@@ -8025,28 +6969,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_giant_wolf_spider
       inputs:
@@ -8174,28 +7096,6 @@ definitions:
             speaks:
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_gladiator
       inputs:
@@ -8346,28 +7246,6 @@ definitions:
             - common
             - goblin
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_goblin_boss
       inputs:
@@ -8525,28 +7403,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_gold_dragon_wyrmling
       inputs:
@@ -8686,28 +7542,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_green_dragon_wyrmling
       inputs:
@@ -8801,28 +7635,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_griffon
       inputs:
@@ -8937,28 +7749,6 @@ definitions:
             speaks:
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_guard_captain
       inputs:
@@ -9073,28 +7863,6 @@ definitions:
             speaks:
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_harpy
       inputs:
@@ -9235,28 +8003,6 @@ definitions:
             - abyssal
             understands: []
             telepathy_range_ft: 120
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_hezrou
       inputs:
@@ -9346,28 +8092,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_hippopotamus
       inputs:
@@ -9471,28 +8195,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: false
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_homunculus
       inputs:
@@ -9619,28 +8321,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_hydra
       inputs:
@@ -9810,28 +8490,6 @@ definitions:
               - aquan
               - auran
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_ice_mephit
       inputs:
@@ -9988,28 +8646,6 @@ definitions:
               dialects:
               - auran
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_invisible_stalker
       inputs:
@@ -10093,28 +8729,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_killer_whale
       inputs:
@@ -10395,28 +9009,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_kraken
       inputs:
@@ -10746,28 +9338,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_lich
       inputs:
@@ -10956,28 +9526,6 @@ definitions:
               count: 3
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_mage
       inputs:
@@ -11084,28 +9632,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_mammoth
       inputs:
@@ -11184,28 +9710,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_mastiff
       inputs:
@@ -11343,28 +9847,6 @@ definitions:
               dialects:
               - aquan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_merrow
       inputs:
@@ -11479,28 +9961,6 @@ definitions:
             speaks: []
             understands:
             - abyssal
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_minotaur_skeleton
       inputs:
@@ -11797,28 +10257,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_mummy_lord
       inputs:
@@ -11943,28 +10381,6 @@ definitions:
             - abyssal
             - common
             - infernal
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_nightmare
       inputs:
@@ -12077,28 +10493,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_octopus
       inputs:
@@ -12294,28 +10688,6 @@ definitions:
             - common
             - giant
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_oni
       inputs:
@@ -12400,28 +10772,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_owl
       inputs:
@@ -12504,28 +10854,6 @@ definitions:
             - common
             - elvish
             - sylvan
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_pegasus
       inputs:
@@ -12637,28 +10965,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_pirate
       inputs:
@@ -12872,28 +11178,6 @@ definitions:
             speaks: all
             understands: []
             telepathy_range_ft: 120
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_planetar
       inputs:
@@ -12972,28 +11256,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_pony
       inputs:
@@ -13114,28 +11376,6 @@ definitions:
             understands:
             - common
             - draconic
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_pseudodragon
       inputs:
@@ -13283,28 +11523,6 @@ definitions:
             - abyssal
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_quasit
       inputs:
@@ -13392,28 +11610,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_raven
       inputs:
@@ -13571,28 +11767,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_remorhaz
       inputs:
@@ -13739,28 +11913,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_roc
       inputs:
@@ -13857,28 +12009,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_saber_toothed_tiger
       inputs:
@@ -13986,28 +12116,6 @@ definitions:
             - elvish
             - sylvan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_satyr
       inputs:
@@ -14214,28 +12322,6 @@ definitions:
               dialects:
               - aquan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_sea_hag
       inputs:
@@ -14384,28 +12470,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_shambling_mound
       inputs:
@@ -14562,28 +12626,6 @@ definitions:
             speaks:
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_silver_dragon_wyrmling
       inputs:
@@ -14711,28 +12753,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: false
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_specter
       inputs:
@@ -14845,28 +12865,6 @@ definitions:
             - celestial
             - common
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_sphinx_of_wonder
       inputs:
@@ -14997,28 +12995,6 @@ definitions:
             - elvish
             - sylvan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_sprite
       inputs:
@@ -15111,28 +13087,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_stirge
       inputs:
@@ -15326,28 +13280,6 @@ definitions:
             - common
             - giant
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_storm_giant
       inputs:
@@ -15465,28 +13397,6 @@ definitions:
             speaks: []
             understands:
             - common
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_swarm_of_crawling_claws
       inputs:
@@ -15593,28 +13503,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_swarm_of_rats
       inputs:
@@ -15945,28 +13833,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_tarrasque
       inputs:
@@ -16100,28 +13966,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_tough_boss
       inputs:
@@ -16245,28 +14089,6 @@ definitions:
             speaks:
             - giant
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_troll
       inputs:
@@ -16511,28 +14333,6 @@ definitions:
             requires:
               not_incapacitated: true
             maximum_actions_per_trigger: 1
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_unicorn
       inputs:
@@ -16732,28 +14532,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_vampire_spawn
       inputs:
@@ -16944,28 +14722,6 @@ definitions:
             - abyssal
             understands: []
             telepathy_range_ft: 120
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_vrock
       inputs:
@@ -17057,28 +14813,6 @@ definitions:
           languages:
             speaks: []
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_warhorse_skeleton
       inputs:
@@ -17249,28 +14983,6 @@ definitions:
               dialects:
               - aquan
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_water_elemental
       inputs:
@@ -17473,28 +15185,6 @@ definitions:
               speed_ft: 30
             hybrid:
               speed_ft: 30
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_wereboar
       inputs:
@@ -17687,28 +15377,6 @@ definitions:
               speed_ft: 30
             hybrid:
               speed_ft: 30
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_werewolf
       inputs:
@@ -17868,28 +15536,6 @@ definitions:
               count: 1
               chooser: creator
               can_speak: true
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_will_o_wisp
       inputs:
@@ -17975,28 +15621,6 @@ definitions:
             - goblin
             - worg
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_worg
       inputs:
@@ -18136,28 +15760,6 @@ definitions:
               dialects:
               - terran
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_xorn
       inputs:
@@ -18320,28 +15922,6 @@ definitions:
             - common
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_young_brass_dragon
       inputs:
@@ -18512,28 +16092,6 @@ definitions:
             - common
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_young_gold_dragon
       inputs:
@@ -18698,28 +16256,6 @@ definitions:
             - common
             - draconic
             understands: []
-          resolution_conventions:
-            distance_unit: foot
-            duration_unit: second
-            damage_roll_mode:
-              choice:
-              - listed_average
-              - roll_dice
-              chooser: gm
-            supplied_totals: before_additional_effect_modifiers
-            multiattack_nested_economy_cost: 0
-            nested_feature_resource_cost: normal
-            spell_level_unless_specified: lowest_possible
-            spell_upcast_without_permission: false
-            spell_casting_time_at_least_one_minute: normal_casting_procedure
-            geometry:
-              input: adjudication
-              assumptions:
-              - range_and_visibility_verified
-              - area_membership_verified
-              - path_and_destination_legal
-            unlisted_success_branch: no_effect
-            unlisted_duration: until_removed_by_applicable_rule
     contract:
       id: dnd2024:creature_young_silver_dragon
       inputs:
@@ -18769,7 +16305,7 @@ definitions:
 
 This document specifies all 112 assigned creature blocks and 471 named features. Ability scores, supplied saving throw totals, Armor Class, Hit Points, movement speeds, creature type, and challenge data remain in the parent converter's header extraction. This document supplies skill totals, defenses, senses, languages, gear, traits, action choices, attack damage and riders, save outcomes, spell lists, reactions, legendary actions, and resource rules. Every entry cites its original SRD block and binds to its SHA-256.
 
-The parameters use typed records. Lowercase symbols are enums, property selectors, or event selectors. `self` is the feature owner; `target` is the affected creature. Numeric ranges use feet; durations use seconds unless the record names another unit. Dice have a count, die size, and modifier. A listed damage average is an alternative to rolling that damage, never extra damage. A missing success effect means that success has no effect. Persistent effects with no printed duration use the applicable condition, curse, healing, or effect removal rules. Shape and path checks are explicit spatial adjudication inputs. They do not imply a map engine.
+The parameters use typed records. Lowercase symbols are enums, property selectors, or event selectors. `self` is the feature owner; `target` is the affected creature. Numeric ranges use feet; durations use seconds unless the record names another unit. Dice have a count, die size, and modifier. A listed damage average is an alternative to rolling that damage, never extra damage. The GM chooses one. A missing success effect means that success has no effect. Persistent effects with no printed duration use the applicable condition, curse, healing, or effect removal rules. Shape and path checks are explicit spatial adjudication inputs. They do not imply a map engine.
 
 A multiattack pays its own action cost once. Calls to nested attacks and features do not pay that feature's normal action or Bonus Action cost again, but still consume its limited resource. Spellcasting uses the printed ability and component exceptions. Unspecified spell levels use the lowest possible level. A spell with a casting time of at least 1 minute still uses its normal extended casting procedure. Per-day resources recover on a Long Rest, as required by the SRD stat block conventions on page 257.
 
