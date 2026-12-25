@@ -310,10 +310,11 @@ impl Target {
                 }
             }
         }
-        let broken = index.errors.iter().filter_map(|error| {
-            let (path, _) = error.split_once(": ")?;
-            splat::content::is_note_file(Path::new(path)).then_some(path)
-        });
+        let faulty = index
+            .items
+            .iter()
+            .filter(|item| item.property_fault().is_some());
+        let broken = faulty.map(|item| item.entry.path.as_str());
         let broken = broken.chain(index.broken_world.iter().map(|(path, _)| path.as_str()));
         for path in broken.filter(|path| !skip(path)) {
             let text = read_note(&campaign.path, path)

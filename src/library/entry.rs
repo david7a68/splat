@@ -10,7 +10,10 @@ use crate::link_rename::{
 use splat::content::links::RelativePath;
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
@@ -233,12 +236,12 @@ struct Renamed {
 
 /// `act` with the links that follow the new name of an entry: the target of a link by its name, and
 /// the words of a link by its name, its file, its id or its key where they are the old name. With
-/// another note of the name, a link by the name alone stays. `beside`: the links are in the package
-/// or the campaign of the entry, where a path from the folder of a note can lead to it.
+/// another note of the name, a link by the name alone stays. `links`: the package or the campaign with
+/// the links. In that of the entry, a path from the folder of a note can lead to it.
 fn renaming(
     loaded: &Loaded,
     at: usize,
-    beside: bool,
+    links: OwnerKey,
     [old, new]: [&str; 2],
     act: impl FnOnce(Renames<'_>),
 ) {
@@ -252,22 +255,16 @@ fn renaming(
     let id = note.entry.as_ref().map(|entry| entry.id);
     let key = note.entry.as_ref().and_then(|entry| entry.key.as_deref());
     let named = by_name(old, new);
+    let beside = links == note.owner.key();
     // The file at the path from the folder of the link is first, as when the DM follows it.
     let by_path = |from: &str, link: Option<RelativePath>| {
         let Some(link) = link else { return false };
         let top = !link.only_placed() && content::links::same_name(&link.path, file);
-        if !beside {
-            return by_file && top;
-        }
         let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let own = |path: &String| content::links::same_name(path, file);
-        let there = |path: &String| {
-            loaded
-                .file(note.owner.key(), &format!("{path}.md"))
-                .is_some()
-        };
+        let own = |path: &String| beside && content::links::same_name(path, file);
+        let there = |path: &String| loaded.file(links, &format!("{path}.md")).is_some();
         let placed = link.placed(folder).filter(|path| own(path) || there(path));
-        placed.map_or(top, |path| own(&path))
+        placed.map_or(top && (beside || by_file), |path| own(&path))
     };
     let link = |place: Place<'_>, name: &str| {
         let new = if sole { named(place, name)? } else { None };
@@ -298,11 +295,12 @@ fn renaming(
 
 /// The edits of the notes with links to an entry that got another name.
 fn link_plan(loaded: &Loaded, at: usize, names: [&str; 2]) -> PlannedEdits {
-    let owner = loaded.notes[at].owner.key();
-    let users = loaded.linking(at, names[0]).into_iter();
-    let (own, others) = users.partition::<Vec<_>, _>(|user| user.owner.key() == owner);
+    let mut owners = BTreeMap::<OwnerKey, Vec<_>>::new();
+    for user in loaded.linking(at, names[0]) {
+        owners.entry(user.owner.key()).or_default().push(user);
+    }
     let mut edits = PlannedEdits::default();
-    for (users, beside) in [(own, true), (others, false)] {
+    for (links, users) in owners {
         let files = users.into_iter().filter_map(|user| {
             Some(Linking {
                 root: user.owner.root()?.to_owned(),
@@ -311,7 +309,7 @@ fn link_plan(loaded: &Loaded, at: usize, names: [&str; 2]) -> PlannedEdits {
             })
         });
         let plan = |renames: Renames<'_>| edits.plan(files.collect(), renames);
-        renaming(loaded, at, beside, names, plan);
+        renaming(loaded, at, links, names, plan);
     }
     edits
 }

@@ -31,6 +31,11 @@ pub(crate) fn protect(root: &mut SplatRoot) {
         let path = crate::world::indexed_path(&campaign.path, &file);
         DraftUse::in_file(path, words.to_owned())
     }));
+    let character = app.party.by_hand.unsaved_note();
+    drafts.extend(character.map(|(id, path, text)| DraftUse {
+        note: Some(*id),
+        ..DraftUse::in_file(path.clone(), text.clone())
+    }));
     app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),

@@ -3107,6 +3107,23 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     assert!(desk.undo_file().is_err());
     assert!(desk.read(path).ends_with("From Obsidian.\n"));
     desk.put(path, &written.replace('\n', "\r\n"));
+    // A package file that Splat cannot read is no file of the campaign.
+    let folder = tempfile::tempdir().unwrap();
+    let package = folder.path().join("mods");
+    let package = crate::library::create_module(&package, "Mods", "mods").unwrap();
+    fs::write(
+        package.path.join("Torn.md"),
+        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+    )
+    .unwrap();
+    desk.index = Arc::new(ContentIndex::load(&[package], Some(&campaign)).unwrap());
+    let faults = &desk.index.errors;
+    assert!(
+        faults
+            .iter()
+            .any(|fault| fault.starts_with("Mods / Torn.md: "))
+    );
+    (desk.files).follow(Some(&campaign), Some(&desk.index), true);
     desk.undo_file().unwrap();
     assert!(!desk.exists(path));
 

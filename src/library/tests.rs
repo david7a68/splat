@@ -1176,6 +1176,13 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let away = bench.campaign.path.join("Away.md");
     let far = rule("Away") + "See [[../Creatures/Großer Röt|Röt]].\n";
     fs::write(&away, &far).unwrap();
+    // This folder of the campaign has its own file at the path, so the path leads to that one.
+    let sub = bench.campaign.path.join("Sub/By path.md");
+    let own = sub.with_file_name("Creatures/Großer Röt.md");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, rule("Their own")).unwrap();
+    let theirs = rule("By path") + &format!("See [Röt]({coded}).\n");
+    fs::write(&sub, &theirs).unwrap();
     let links = links.map(|(path, words)| {
         (
             path,
@@ -1204,6 +1211,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     }
     assert_eq!(bench.read("Lair/Lair.md"), lair);
     assert_eq!(fs::read_to_string(&away).unwrap(), far);
+    assert_eq!(fs::read_to_string(&sub).unwrap(), theirs);
     bench.frame();
     assert_eq!(bench.undo("Undo link update to Red Wyrm"), None);
     for (path, text) in &links {
