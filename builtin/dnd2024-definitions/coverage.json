@@ -20595,8 +20595,8 @@
       ],
       "conversion_gaps": [],
       "research_path": "scripts/srd_inputs/specifications/items_3.md",
-      "specification_sha256": "6dd8a630cb8d6b31ec4fa11b04fdee0bab190ebd7c3ce5592f22fc43054bebfa",
-      "sha256": "caf74945d70336e486f50bb03ba696044a5780327c0e7c87a17f1c1ab6f0837a"
+      "specification_sha256": "a7061ff17e62b49a06835f98f1f1b7b697f2b0ba192c59b233e8d66c52ef17b5",
+      "sha256": "9cc516d0ea061302907bb83f9da4640449339fa6f0ba3ce42a9f4a45e14fcc5d"
     },
     {
       "key": "dnd2024:items/wand_of_lightning_bolts",
