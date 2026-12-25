@@ -12,6 +12,7 @@ disallowed-methods = [
     { path = "serde_yaml_ng::to_string", reason = "write over a block of a file with `splat_content::content::yaml::edit`, which keeps the DM's comments; make new YAML and YAML for the screen with `yaml::words`" },
     { path = "serde_yaml_ng::to_writer", reason = "write over a block of a file with `splat_content::content::yaml::edit`, which keeps the DM's comments; make new YAML and YAML for the screen with `yaml::words`" },
     { path = "gpui::font", reason = "make a font with `theme::font` or `Type::font`: a font made here has no fallbacks, so its symbols and icons shape apart from the drawn text's", allow-invalid = true },
+    { path = "gpui::img", reason = "draw a picture file with `kit::markdown::picture` or `kit::portrait`: they read it again when it changes on disk, and say when Splat cannot read it", allow-invalid = true },
     # Campaign files (`AGENTS.md`, Data integrity): Splat replaces or removes a file only while it
     # holds the bytes Splat read. Every write or remove of a file in a campaign folder goes through
     # `splat_campaign::file_batch` (`write`, `remove_read`, `remove_seen`, `trash_seen`, `discard`, `wav::repair_lengths`,

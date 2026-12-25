@@ -1192,3 +1192,76 @@ fn a_link_card_names_what_its_press_opens() {
     shell.expect_unclipped("Link card");
     assert!(shell.shows_text(more));
 }
+
+/// A site can send a JPEG under a PNG name. The note draws it, so the full-size view does too.
+#[test]
+fn a_picture_with_another_extension_opens_full_size() {
+    let mut shell = Shell::sized("picture-extension", Seed::Empty, 960., 640.);
+    let art = Art::new(8, 8);
+    let file = art.0.path().join("Figures/map.png");
+    image::DynamicImage::new_rgb8(320, 160)
+        .save_with_format(&file, image::ImageFormat::Jpeg)
+        .unwrap();
+    art.draws(&mut shell, &["map"]);
+    show_words(&mut shell, "keep", MEASURE, MAP.to_owned());
+    shell.click("The keep");
+    let shown = shell.expect_bounds(
+        FULL_SIZE,
+        "the full-size view shows the picture that the note draws",
+    );
+    assert_eq!(
+        shown.size.width,
+        px(320.),
+        "the picture opens at its own size"
+    );
+}
+
+/// A phone stores an upright photo on its side, with a turn in its EXIF data.
+#[test]
+fn a_turned_photo_opens_upright_at_its_own_size() {
+    use image::ImageEncoder as _;
+    // One EXIF entry: orientation 6, a turn of 90 degrees.
+    const TURNED: [u8; 26] = [
+        0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut shell = Shell::sized("turned-photo", Seed::Empty, 960., 640.);
+    let art = Art::new(8, 8);
+    let mut bytes = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+    encoder.set_exif_metadata(TURNED.to_vec()).unwrap();
+    image::DynamicImage::new_rgb8(400, 200)
+        .write_with_encoder(encoder)
+        .unwrap();
+    std::fs::write(art.0.path().join("Figures/map.jpg"), &bytes).unwrap();
+    let links =
+        "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.jpg\"}}\n```\n";
+    std::fs::write(art.0.path().join(ART_FILE), links).unwrap();
+    let index = Arc::new(ArtIndex::load([art.0.path()]));
+    shell.update_and_notify(|root| crate::art::use_index(&root.ctx, index));
+    show_words(&mut shell, "keep", MEASURE, MAP.to_owned());
+    shell.click("The keep");
+    let shown = shell.expect_bounds(FULL_SIZE, "the viewer is open").size;
+    assert_eq!(
+        (
+            f32::from(shown.width).round(),
+            f32::from(shown.height).round()
+        ),
+        (200., 400.),
+        "the photo stands upright at its own size"
+    );
+}
+
+#[test]
+fn a_picture_that_cannot_be_read_says_so_in_the_note() {
+    let mut shell = Shell::new("markdown-unreadable-figure", Seed::Empty);
+    let art = Art::new(40, 20);
+    std::fs::write(art.0.path().join("Figures/map.png"), "Half of a sync").unwrap();
+    art.draws(&mut shell, &["map"]);
+    show_words(&mut shell, "unreadable", MEASURE, MAP.into());
+    shell.capture("reader-figure-unreadable");
+    shell.expect_bounds("The keep", "the place of the picture");
+    assert!(
+        shell.has_text(|words| words.contains("Cannot read image")),
+        "the note says that Splat cannot read the picture"
+    );
+}
