@@ -36,7 +36,7 @@ pub(super) fn play(shell: &mut Shell, command: Command) {
     on_run(shell, |run| run.run_command(command));
 }
 
-pub(super) fn index_in(run: &Run, name: &str) -> usize {
+pub(crate) fn index_in(run: &Run, name: &str) -> usize {
     let mut rows = run.rows().iter();
     rows.position(|p| p.name == name)
         .unwrap_or_else(|| panic!("no participant {name}"))
