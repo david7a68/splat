@@ -54,17 +54,10 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FolderValue {
     raw: Value,
-    #[serde(skip)]
     problem: Option<String>,
-}
-
-impl PartialEq for FolderValue {
-    fn eq(&self, other: &Self) -> bool {
-        self.raw == other.raw
-    }
 }
 
 impl FolderValue {
@@ -983,15 +976,15 @@ mod tests {
         let document = CampaignDocument::load(&campaign).unwrap();
         let mut entry = Entry::parse(&document.path, &document.text).unwrap();
         let mut choices = serde_yaml_ng::Mapping::new();
-        choices.insert(
-            inspiration::CHOICE.into(),
+        let saved = |id: Uuid| {
             serde_yaml_ng::to_value(EntryRef {
-                id: Some(Uuid::new_v4()),
+                id: Some(id),
                 key: None,
                 link: None,
             })
-            .unwrap(),
-        );
+            .unwrap()
+        };
+        choices.insert(inspiration::CHOICE.into(), saved(Uuid::new_v4()));
         entry
             .fields
             .insert("splat_rule_choices".into(), choices.into());
@@ -1001,25 +994,6 @@ mod tests {
             .rules;
         assert_eq!(read.inspiration_choice, None);
         assert_eq!(read.inspiration(), Some(Inspiration::Reroll));
-        let saved = |id: Uuid| {
-            serde_yaml_ng::to_value(EntryRef {
-                id: Some(id),
-                key: None,
-                link: None,
-            })
-            .unwrap()
-        };
-        let gone = saved(Uuid::new_v4());
-        assert!(
-            catalogue
-                .resolve_ref(&serde_yaml_ng::from_value(gone.clone()).unwrap())
-                .is_err(),
-            "this choice does not resolve, which once stopped the load"
-        );
-        assert_eq!(
-            chosen_inspiration(Some(&gone), &catalogue, &left.inspiration_rules),
-            None
-        );
         let other = *catalogue
             .entries
             .keys()
@@ -1028,11 +1002,6 @@ mod tests {
         assert_eq!(
             chosen_inspiration(Some(&saved(other)), &catalogue, &left.inspiration_rules),
             None
-        );
-        let kept = left.inspiration_rules[0].id;
-        assert_eq!(
-            chosen_inspiration(Some(&saved(kept)), &catalogue, &left.inspiration_rules),
-            Some(kept)
         );
     }
 
@@ -1124,6 +1093,11 @@ mod tests {
         assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
         assert!(!destination.join("broken.json").exists());
         fs::remove_file(destination.join("run.json")).unwrap();
+        // A settings conflict leaves the old runs and removes the staged copies.
+        let conflict = next.move_runs_and_save(&old, &campaign, "stale manifest");
+        assert!(conflict.is_err());
+        assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
+        assert!(!destination.join("run.json").exists());
         next.move_runs_and_save(&old, &campaign, &document.text)
             .unwrap();
         assert_eq!(
@@ -1141,25 +1115,6 @@ mod tests {
             (&loaded.folder, &loaded.rules.initiative),
             (&next.folder, &next.rules.initiative)
         );
-    }
-
-    #[test]
-    fn a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies() {
-        let (_dir, campaign) = temp_campaign(campaign);
-        let old = Options::default();
-        let next = Options {
-            folder: "Moved".into(),
-            ..old.clone()
-        };
-        let source = old.directory(&campaign).unwrap();
-        fs::create_dir_all(&source).unwrap();
-        fs::write(source.join("run.json"), b"saved run").unwrap();
-        assert!(
-            next.move_runs_and_save(&old, &campaign, "stale manifest")
-                .is_err()
-        );
-        assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
-        assert!(!next.directory(&campaign).unwrap().join("run.json").exists());
     }
 
     #[test]

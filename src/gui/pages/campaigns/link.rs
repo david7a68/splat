@@ -125,7 +125,7 @@ fn folder(
             save,
             encounters.folder(k).unwrap_or_default().to_owned(),
             false,
-            k == CombatFolder::Runs && encounters.take_run_folder_focus(),
+            k == CombatFolder::Runs && std::mem::take(&mut encounters.run_folder_focus),
             lines,
         )
     } else {

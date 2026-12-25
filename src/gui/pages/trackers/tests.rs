@@ -919,11 +919,10 @@ fn quick_actions_amounts_and_values() {
     assert!(shell.has_text(|words| words.contains("Trackers.md changed.")));
 
     // The Timeline event is a second act, with its own Undo.
-    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
-    let count = events(&mut shell);
+    let count = shell.event_count();
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
-    assert_eq!(events(&mut shell), count + 1);
+    assert_eq!(shell.event_count(), count + 1);
     let event = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.timeline
@@ -940,7 +939,7 @@ fn quick_actions_amounts_and_values() {
     shell.expect_no_target("Add to Timeline", "the event is there");
     shell.click_through(&["Recent actions", "Undo: Crowd loves it"]);
     assert_eq!(
-        (events(&mut shell), value(&mut shell, "favor", None)),
+        (shell.event_count(), value(&mut shell, "favor", None)),
         (count + 1, 0)
     );
     shell.expect_contains("stays on the Timeline.");
@@ -948,7 +947,7 @@ fn quick_actions_amounts_and_values() {
     shell.capture("trackers__undo-keeps-event__1200x800");
     shell.press("ctrl-shift-z");
     assert_eq!(
-        (events(&mut shell), value(&mut shell, "favor", None)),
+        (shell.event_count(), value(&mut shell, "favor", None)),
         (count + 1, 1)
     );
     shell.expect_no_target("Add to Timeline", "Redo must not offer a second event");
@@ -992,7 +991,7 @@ fn quick_actions_amounts_and_values() {
     shell.click(refused());
     assert!(shell.has_text(|words| words.contains("The timeline was not saved. ")));
     assert_eq!(
-        events(&mut shell),
+        shell.event_count(),
         count + 1,
         "the refused event stays for retry"
     );
@@ -1000,7 +999,7 @@ fn quick_actions_amounts_and_values() {
     fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
     shell.click(refused());
     let left = fs::read_to_string(&timeline).unwrap();
-    assert!(!left.contains("Crowd loves it") && events(&mut shell) == count);
+    assert!(!left.contains("Crowd loves it") && shell.event_count() == count);
     shell.click("Recent actions");
     shell.expect_bounds("Add to Timeline", "the act can be added again");
     assert_eq!(value(&mut shell, "favor", None), 1);

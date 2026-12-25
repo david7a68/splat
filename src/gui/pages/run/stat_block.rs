@@ -70,23 +70,16 @@ pub(super) fn render(
     )
     .jump_in(panel_scroll)
     .run(values)
-    .on_open({
-        let open = kit::on_edit(
-            cx,
-            |root, link: &crate::gui::pages::reader::entry::EntryLink| {
-                let at = root
-                    .app
-                    .lookup
-                    .index()
-                    .and_then(|index| index.at_file(link.id, &link.path));
-                if let Some(at) = at {
-                    root.app.notes_give_way();
-                    root.app.lookup.open_position(at);
-                }
-            },
-        );
-        move |link, window, cx| open(link, window, cx)
-    });
+    .on_open(kit::on_edit(
+        cx,
+        |root, link: &crate::gui::pages::reader::entry::EntryLink| {
+            let index = root.app.lookup.index();
+            if let Some(at) = index.and_then(|index| index.at_file(link.id, &link.path)) {
+                root.app.notes_give_way();
+                root.app.lookup.open_position(at);
+            }
+        },
+    ));
     let view = if run.state().phase == crate::encounter_run::Phase::Running {
         column = column.pr(theme::XS);
         let key = p.key.clone();
@@ -104,9 +97,7 @@ pub(super) fn render(
             }
         });
         let rolled = |counter: &_| effect::rolled_now(run.state(), index, counter);
-        view.combat(reading.card(&p.conditions, rolled, move |press, w, cx| {
-            change(press, w, cx)
-        }))
+        view.combat(reading.card(&p.conditions, rolled, change))
     } else {
         view
     };
@@ -190,7 +181,7 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
             .filter(|row| !(p.npc_identity() && row.label == "Name"))
             .collect();
         for row in &rows {
-            let preview = view::change_preview(row);
+            let preview = splat_content_ui::roster::change_preview(row);
             let name = format!("{}: {preview}", row.label);
             let line = kit::flex_row()
                 .flex_wrap()

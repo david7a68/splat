@@ -2,7 +2,7 @@
 use super::{
     Side, arrivals, header, named, on_command, on_run, on_run_plain, on_value, roster, run_field,
 };
-use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run, start, view};
+use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run, start};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -260,8 +260,6 @@ fn row(
     let select = |cx: &Context<SplatRoot>| on_run(cx, move |run| run.page.select_setup(index));
     let label = div()
         .id(id("row"))
-        .role(gpui::Role::Button)
-        .aria_label(row_name.clone())
         .aria_selected(selected)
         .flex()
         .items_center()
@@ -278,10 +276,8 @@ fn row(
             format!("Name of {name}"),
         ))
         .on_click(select(cx));
-    let label = kit::target(
-        kit::target_as(label, row_name, Some(gpui::Role::Button)),
-        name.clone(),
-    );
+    let label = kit::named_target(label, gpui::Role::Button, row_name);
+    let label = kit::target(label, name.clone());
     let focus = kit::focus::own_stop(&id("row"), window, cx);
     if run.page.focus == Some(FocusTarget::Roster) && run.key_row() == index {
         window.focus(&focus, cx);
@@ -339,7 +335,9 @@ fn row(
     let here = kit::Checkbox::new(id("absent"), "Here", p.present)
         .name(format!("Here: {name}"))
         .on_click(on_run(cx, move |run| run.toggle_turns(index)));
-    let place_words = rank.map(view::ordinal).unwrap_or_default();
+    let place_words = rank
+        .map(|rank| crate::design::ordinal(rank as i64))
+        .unwrap_or_default();
     let place_name = format!("Place of {name}: {place_words}");
     let line = kit::h_flex()
         .w_full()

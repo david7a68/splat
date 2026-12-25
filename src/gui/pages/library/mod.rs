@@ -160,7 +160,7 @@ fn add_to_draft(
     let state = &mut root.pages.library;
     state.added.clear();
     state.added_to = Some((key, row));
-    let many = super::encounters::add_to::times(count);
+    let many = crate::encounters::times(count);
     let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added
@@ -344,15 +344,7 @@ fn body(
                 .action(try_again("library-retry", cx))
                 .into_any_element(),
             None => {
-                let busy = kit::icon(
-                    crate::gui::icons::BUSY,
-                    theme::Type::Body,
-                    theme::colors().muted,
-                );
-                let reading = kit::h_flex()
-                    .gap(theme::S)
-                    .child(busy)
-                    .child(kit::body_text("Loading the Library…"));
+                let reading = kit::reading("Loading the Library…");
                 let list = &mut root.pages.library.keys;
                 list.loading(reading, window, cx).into_any_element()
             }

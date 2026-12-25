@@ -25,18 +25,6 @@ pub enum Intent {
     Action,
 }
 
-/// Whose roll it is, as the answer names it.
-#[derive(Clone, Debug)]
-pub struct RollSource {
-    name: Arc<str>,
-}
-
-impl RollSource {
-    pub fn text(name: &str) -> Self {
-        Self { name: name.into() }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub intent: Intent,
@@ -44,7 +32,8 @@ pub struct Ask {
     pub occurrence: Option<SpellOccurrence>,
     pub mode: Mode,
     pub roller: Option<usize>,
-    pub entry: RollSource,
+    /// Whose roll it is, as the answer names it.
+    pub entry: Arc<str>,
     pub inspired: bool,
 }
 
@@ -127,7 +116,7 @@ thread_local! {
 impl Ask {
     pub fn action(
         ctx: Option<&StateContext>,
-        entry: &RollSource,
+        entry: &Arc<str>,
         link: RollLink,
         occurrence: Option<SpellOccurrence>,
     ) -> Self {
@@ -475,17 +464,6 @@ impl Rolled {
         Ok(rolled.total)
     }
 
-    fn add_bonus(&mut self, bonus: &str, random: &mut Random) -> Result<(), String> {
-        let added = self.add(format!("{bonus} bonus"), bonus, false, random)?;
-        if self.pieces.pop_if(|piece| piece.faces.is_empty()).is_some() {
-            self.flat += added;
-        }
-        let minus = bonus.strip_prefix('-').map(|bonus| ('\u{2212}', bonus));
-        let (sign, bonus) = minus.unwrap_or(('+', bonus));
-        self.expression += &format!(" {sign} {bonus}");
-        Ok(())
-    }
-
     fn counted(&self) -> Option<i64> {
         let mut faces = self.pieces.first()?.faces.iter();
         Some(faces.find(|(_, dropped)| !dropped)?.0)
@@ -753,17 +731,13 @@ pub fn make(
     link: &RollLink,
     mode: Mode,
     changes: (i64, i64),
-    extra: Option<&str>,
     random: &mut Random,
 ) -> Result<Outcome, String> {
     let (mut first, mut damage_mode) = (None, Mode::Normal);
     let parts = match link {
         RollLink::D20 { what, damage, .. } => {
             let change = if *what == D20::Attack { changes.0 } else { 0 };
-            let mut d20 = roll(who, link, mode, change, random)?;
-            if let Some(extra) = extra {
-                d20.add_bonus(extra, random)?;
-            }
+            let d20 = roll(who, link, mode, change, random)?;
             if d20.natural == Some(20) || mode == Mode::Critical {
                 damage_mode = Mode::Critical;
             }
@@ -884,7 +858,7 @@ pub struct NumberPreview {
 }
 
 fn answer_name(ask: &Ask) -> String {
-    let own = |label: &str| *label == *ask.entry.name;
+    let own = |label: &str| *label == *ask.entry;
     let name = match &ask.link {
         RollLink::D20 {
             what: D20::Attack,
@@ -925,13 +899,13 @@ pub fn preview_faces(ctx: &StateContext, faces: &[u32]) {
 pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
-    let outcome = make(&entry.name, &ask.link, ask.mode, (0, 0), None, &mut random);
+    let outcome = make(entry, &ask.link, ask.mode, (0, 0), &mut random);
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
     let totals: Vec<_> = outcome.rolls().map(Rolled::answer).collect();
     (!totals.is_empty()).then(|| NumberPreview {
         place: ctx.get(PLACE),
-        entry: entry.name.to_string(),
+        entry: entry.to_string(),
         name: answer_name(ask),
         totals,
         natural: Natural::of(outcome.first.as_ref()),
@@ -1144,11 +1118,6 @@ impl TileView {
         self.detail.replace('\u{a0}', " ")
     }
 
-    pub fn without_spell_card(mut self) -> Self {
-        self.rules = Rules::Instructions;
-        self
-    }
-
     pub fn set_spell(&mut self, display: Arc<SpellDisplay>) {
         let numbers = Some(self.plain_detail());
         self.rules = Rules::Spell { display, numbers };
@@ -1237,30 +1206,16 @@ pub fn spell_tile(name: &str, facts: &str, display: Arc<SpellDisplay>) -> TileVi
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PreviewPart {
-    pub words: String,
-    pub name: Option<String>,
-    pub hover: Option<String>,
-}
-
-pub fn outcome_parts(outcome: &Outcome) -> Vec<PreviewPart> {
+/// Each headline with its dice and what the run changed, then the words of a natural 1 or 20.
+pub fn outcome_parts(outcome: &Outcome) -> Vec<String> {
     let mut parts = Vec::new();
     for rolled in outcome.rolls() {
-        let mut hover = rolled.parts_words();
+        let mut part = format!("{}: {}", rolled.headline(), rolled.parts_words());
         if let Some(changed) = rolled.changed_words() {
-            hover += &format!("\n{changed}");
+            part += &format!("\n{changed}");
         }
-        parts.push(PreviewPart {
-            words: rolled.headline(),
-            name: Some(rolled.line()),
-            hover: Some(hover),
-        });
-        parts.extend(rolled.natural_words().map(|words| PreviewPart {
-            words: words.to_owned(),
-            name: None,
-            hover: None,
-        }));
+        parts.push(part);
+        parts.extend(rolled.natural_words().map(str::to_owned));
     }
     parts
 }
@@ -1293,7 +1248,7 @@ mod tests {
     fn an_answer_names_its_entry_and_its_roll() {
         let ctx = StateContext::new();
         let said = |entry: &str, link: RollLink, mode| {
-            let entry = RollSource::text(entry);
+            let entry = entry.into();
             let ask = Ask {
                 mode,
                 ..Ask::action(Some(&ctx), &entry, link, None)
@@ -1348,7 +1303,7 @@ mod tests {
     /// The headlines of a roll with these dice.
     fn said(link: &RollLink, mode: Mode, change: (i64, i64), dice: &[i64]) -> String {
         let mut random = Random::controlled(dice.iter().map(|die| *die as _).collect::<Vec<_>>());
-        let outcome = make("Wolf", link, mode, change, None, &mut random).unwrap();
+        let outcome = make("Wolf", link, mode, change, &mut random).unwrap();
         let lines: Vec<String> = outcome.rolls().map(Rolled::headline).collect();
         lines.join("; ")
     }
@@ -1381,26 +1336,17 @@ mod tests {
             "22 Dexterity save"
         );
 
-        let mut random = Random::controlled([6, 13, 3, 1, 1]);
-        let hit = make(
-            "Wolf",
-            &bite,
-            Mode::Advantage,
-            (1, 0),
-            Some("1d4"),
-            &mut random,
-        )
-        .unwrap();
+        let mut random = Random::controlled([6, 13, 1, 1]);
+        let hit = make("Wolf", &bite, Mode::Advantage, (1, 0), &mut random).unwrap();
         let first = hit.first.clone().unwrap();
-        assert_eq!((first.natural, first.total), (Some(13), 21));
+        assert_eq!((first.natural, first.total), (Some(13), 18));
         assert!(
             first
                 .line()
-                .starts_with("Wolf, Grab: to hit 2d20kh1 + 5 + 1d4 with advantage")
+                .starts_with("Wolf, Grab: to hit 2d20kh1 + 5 with advantage")
         );
         assert_eq!(first.changed_words().unwrap(), "+5 (changed from +4)");
         assert!(first.parts_words().contains("(6), 13"));
-        assert_eq!(outcome_parts(&hit)[0].name, Some(first.line()));
         for (dice, change, changed) in [
             ("1d6", 1, "1d6+1"),
             ("2d6+2", -2, "2d6"),

@@ -7,6 +7,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::pages::run::tests::index_in;
+use crate::gui::pages::run::tests_open::{read_fights, resume_saved};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{Bounds, Pixels, px};
 use splat_campaign::party_hp::fixture::{Told, told};
@@ -2609,9 +2610,7 @@ impl Hero {
     fn fight(&mut self, session: uuid::Uuid, hp: i64) {
         let run = uuid::Uuid::from_u128(hp.unsigned_abs().into());
         self.shell.update_app(|app| {
-            let campaign = app.campaigns.active_campaign().unwrap();
-            let modules = app.campaigns.modules().to_vec();
-            app.encounters.refresh_now(&campaign, &modules);
+            read_fights(app);
             let path = app.encounters.paused_run().unwrap().path.clone();
             let file = std::fs::read(&path).unwrap();
             let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
@@ -2621,7 +2620,7 @@ impl Hero {
             row.unwrap()["hp"] = hp.into();
             let copy = path.with_file_name(format!("{run}.json"));
             splat_campaign::file_batch::outside::write(copy, file.to_string()).unwrap();
-            app.encounters.refresh_now(&campaign, &modules);
+            read_fights(app);
             let fact = crate::timeline::RunFact {
                 id: run,
                 copied_from: None,
@@ -4293,19 +4292,7 @@ fn find_knows_every_word_of_a_member() {
 /// then the Session page with the party bar shown and its fight's hold made.
 fn crowded_fight(shell: &mut Shell) {
     shell.update(|root, _, cx| {
-        let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let path = root
-            .app
-            .encounters
-            .saved_runs()
-            .iter()
-            .find(|run| run.encounter == crate::fixtures::RUN)
-            .expect("the fixture's saved run")
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
+        resume_saved(&mut root.app, crate::fixtures::RUN);
         root.app.sessions.party_bar = Some(true);
         // Kestrel is already Bloodied. Two more make three of five; two keep temporary HP.
         let run = root.app.encounters.run_mut().expect("the run");

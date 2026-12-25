@@ -302,6 +302,7 @@ pub struct Form<M> {
 pub trait Kind: Clone + PartialEq + Serialize + std::fmt::Debug {
     const WHAT: &'static str;
     const FIELD: &'static str;
+    const ROWS: &'static str;
     fn setup(form: &Form<Self>) -> Result<Value, serde_yaml_ng::Error>;
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String>;
     fn take_edits(&mut self, saved: &Self, now: &Self);
@@ -321,6 +322,7 @@ impl Kind for Plan {
     }
     const WHAT: &'static str = "encounter";
     const FIELD: &'static str = "splat_encounter";
+    const ROWS: &'static str = "roster";
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
         let setup = setup_of(entry, Self::FIELD)?;
         let prose = list_formats::prose(entry);
@@ -343,6 +345,7 @@ impl Kind for Team {
     }
     const WHAT: &'static str = "group";
     const FIELD: &'static str = "splat_encounter_group";
+    const ROWS: &'static str = "members";
     fn read(entry: &Entry, text: String) -> Result<Doc<Self>, String> {
         let setup = setup_of(entry, Self::FIELD)?;
         let notes = list_formats::prose(entry);
@@ -590,12 +593,7 @@ impl<M: Kind> Doc<M> {
     }
 
     fn creatures(entry: &Entry) -> impl Iterator<Item = Option<EntryRef>> {
-        let rows = if M::WHAT == "group" {
-            "members"
-        } else {
-            "roster"
-        };
-        entry.fields[M::FIELD][rows]
+        entry.fields[M::FIELD][M::ROWS]
             .as_sequence()
             .into_iter()
             .flatten()
@@ -746,11 +744,9 @@ impl<M: Kind> Doc<M> {
             view.unfinished = self.unfinished_words();
         }
         if view.disk.is_some() && view.differences.is_ok() {
-            let group = M::WHAT == "group";
-            let rows = if group { "members" } else { "roster" };
             let changed = [
                 (self.now.name != self.saved.name).then_some("name"),
-                self.overwrite_takes_rows().then_some(rows),
+                self.overwrite_takes_rows().then_some(M::ROWS),
                 (self.now.more != self.saved.more).then_some("settings"),
                 self.notes_changed().then_some("notes"),
                 self.loot_changed().then_some("loot"),

@@ -364,13 +364,6 @@ impl Run {
         self.run_command(Command::Join(group, None, Joins::Creature));
     }
 
-    #[cfg(test)]
-    pub fn made_up_name(&self) -> Option<&str> {
-        (self.page.panel == super::Panel::Groups
-            && self.page.focus == Some(FocusTarget::Arrival(ArrivalFocus::Hp)))
-        .then_some(self.ad_hoc.query.as_str())
-    }
-
     pub fn sides_to_join(&self) -> Vec<String> {
         let mut sides = self.side_names();
         sides.retain(|side| side != DEFAULT_SIDE);

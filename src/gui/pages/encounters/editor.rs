@@ -230,15 +230,7 @@ pub(super) fn render(
     let body = if root.app.encounters.is_read() {
         body(root, which, (layout, add, reader, picker), window, cx)
     } else {
-        kit::flex_row()
-            .gap(S)
-            .child(kit::icon(icons::BUSY, Type::Small, colors().muted))
-            .child(kit::text(
-                Type::Body,
-                colors().muted,
-                "Reading this campaign…",
-            ))
-            .into_any_element()
+        kit::reading("Reading this campaign…").into_any_element()
     };
     root.app.encounters.open.take_focus(EditorFocus::Name);
     let page = &root.app.encounters;
@@ -682,9 +674,10 @@ fn roster(
         return (column, pinned);
     };
     let (key, words) = (draft.key, draft.notes.as_str().to_owned());
+    let note = (key, draft.id, draft.path.clone(), draft.notes.snapshot());
     let loot_owned = draft.loot_owned();
     let placeholder = "Read this to the table. Then your tactics.";
-    let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
+    let notes = notes(root, note, "Read-aloud and notes", placeholder, window, cx);
     let groups = owned_groups(root, window, cx);
     let loot = if loot_owned {
         let beside =
@@ -770,24 +763,20 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     options.child(keep)
 }
 
-/// The notes of the open draft with this key.
+/// The notes of an open draft: its key, its id, its path and its words.
 fn notes(
     root: &mut SplatRoot,
-    key: Uuid,
+    (key, id, path, snapshot): (
+        Uuid,
+        Uuid,
+        String,
+        splat_content_ui::note_editor::history::Snapshot,
+    ),
     label: &'static str,
     placeholder: &'static str,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::NoteEditor {
-    let page = &root.app.encounters;
-    let draft = page.open.draft.iter();
-    let draft = draft.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
-    let groups = page.all_groups();
-    let groups = groups.map(|doc| (doc.key, doc.id, doc.path.clone(), doc.notes.snapshot()));
-    let (_, id, path, snapshot) = draft
-        .chain(groups)
-        .find(|(owner, ..)| *owner == key)
-        .expect("an open draft");
     let file = crate::lookup::NoteFile::new(id, &path);
     let links = links::note_links(root, cx, links::Host::Encounter(id));
     let handles = &mut root.pages.encounters.notes;
@@ -953,7 +942,7 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
         .hint("Save the group with this encounter. Add it during the fight.")
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             finder::reset(root);
-            root.app.encounters.new_owned_group();
+            root.app.encounters.start_owned_group(None);
         }));
     block.child(div().flex().child(new))
 }
@@ -974,6 +963,9 @@ fn members(
     let (key, side, owner) = (group.key, group.more.side.clone(), group.owner());
     let words = group.notes.as_str().to_owned();
     let path = group.path.clone();
+    let note = (key, id, path.clone(), group.notes.snapshot());
+    let unread = group.unread();
+    let unread: u64 = unread.iter().map(|row| row.count.unwrap_or(1)).sum();
     let (ids, owner_key) = (format!("group-side:{id}"), key.to_string());
     let (choice, _) = row::side_choice(
         root,
@@ -1030,14 +1022,6 @@ fn members(
     }
     let lines = row::lines(root, table);
     let read: u64 = lines.iter().map(|line| line.count).sum();
-    let group = root.app.encounters.group(id);
-    let unread = group.map_or(0, |group| {
-        group
-            .unread()
-            .iter()
-            .map(|row| row.count.unwrap_or(1))
-            .sum()
-    });
     let count = (read + unread) as usize;
     let cost = root.app.encounters.members_heading(id);
     let title = if alone {
@@ -1061,7 +1045,7 @@ fn members(
         column = column.child(row::row(root, table, line, at, window, cx));
     }
     let placeholder = "When they arrive and what they want.";
-    let editor = notes(root, key, "Group notes", placeholder, window, cx);
+    let editor = notes(root, note, "Group notes", placeholder, window, cx);
     match layout {
         Some(Layout::Beside(writing)) => {
             let editor = editor.rows(writing.rows_for(&words));

@@ -278,7 +278,7 @@ pub struct RollNumber {
     /// The number is at the end of a row: its label, its detail and the width of its column.
     row: Option<(gpui::AnyElement, SharedString, gpui::Pixels)>,
     link: RollLink,
-    entry: crate::rolls::RollSource,
+    entry: std::sync::Arc<str>,
     roller: Option<usize>,
     in_column: bool,
 }
@@ -289,7 +289,7 @@ impl RollNumber {
         words: impl Into<SharedString>,
         ty: Type,
         link: RollLink,
-        entry: crate::rolls::RollSource,
+        entry: std::sync::Arc<str>,
     ) -> Self {
         Self {
             id: id.into(),

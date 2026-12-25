@@ -511,6 +511,7 @@ fn controls<V: Host>(
             ),
         )
         .child(filter)
+        .child(kit::reading("Reading content…"))
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
                 .on_click(toggle(|g| &mut g.remember)),

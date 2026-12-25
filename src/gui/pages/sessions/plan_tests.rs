@@ -1,6 +1,7 @@
 //! The plan of a session, through the window.
 use super::*;
 use crate::gui::kit::probe;
+use crate::gui::pages::run::tests_open::read_fights;
 use crate::gui::pages::timeline::tests::event;
 use crate::sessions::page::RowId;
 use gpui::Pixels;
@@ -1427,11 +1428,6 @@ fn fight_copy(words: &str, name: &str) -> String {
 
 type FightFile<'a> = (String, &'a dyn Fn(&str) -> String);
 
-fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
-    write_fights(shell, files);
-    read_fights(shell);
-}
-
 /// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`.
 fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     let folder = shell.campaign().path.join("Encounters");
@@ -1442,14 +1438,6 @@ fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     }
 }
 
-fn read_fights(shell: &mut Shell) {
-    shell.update_app(|app| {
-        let active = app.campaigns.active_campaign().unwrap().clone();
-        let modules = app.campaigns.modules().to_vec();
-        app.encounters.refresh_now(&active, &modules);
-    });
-}
-
 /// `Fight 1` to `Fight {last}`.
 fn more_fights(shell: &mut Shell, last: usize) {
     for at in 1..=last {
@@ -1457,7 +1445,7 @@ fn more_fights(shell: &mut Shell, last: usize) {
         let make = |words: &str| fight_copy(words, &name);
         write_fights(shell, &[(format!("{name}.md"), &make)]);
     }
-    read_fights(shell);
+    shell.update_app(read_fights);
 }
 
 /// The menus of a short plan open over the draft below it, clear of the splitter and the scroll
@@ -1609,7 +1597,7 @@ fn plan_fight_picker_search() {
     let why = "did not come back: Encounters/Ash Gate (synced).md has its id now.";
     assert!(shell.has_text(|text| text.contains(why)));
     fs::remove_file(&synced).unwrap();
-    read_fights(shell);
+    shell.update_app(read_fights);
     // Edit opens a new fight also before the campaign is read again.
     shell.update_app(|app| app.encounters.hold_reads = true);
     shell.type_in(menu, "Ash Keep");
@@ -1661,7 +1649,8 @@ fn plan_fight_picker_search() {
         (format!("{roads}/North bank/Toll House.md"), &toll),
         (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
-    add_fights(shell, &files);
+    write_fights(shell, &files);
+    shell.update_app(read_fights);
     // Each folder is a part of its own in the row. The capture shows that it is cut at its start.
     shell.type_in(menu, "toll house");
     for bank in ["North bank", "South bank"] {
@@ -1692,10 +1681,8 @@ fn plan_fight_picker_search() {
     let file = shell.campaign().path.join("Encounters/Fight 9.md");
     shell.update_then_press(
         move |root, _, _| {
-            let active = root.app.campaigns.active_campaign().unwrap().clone();
             fs::remove_file(file).unwrap();
-            let modules = root.app.campaigns.modules().to_vec();
-            root.app.encounters.refresh_now(&active, &modules);
+            read_fights(&mut root.app);
         },
         "enter",
     );

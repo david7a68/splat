@@ -331,8 +331,7 @@ impl Run {
             (names.len() > 1).then(|| names.join(" before "))
         });
         let tied: Vec<_> = tied.collect();
-        let tied: Vec<_> = tied.iter().map(String::as_str).collect();
-        let words = splat_combat::encounter_run::some_names(&tied);
+        let words = splat_campaign::name_list(&tied);
         (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 
@@ -916,22 +915,6 @@ pub fn change_origin(p: &Participant) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-pub use splat_content_ui::roster::change_preview;
-
-pub fn ordinal(place: usize) -> String {
-    let suffix = if (11..=13).contains(&(place % 100)) {
-        "th"
-    } else {
-        match place % 10 {
-            1 => "st",
-            2 => "nd",
-            3 => "rd",
-            _ => "th",
-        }
-    };
-    format!("{place}{suffix}")
-}
-
 pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
 
 pub fn concentration_mark() -> (String, crate::design::Color) {
@@ -1211,7 +1194,7 @@ mod tests {
         ] {
             let (base, changed) = (base.into(), changed.into());
             assert_eq!(
-                change_preview(&Row {
+                splat_content_ui::roster::change_preview(&Row {
                     label,
                     base,
                     changed,
@@ -1222,7 +1205,7 @@ mod tests {
             );
         }
         for (place, words) in [(1, "1st"), (12, "12th"), (21, "21st"), (113, "113th")] {
-            assert_eq!(ordinal(place), words);
+            assert_eq!(crate::design::ordinal(place), words);
         }
     }
 }

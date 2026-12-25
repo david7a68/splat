@@ -326,10 +326,8 @@ pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
         let words = if a.len() != b.len() {
             let mine = design::count(a.len(), "row", "rows");
             format!("your draft has {mine}; the file has {}.", b.len())
-        } else if differ == 1 {
-            "1 row differs.".to_owned()
-        } else if differ > 1 {
-            format!("{differ} rows differ.")
+        } else if differ > 0 {
+            design::count(differ, "row differs.", "rows differ.")
         } else {
             continue;
         };

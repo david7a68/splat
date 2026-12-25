@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L};
 use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::list_formats::is_condition;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, one_condition};
-use splat_encounters_ui::encounter_run::change_preview;
+use splat_content_ui::roster::change_preview;
 use splat_encounters_ui::encounters::{
     CreatureField, Fact, Fault, RowLine, RowMove, STATS, Stat, Table,
 };
@@ -14,13 +14,10 @@ use splat_encounters_ui::encounters::{
 const LABEL_WIDTH: Pixels = px(120.0);
 const STAT_WELL: Pixels = px(56.0);
 
-fn label(words: impl Into<SharedString>) -> Div {
-    let words = kit::secondary_text(words);
-    div().w(LABEL_WIDTH).flex_none().child(words)
-}
-
 pub(super) fn labelled(words: &'static str, field: impl IntoElement) -> Div {
-    kit::wrapping_row().gap(S).child(label(words)).child(field)
+    let label = div().w(LABEL_WIDTH).flex_none();
+    let label = label.child(kit::secondary_text(words));
+    kit::wrapping_row().gap(S).child(label).child(field)
 }
 
 fn inline(words: &'static str, field: impl IntoElement) -> Div {
@@ -417,54 +414,34 @@ fn form(
         }
     };
     let changed = values.side.as_deref();
-    if row.edits_base_side() {
-        let (side, typing) = side_choice(
-            root,
-            (format!("roster-side:{key}"), key, "side", "Side"),
-            &row.side,
-            Encounters::set_side,
-            cx,
-        );
-        common = common.child(
-            kit::v_flex()
-                .when(typing, |column| column.w_full())
-                .child(inline("Side", side))
-                .children(hostility(
-                    root,
-                    format!("roster-side:{key}"),
-                    table,
-                    &row.side,
-                    cx,
-                )),
-        );
-    } else {
-        let side = changed.unwrap_or(&now.base.side);
-        let ids = format!("changes-side:{key}");
-        let (choice, typing) = side_choice(
-            root,
-            (ids.clone(), key, "changed side", "Changed side"),
-            side,
-            Encounters::set_side,
-            cx,
-        );
+    let base_side = row.edits_base_side();
+    let (part, field, label) = match base_side {
+        true => ("roster-side", "side", "Side"),
+        false => ("changes-side", "changed side", "Changed side"),
+    };
+    let ids = format!("{part}:{key}");
+    let side = changed.unwrap_or(&now.base.side);
+    let choice = (ids.clone(), key.as_str(), field, label);
+    let (choice, typing) = side_choice(root, choice, side, Encounters::set_side, cx);
+    let same = changed.map(|_| {
         let words = match table {
             Table::Roster => "Same as row",
             Table::Group(_) => "Same as group",
         };
-        let same = kit::Button::quiet(id("same-side"), words)
+        kit::Button::quiet(id("same-side"), words)
             .density(Density::Read)
             .on_click(act(key, cx, |page, key| {
                 page.type_in(key, "changed side", None);
                 page.change(key, |values| values.side = None);
-            }));
-        let hostile = changed.and_then(|side| hostility(root, ids, table, side, cx));
-        common = common.child(
-            kit::v_flex()
-                .when(typing, |column| column.w_full())
-                .child(inline("Side", choice).children(changed.map(|_| same)))
-                .children(hostile),
-        );
-    }
+            }))
+    });
+    let hostile = (base_side || changed.is_some()).then(|| hostility(root, ids, table, side, cx));
+    common = common.child(
+        kit::v_flex()
+            .when(typing, |column| column.w_full())
+            .child(inline("Side", choice).children(same))
+            .children(hostile.flatten()),
+    );
     if table == Table::Roster {
         let group = row.extra.get("initiative_group");
         let group = group.and_then(|group| group.as_str()).unwrap_or_default();

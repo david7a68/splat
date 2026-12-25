@@ -1,6 +1,6 @@
 use super::button::Press;
 use crate::gui::kit::flex_row;
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Window, div, prelude::*,
@@ -56,6 +56,15 @@ pub fn searching() -> Div {
         "Searching…",
         colors().connection.busy,
     ))
+}
+
+/// A page or a tile that has nothing to show before a read ends.
+pub fn reading(words: impl Into<SharedString>) -> Div {
+    let busy = colors().connection.busy;
+    super::h_flex()
+        .gap(S)
+        .child(super::icon(crate::gui::icons::BUSY, Type::Body, busy))
+        .child(super::text(Type::Body, colors().muted, words))
 }
 
 pub fn status(status: &Status) -> Div {

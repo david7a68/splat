@@ -69,9 +69,7 @@ impl Desk {
         let acts = &self.screen.acts;
         let act = acts.newest_first().find(|act| act.words == words);
         let id = act.expect(words).id;
-        acts::undo(&mut self.screen, |screen| &mut screen.acts, id);
-        let mut acts = self.screen.acts.newest_first();
-        acts.find(|act| act.id == id)?.refused.clone()
+        acts::undo(&mut self.screen, |screen| &mut screen.acts, id)
     }
 
     /// Ctrl+Z or Ctrl+Shift+Z: the words of the step, or why it stays.

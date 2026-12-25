@@ -279,14 +279,8 @@ pub(super) fn one_paused(shell: &mut Shell) {
         let mut runs = runs.iter();
         let other = runs.find(|run| run.encounter == crate::fixtures::RUN_ARENA);
         fs::remove_file(&other.unwrap().path).unwrap();
-        read_runs(root);
+        read_fights(&mut root.app);
     });
-}
-
-fn read_runs(root: &mut SplatRoot) {
-    let campaign = root.app.campaigns.active_campaign().unwrap();
-    let modules = root.app.campaigns.modules().to_vec();
-    root.app.encounters.refresh_now(&campaign, &modules);
 }
 
 fn pause(shell: &mut Shell) {
@@ -439,7 +433,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
             fs::remove_file(&run).unwrap();
             refuses(&mut shell, "Splat cannot find");
             fs::write(&run, bytes).unwrap();
-            shell.update_and_notify(read_runs);
+            shell.update_and_notify(|root| read_fights(&mut root.app));
         }
 
         // The other session is open in Prep, and the DM looks at a later section of this one.

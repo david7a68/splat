@@ -219,8 +219,7 @@ impl Kind {
         Some(match self {
             Self::QuickActions(actions) => match actions.len().min(QUICK_MOST) {
                 0 => "None chosen".to_owned(),
-                1 => "1 action chosen".to_owned(),
-                n => format!("{n} actions chosen"),
+                n => crate::design::count(n, "action chosen", "actions chosen"),
             },
             Self::Section(section) => section.summary(),
             Self::Unknown { why, .. } => match why {

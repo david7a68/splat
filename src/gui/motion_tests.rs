@@ -298,7 +298,6 @@ fn lookup_takes_words_while_it_slides_in() {
 fn undo_acts_while_its_message_comes() {
     MESSAGE.check();
     let mut shell = MESSAGE.open(true);
-    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
     shell.press("delete");
     shell.display_frame(Duration::from_millis(16));
     let low = shell.expect_unclipped("Window results");
@@ -311,12 +310,12 @@ fn undo_acts_while_its_message_comes() {
     shell.wait(MESSAGE_STAYS);
     shell.expect_no_target("Window results", "the message has gone");
     assert!(shell.end_motion() <= 1, "it goes at once");
-    let before = events(&mut shell);
+    let before = shell.event_count();
     shell.press("delete");
     shell.display_frame(Duration::from_millis(16));
     assert_eq!(shell.expect_unclipped("Window results").origin, low.origin);
     shell.click("Undo delete The quarry");
-    assert_eq!(events(&mut shell), before);
+    assert_eq!(shell.event_count(), before);
 }
 
 /// The die as it shows now.

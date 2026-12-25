@@ -1041,9 +1041,7 @@ mod tests {
         let act = acts.find(|act| act.undo.as_deref() == Some(label));
         let id = act.unwrap_or_else(|| panic!("{label}")).id;
         drop(acts);
-        design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
-        let mut acts = sessions.acts.newest_first();
-        acts.find(|act| act.id == id)?.refused.clone()
+        design::acts::undo(sessions, |sessions| &mut sessions.acts, id)
     }
 
     pub(super) fn says(sessions: &Sessions, words: &str) -> bool {

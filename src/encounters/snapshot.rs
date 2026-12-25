@@ -25,7 +25,6 @@ pub struct Creature {
     pub source: Option<String>,
     pub party: bool,
     pub(super) origin: crate::lookup::Origin,
-    pub(super) member: Option<Source>,
     /// A character with a sheet, or a copy from elsewhere: it joins once.
     pub(super) linked: bool,
     pub(super) character: Option<String>,
@@ -166,22 +165,7 @@ fn timeline_names_runs(campaign: &Campaign) -> bool {
 }
 
 /// The name of an NPC that a row can carry, by stat block.
-#[derive(Default)]
-pub(super) struct NpcNames(HashMap<Uuid, BTreeSet<String>>);
-
-impl NpcNames {
-    fn find(&self, id: Uuid, name: Option<&str>) -> Option<&str> {
-        Some(self.0.get(&id)?.get(name?)?.as_str())
-    }
-
-    pub fn run_entry(&self, catalogue: &Catalogue, id: Uuid, name: Option<&str>) -> Entry {
-        let entry = catalogue.entries[&id].entry.clone();
-        match self.find(id, name) {
-            Some(npc) => crate::world::npc_definition(entry, npc),
-            None => entry,
-        }
-    }
-}
+pub(super) type NpcNames = HashMap<Uuid, BTreeSet<String>>;
 
 pub struct Preview {
     pub file: crate::lookup::NoteFile,
@@ -564,11 +548,15 @@ impl Snapshot {
     }
 
     pub fn npc_name(&self, stat: Uuid, name: Option<&str>) -> Option<&str> {
-        self.npc_names.find(stat, name)
+        Some(self.npc_names.get(&stat)?.get(name?)?.as_str())
     }
 
     pub fn run_entry(&self, id: Uuid, name: Option<&str>) -> Entry {
-        self.npc_names.run_entry(&self.catalogue, id, name)
+        let entry = self.catalogue.entries[&id].entry.clone();
+        match self.npc_name(id, name) {
+            Some(npc) => crate::world::npc_definition(entry, npc),
+            None => entry,
+        }
     }
 
     /// The path and words of a campaign note, as the last read found them.
@@ -615,10 +603,7 @@ impl Snapshot {
 
     pub fn run_party(&self) -> &Arc<Vec<Arc<RunCreature>>> {
         self.run_party.get_or_init(|| {
-            let party = self
-                .creatures
-                .iter()
-                .filter(|creature| creature.member.is_some());
+            let party = self.party();
             Arc::new(
                 party
                     .map(|creature| creature.in_run(&self.catalogue))
@@ -741,7 +726,6 @@ fn creatures(
                     Some(Source::Linked { character_id }) => Some(character_id.clone()),
                     _ => None,
                 },
-                member,
             }
         })
         .collect()
@@ -764,7 +748,7 @@ fn npcs(
             if let Some(id) = id
                 && crate::world::world_type(npc) == crate::world::WorldType::NPC
             {
-                names.0.entry(id).or_default().insert(npc.name.clone());
+                names.entry(id).or_default().insert(npc.name.clone());
             }
             if !catalogue.entries.contains_key(&npc.id)
                 || !used(&npc.id, entry.private, entry.owner)
@@ -791,7 +775,6 @@ fn npcs(
                 origin: crate::lookup::entry_origin(Some(npc), entry.private),
                 source: None,
                 party: false,
-                member: None,
                 linked: false,
                 character: None,
             })

@@ -187,14 +187,6 @@ pub(crate) fn results(root: &SplatRoot, from: From, cx: &Context<SplatRoot>) -> 
     )
 }
 
-/// The number of creatures in a result, when it is more than one.
-pub(crate) fn times(count: u64) -> String {
-    match count {
-        1 => String::new(),
-        count => format!("{count} × "),
-    }
-}
-
 const WRONG: &str = "Correct the creature count first.";
 
 fn number(root: &SplatRoot, from: From, creature: Uuid) -> Result<i64, String> {

@@ -124,10 +124,7 @@ pub(crate) fn view(
         );
     }
     let Some(index) = lookup.index() else {
-        let busy = kit::h_flex()
-            .gap(S)
-            .child(kit::icon(icons::BUSY, Type::Body, colors().connection.busy))
-            .child(kit::text(Type::Body, colors().muted, "Reading content…"));
+        let busy = kit::reading("Reading content…");
         return column
             .children(lookup.error.is_none().then_some(busy))
             .into_any_element();
@@ -909,7 +906,7 @@ fn result_commands(
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
             let context = splat_note_editor::LinkContext::Prose;
-            let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
+            let link = crate::gui::links::written_entry_link(&index, file, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })
     };

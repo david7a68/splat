@@ -230,8 +230,7 @@ pub(crate) fn dialog(
                 words.clone_into(&mut form.words);
             }
         }))
-        .on_enter(on_key(cx, move |root, _, _, _, _| submit(root, keeps_name)))
-        .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
+        .on_enter(on_key(cx, move |root, _, _, _, _| submit(root, keeps_name)));
     let result = match (&files.error, &status) {
         (Some(reason), _) => kit::Message::new(kit::Tone::Error, reason.clone())
             .small()

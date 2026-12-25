@@ -169,10 +169,6 @@ impl Members {
         Ok(())
     }
 
-    pub fn add(&self, key: &str, value: Value) -> Result<Piece, String> {
-        Piece::new(key, value, &self.prefix)
-    }
-
     // Check the inverse through the same reader and writer as Undo.
     fn checked(&self, key: &str, piece: Option<&Piece>) -> Result<String, String> {
         let text = self.replace(key, piece)?;
@@ -207,7 +203,7 @@ impl Members {
         if self.piece.is_some() {
             return None;
         }
-        let after = self.add(key, value.clone()).ok()?;
+        let after = Piece::new(key, value.clone(), &self.prefix).ok()?;
         let text = self.checked(key, Some(&after)).ok()?;
         Some(Ok((after, text)))
     }

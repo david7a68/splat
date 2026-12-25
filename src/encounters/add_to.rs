@@ -146,11 +146,7 @@ impl Encounters {
             return Err(format!("“{name}” is already in “{title}”."));
         }
         let label = format!("Undo add {name}");
-        let how_many = if count > 1 {
-            format!("{count} × ")
-        } else {
-            String::new()
-        };
+        let how_many = times(count);
         let mut words = format!("Added {how_many}“{name}” to the draft of “{title}”.");
         let mut made = creature.new_row(Table::Roster);
         made.count = RowCount::new(count);

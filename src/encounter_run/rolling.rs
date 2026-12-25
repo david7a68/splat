@@ -1044,7 +1044,7 @@ impl Run {
         let who = self.rows()[actor].shown_name();
         let on = on.map(|row| self.attacked(row));
         let outcome = self.record(
-            |random| rolls::make(&who, link, mode, changes, None, random),
+            |random| rolls::make(&who, link, mode, changes, random),
             |outcome: &Outcome| spent_lines(&who, inspired, outcome.lines(on.as_ref())),
         )?;
         if inspired {
@@ -1799,8 +1799,7 @@ impl Run {
         if !open.is_empty() {
             let names = open.iter().map(|row| self.rows()[*row].shown_name());
             let names: Vec<_> = names.collect();
-            let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let names = splat_combat::encounter_run::some_names(&names);
+            let names = splat_campaign::name_list(&names);
             return Some(format!("{SAVE_NEEDED}: {names}."));
         }
         let mut targets = self.targets().into_iter();
@@ -2354,7 +2353,7 @@ mod tests {
 
     impl Run {
         fn start(&mut self, link: RollLink, roller: usize, mode: Mode, inspired: bool) {
-            let (intent, entry) = (rolls::Intent::Action, rolls::RollSource::text("Guard"));
+            let (intent, entry) = (rolls::Intent::Action, "Guard".into());
             let roller = Some(roller);
             self.roll_link(Ask {
                 intent,

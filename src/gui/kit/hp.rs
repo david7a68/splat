@@ -1,4 +1,4 @@
-use crate::design::{HpState, hp_state};
+use crate::design::{HpState, hp_state, or_unknown as known};
 use crate::gui::kit::flex_row;
 use crate::gui::kit::motion::{self, Length};
 use crate::gui::theme::TypeFace;
@@ -32,10 +32,6 @@ pub fn current_color(state: HpState) -> Hsla {
 
 pub const BAR_GAP: Pixels = px(2.0);
 pub const BAR_HEIGHT: Pixels = px(3.0);
-
-fn known(value: Option<i64>) -> String {
-    value.map_or_else(|| "?".to_owned(), |value| value.to_string())
-}
 
 pub fn readout(hp: Option<i64>, max: Option<i64>) -> Readout {
     let digits = 3.max(known(max).len()) as f32 + 1.0;

@@ -39,17 +39,12 @@ pub(super) fn words(text: impl Into<SharedString>) -> Div {
     shown
 }
 
-pub fn detail_row(
-    label: &str,
-    line: Pixels,
-    value: impl IntoElement,
-    window: &Window,
-) -> AnyElement {
+pub fn detail_row(label: &str, value: impl IntoElement, window: &Window) -> AnyElement {
     let label = human_label(label);
     let wide = kit::measure::exact_width(window, Type::StatLabel, &label) > LABEL_WIDTH - XS;
     let label = words(label)
         .ty(Type::StatLabel)
-        .line_height(line)
+        .line_height(XL)
         .text_color(colors().text);
     if wide {
         let row = kit::v_flex().pb(px(2.0)).child(item(label));
@@ -94,5 +89,5 @@ pub fn stat_detail(
     } else {
         part(value)
     };
-    detail_row(label, XL, shown, window)
+    detail_row(label, shown, window)
 }

@@ -810,11 +810,10 @@ pub(crate) fn written_link(
 pub(crate) fn written_entry_link(
     index: &ContentIndex,
     file: &EntryFile,
-    shown: Option<&str>,
     context: LinkContext,
 ) -> Result<NoteLink, String> {
     let note = index.at_entry_file(file)?;
-    write_target(index, note, file.heading.as_deref(), shown, context)
+    write_target(index, note, file.heading.as_deref(), None, context)
 }
 
 fn write_target(
@@ -1057,13 +1056,8 @@ impl CampaignLinks {
         link.ok_or_else(|| GONE.to_owned())
     }
 
-    pub fn entry_link(
-        &self,
-        entry: &EntryFile,
-        shown: Option<&str>,
-        context: LinkContext,
-    ) -> Result<NoteLink, String> {
-        written_entry_link(&*self.loaded()?, entry, shown, context)
+    pub fn entry_link(&self, entry: &EntryFile, context: LinkContext) -> Result<NoteLink, String> {
+        written_entry_link(&*self.loaded()?, entry, context)
     }
 
     pub fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {

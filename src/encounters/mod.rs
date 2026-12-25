@@ -34,6 +34,14 @@ use std::{
 };
 use uuid::Uuid;
 
+/// The number of creatures in a result, when it is more than one.
+pub fn times(count: u64) -> String {
+    match count {
+        1 => String::new(),
+        count => format!("{count} × "),
+    }
+}
+
 mod add_to;
 mod changes;
 mod check;
@@ -57,7 +65,7 @@ mod testing;
 mod tests;
 mod view;
 
-use check::{NameIndex, member_problem, shown_as, unread_member_name};
+use check::{NameIndex, member_problem, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, is_roll, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
@@ -161,7 +169,7 @@ pub struct Encounters {
     row_words: KeyedNames<String>,
 
     settings: settings::Settings,
-    run_folder_focus: bool,
+    pub run_folder_focus: bool,
 
     // What the app does next.
     pub go_to_run: Option<RunEntry>,
@@ -445,10 +453,6 @@ impl Encounters {
         self.leave_for_list();
         self.asks
             .extend(session.map(|session| Ask::BackToSession(session, file)));
-    }
-
-    pub fn draft_path(&self) -> Option<&str> {
-        self.open.draft.as_ref().map(|draft| draft.path.as_str())
     }
 
     pub fn toggle_row(&mut self, key: &str) {

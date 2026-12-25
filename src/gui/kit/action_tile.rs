@@ -3,8 +3,8 @@ use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeFace, XS,
     colors,
 };
+use crate::rolls::SpellOccurrence;
 use crate::rolls::plain::{self, TileView};
-use crate::rolls::{RollSource, SpellOccurrence};
 use crate::state_context::StateContext;
 use gpui::{
     ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -20,7 +20,7 @@ pub struct Roll<'a> {
     pub link: RollLink,
     pub occurrence: Option<SpellOccurrence>,
     pub ctx: Option<&'a StateContext>,
-    pub source: &'a RollSource,
+    pub source: &'a std::sync::Arc<str>,
 }
 
 impl Roll<'_> {
@@ -216,7 +216,7 @@ pub fn spell<'a>(
         SpellHost::Reader => (false, true),
     };
     if open {
-        view = view.without_spell_card();
+        view.rules = crate::rolls::plain::Rules::Instructions;
         view.tip
             .push(format!("Hide the description of {}.", view.name));
     }

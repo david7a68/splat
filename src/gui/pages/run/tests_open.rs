@@ -19,30 +19,34 @@ fn close(shell: &mut Shell) {
     );
 }
 
-/// The fixture’s run in progress, opened as Resume opens it.
-pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
+/// Read the encounters and the saved runs of the campaign again.
+pub(crate) fn read_fights(app: &mut crate::Splat) -> crate::persistence::Campaign {
+    let campaign = app.campaigns.active_campaign();
+    let campaign = campaign.expect("the fixture’s campaign");
+    app.encounters
+        .refresh_now(&campaign, app.campaigns.modules());
+    campaign
+}
+
+/// The fixture’s run in progress, opened as Resume opens it. The page stays.
+pub(crate) fn resume_saved(app: &mut crate::Splat, name: &str) {
+    let campaign = read_fights(app);
+    let runs = app.encounters.saved_runs();
+    let mut named = runs
+        .iter()
+        .filter(|run| run.encounter == name || run.label.contains(name));
+    let path = named.next().map(|run| run.path.clone());
+    let path = path.unwrap_or_else(|| {
+        let names: Vec<_> = runs.iter().map(|run| &run.encounter).collect();
+        panic!("no saved run of {name}: {names:?}")
+    });
+    app.encounters.open_saved_run(&path, &campaign);
+}
+
+fn open(shell: &mut Shell, act: impl FnOnce(&mut crate::Splat)) {
     close(shell);
     shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        let runs = root.app.encounters.saved_runs();
-        let path = runs
-            .iter()
-            .find(|run| run.encounter == name || run.label.contains(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no saved run of {name}: {:?}",
-                    runs.iter().map(|run| &run.encounter).collect::<Vec<_>>()
-                )
-            })
-            .path
-            .clone();
-        root.app.encounters.open_saved_run(&path, &campaign);
+        act(&mut root.app);
         root.show_page(Page::Run, cx);
     });
     assert!(
@@ -51,22 +55,15 @@ pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
     );
 }
 
+/// The fixture’s run in progress, on the run page.
+pub(crate) fn open_saved(shell: &mut Shell, name: &str) {
+    open(shell, |app| resume_saved(app, name));
+}
+
 /// A new run of an encounter, in setup, as `Start fight` starts it.
 pub(crate) fn start(shell: &mut Shell, path: &str) {
-    close(shell);
-    shell.update(|root, _, cx| {
-        let campaign = root
-            .app
-            .campaigns
-            .active_campaign()
-            .expect("the fixture’s campaign");
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign).unwrap();
-        root.show_page(Page::Run, cx);
+    open(shell, |app| {
+        let campaign = read_fights(app);
+        app.encounters.run_path(path, &campaign).unwrap();
     });
-    assert!(
-        shell.read(|root| root.app.encounters.has_run()),
-        "the run starts"
-    );
 }

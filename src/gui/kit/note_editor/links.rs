@@ -974,9 +974,7 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn drop_entry(&mut self, entry: &crate::lookup::EntryFile, place: InsertPlace) {
-        let written = self.insert_with(place, |links, context| {
-            links.entry_link(entry, None, context)
-        });
+        let written = self.insert_with(place, |links, context| links.entry_link(entry, context));
         if written.is_ok() {
             self.keyboard_to_note();
         }

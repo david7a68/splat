@@ -75,9 +75,7 @@ fn words(snapshot: &Snapshot, entry: &Entry, carry: &Carry) -> Option<String> {
             let cell = [named(row)].into_iter().chain(more);
             let cell = cell.collect::<Vec<_>>().join(" · ");
             let cell = cell.replace('\n', " ").replace('|', "\\|");
-            let ac = member
-                .ac
-                .map_or_else(|| "?".to_owned(), |ac| ac.to_string());
+            let ac = design::or_unknown(member.ac);
             let hp = member.hp.words(carry);
             let hp = hp.as_deref().unwrap_or("?");
             body.push_str(&format!("| {cell} | {ac} | {hp} |\n"));

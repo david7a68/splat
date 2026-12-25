@@ -2174,13 +2174,12 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
         let names = kit::probe::names();
         names.iter().any(|n| n.starts_with("Undo add Long rest"))
     };
-    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
     let add = shell.scroll_into_view("Add long rest to Timeline");
     shell.hold_and_move(add, add);
     splat_design::frame_clock::set(-1000.);
     shell.release(add);
     assert!(undo());
-    let before = events(&mut shell);
+    let before = shell.event_count();
     // The pointer only gives Add the keyboard: it is released away from it.
     let add = shell.scroll_into_view("Add long rest to Timeline");
     shell.hold_and_move(add, point(add.x, px(5.)));
@@ -2188,7 +2187,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     shell.key_down("space");
     splat_design::frame_clock::set(-1000.);
     shell.key_up("space");
-    assert_eq!(events(&mut shell), before + 1);
+    assert_eq!(shell.event_count(), before + 1);
     assert!(undo());
 }
 

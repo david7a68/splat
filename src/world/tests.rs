@@ -134,10 +134,8 @@ impl Desk {
             .newest_first()
             .find(|act| act.undo.is_some());
         let id = act.ok_or("No Undo.")?.id;
-        design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id);
-        let mut left = self.reader.acts.newest_first().filter(|act| act.id == id);
-        left.next()
-            .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+        let why = design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id);
+        why.map_or(Ok(()), Err)
     }
 
     fn key(&mut self, redo: bool) -> Option<String> {
@@ -173,10 +171,8 @@ impl Desk {
     }
 
     fn undo_act(&mut self, id: design::ResultOrder) -> Result<(), String> {
-        design::acts::undo(&mut self.files, |files| &mut files.acts, id);
-        let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
-        left.next()
-            .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+        let why = design::acts::undo(&mut self.files, |files| &mut files.acts, id);
+        why.map_or(Ok(()), Err)
     }
 
     /// The files that the newest file act names because something in them stays.

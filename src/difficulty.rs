@@ -157,8 +157,7 @@ impl Difficulty {
                 return Some((Some(rating.word.text()), xp + &room.unwrap_or_default()));
             }
             (0, None) => return Some((None, self.missing.as_ref()?.short().to_owned())),
-            (1, _) => "1 creature has".to_owned(),
-            (more, _) => format!("{more} creatures have"),
+            (some, _) => crate::design::count(some as usize, "creature has", "creatures have"),
         };
         Some((None, format!("{xp} · {without} unknown XP")))
     }
@@ -196,9 +195,8 @@ pub struct Rating {
     pub party: Weighed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weighed {
-    #[default]
     Roster,
     Campaign,
     Stated,

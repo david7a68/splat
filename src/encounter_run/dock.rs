@@ -422,8 +422,7 @@ impl Run {
         let free = self.unapplied_words(None, false);
         let free = free.map(|words| format!("{words} with no target"));
         let rows: Vec<_> = free.into_iter().chain(rows).collect();
-        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let words = splat_combat::encounter_run::some_names(&rows);
+        let words = splat_campaign::name_list(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
     }
 

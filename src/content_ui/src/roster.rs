@@ -30,7 +30,6 @@ pub struct RunGroup {
     pub xp: u64,
     pub xp_unknown: Vec<String>,
     pub unavailable: u64,
-    pub unavailable_members: Vec<(usize, u64, String)>,
     /// Every reason this group cannot be added now: first the lines of `warnings`.
     pub problem: Option<String>,
     pub warnings: Vec<MemberFault>,
@@ -101,16 +100,24 @@ impl RunGroup {
         facts.join(" · ")
     }
 
+    pub fn changed(&self) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| member.overrides.changes_creature())
+    }
+
     pub fn heading(&self) -> String {
         if self.joinable_count() == 0 && self.unavailable > 0 {
             return self.facts(false);
         }
         let mut words = self.facts(true);
-        let has = |what: fn(&Overrides) -> bool| self.members.iter().any(|m| what(&m.overrides));
-        if has(Overrides::changes_creature) {
+        if self.changed() {
             words += &format!(" · {}\u{a0}Changed", design::icons::CHANGED);
         }
-        if has(|overrides| overrides.loot.is_some()) {
+        if self
+            .members
+            .iter()
+            .any(|member| member.overrides.loot.is_some())
+        {
             words += " · Loot";
         }
         words
@@ -131,7 +138,7 @@ impl RunGroup {
 
     pub fn count_label(&self) -> String {
         let all = self.joinable_count().saturating_add(self.unavailable);
-        if self.unavailable_members.is_empty() {
+        if self.warnings.is_empty() {
             design::count(all as usize, "member", "members")
         } else {
             format!("{} of {all} can join", self.joinable_count())

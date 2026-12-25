@@ -18,8 +18,6 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
         splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
     let (start, body) = template.split_once("> trackers:\n").unwrap();
     let end = &body[body.find("> ```").unwrap()..];
-    let mut total = 0;
-    let mut refused = 0;
     let mut failures = Vec::new();
     for (case, block) in [
         ("plain", "name: Watch\n    start: 2"),
@@ -70,7 +68,6 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                     let suffix = lines(format!("{below}{last}{end}"));
                     let original = format!("{prefix}{}{suffix}", lines(row.clone()));
                     for act in ["create", "edit", "rename", "delete"] {
-                        total += 1;
                         fs::write(&file, &original).unwrap();
                         let key = if act == "create" { "fresh" } else { "watch" };
                         let mut expected = (*parse(&original).fields).clone();
@@ -84,7 +81,7 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                                 "create" => {
                                     let value = mapping([("name", "Fresh".into())]);
                                     group.insert(key.into(), value.clone());
-                                    Some(members.add(key, value)?)
+                                    Some(Piece::new(key, value, &members.prefix)?)
                                 }
                                 "delete" => {
                                     group.remove(key);
@@ -104,10 +101,7 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                             Ok(old)
                         };
                         let ok = match perform() {
-                            Err(_) => {
-                                refused += 1;
-                                case == "comments" && read() == original
-                            }
+                            Err(_) => case == "comments" && read() == original,
                             Ok(old) => {
                                 let written = read();
                                 let outside = if act == "create" {
@@ -135,7 +129,6 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
             }
         }
     }
-    eprintln!("{total} cases, {refused} refused");
     assert!(
         failures.is_empty(),
         "{} failures, first: {:?}",

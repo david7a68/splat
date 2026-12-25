@@ -6,6 +6,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
+use crate::gui::pages::run::tests_open::open_saved;
 use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
@@ -989,24 +990,6 @@ fn a_missing_place_survives_recovery_until_cleared() {
     }
 }
 
-/// The fixture's run in progress, opened as Resume opens it.
-fn open_run(shell: &mut Shell) {
-    shell.update(|root, _, cx| {
-        let campaign = root.app.campaigns.active_campaign().unwrap();
-        let modules = root.app.campaigns.modules().to_vec();
-        let encounters = &mut root.app.encounters;
-        encounters.refresh_now(&campaign, &modules);
-        let runs = encounters.saved_runs();
-        let run = runs
-            .iter()
-            .find(|run| run.encounter == crate::fixtures::RUN);
-        let path = run.expect("the fixture's saved run").path.clone();
-        encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(shell.read_app(|app| app.encounters.has_run()));
-}
-
 fn joined(shell: &mut Shell, name: &str) -> Vec<Option<i64>> {
     shell.read_app(|app| {
         let people = app.encounters.run().unwrap().state().participants.iter();
@@ -1050,7 +1033,7 @@ fn npc_in_lookup() {
         shell.press("escape");
     }
     shell.update_and_notify(|root| root.app.lookup.close());
-    open_run(&mut shell);
+    open_saved(&mut shell, crate::fixtures::RUN);
     shell.press("ctrl-k");
     shell.replace_in(SEARCH_NAME, "Rook Ambry");
     for name in ["Guard", "Watch House", "Add to Log", "File and source"] {
@@ -1264,7 +1247,7 @@ fn an_npc_joins_after_a_refused_save() {
     let path = "NPCs/Mill Warden.md";
     let npc = shell.world_entry(path, "npc", "");
     shell.reload_index(Some(npc));
-    open_run(&mut shell);
+    open_saved(&mut shell, crate::fixtures::RUN);
     shell.show_page(Page::World);
     shell.update_app(|app| app.world_page.press_note(npc));
     shell.click("Add Mill Warden to the fight");

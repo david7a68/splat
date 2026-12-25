@@ -43,7 +43,6 @@ pub struct RunForm {
     pub previous_party: Option<(u64, u64)>,
     rejected: BTreeMap<String, String>,
     pub has_party: bool,
-    pub weigh_most: (u64, u64),
 }
 
 impl RunForm {
@@ -403,7 +402,6 @@ impl Encounters {
             rejected: draft.typed.clone(),
             previous_party: draft.party_before.map(numbers),
             has_party: !snapshot.scale.party.is_empty(),
-            weigh_most: crate::encounter_settings::WEIGH_FOR_MOST,
         })
     }
 
@@ -670,14 +668,6 @@ impl Encounters {
         let file = kind.value(&self.snapshot.as_ref()?.options).as_str();
         let edit = self.settings.folders.0.get(kind.label());
         Some(edit.and_then(|edit| edit.now.as_str()).unwrap_or(file))
-    }
-
-    pub fn want_run_folder_focus(&mut self) {
-        self.run_folder_focus = true;
-    }
-
-    pub fn take_run_folder_focus(&mut self) -> bool {
-        std::mem::take(&mut self.run_folder_focus)
     }
 
     pub fn set_folder(&mut self, kind: CombatFolder, words: &str) {

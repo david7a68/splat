@@ -266,7 +266,7 @@ impl Encounters {
         if self.continue_key != Some(key) {
             let rule = |id| {
                 if timeline.conflict() {
-                    return Some(Run::UNSETTLED);
+                    return Some(crate::encounter_run::CONTINUE_DISK_CHANGED);
                 }
                 let readable = timeline.unreadable().is_none();
                 crate::encounter_run::continue_blocked(timeline.events(), readable, id)
