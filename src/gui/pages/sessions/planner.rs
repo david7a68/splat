@@ -858,7 +858,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .child(tools)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
-        .child(div().pl(L).child(kit::button::line(actions)))
+        .child(
+            div()
+                .relative()
+                .child(kit::results::keep_clear())
+                .pl(L)
+                .child(kit::button::line(actions)),
+        )
         .children(error.map(|words| kit::Message::new(kit::Tone::Warning, words).small()))
         .into_any_element()
 }

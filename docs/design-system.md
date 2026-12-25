@@ -1152,7 +1152,9 @@ It takes no space from a note, list or grid, and a page never moves when it come
 its words. One function gives its place, `place` in `kit::results`: a message starts where the last one stood on
 the page, and goes above each thing that it would cover, if the page has the room. Such a thing is the control
 that the DM pressed or reached with a key, and each part with `kit::results::keep_clear`: a new tile that the
-message is about and a row of controls at the foot of a page. The messages there have
+message is about and each row of controls at the foot of a page or of a column in it, such as the tools under a
+note. Such a row needs it although the message usually stands above it: a refusal below the row moves the
+message up. The messages at the foot have
 `kit::results::keep_messages_clear`, and `kit::panes::message_footer` puts it on them. A row of a menu goes with its
 menu, so its message comes at the usual place. The message moves only until the pointer moves or the wheel
 turns: a tile that the wheel moves goes past under it. One function, `meets`, gives the gap of `S` below the

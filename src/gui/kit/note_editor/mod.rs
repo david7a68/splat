@@ -601,7 +601,15 @@ impl NoteEditor {
         column
             .relative()
             .when(scrolls, |column| column.child(start))
-            .child(div().w_full().pt(S).child(bar))
+            .child(
+                div()
+                    .relative()
+                    // With another height the page scrolls the field clear.
+                    .when(fill, |row| row.child(super::results::keep_clear()))
+                    .w_full()
+                    .pt(S)
+                    .child(bar),
+            )
             .when(scrolls, |column| column.child(end))
     }
 }
