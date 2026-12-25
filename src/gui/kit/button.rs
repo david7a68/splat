@@ -93,10 +93,6 @@ impl Button {
         &self.press.id
     }
 
-    pub(super) fn has_key(&self) -> bool {
-        matches!(self.key, Some((_, true)))
-    }
-
     pub(crate) fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self

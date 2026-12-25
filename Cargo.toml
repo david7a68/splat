@@ -13,27 +13,8 @@ harness = false
 
 [workspace]
 exclude = [".devenv/gpui", ".devenv/gpui-kit"]
-members = [
-    "crates/assets",
-    "crates/campaign",
-    "crates/character",
-    "crates/cli",
-    "crates/combat",
-    "crates/content",
-    "src/campaign_packages",
-    "src/canvas",
-    "src/content_ui",
-    "src/design",
-    "src/encounters_ui",
-    "src/library_page",
-    "src/note_editor",
-    "src/session_records",
-    "src/party_support",
-    "src/party_page",
-    "src/sessions_ui",
-    "src/trackers",
-    "src/world_page",
-]
+# Cargo adds each crate that the root package needs. No crate needs the command-line tool.
+members = ["crates/cli"]
 default-members = [
     ".",
     "crates/assets",

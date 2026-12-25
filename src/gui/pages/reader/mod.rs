@@ -9,7 +9,6 @@ use gpui::{Context, Window};
 #[derive(Default)]
 pub struct State {
     pub(crate) preview: Option<Preview>,
-    pub(crate) isolated: bool,
 }
 
 #[cfg(test)]

@@ -799,11 +799,6 @@ impl EditorHandle {
         self.select_with_direction(range, false, cx);
     }
 
-    #[cfg(test)]
-    pub fn selection(&self, cx: &App) -> Range<usize> {
-        self.selected(cx).0
-    }
-
     pub fn selected(&self, cx: &App) -> (Range<usize>, bool) {
         let input = self.1.read(cx);
         (input.selected_range(), input.is_selection_reversed())
@@ -835,17 +830,8 @@ impl EditorHandle {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn input(&self) -> Entity<TextareaState> {
-        self.1.clone()
-    }
-
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.1.read(cx).range_to_bounds(&(at..at))
-    }
-
-    pub fn caret_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
-        self.bounds_at(self.caret(cx), cx)
     }
 
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -1378,10 +1364,7 @@ pub(crate) fn moves_caret(key: &gpui::Keystroke, window: &Window) -> bool {
 }
 
 pub fn typing(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
+    in_context(TYPING, window) || in_context("NoteEditor", window)
 }
 
 pub(super) fn in_note(window: &Window) -> bool {

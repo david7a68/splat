@@ -102,17 +102,6 @@ impl ListPlaces {
         }
     }
 
-    pub fn splice(
-        &mut self,
-        key: &PlaceKey,
-        state: &ListState,
-        removed: std::ops::Range<usize>,
-        inserted: usize,
-    ) {
-        self.places.splice(key, removed.clone(), inserted);
-        state.splice(removed, inserted);
-    }
-
     pub fn measured(
         &mut self,
         key: &PlaceKey,

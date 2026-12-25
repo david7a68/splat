@@ -681,10 +681,7 @@ pub(super) fn row_link(
 const READER: &str = "CreatureReader";
 
 fn reader_has_focus(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|key| key.contains(READER))
+    kit::field::in_context(READER, window)
 }
 
 fn back_to_results(root: &mut SplatRoot) {

@@ -55,8 +55,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 }
 
 pub fn bar_has_keyboard(window: &Window) -> bool {
-    let contexts = window.context_stack();
-    contexts.iter().any(|context| context.contains(BAR))
+    super::field::in_context(BAR, window)
 }
 
 pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {

@@ -319,9 +319,8 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
     } else if !root.modal_open(window, cx) {
         root.copied = None;
         root.reported = None;
-        let stack = window.context_stack();
         root.keys = Panel {
-            in_note: stack.iter().any(|context| context.contains("NoteEditor")),
+            in_note: kit::field::in_context("NoteEditor", window),
             focus: true,
             ..Panel::default()
         };

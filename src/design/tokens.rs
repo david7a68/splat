@@ -290,17 +290,6 @@ pub const RUN_LARGE: RunScale = RunScale {
     max_width: 760.0,
 };
 
-impl RunScale {
-    /// The largest size at which every row still fits in this height and width.
-    pub fn fit(height: f32, width: f32, rows: usize) -> Self {
-        let each = height / rows.max(1) as f32;
-        [RUN_LARGE, RUN_REGULAR]
-            .into_iter()
-            .find(|scale| each >= scale.row && width >= scale.max_width - 120.0)
-            .unwrap_or(RUN_COMPACT)
-    }
-}
-
 pub const FAMILY_UI: &str = "ui";
 pub const FAMILY_UI_MEDIUM: &str = "ui-medium";
 pub const FAMILY_UI_BOLD: &str = "ui-bold";
@@ -317,6 +306,9 @@ macro_rules! type_scale {
         pub enum Type { $($role),+ }
 
         impl Type {
+            #[cfg(any(test, feature = "test-support"))]
+            pub const ALL: &[Self] = &[$(Self::$role),+];
+
             pub const fn size(self) -> f32 {
                 match self { $(Self::$role => $size),+ }
             }
@@ -480,18 +472,6 @@ mod tests {
             let parts = a.to_be_bytes().into_iter().zip(b.to_be_bytes());
             let apart: u32 = parts.map(|(a, b)| u32::from(a.abs_diff(b))).sum();
             assert!(apart >= 60, "{name}: {apart}");
-        }
-    }
-
-    #[test]
-    fn the_run_scale_grows_only_when_rows_fit() {
-        for (height, width, rows, scale) in [
-            (432.0, 450.0, 12, RUN_COMPACT),
-            (432.0, 600.0, 8, RUN_REGULAR),
-            (800.0, 760.0, 8, RUN_LARGE),
-            (800.0, 760.0, 20, RUN_COMPACT),
-        ] {
-            assert_eq!(RunScale::fit(height, width, rows), scale);
         }
     }
 }

@@ -22,13 +22,6 @@ pub(super) struct Kept {
 
 const HELD_WORDS: &str = "The selection had closed words. They are open now. Press again.";
 
-#[cfg(test)]
-impl Kept {
-    pub(super) fn owner(&self) -> splat_content_ui::note_editor::folds::FoldOwner {
-        self.snapshot.as_ref().expect("drawn note").folds.clone()
-    }
-}
-
 impl NoteState {
     /// The note the folds are for, while the editor holds the same words.
     fn folded_note(&self) -> Option<&Snapshot> {

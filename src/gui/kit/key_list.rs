@@ -14,10 +14,7 @@ use std::rc::Rc;
 const WALKS: &str = "KeyList";
 
 pub(super) fn walking(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(WALKS))
+    super::field::in_context(WALKS, window)
 }
 
 /// The active row of a list, its keyboard and its place. The active row follows its object's id.

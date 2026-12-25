@@ -347,10 +347,6 @@ impl NoteHandle {
         self.0.read(cx).passage(cx)
     }
 
-    pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
-        self.0.read(cx).folded.owner()
-    }
-
     pub(crate) fn holds_drop(&self, cx: &App) -> bool {
         self.0.read(cx).holds_drop()
     }
@@ -358,14 +354,6 @@ impl NoteHandle {
     pub(crate) fn link_rows(&self, cx: &mut App) -> Option<usize> {
         let list = self.0.read(cx).picker.open.as_ref()?.list.clone()?;
         Some(list.count(cx))
-    }
-
-    pub(crate) fn link_press_active(&self, window: &mut Window, cx: &mut App) {
-        let open = self.0.read(cx).picker.open.clone();
-        if let Some(list) = open.and_then(|open| open.list) {
-            let enter = gpui::Keystroke::parse("enter").expect("a key");
-            list.key(&enter, window, cx);
-        }
     }
 
     pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {

@@ -22,10 +22,7 @@ const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 const GENERATED: &str = "LookupGeneratedNpc";
 
 pub(crate) fn generated_focused(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(GENERATED))
+    kit::field::in_context(GENERATED, window)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -191,7 +191,7 @@ pub(crate) mod pointer {
 enum Settle {
     Quiet,
     Action,
-    Input { sent: u64, typing: Option<u64> },
+    Input(u64),
 }
 
 /// The app in a headless window.
@@ -500,17 +500,6 @@ impl Shell {
         self.finish_frames(Settle::Action);
     }
 
-    /// GPUI draws a dirty window as the input's effects end. An isolated editor can use that
-    /// frame.
-    fn type_and_settle(&mut self, input: impl FnOnce(&mut Self) -> u64) {
-        let before = FRAMES.get();
-        let sent = input(self);
-        self.finish_frames(Settle::Input {
-            sent,
-            typing: Some(before),
-        });
-    }
-
     fn finish_frames(&mut self, frames: Settle) {
         self.cx.run_until_parked();
         if self.hurries {
@@ -521,18 +510,10 @@ impl Shell {
         // window. A silent update still needs a draw.
         let first = match frames {
             Settle::Quiet => (1, 1),
-            Settle::Input { sent, typing }
+            Settle::Input(sent)
                 if self.read(|root| kit::probe::drawn() == Some(root.probe_window)) =>
             {
-                let drawn = FRAMES.get();
-                let missing = usize::from(drawn <= sent);
-                if !self.read(|root| root.pages.reader.isolated) {
-                    (missing, 4)
-                } else if typing.is_some_and(|before| drawn > before) {
-                    (0, 1)
-                } else {
-                    (missing + 1, 4)
-                }
+                (usize::from(FRAMES.get() <= sent), 4)
             }
             _ => (2, 4),
         };
@@ -548,7 +529,7 @@ impl Shell {
             }
             let reads = self.read_app(background_reads);
             if reads.iter().all(|(busy, _)| !busy) {
-                if matches!(frames, Settle::Input { .. }) {
+                if matches!(frames, Settle::Input(_)) {
                     self.read_root_window(|root, window, cx| {
                         // Previews can be drawings with no controls. The page itself
                         // accepts fight keys and, after a blank press, words for Notes.
@@ -576,7 +557,7 @@ impl Shell {
                         "The ring starts before the words, and its box cuts it: {cut}. See `kit::focus::cut_past_ring`"
                     );
                 }
-                self.new_act_is_in_reach(matches!(frames, Settle::Input { .. }));
+                self.new_act_is_in_reach(matches!(frames, Settle::Input(_)));
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
@@ -1073,30 +1054,8 @@ impl Shell {
         // The last text has its mark to its last letter. Its box can have more room than words.
         let label = &texts.last()?.0;
         use super::theme::{Type, TypeFace as _};
-        let sizes = [
-            Type::Display,
-            Type::Title,
-            Type::Section,
-            Type::Heading,
-            Type::Body,
-            Type::Strong,
-            Type::Name,
-            Type::Small,
-            Type::Group,
-            Type::Label,
-            Type::Numeral,
-            Type::NumeralLarge,
-            Type::Round,
-            Type::Prose,
-            Type::ProseCompact,
-            Type::ProseStrong,
-            Type::ProseItalic,
-            Type::StatLabel,
-            Type::Stat,
-            Type::Mono,
-        ];
         let widths = self.in_window(|window, _| {
-            let sizes = sizes
+            let sizes = Type::ALL
                 .iter()
                 .filter(|size| size.line_px() <= last.size.height);
             // The words come without the hair spaces that a label in capitals has on the screen.
@@ -1457,7 +1416,7 @@ impl Shell {
     }
 
     fn after_dispatch(&mut self, sent: u64) {
-        self.finish_frames(Settle::Input { sent, typing: None });
+        self.finish_frames(Settle::Input(sent));
     }
 
     fn send_and_settle(&mut self, input: PlatformInput) {
@@ -1636,15 +1595,13 @@ impl Shell {
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
             let undo = (text == "ctrl-z").then(|| self.before_undo());
-            self.type_and_settle(|shell| {
-                // GPUI activates buttons on Enter or Space release. Other
-                // keys act on press, so a draw after key-down counts too.
-                let on_release = matches!(key.key.as_str(), "enter" | "space");
-                let down = shell.dispatch_key(key.clone());
-                shell.cx.run_until_parked();
-                let up = shell.release_key(key);
-                if on_release { up } else { down }
-            });
+            // GPUI activates buttons on Enter or Space release. Other
+            // keys act on press, so a draw after key-down counts too.
+            let on_release = matches!(key.key.as_str(), "enter" | "space");
+            let down = self.dispatch_key(key.clone());
+            self.cx.run_until_parked();
+            let up = self.release_key(key);
+            self.after_dispatch(if on_release { up } else { down });
             if let Some(made) = undo.flatten() {
                 self.undo_took(made);
             }
@@ -1690,14 +1647,12 @@ impl Shell {
     }
 
     pub(crate) fn type_text(&mut self, words: &str) {
-        self.type_and_settle(|shell| {
-            let mut sent = FRAMES.get();
-            for character in words.chars() {
-                sent = shell.dispatch_key(Self::text_key(character.to_string()));
-                shell.cx.run_until_parked();
-            }
-            sent
-        });
+        let mut sent = FRAMES.get();
+        for character in words.chars() {
+            sent = self.dispatch_key(Self::text_key(character.to_string()));
+            self.cx.run_until_parked();
+        }
+        self.after_dispatch(sent);
     }
 
     /// Each letter and key follows at once, with no task between: a field that gives its words to
@@ -1719,7 +1674,8 @@ impl Shell {
 
     /// One input, as a paste or an input method gives it.
     pub(crate) fn insert_text(&mut self, words: &str) {
-        self.type_and_settle(|shell| shell.dispatch_key(Self::text_key(words.to_owned())));
+        let sent = self.dispatch_key(Self::text_key(words.to_owned()));
+        self.after_dispatch(sent);
     }
 
     /// Exercise typing at the default size only.

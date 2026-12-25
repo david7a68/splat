@@ -374,19 +374,10 @@ pub(crate) mod probe {
 
     thread_local! {
         static REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-        static ALL_REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     pub(crate) fn note_reveal() {
         REVEALS.set(REVEALS.get() + 1);
-        ALL_REVEALS.set(ALL_REVEALS.get() + 1);
-    }
-
-    pub(crate) fn reveals() -> (usize, usize) {
-        (
-            REVEALS.with(std::cell::Cell::get),
-            ALL_REVEALS.with(std::cell::Cell::get),
-        )
     }
 
     type Caret = (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>);
