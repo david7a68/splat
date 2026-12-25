@@ -267,7 +267,7 @@ impl Scope {
         &self,
         record: &EntitySnapshot,
         read: SheetRead,
-        routes: &mut Option<Destinations>,
+        routes: &mut Option<Result<Destinations, String>>,
         tell: &dyn Fn(Event),
     ) {
         let id = &record.source.character_id;
@@ -289,13 +289,18 @@ impl Scope {
         let routes = routes.get_or_insert_with(|| {
             let settings = crate::persistence::Store::user().and_then(|mut store| store.load());
             let modules = settings.map(|settings| settings.modules);
-            crate::content_workspace::destinations(&self.path, &modules.unwrap_or_default())
+            let modules = modules.unwrap_or_default();
+            crate::content_workspace::destinations(&self.path, self.local, &modules)
         });
-        let saved = if read == SheetRead::Replace {
-            record.overwrite_campaign_copy_to(&self.path, routes)
-        } else {
-            let saved = record.save_campaign_copy_to(&self.path, routes);
-            saved.map(|_| Vec::new())
+        let saved = match routes {
+            Err(why) => Err(CampaignCopyError::Failed(why.clone())),
+            Ok(routes) if read == SheetRead::Replace => {
+                record.overwrite_campaign_copy_to(&self.path, routes)
+            }
+            Ok(routes) => {
+                let saved = record.save_campaign_copy_to(&self.path, routes);
+                saved.map(|_| Vec::new())
+            }
         };
         if automatic && matches!(saved, Err(CampaignCopyError::Failed(_))) {
             sheet_writer::release(&self.path, device, hermetic::now());

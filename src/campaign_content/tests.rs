@@ -740,3 +740,58 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     assert!(content.show_undone(ResultOrder::step(HasUndo::Later), kept(vec![])));
     assert_eq!(line(&content), ("Apply undone.".to_owned(), None));
 }
+
+#[test]
+fn a_second_campaign_file_does_not_end_the_choice_of_a_package() {
+    let (_temp, active, mut content, _) = one_package();
+    let folders = tempfile::tempdir().unwrap();
+    let path = folders.path().join("guide");
+    fs::create_dir(&path).unwrap();
+    let package = crate::library::note_text("Guide", "package", Some("guide"));
+    fs::write(path.join("Package.md"), package).unwrap();
+    let item = crate::library::note_text("Ash Rod", "item", None);
+    fs::write(path.join("Ash Rod.md"), item).unwrap();
+    let guide = crate::library::local_module(&path).unwrap();
+    let folder = splat::content::read_folder(&path).unwrap();
+    let rod = folder.entries.iter().find(|entry| entry.kind == "item");
+    let rod = rod.unwrap().id;
+    let mut campaigns = Campaigns::at(folders.path().join("settings.json"));
+    campaigns.register_module(guide.clone()).unwrap();
+    campaigns.open_for_test(&active);
+    campaigns
+        .choose_in_campaign(active.id, guide.id, None)
+        .unwrap();
+    // A note of the campaign needs the rod, and the import has it in the package.
+    let user = crate::library::note_text("Ash Guard", "creature", None);
+    let needs = serde_yaml_ng::to_value([EntryRef::id(rod)]).unwrap();
+    let user = splat::content::formats::patch_model(&user, &[("splat_requires", Some(needs))]).unwrap();
+    fs::write(active.path.join("Ash Guard.md"), user).unwrap();
+    fs::create_dir_all(active.path.join("Campaign Package")).unwrap();
+    let routes = format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: package\nsplat_name: Campaign Package\nsplat_namespace: campaign_package\nsplat_import_form: 3\nsplat_import_routes:\n  \"item:rod\":\n    name: Ash Rod\n    kind: item\n    id: {rod}\n    package: {}\n    sources:\n    - \"item:rod\"\n---\n\n# Campaign Package\n",
+        Uuid::new_v4(),
+        guide.id
+    );
+    fs::write(active.path.join("Campaign Package/Package.md"), routes).unwrap();
+    let ctx = StateContext::default();
+    let moves_back = |content: &mut CampaignContent| {
+        content.check_now(&ctx, &campaigns);
+        let check = content.review.pending.as_mut().unwrap();
+        crate::state_context::wait_for_answer(&mut check.receiver);
+        content.finish_check();
+        let rows = content.review.rows.iter();
+        rows.filter(|row| row.change == Move::ToCampaign)
+            .map(|row| row.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    assert_eq!(moves_back(&mut content), none, "the campaign uses the package");
+    fs::copy(
+        active.path.join("Campaign.md"),
+        active.path.join("Campaign (conflict).md"),
+    )
+    .unwrap();
+    assert_eq!(moves_back(&mut content), none, "the package is still chosen");
+    let why = content.review.failure.as_deref().unwrap();
+    assert!(why.contains("Campaign (conflict).md"), "{why}");
+}

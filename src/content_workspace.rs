@@ -715,17 +715,16 @@ fn registered(modules: &[Module]) -> Vec<Registered> {
     registered.collect()
 }
 
-pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destinations {
-    let document = CampaignDocument::discover(root)
-        .ok()
-        .flatten()
-        .and_then(|campaign| CampaignDocument::load(&campaign).ok());
-    let Some(document) = document else {
-        return Default::default();
+/// Where the definitions of an import go. A fault of the campaign’s own file stops the import.
+pub fn destinations(
+    root: &Path,
+    campaign: Uuid,
+    modules: &[Module],
+) -> Result<campaign_package::Destinations, String> {
+    let Some(entry) = campaign_manifest(root, Some(campaign))? else {
+        return Ok(Default::default());
     };
-    if modules.is_empty() {
-        return campaign_package::Destinations::new(document.campaign.id, Vec::new());
-    }
+    let document = CampaignDocument::load(&campaign_metadata(&entry, root)?)?;
     let whole = |choice: &PackageSelection| {
         choice.selection == Selection::All && choice.package.id.is_some()
     };
@@ -745,12 +744,13 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
             .map(|id| Reference::Id(*id))
             .collect()
     });
+    let here = |id: Uuid| modules.iter().find(|m| m.id == id);
+    let away = selections.iter().filter_map(|chosen| chosen.package.id);
+    let away: Vec<_> = away.filter(|id| here(*id).is_none()).collect();
     let packages = selections
         .iter()
         .filter_map(|selection| {
-            let module = modules
-                .iter()
-                .find(|m| Some(m.id) == selection.package.id)?;
+            let module = here(selection.package.id?)?;
             let only = match &selection.selection {
                 Selection::All => None,
                 Selection::Selected { entries } => Some(enabled.clone().unwrap_or_else(|| {
@@ -768,7 +768,7 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
             })
         })
         .collect();
-    campaign_package::Destinations::new(document.campaign.id, packages)
+    Ok(campaign_package::Destinations::new(document.campaign.id, packages).and_away(away))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -4390,7 +4390,8 @@ mod tests {
         let (campaign_root, folder) = (root.path().join("campaign"), root.path().join("package"));
         fs::create_dir_all(&campaign_root).unwrap();
         fs::create_dir_all(&folder).unwrap();
-        let (package, chosen, needed, other) = (
+        let (campaign, package, chosen, needed, other) = (
+            Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -4419,7 +4420,7 @@ mod tests {
         item(other, "Other", "splat_dndbeyond_ids:\n- item:other\n");
         fs::write(
             campaign_root.join("Campaign.md"),
-            fixture(&format!("splat_id: {}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n", Uuid::new_v4())),
+            fixture(&format!("splat_id: {campaign}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n")),
         )
         .unwrap();
         let modules = [Module {
@@ -4427,7 +4428,7 @@ mod tests {
             name: "P".into(),
             path: folder,
         }];
-        let destinations = destinations(&campaign_root, &modules);
+        let destinations = destinations(&campaign_root, campaign, &modules).unwrap();
         assert!(destinations.lists("item:needed"));
         assert!(!destinations.lists("item:other"));
     }

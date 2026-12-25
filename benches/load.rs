@@ -206,8 +206,9 @@ fn campaign(path: &Path) {
                 });
                 scope.spawn(|| {
                     time("  package check", || {
-                        content_workspace::destinations(&campaign.path, modules)
-                    });
+                        content_workspace::destinations(&campaign.path, campaign.id, modules)
+                    })
+                    .unwrap();
                 });
             });
         }),
