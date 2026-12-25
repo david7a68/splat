@@ -186,7 +186,11 @@ pub struct Sessions {
 
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
+    /// What the last read of the folder found.
     folder_error: Option<FolderFault>,
+    /// Why the last press in the settings did not change the folder. A read of the folder leaves it:
+    /// it ends when the DM changes the field, presses again or discards.
+    folder_refused: Option<String>,
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
@@ -443,6 +447,7 @@ impl Sessions {
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
+        self.folder_refused = None;
         self.folder = None;
         if let Some(campaign) = active {
             self.folder_text =
@@ -2262,11 +2267,37 @@ mod tests {
         super::super::FAILING_WRITES.set(None);
         let kept = sessions.folder.as_ref() == Some(&moved);
         assert!(kept, "a template that is not saved stays with its folder");
+        // The reason stays through each read of the folder, until the DM changes the field, discards
+        // or presses again. The page of the sessions says only what the read found.
+        let refused = |sessions: &Sessions| {
+            let why = sessions.folder_problem();
+            why.is_some_and(|why| why.starts_with("Not changed."))
+        };
+        for ends in ["the field", "discard", "a press"] {
+            sessions.refresh();
+            assert!(
+                refused(&sessions) && sessions.folder_fault().is_none(),
+                "{ends}"
+            );
+            assert!(sessions.folder_save(&book, None).failed, "{ends}");
+            match ends {
+                "the field" => sessions.set_folder_text("Other"),
+                "discard" => sessions.discard_folder(),
+                _ => break,
+            }
+            assert_eq!(sessions.folder_problem(), None, "{ends}");
+            sessions.set_folder_text("Empty");
+            super::super::FAILING_WRITES.set(Some(28));
+            typed(sessions.template_draft.as_mut().unwrap(), " ");
+            sessions.folder_act(&book, FolderAct::WithoutMoving);
+            super::super::FAILING_WRITES.set(None);
+        }
         sessions.flush();
         let template = moved.join(super::super::TEMPLATES).join("Mine.md");
-        assert_eq!(fs::read_to_string(template).unwrap(), "Mine The river.");
+        assert_eq!(fs::read_to_string(template).unwrap(), "Mine The river.  ");
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert_eq!(sessions.folder, Some(a.path.join("Empty")));
+        assert_eq!(sessions.folder_problem(), None);
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
     }

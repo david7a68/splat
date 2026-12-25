@@ -737,6 +737,7 @@ impl Sessions {
         if self.folder_text != words {
             words.clone_into(&mut self.folder_text);
             self.folder_saved = false;
+            self.folder_refused = None;
             self.acts.changed("folder");
         }
     }
@@ -754,9 +755,7 @@ impl Sessions {
             self.saved_folder_text = saved;
         }
         self.folder_text.clone_from(&self.saved_folder_text);
-        if self.folder.is_some() {
-            self.folder_error = None;
-        }
+        self.folder_refused = None;
     }
 
     /// What the folder's save row shows. An unchanged folder does not say why Save waits.
@@ -771,13 +770,19 @@ impl Sessions {
         design::Save {
             changed,
             waits,
-            failed: matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
+            failed: self.folder_refused.is_some()
+                || matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
             saved: self.folder_saved,
             ..Default::default()
         }
     }
 
+    /// What the settings say under the field.
     pub fn folder_problem(&self) -> Option<String> {
+        self.folder_refused.clone().or_else(|| self.folder_fault())
+    }
+
+    pub fn folder_fault(&self) -> Option<String> {
         self.folder_error.clone().map(String::from)
     }
 
@@ -827,7 +832,7 @@ impl Sessions {
         self.flush();
         self.folder_files = None;
         if let Some(wait) = self.folder_wait(book) {
-            self.folder_error = Some(FolderFault::NotSaved(format!("Not changed. {wait}")));
+            self.folder_refused = Some(format!("Not changed. {wait}"));
             return;
         }
         let now = self.folder_keeps();
@@ -838,7 +843,7 @@ impl Sessions {
         };
         if !as_shown {
             let why = "Not changed. The files in the current folder changed. Check them, then choose again.";
-            self.folder_error = Some(FolderFault::NotSaved(why.to_owned()));
+            self.folder_refused = Some(why.to_owned());
             return;
         }
         let saved = match act {
@@ -848,13 +853,13 @@ impl Sessions {
         match saved {
             Ok(folder) => self.folder = Some(folder),
             Err(error) => {
-                self.folder_error = Some(FolderFault::NotSaved(error));
+                self.folder_refused = Some(error);
                 return;
             }
         }
         self.saved_folder_text.clone_from(&self.folder_text);
         self.folder_saved = true;
-        self.folder_error = None;
+        (self.folder_error, self.folder_refused) = (None, None);
         self.asks.push(Ask::Manifest);
         self.acts.clear();
         self.left().clear();

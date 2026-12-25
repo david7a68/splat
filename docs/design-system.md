@@ -2382,7 +2382,9 @@ both columns, and Save replaces them. When the file changed the same rule after 
 The first column holds the campaign's name and folder with `Rename`, `Open folder` and `Copy path`, then
 D&D Beyond, then Session folder. The second holds the folders for runs, encounters and groups. Technical details
 comes after both. Each block has its heading with its state and one action, its field with help, its save row,
-and its own messages below. So a refusal or a warning never moves the field that it is about.
+and its own messages below. So a refusal or a warning never moves the field that it is about. The reason of a
+failed change of the session folder stays until the DM changes the field, presses again or discards. A read of
+the folder does not clear it.
 
 `Rename` acts in place, as in [Settings](#campaigns). Ctrl+S saves the form that has the focus. Only the form
 that owns the key has a primary Save. An unsaved folder or rule leaves the other forms open, but the campaign
