@@ -36,12 +36,18 @@ pub struct Keyboard {
     now: KeyboardAt,
     /// The last of the panel, Amount and the roster. It is also what the last request gave.
     used: KeyboardAt,
+    /// Amount is empty after a number that began outside it, and the DM did not leave it since.
+    pub(super) for_words: bool,
 }
 
 impl Default for Keyboard {
     fn default() -> Self {
         let (now, used) = (KeyboardAt::Button, KeyboardAt::Side);
-        Self { now, used }
+        Self {
+            now,
+            used,
+            for_words: false,
+        }
     }
 }
 
@@ -49,6 +55,7 @@ impl Keyboard {
     pub fn is_at(&mut self, now: KeyboardAt) {
         use KeyboardAt::{Amount, Roster, Side};
         self.now = now;
+        self.for_words &= now == Amount;
         if matches!(now, Side | Amount | Roster) {
             self.used = now;
         }
@@ -110,6 +117,8 @@ impl RunPage {
 
     /// The draw gave the keyboard to the place that asked for it.
     pub fn focus_given(&mut self) {
+        // An act of the DM gives the keyboard to Amount for the next number.
+        self.keyboard.for_words &= self.focus != Some(FocusTarget::Amount);
         self.keyboard.used = match self.focus.take() {
             Some(FocusTarget::Amount | FocusTarget::TypeAmount) => KeyboardAt::Amount,
             Some(FocusTarget::Side) => KeyboardAt::Side,

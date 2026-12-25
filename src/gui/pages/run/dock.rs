@@ -61,6 +61,7 @@ pub(super) fn render(
         .id("run-amount-hint")
         .with_tooltip("12 damages with Enter, +5 heals, =20 sets HP (A)")
         .key_context("RunAmount")
+        .capture_any_mouse_down(on_value(cx, |run, _| run.amount_is_for_targets()))
         .w(px(if narrow { 76.0 } else { 84.0 }))
         .flex_none()
         .child(field);
