@@ -1162,6 +1162,11 @@ impl Run {
                 *roll = first.clone();
                 self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
             }
+            if let Some(save) = &mut self.dying
+                && Some(&save.rolled) == old
+            {
+                save.rolled = first.clone();
+            }
             self.badge(kept.actor, first.headline());
         }
         // The d20 stands.
@@ -2603,6 +2608,20 @@ mod tests {
         );
         assert_eq!(run.badge_of(ACTOR), "19 Strength check");
         assert!(!run.has_inspiration(ACTOR) && !run.rerolls(ACTOR));
+
+        // A death save has the answer of the new die, and Enter marks that one.
+        let mut run = inspired(Inspiration::Reroll);
+        let rule = run.initiative().clone();
+        run.fixture_row(ACTOR).follow_rule(&rule);
+        run.fixture_row(ACTOR).set_hp(Some(0));
+        run.play(Command::DeathSaves(ACTOR, 1, 1));
+        run.select(ACTOR);
+        run.faces([5, 17]);
+        run.use_link(RollLink::d20(D20::DeathSave, 0, ""));
+        run.choose(ACTOR, "5 on the d20");
+        run.enter();
+        let hero = run.row(ACTOR);
+        assert_eq!((hero.successes, hero.failures), (2, 1));
 
         // A die of a player's attack. The DM's ruling stays with the d20 that it is about.
         for (die, face, amount) in [
